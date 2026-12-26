@@ -144,8 +144,38 @@ def test_a_sheet_is_in_no_prompt_by_itself_and_is_found_when_looked_for():
 # ── one name for a machine, whichever tool asks ──────────────────────────────
 
 def test_a_question_takes_the_name_the_map_has_and_a_change_does_not(world, monkeypatch):  # noqa: F811
-    hosts = [{"name": "box-7", "id": "h1", "owner": "ada"}]
-    monkeypatch.setattr(H, "usable_hosts", lambda *a, **k: hosts, raising=False)
-    monkeypatch.setattr(I, "entries", lambda *a, **k: [{"id": "1", "name": "Loom", "host": "box-7"}, {"id": "2", "name": "Kiln", "host": None}])
-    assert H._by_map_name("loom", "ada", hosts, admin=False) == hosts[0]
-    assert H._by_map_name("Kiln", "ada", hosts, admin=False) is None and H._by_map_name("Loom", None, hosts, admin=False) is None
+    monkeypatch.setattr(H, "list_hosts", lambda *a, **k: [{"name": "box-7", "id": "h1", "owner": "ada"}])
+    monkeypatch.setattr(H, "load", lambda i: {"id": i})
+    monkeypatch.setattr(I, "entries", lambda *a, **k: [
+        {"id": "1", "name": "Loom", "host": "box-7"}, {"id": "2", "name": "Kiln", "host": None}, {"id": "3", "name": "Weir", "host": None, "cli": {"port": 22}},
+        {"id": "4", "name": "Sluice", "host": None, "url": "https://10.1.1.1", "login": {"label": "x"}}])
+    assert H.pick("loom", "ada", admin=False, look=True) == {"id": "h1"}
+    for name, look, says in (("loom", False, "use that name"), ("Lathe", True, "Yours are “box-7”"), ("Kiln", True, "Nothing is set up to sign in"),
+                             ("Weir", True, "“say”: a line that looks"), ("Sluice", True, "like GET /api/status")):
+        with pytest.raises(H.HostError, match=says):
+            H.pick(name, "ada", admin=False, look=look)
+
+
+# ── the question that goes with an answer (`B2915`) ──────────────────────────
+
+def test_an_answer_that_is_not_the_whole_of_it_says_what_to_ask_next(world, monkeypatch):  # noqa: F811
+    from src.agent_tools import hosts_tools as HT
+    monkeypatch.setattr(H, "pick", lambda name, *a, **k: {"name": name, "id": "h1"})
+    monkeypatch.setattr(HT, "_admin", lambda owner: False)
+    monkeypatch.setattr(H, "may_use", lambda owner: True)
+    said = {"disk": "Filesystem Type Size Use%\ntank  zfs  58T  82%", "backups": "no backup runs are known on this machine: no Proxmox",
+            "disks": "NAME SIZE TYPE FSTYPE\nsda 20G disk ext4\nsda1 20G part\nnvme0n1 1T disk"}
+
+    async def answers(host, verb, arg="", **kw):
+        return {"error": "“smart” needs a disk's name under /dev, like sda or nvme0n1."} if verb == "smart" and not arg else {"output": said.get(verb, "fine")}
+    monkeypatch.setattr(H, "diagnose", answers)
+    monkeypatch.setattr(I, "entries", lambda *a, **k: [{"id": "1", "name": "Loft", "host": "loft"}, {"id": "2", "name": "Ledger", "host": "ledger", "inside": "1"},
+                                                     {"id": "3", "name": "Alone", "host": "alone", "inside": None}])
+
+    def ask(verb, host="ledger"):
+        got = _run(HT.run_host({"action": "diagnose", "host": host, "verb": verb}, owner="ada"))
+        return got.get("output") or got["error"]
+    assert "healthy is `pools`" in ask("disk")
+    assert "ask “Loft” `backups` too" in ask("backups") and "too" not in ask("backups", "alone")
+    assert ask("smart").endswith("It has sda, nvme0n1: ask for each.")
+    assert ask("memory").endswith("fine")

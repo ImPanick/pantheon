@@ -1978,16 +1978,22 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "add and update (name, address, port, inside: what it runs in, kind, connects, scheme, path, "
         "notes — only what the person said about their machines, outermost first), undo (your last "
         "change in this chat), remove (name; asks them). Never a login or a password.\n"
+        "history says what was changed lately: ask it first when something stopped working.\n"
         "addresses works out networks exactly, so never do it in your head: "
         '{"action": "addresses", "network": "10.0.0.0/22", "parts": 4} splits it, "sizes": [100, 50] fits networks to '
         "that many machines, and the network alone says who uses it and which addresses are free.\n"
+        "A switch or router with a command line: read with “say”, one line that only looks, like show vlan, or “changed_since”, like 7d or last, for what is different in its configuration. Its change step is “type”, "
+        "the lines alone, with “undo”, the lines that put it back, and a check {“on”, “say”, “expect”}. On a console, rehearse the plan on a spare first.\n"
         "read asks a thing's own web API, signed in with its login: "
         '{"action": "read", "name": "FIREWALL NAME", "request": "GET /api/status"}.\n'
         "change makes a change on the things themselves: the whole plan in one call, which the person sees and "
         "approves before anything runs. Each step is “on” a name from the map with “do” (one command, run on that "
         "machine or the one it runs in) or “request” (to its web API), and “undo”, how to put it back. “add” is what "
-        "will be new on the map, “check” what must be up after. Look first (show, read, host diagnose): never guess a "
+        "will be new on the map, “check” what must be up after. The same on many machines, such as updates: “each”, their names, "
+        "the one least missed first, and steps and checks without “on”. Look first (show, read, host diagnose): never guess a "
         "command, a path or a port.\n"
+        "zones says what the person drew on the Network page (a DMZ, a lab, any zone), what of it is not in place yet and how to plan "
+        "it. The edge of a zone is changed only by a change plan they approve, never by host fix or a command.\n"
         '{"action": "change", "title": "Run a wiki, open to the office", "steps": ['
         '{"on": "MACHINE NAME", "do": "docker run -d --name wiki -p 8080:80 wiki", "undo": "docker rm -f wiki"}, '
         '{"on": "FIREWALL NAME", "request": "POST /api/rules", "body": {"to": "10.0.0.5:8080", "do": "allow"}, '
@@ -2006,10 +2012,11 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "```\n"
         "Ask one of the person's own machines a diagnose question — one action per block: hosts "
         "(the hosts you may reach), verbs (what a host answers), diagnose (a verb and at most one "
-        "argument: a service, a container, a disk or a time back like 6h), which only reads; and "
+        "argument: a service, a container, a disk or a time back like 6h; host \"all\" asks every "
+        "one at once), which only reads; and "
         "fix, which proposes a change the person approves before it runs: "
         '{"action": "fix", "host": "r430", "found": "/var at 94%", "steps": '
-        '["journalctl --vacuum-time=7d"], "check": {"verb": "disk"}}. '
+        '["sudo -n journalctl --vacuum-time=7d"], "check": {"verb": "disk"}}. '
         "playbooks lists a host's named fixes, and play proposes one (prefer it when one fits): "
         '{"action": "play", "host": "r430", "playbook": "restart_service", '
         '"params": {"service": "nginx"}, "found": "nginx failed at 03:12"}.'

@@ -836,18 +836,21 @@ FUNCTION_TOOL_SCHEMAS = [
             "name": "infra",
             "description": (
                 "The person's own map of their infrastructure, by the names they use. list; show one; check that one is up (no name: "
-                "everything); add or update from what the person says, outermost first; undo your last "
+                "everything); history (what was changed lately, on one or on all); discover (what the switches and machines say is plugged in where, offered to the map); add or update from what the person says, outermost first; undo your last "
                 "change; remove (asks them). addresses: split a network, size networks, or find a free address, "
                 "worked out exactly: use it, never do it in your head. Give only what they said: anything else waits for their yes. "
                 "Never a login: they link one on the Network page. read: a GET to a thing's web API, "
                 "signed in with its login. change: one plan across machines, which the person sees and "
-                "approves before it runs. Look first; never guess a command, a path or a port."
+                "approves before it runs. zones: what the person drew and what of it is not in place, with how to "
+                "plan it; only a plan they approve changes a zone's edge. "
+                "Look first; never guess a command, a path or a port."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string",
-                               "enum": ["list", "show", "check", "read", "addresses", "change", "add", "update",
+                               "enum": ["list", "show", "zones", "check", "history", "discover", "read", "addresses", "rehearse", "change", "add",
+                                        "update",
                                         "undo", "remove"]},
                     "name": {"type": "string", "description": "What the person calls it."},
                     "address": {"type": "string",
@@ -869,6 +872,17 @@ FUNCTION_TOOL_SCHEMAS = [
                     "sizes": {"type": "array", "items": {"type": "string"},
                               "description": "addresses: machines each network must hold, like [\"office 100\", \"50\"]."},
                     "title": {"type": "string", "description": "change: what it gets the person."},
+                    "say": {"type": "string",
+                            "description": "read: one line that only looks, on its command line or console, like show vlan."},
+                    "changed_since": {"type": "string",
+                                      "description": "read: what is different in a switch's configuration, since last, 7d or 2026-12-20."},
+                    "drawing": {"type": "array", "items": {"type": "string"},
+                                "description": "change: the zones it puts in place."},
+                    "by_hand": {"type": "array", "items": {"type": "string"},
+                                "description": "change: what is left for the person, where there is no way in."},
+                    "each": {"type": "array", "items": {"type": "string"},
+                             "description": "change: the same steps on each of these, one after the other, stopping at the first that fails "
+                                            "its check. The steps then have no “on”."},
                     "steps": {
                         "type": "array",
                         "items": {"type": "object", "properties": {
@@ -886,6 +900,10 @@ FUNCTION_TOOL_SCHEMAS = [
                                      "description": "{\"rule\": \"data.id\"} keeps that value as {rule} for later steps."},
                             "undo": {"description": "The command or request that puts it back. A firewall, route, "
                                                     "interface or SSH needs one."},
+                            "type": {"type": "array", "items": {"type": "string"},
+                                     "description": "Or lines for a switch's or router's command line, with undo the lines that put them back."},
+                            "moves": {"type": "object", "properties": {"on": {"type": "string"}, "address": {"type": "string"}},
+                                      "description": "What has another address after this step."},
                             "why": {"type": "string"},
                         }, "required": ["on"]},
                     },
@@ -894,8 +912,9 @@ FUNCTION_TOOL_SCHEMAS = [
                                 "name": {"type": "string"}, "inside": {"type": "string"},
                                 "address": {"type": "string"}, "port": {"type": "integer"},
                                 "kind": {"type": "string"}}, "required": ["name"]}},
-                    "check": {"type": "array", "items": {"type": "string"},
-                              "description": "change: names that must be up after, or it is put back."},
+                    "check": {"type": "array", "items": {},
+                              "description": "change: names that must be up after, or it is put back. After type: "
+                                             "{\"on\": name, \"say\": a look, \"expect\": words in its answer}."},
                 },
                 "required": ["action"]
             }
@@ -909,7 +928,7 @@ FUNCTION_TOOL_SCHEMAS = [
             "description": (
                 "Ask one of the person's own machines how it is, and propose a fix. hosts lists "
                 "the hosts you may reach; verbs lists the questions a host answers; diagnose asks "
-                "one: a verb and at most one arg; it only reads. Verbs: disk, biggest, memory, load, "
+                "one: a verb and at most one arg; it only reads. Verbs: health (is it all right: all of it at once, ask this first), disk, biggest, memory, load, "
                 "failed, service, journal, errors, log_search, updates, certificates, backups, time, "
                 "timers, config, sign_ins, containers, container_logs, guests, cluster, proxmox, pods, "
                 "pools, raid, smart, mounts, interfaces, links, nic, routes, neighbours, lldp, firewall, "
@@ -936,7 +955,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "check": {"type": "object", "description": "fix: the diagnose question that proves it worked.",
                               "properties": {"verb": {"type": "string"}, "arg": {"type": "string"}}},
                     "host": {"type": "string",
-                             "description": "A host's name, when there is more than one."},
+                             "description": "A host's name, when there is more than one. diagnose: all asks every one at once."},
                     "verb": {"type": "string", "description": "diagnose: the question, like disk."},
                     "arg": {"type": "string",
                             "description": "diagnose: a service, container, disk, address, address:port or time back, when the verb takes one."},

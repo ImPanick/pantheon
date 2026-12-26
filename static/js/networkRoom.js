@@ -16,10 +16,11 @@
 // adds in the middle, and the details hold Runs inside, Connected to and Login.
 
 import { createSideChat } from './apolloTaskChat.js';
-import { KEY } from './infraMap.js';
+import { KEY, ZONE } from './infraMap.js';
 import { MOVE_THRESHOLD } from './windowDrag.js';
 import { STATE_WORDS, isPlan, overlay, planCard } from './infraPlan.js';
 import { btn, createSurface, el, icon, when } from './infraSurface.js';
+import { drawZone, itIsSo, mayKeep, putInZone, zoneForm } from './infraZones.js';
 import * as Store from './infraStore.js';
 
 /** What the palette offers, by what a person looks for. The words are what a
@@ -32,6 +33,8 @@ export const PALETTE = [
   ['What runs', [['service', 'Service'], ['database', 'Database']]],
   ['Devices', [['phone', 'Phone'], ['camera', 'Camera'], ['printer', 'Printer'], ['power', 'Power'], ['device', 'Something else']]],
 ];
+/** How long the drawing rests before Apollo starts on what changed in it. */
+const REST_S = 20;
 /** How often a running plan is asked how it stands. */
 const PLAN_MS = 1200;
 const RUNS_ON = new Set(['vm', 'container', 'service', 'database']);
@@ -48,9 +51,9 @@ export function spareName(kind, entries) {
   }
 }
 
-function _keyIcon() {
+function _picture(d) {
   const svg = icon('device');
-  svg.firstChild.setAttribute('d', KEY);
+  svg.firstChild.setAttribute('d', d);
   return svg;
 }
 
@@ -97,7 +100,10 @@ function _build(host) {
   const result = keep('result', el('div', 'infra-result net-result'));
   result.setAttribute('role', 'status');
   result.hidden = true;
-  canvas.append(map, hello, result);
+  const drift = keep('drift', el('div', 'net-drift'));
+  drift.setAttribute('role', 'status');
+  drift.hidden = true;
+  canvas.append(map, hello, result, drift);
 
   const side = keep('side', el('aside', 'net-side'));
   side.setAttribute('aria-label', 'Details and Apollo');
@@ -124,6 +130,7 @@ export function createNetworkRoom(host) {
   let _box = null;          // the name being given to something just dropped
   let _shelfSig = '';
   let _about = null;        // the thing chosen, which Apollo is told of
+  let _aboutZone = '';      // or the zone (`B2801`)
   let _plan = null;         // the plan shown: one that waits or runs, or one picked to read
   let _planSig = '';
   let _shut = '';           // the plan the person closed
@@ -134,7 +141,7 @@ export function createNetworkRoom(host) {
     seat: 'page',
     part: (name) => (name === 'kinds' ? document.getElementById('infra-kinds') : parts[name]),
     hooks: {
-      selected: (id) => { _about = id; _sheet(id ? 'details' : ''); _drawAbout(); },
+      selected: (id, zone = '') => { _about = id; _aboutZone = zone; _sheet(id || zone ? 'details' : ''); _drawAbout(); },
       drawn: _drawn,
       nothing: () => [],
       over: (entries) => overlay(entries, _plan),
@@ -150,11 +157,13 @@ export function createNetworkRoom(host) {
     b.type = 'button';
     b.append(pic, el('span', 'net-item-t', label));
     b.title = what.login ? `Drag “${label}” onto what it signs in to` : `Drag onto the map, or press to add ${label}`;
-    if (what.login) b.dataset.login = what.login; else b.dataset.kind = what.kind;
+    if (what.zone) b.title = 'Press, then draw a box round what belongs together. Or drag an empty one onto the map';
+    if (what.login) b.dataset.login = what.login; else b.dataset.kind = what.zone ? 'zone' : what.kind;
     _carry(b, what, label);
     b.addEventListener('click', () => {
       if (b._carried) { b._carried = false; return; }
-      if (what.login) _linkTo(surface.chosen(), what, label);
+      if (what.zone) _boxing(!_drawing);
+      else if (what.login) _linkTo(surface.chosen(), what, label);
       else {
         const p = surface.map().middle();
         // What runs on something goes into the thing chosen; a drop says where itself.
@@ -166,7 +175,7 @@ export function createNetworkRoom(host) {
   }
 
   function _drawShelf(data) {
-    const sig = JSON.stringify([data.logins, data.vault_locked]);
+    const sig = JSON.stringify([data.logins, data.vault_locked, data.zones]);
     if (sig === _shelfSig) return;
     _shelfSig = sig;
     const kinds = PALETTE.map(([title, rows]) => {
@@ -180,11 +189,18 @@ export function createNetworkRoom(host) {
     vault.setAttribute('role', 'group');
     vault.setAttribute('aria-label', 'Your vault');
     vault.append(el('div', 'net-group-t', 'Your vault'),
-      ...data.logins.map((l) => _row({ login: l.id }, l.label, _keyIcon())),
+      ...data.logins.map((l) => _row({ login: l.id }, l.label, _picture(KEY))),
       el('p', 'infra-hint', data.logins.length
         ? 'Drag one onto what it signs in to. Only its name is here; the login stays sealed in your vault.'
         : 'No logins saved yet. Choose a thing on the map and make one under Login.'));
     const all = el('div', 'net-kinds');
+    if (data.zones) {
+      const zones = el('div', 'net-group');
+      zones.setAttribute('role', 'group');
+      zones.setAttribute('aria-label', 'Zones');
+      zones.append(el('div', 'net-group-t', 'Zones'), _row({ zone: true }, 'Zone', _picture(ZONE)));
+      all.append(zones);
+    }
     all.append(...kinds);
     parts.shelf.replaceChildren(all, vault);
   }
@@ -226,7 +242,8 @@ export function createNetworkRoom(host) {
         const spot = ev.type === 'pointerup' ? surface.map().hover(ev) : null;
         surface.map().hover(null);
         if (!spot) return;
-        if (what.login) _linkTo(spot.over, what, label);
+        if (what.zone) _nameZone(spot);
+        else if (what.login) _linkTo(spot.over, what, label);
         else _name({ kind: what.kind, spot, inside: spot.over, prefix: spot.over ? '' : spot.prefix });
       };
       row.addEventListener('pointermove', move);
@@ -280,6 +297,8 @@ export function createNetworkRoom(host) {
       choose.addEventListener('change', () => { what = choose.value; paint(); name.focus(); });
       form.append(pic, choose, name, address, keep);
     } else form.append(pic, name, address, keep);
+    const zone = !inside && spot.zone;
+    if (zone) form.append(el('p', 'infra-hint', `In “${zone}”`));
     const near = inside || to;
     if (near) form.append(el('p', 'infra-hint', `${inside ? 'Inside' : 'Connected to'} “${surface.entry(near).name}”`));
     form.append(why);
@@ -299,19 +318,55 @@ export function createNetworkRoom(host) {
       if (!r.ok) { ending = false; why.textContent = r.sentence; why.hidden = false; return; }
       close();
       surface.took(r, { undo: `Added “${body.name}”.` });
+      // Dropped in a zone its address does not already say (`B2801`).
+      const landed = r.data.entries.find((e) => e.id === r.data.entry);
+      if (zone && !(landed.network && landed.network.name === zone)) surface.took(await putInZone(r.data.entry, zone));
       surface.select(r.data.entry);
       if (to) await surface.connect(to, r.data.entry);
     };
     form.addEventListener('submit', (ev) => { ev.preventDefault(); save(); });
     form.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); close(); } });
     form.addEventListener('focusout', (ev) => { if (!form.contains(ev.relatedTarget) && why.hidden) setTimeout(() => { if (!form.contains(document.activeElement)) save(); }, 0); });
+    _stand(form, spot);
+    _box = mine;
+    name.focus();
+  }
+
+  /** Put a small form on the drawing where something landed. */
+  function _stand(form, spot) {
     parts.canvas.appendChild(form);
     const room = parts.canvas.getBoundingClientRect();
     const at = surface.map().screen(spot);
     form.style.left = `${Math.max(8, Math.min(at.x - room.left, room.width - form.offsetWidth - 8))}px`;
     form.style.top = `${Math.max(8, Math.min(at.y - room.top, room.height - form.offsetHeight - 8))}px`;
+  }
+
+  let _drawing = false;     // the next drag draws a box (`B2802`)
+
+  function _boxing(on) {
+    _box?.close();
+    _drawing = on;
+    parts.shelf.querySelector('[data-kind=zone]')?.setAttribute('aria-pressed', String(on));
+    surface.say(on ? 'Draw a box round what belongs together, then name it. Esc stops.' : '');
+    surface.map().drawBox(on ? (box) => { _boxing(false); _nameZone(box); } : null);
+  }
+
+  /** A zone, dropped or drawn round things: its name, its range if they know it,
+   *  how it is kept and what may cross its edge to begin with. */
+  function _nameZone(spot) {
+    _box?.close();
+    const things = spot.things || [];
+    const { networks, zones } = Store.current();
+    const holder = el('div', 'net-name net-name-zone');
+    const mine = { close: () => { holder.remove(); if (_box === mine) _box = null; } };
+    holder.append(zoneForm({ choices: mayKeep({ mine: zones === 'mine' }), page: true, others: networks.filter((n) => n.trust === 'trusted'),
+      holds: things.map((id) => surface.entry(id).name) }, async (body) => {
+      const r = await drawZone({ ...body, things, at: [Math.round(spot.x), Math.round(spot.y)] });
+      if (r.ok) { mine.close(); surface.took(r); surface.selectZone(r.data.zone); }
+      return r;
+    }, mine.close));
+    _stand(holder, spot);
     _box = mine;
-    name.focus();
   }
 
   // ── what is drawn round the map ───────────────────────────────────────────
@@ -320,10 +375,79 @@ export function createNetworkRoom(host) {
     const n = data.entries.length;
     const down = data.entries.filter((e) => e.seen && (e.seen.state === 'down' || e.seen.state === 'error')).length;
     parts.count.textContent = n ? `${n} thing${n === 1 ? '' : 's'}${down ? `, ${down} not right` : ''}` : '';
-    parts.hello.hidden = n > 0;
+    parts.hello.hidden = n > 0 || data.networks.some((z) => z.at && z.yours);
     parts.undo.disabled = !data.changes.some((c) => c.state === 'applied');
     _drawShelf(data);
     _takePlans(data.plans || []);
+    _drift(data.drawing);
+  }
+
+  // ── what is drawn and not so (`B2802`) ────────────────────────────────────
+  //
+  // A drawing is finished when it rests: every change starts the wait again, one
+  // that is undone leaves nothing to do, and Wait stops it. Then Apollo is asked,
+  // in the chat, where the person sees it. It makes a plan; only their Go runs it.
+
+  let _known = null;        // the drawing as this page last had it
+  let _left = 0;            // seconds until Apollo starts, 0 for not
+  let _tick = 0;
+
+  const _stopRest = () => { clearInterval(_tick); _tick = 0; _left = 0; };
+
+  function _drift(drawing) {
+    const { differs, digest } = drawing || { differs: [], digest: '' };
+    const asks = differs.filter((d) => d.kind !== 'through').map((d) => d.text);
+    if (_known && _known.digest !== digest) {
+      _stopRest();
+      // Something new to do, rather than something that is done now.
+      if (asks.some((t) => !_known.asks.includes(t)) && !_going && !(_plan && _plan.state === 'running')) {
+        _left = REST_S;
+        _tick = setInterval(_rest, 1000);
+      }
+    }
+    _known = { digest, asks, differs };
+    _drawDrift();
+  }
+
+  function _rest() {
+    // Not while a hand is on the drawing or a name is being typed.
+    if (_box || _drawing || surface.map()?.busy()) { _left = REST_S; _drawDrift(); return; }
+    _left -= 1;
+    if (_left > 0) { _drawDrift(); return; }
+    if (_chat && _chat.idle()) _workItOut(); else { _stopRest(); _drawDrift(); }
+  }
+
+  function _workItOut() {
+    _stopRest();
+    _drawDrift();
+    _sheet('apollo');
+    _chat.say(`I finished drawing on the Network page. ${_known.differs.map((d) => d.text).join(' ')} Check what is there now, then make one plan that brings the network to the drawing.`);
+  }
+
+  function _drawDrift() {
+    const n = _known.differs.length;
+    parts.drift.hidden = !n;
+    if (!n) { parts.drift.replaceChildren(); return; }
+    const leaks = _known.differs.every((d) => d.kind === 'through');
+    const old = _plan && _plan.state === 'waiting' && _plan.card.drawing && _plan.card.drawing.digest !== _known.digest;
+    const waits = _plan && _plan.card.drawing && !old && ['waiting', 'running'].includes(_plan.state);
+    const more = el('details', 'net-drift-all');
+    more.open = parts.drift.querySelector('details')?.open || false;
+    const all = el('ul', 'infra-zone-differs');
+    _known.differs.forEach((d) => all.appendChild(el('li', '', d.text)));
+    more.append(el('summary', '', leaks ? `Your network lets through ${n} thing${n === 1 ? '' : 's'} the drawing does not` : `Drawn, and not in place yet: ${n}`), all);
+    const acts = el('div', 'infra-acts');
+    if (waits) acts.append(el('span', 'infra-hint', _plan.state === 'running' ? 'Apollo is on it.' : 'The plan waits for your Go.'));
+    else {
+      acts.append(_press(_left ? `Start now (${_left})` : old ? 'Plan it again' : 'Let Apollo plan it', () => { if (_chat?.idle()) _workItOut(); else _chat?.focus(); }, 'is-primary'));
+      if (_left) acts.append(_press('Wait', () => { _stopRest(); _drawDrift(); }));
+      else if (!leaks) {
+        acts.append(_press('It is like this already', async () => {
+          for (const zone of [...new Set(_known.differs.map((d) => d.zone))]) if (!surface.took(await itIsSo(zone))) return;
+        }));
+      }
+    }
+    parts.drift.replaceChildren(more, acts);
   }
 
   // ── Apollo's plan, over the drawing before it runs and while it does ──────
@@ -340,6 +464,7 @@ export function createNetworkRoom(host) {
     if (sig === _planSig) return;
     _planSig = sig;
     _plan = next && next.id !== _shut ? next : null;
+    if (_known) _drawDrift();
     _drawPlan();
     _drawPlans(plans);
     surface.redraw();
@@ -395,7 +520,10 @@ export function createNetworkRoom(host) {
           surface.took(await Store.ask('POST', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/back`));
         }));
       }
-      acts.append(_press('Close', () => { _shut = p.id; _plan = null; _planSig = ''; _drawPlan(); surface.redraw(); }));
+      acts.append(_press('Save the record', async () => {
+        const got = await Store.ask('GET', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/record`);
+        if (got.ok) Store.saveText(got.data); else surface.say(got.sentence);
+      }), _press('Close', () => { _shut = p.id; _plan = null; _planSig = ''; _drawPlan(); surface.redraw(); }));
     }
     parts.plan.replaceChildren(head, ...(p.said ? [el('p', 'net-plan-said', p.said)] : []),
       planCard(p, { pick: (id) => { if (surface.entry(id)) { surface.select(id); surface.map().reveal(id); } } }), acts);
@@ -419,6 +547,7 @@ export function createNetworkRoom(host) {
   };
 
   function _key(ev) {
+    if (ev.key === 'Escape' && _drawing) { _boxing(false); return; }
     if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === 'z' && !/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) {
       ev.preventDefault();
       _undo();
@@ -438,7 +567,11 @@ export function createNetworkRoom(host) {
       heading: 'Tell Apollo what to do',
       aria: 'Tell Apollo what to do on your network',
       empty: () => 'Say what you want in your own words: check something, set something up, change a rule. Apollo works from this drawing.',
-      wording: (words) => { const e = _about && surface.entry(_about); return e && !words.toLowerCase().includes(e.name.toLowerCase()) ? `${words} (“${e.name}” is chosen on the Network page)` : words; },
+      wording: (words) => {
+        const e = _about && surface.entry(_about);
+        const name = e ? e.name : _aboutZone;
+        return name && !words.toLowerCase().includes(name.toLowerCase()) ? `${words} (${e ? '' : 'the zone '}“${name}” is chosen on the Network page)` : words;
+      },
       // Whose cards it can answer is known now: a plan that waits gets its Go.
       onTitle: () => _drawPlan(),
       // A plan is drawn on the map and beside it, not in the chat as well.
@@ -459,7 +592,8 @@ export function createNetworkRoom(host) {
   function _drawAbout() {
     if (!parts.about) return;
     const e = _about && surface.entry(_about);
-    parts.about.replaceChildren(...(e ? [el('span', 'infra-chip', `About “${e.name}”`)] : []));
+    const name = e ? e.name : _aboutZone;
+    parts.about.replaceChildren(...(name ? [el('span', 'infra-chip', `About “${name}”`)] : []));
   }
 
   /** On a phone the side is a sheet over the drawing: which part of it shows. */
@@ -483,6 +617,7 @@ export function createNetworkRoom(host) {
 
   function destroy() {
     _box?.close();
+    _stopRest();
     clearTimeout(_watching);
     _off.forEach((f) => f());
     surface.close();

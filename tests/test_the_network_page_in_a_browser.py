@@ -408,6 +408,147 @@ finish(async () => {
 """
 
 
+_ZONES = _HEAD + r"""
+finish(async () => {
+  const page = await start();
+  const call = async (method, path, data) => (await page.request.fetch(BASE + path, { method, data })).json();
+  const map = () => call('GET', '/api/infrastructure');
+  const net = async (name) => (await map()).networks.find((n) => n.name === name);
+  await call('POST', '/api/infrastructure/zones', { name: 'House', range: '10.61.0.0/24', kept: 'open' });
+  for (const [name, address, kind] of [['Edge', '10.61.0.1', 'firewall'], ['Old server', '10.61.0.9', 'server'], ['Desk', '10.61.0.12', 'computer']]) {
+    await call('POST', '/api/infrastructure', { name, address, kind });
+  }
+  await ready(page, '#/network');
+  await page.waitForSelector('.infra-zone');
+  const zone = (name) => page.locator(`.infra-zone[data-zone="n:${name}"]`);
+  const box = (name) => page.locator('.infra-node', { has: page.locator(`xpath=./*[contains(@class, "infra-name")][text()="${name}"]`) }).locator('> .infra-card').boundingBox();
+  out.quiet = await page.isHidden('.net-drift');          // an ordinary network asks for nothing
+
+  // A box drawn round a thing, then a name: what the name suggests is ticked to see.
+  await page.click('.net-item[data-kind=zone]');
+  const old = await box('Old server');
+  await drag(page, { x: old.x - 6, y: old.y - 6 }, { x: old.x + old.width + 6, y: old.y + old.height + 6 });
+  await page.waitForSelector('.net-name-zone');
+  await page.keyboard.type('Public DMZ');
+  out.ticked = await page.locator('.net-name-zone fieldset').evaluateAll((all) => all.map((f) => [...f.querySelectorAll('label')].filter((l) => l.querySelector('input').checked).map((l) => l.textContent)));
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/zone-naming.png` });
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.infra-zone-not_yet');
+  await page.waitForTimeout(400);
+  const got = await net('Public DMZ');
+  const thing = (await map()).entries.find((e) => e.name === 'Old server');
+  out.drawn = { to: got.to, from: got.from, apart: got.apart, drawn: thing.drawn, still: thing.network.name };
+  out.says = await page.locator('.infra-zone-not_yet .infra-zone-kept').textContent();
+  out.drift = await page.locator('.net-drift summary').textContent();
+  out.counts = /Start now \(\d+\)/.test(await page.locator('.net-drift button >> nth=0').textContent());
+  await page.click('.net-drift button:has-text("Wait")');
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/zone-drawn.png` });
+
+  // An empty one, dropped, and a line pulled from one zone to the other.
+  const canvas = await page.locator('.net-canvas').boundingBox();
+  await drag(page, mid(await page.locator('.net-item[data-kind=zone]').boundingBox()), { x: canvas.x + canvas.width - 320, y: canvas.y + 90 });
+  await page.waitForSelector('.net-name-zone');
+  await page.keyboard.type('Bench');
+  await page.keyboard.press('Enter');
+  await zone('Bench').waitFor();
+  await page.click('.net-tools [data-net=fit]');
+  await page.waitForTimeout(300);
+  await drag(page, mid(await page.locator('[data-zone-handle="House"]').boundingBox()), mid(await zone('Bench').locator('> rect').boundingBox()));
+  await page.waitForTimeout(500);
+  out.line = [(await net('House')).to.includes('Bench'), await page.locator('.infra-zone-line').count()];
+
+  // A thing dropped in it, and the toast's Undo is the way out of a slip.
+  const desk = await box('Desk');
+  const bench = await zone('Bench').locator('> rect').boundingBox();
+  await drag(page, mid(desk), { x: bench.x + bench.width / 2, y: bench.y + bench.height - 14 });
+  await page.waitForTimeout(500);
+  out.dropped = (await map()).entries.find((e) => e.name === 'Desk').drawn;
+
+  // Without the pointer: the zone's details take a line off, and say it is so.
+  await zone('Bench').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.infra-zone-details');
+  await page.click('[aria-label="Take off the line with House"]');
+  await page.waitForTimeout(400);
+  out.off = (await net('House')).to.includes('Bench');
+  await page.click('.infra-zone-details button:has-text("Check it")');
+  await page.waitForSelector('.infra-zone-details button:has-text("Check it"):enabled');
+  out.found = await page.locator('.infra-zone-found p >> nth=0').textContent();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/zone-details.png` });
+});
+"""
+
+
+_LINE = _HEAD + r"""
+finish(async () => {
+  const page = await start();
+  const sw = { id: 'n1', name: 'Quarry core', address: '10.61.0.2', at: '10.61.0.2', port: null, kind: 'switch', shown_kind: 'switch', inside: null, inside_names: [],
+    links: [], x: 240, y: 80, login: null, network: { name: 'House', trust: 'yours' }, notes: '', url: null, seen: null };
+  const desk = { ...sw, id: 'n2', name: 'Desk', address: '10.61.0.9', at: '10.61.0.9', kind: 'computer', shown_kind: 'computer', x: 520 };
+  const whole = () => ({ entries: [sw, desk], plans: [], suggestions: [], changes: [], logins: [], vault_locked: false, networks: [], learn: true,
+    consoles: { why: '', ports: [], bauds: [9600], old_gear: '', marked: false } });
+  const asked = [];
+  await page.route('**/api/infrastructure', (r) => r.fulfill({ json: whole() }));
+  await page.route('**/api/infrastructure/plans', (r) => r.fulfill({ json: { plans: [] } }));
+  await page.route('**/api/infrastructure/n1/line**', (r) => {
+    const act = new URL(r.request().url()).pathname.split('/line')[1];
+    asked.push([r.request().method(), act, r.request().postDataJSON()]);
+    if (act === '/keys') return r.fulfill({ json: { keys: [{ key: 'ssh-ed25519 AAAA', fingerprint: '256 SHA256:abc no comment (ED25519)' }] } });
+    if (act === '/copies') return r.fulfill({ json: r.request().postDataJSON().id ? { text: 'hostname core', name: 'Quarry core 2026-12-26 0200.txt' }
+      : { copies: [{ id: 'k2', at: new Date().toISOString(), why: 'the nightly one', lines: 90 }, { id: 'k1', at: new Date(Date.now() - 864e5).toISOString(), why: 'the nightly one', lines: 90 }] } });
+    sw.cli = { port: 22, host_key: 'ssh-ed25519 AAAA', apollo: 'change', classical: false, facts: { model: 'C9300', version: '17.12' }, maker: 'Cisco', timer: 3, changes: true,
+      tested_at: act === '/try' ? new Date().toISOString() : null };
+    return r.fulfill({ json: { ...whole(), done: 'Quarry core answered.' } });
+  });
+  await ready(page, '#/network');
+  const open = async (name) => {
+    const at = await page.locator('.infra-name', { hasText: name }).first().boundingBox();
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  };
+  await page.waitForSelector('.infra-node');
+  await page.waitForTimeout(500);
+  await open('Desk');
+  await page.waitForTimeout(300);
+  out.desk = await page.locator('text=For one with no web API').count();   // a computer has no command line row
+  await open('Quarry core');
+  const row = page.locator('.infra-console', { hasText: 'For one with no web API' });
+  await row.waitFor();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/line-row.png` });
+  await row.locator('button:has-text("Set it up")').click();
+  const form = page.locator('form.infra-way-in');
+  out.asks = await form.locator('label:visible').count();
+  out.older = await form.locator('label:has-text("older key exchange")').isVisible();
+  await form.locator('button:has-text("Next")').click();
+  await form.locator('text=SHA256:abc').waitFor();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/line-key.png` });
+  await form.locator('button:has-text("Save and try it")').click();
+  await page.locator('.infra-console', { hasText: 'Cisco, C9300, 17.12' }).waitFor();
+  out.says = await page.locator('.infra-console .infra-grow').first().textContent();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/line-tried.png` });
+  await page.locator('.infra-console button:has-text("Copies of its configuration")').click();
+  await page.locator('.infra-copies li').first().waitFor();
+  out.copies = await page.locator('.infra-copies li').count();
+  const down = page.waitForEvent('download');
+  await page.locator('.infra-copies button:has-text("Save as a file")').first().click();
+  out.file = (await down).suggestedFilename();
+  out.onPage = (await page.content()).includes('hostname core');
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/line-copies.png` });
+  out.sent = asked.slice(0, 3).map(([how, act]) => how + act);
+  out.kept = asked[1][2];
+});
+"""
+
+
+def test_a_switch_is_given_its_command_line_in_three_presses(world, tmp_path):  # noqa: F811
+    """`B2912`. A port that has an answer already, and a key to compare; nothing else is asked."""
+    out = _drive(world, tmp_path, _LINE)
+    assert out["desk"] == 0 and out["asks"] == 2 and out["older"] is False
+    assert out["sent"] == ["POST/keys", "PUT", "POST/try"]
+    assert out["kept"] == {"port": 22, "apollo": "change", "host_key": "ssh-ed25519 AAAA", "classical": False, "copies": True}
+    assert out["copies"] == 2 and out["file"].startswith("Quarry core") and out["onPage"] is False
+    assert "A change puts itself back after 3 minutes" in out["says"]
+
+
 def _drive(world, tmp_path, body):  # noqa: F811
     if SHOTS:
         Path(SHOTS).mkdir(parents=True, exist_ok=True)
@@ -464,3 +605,16 @@ def test_three_hundred_things_stay_light_to_drag_pan_zoom_and_hover(world, tmp_p
     # page for as long as a person notices.
     for what in ("hover", "drag", "pan", "zoom"):
         assert max(out[what]["long"], default=0) < 120, (what, out[what])
+
+
+def test_a_zone_is_drawn_round_things_and_never_looks_done_before_it_is(world, tmp_path):  # noqa: F811
+    """`B2801`, `B2802`. The owner, 2026-12-25: *"I draw a box around it and label it
+    "DMZ" - but it wasnt assigned as a DMZ device."*"""
+    out = _drive(world, tmp_path, _ZONES)
+    assert out["quiet"] is True
+    assert out["ticked"] == [["House", "The internet"], ["The internet"]], "what a name suggests is shown before it is used"
+    assert out["drawn"] == {"to": ["internet"], "from": ["internet"], "apart": True, "drawn": "Public DMZ", "still": "House"}
+    assert out["says"] == "not in place yet" and out["drift"] == "Drawn, and not in place yet: 3" and out["counts"]
+    assert out["line"][0] is True and out["line"][1] >= 1 and out["dropped"] == "Bench" and out["off"] is False
+    assert out["found"] == "Nothing could be told from here."
+    assert out["errors"] == []

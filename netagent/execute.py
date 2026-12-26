@@ -161,7 +161,8 @@ def _ps_quote(value: str) -> str:
 
 
 def run(command: str, *, policy: ExecPolicy, elevated: bool = False,
-        timeout: Optional[int] = None, cwd: Optional[str] = None) -> Dict[str, object]:
+        timeout: Optional[int] = None, cwd: Optional[str] = None,
+        ceiling: int = MAX_TIMEOUT) -> Dict[str, object]:
     """Run it, or say precisely why not. Never raises.
 
     The order of the checks is the design: **the guard runs before anything
@@ -190,7 +191,7 @@ def run(command: str, *, policy: ExecPolicy, elevated: bool = False,
                          f"be changed from Pantheon.",
                 "exit_code": None}
 
-    limit = max(1, min(int(timeout or DEFAULT_TIMEOUT), MAX_TIMEOUT))
+    limit = max(1, min(int(timeout or DEFAULT_TIMEOUT), ceiling))
     workdir = cwd or policy.cwd or str(Path.home())
     if not os.path.isdir(workdir):
         return {"allowed": False, "refused_by": "bad-cwd",

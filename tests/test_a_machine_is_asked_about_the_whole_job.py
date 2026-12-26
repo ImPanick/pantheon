@@ -23,13 +23,13 @@ from src import hosts as H
 
 ROOT = Path(__file__).resolve().parents[1]
 ARGS = {"unit": "nginx.service", "container": "web", "disk": "sda", "since": "6h", "word": "timeout", "interface": "eth0", "target": "10.0.0.5",
-        "address:port": "10.0.0.5:443", "folder": "var", None: ""}
+        "address:port": "10.0.0.5:443", "folder": "var", "door": "10.0.0.5:443", None: ""}
 SYSTEMS = ("Linux", "Darwin", "FreeBSD", "Windows")
 
 #: Every program the table may start, and the words each may be given. A new one
 #: is added here by somebody who read what it does: nothing else says it only looks.
-READS = [r"uptime", r"free -h", r"vm_stat", r"df -", r"ps -", r"systemctl (--failed|status|list-timers|list-units|show)\b", r"journalctl --(no-pager|list-boots)\b(?!.*(vacuum|rotate|flush|sync))",
-         r"dmesg --level", r"ss -", r"netstat -", r"ip (-brief address|route$|neighbour$|-s -s link$)", r"ifconfig$", r"uname -a", r"timedatectl (status|timesync-status)",
+READS = [r"uptime", r"free -h", r"vm_stat", r"df -", r"ps -", r"systemctl (--failed|status|list-timers|list-units|show)\b", r"journalctl (-k )?--(no-pager|list-boots)\b(?!.*(vacuum|rotate|flush|sync))",
+         r"dmesg --level", r"ss -", r"netstat -", r"ip (-brief address|route$|neighbour$|-s -s link$)", r"ifconfig$", r"uname -a", r"timedatectl (status|timesync-status|show)",
          r"w32tm /query", r"date$", r"(docker|podman) (ps|logs|inspect|stats --no-stream|system df|compose ls)\b", r"zpool status", r"zfs list", r"smartctl -H -A /dev/sda$",
          r"pvesh get ", r"launchctl print", r"vmstat ", r"last ", r"lastb ", r"chronyc -n sources", r"ntpq -pn", r"arp -an", r"lldpctl$", r"lldpcli show neighbors", r"networkctl lldp",
          r"ethtool (-S )?eth0$", r"cat /(proc|etc/resolv\.conf)", r"bridge vlan show", r"nft list ruleset$", r"nft -c -f /etc/nftables\.conf$", r"iptables-save$", r"pfctl -sr$",
@@ -83,6 +83,8 @@ def test_nothing_a_question_starts_can_change_the_machine(system, monkeypatch):
                 assert words and set(words) <= {"Get", "Select", "Format", "Where", "Sort", "Resolve"}, (verb, line)
             elif verb == "config":
                 assert line in CHECKS_A_CONFIG, line
+            elif verb in D.PERSONS:     # one connection, a person's, and nothing sent on it
+                assert argv[1:4] == ["-I", "-c", D._TRY] and "send" not in D._TRY, (verb, line)
             else:
                 assert any(re.match(p, line) for p in READS), (verb, line)
 
@@ -104,6 +106,31 @@ def test_the_table_covers_the_whole_job():
 def test_a_range_a_list_a_path_or_a_flag_is_refused(verb, arg):
     with pytest.raises(D.Refusal):
         D.check(verb, arg, system="Linux")
+
+
+def test_health_tells_only_what_is_wrong_and_what_it_did_not_look_at(monkeypatch):
+    """`B2918`. Asked whether a machine was healthy, a 9B model asked five questions and never the one that told."""
+    files = {"/proc/meminfo": "MemTotal: 1000 kB\nMemAvailable: 500 kB\n", "/proc/loadavg": "0.1 0.2 0.3 1/9 9", "/proc/mounts": "/dev/a / ext4 rw,errors=remount-ro 0 0\n"}
+    says = {"systemctl --failed": "nginx.service loaded failed failed web\n", "zpool": "  pool: tank\n state: DEGRADED\nstatus: One or more devices\n",
+            "df -P": "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/a 9 9 0 100% /var\n/dev/b 9 1 8 12% /\n", "timedatectl": "no\n"}
+    monkeypatch.setattr(D, "_read", lambda path, most=0: files.get(path))
+    monkeypatch.setattr(D, "SYSTEM", "Linux")
+
+    def fake(argv, **kw):
+        said = next((v for k, v in says.items() if " ".join(argv).startswith(k)), None)
+        return subprocess.CompletedProcess(argv, 0, stdout=said or "", stderr="")
+    said = D.run("health", runner=fake)["output"]
+    for wrong in ("failed: nginx.service", "/var is 100% full", "state: DEGRADED", "follows no other clock"):
+        assert wrong in said
+    assert "- / " not in said and "Not looked at: a disk's own health" in said and "memory" in said.split("fine: ")[1]
+    files["/proc/mdstat"] = "md0 : active raid1 sda1[0]\n      1 blocks super 1.2 [2/1] [U_]\nmd1 : active raid1 a[0] b[1]\n      1 blocks [2/2] [UU]\n"
+    files["/proc/mounts"] = "/dev/a / ext4 ro,errors=remount-ro 0 0\n"
+    said = D.run("health", runner=fake)["output"]
+    assert "md0 runs with a disk missing" in said and "md1" not in said and "/ went read-only" in said
+    says.clear()
+    files.update({"/proc/mdstat": "", "/proc/mounts": ""})
+    assert D.run("health", runner=fake)["output"].startswith("Nothing is wrong in what was looked at.")
+    assert D.named("healthy") == "health"
 
 
 def test_people_call_a_question_by_another_name():

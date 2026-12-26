@@ -1112,12 +1112,15 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                                     "use_template": "fill", "fill_template": "fill"}),
         # `B2722`. `infra`'s spellings; the tool reads them from here.
         "infra": MappingProxyType({"status": "check", "ping": "check", "health": "check", "map": "list",
-                                   "get": "show", "view": "show", "create": "add", "new": "add",
+                                   "zone": "zones", "drawing": "zones", "get": "show", "view": "show", "create": "add", "new": "add",
                                    "edit": "update", "delete": "remove", "revert": "undo",
                                    "plan": "change", "apply": "change", "deploy": "change", "fix": "change",
                                    "request": "read", "fetch": "read", "ask": "read",
                                    "subnet": "addresses", "subnets": "addresses", "split": "addresses",
-                                   "free_address": "addresses", "address": "addresses"}),
+                                   "free_address": "addresses", "address": "addresses",
+                                   "trial": "rehearse", "dry_run": "rehearse",
+                                   "neighbors": "discover", "neighbours": "discover", "scan": "discover", "topology": "discover",
+                                   "changes": "history", "changed": "history", "recent": "history", "log": "history"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
         "ledger_table": MappingProxyType(
             {"create": "add", "new": "add", "post": "add", "record": "add",
@@ -1347,7 +1350,14 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
     # `DESTRUCTIVE`), though it can be undone.
     "infra": MappingProxyType({
         "list": _capabilities(ToolEffect.READ_PRIVATE),
+        "zones": _capabilities(ToolEffect.READ_PRIVATE),        # `B2802`
         "show": _capabilities(ToolEffect.READ_PRIVATE),
+        # `B2930`. Switches and machines on the map, asked for lists they keep; what
+        # is found waits as a suggestion, so it writes nothing the map shows.
+        "discover": _capabilities(ToolEffect.READ_PRIVATE, ToolEffect.BROKERED_NETWORK_READ,
+                                  result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        # `B2922`. Titles, commands and what they answered, as written down here.
+        "history": _capabilities(ToolEffect.READ_PRIVATE, result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         "check": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         # `B2903`. It asks machines who they have spoken to, and only the
@@ -1363,6 +1373,8 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
                               result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
         "change": _capabilities(ToolEffect.EXTERNAL_SIDE_EFFECT, ToolEffect.DESTRUCTIVE,
                                 result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        "rehearse": _capabilities(ToolEffect.EXTERNAL_SIDE_EFFECT, ToolEffect.DESTRUCTIVE,     # `B2796`
+                                  result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
     }),
     "telemetry": MappingProxyType({
         "sources": _capabilities(ToolEffect.READ_PRIVATE),
@@ -2009,7 +2021,7 @@ def asks_every_time(tool_name: Any, content: Any) -> bool:
         args, problem = parse_args(content)
     except Exception:  # noqa: BLE001 — unreadable: ask
         return True
-    return problem is None and args.get("action") in ("fix", "play", "change")
+    return problem is None and args.get("action") in ("fix", "play", "change", "rehearse")
 
 
 def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
@@ -2041,7 +2053,7 @@ def _infra_change_capabilities(content: Any) -> "ToolCapabilities | None":
     if problem or args.get("action") != "change":
         return None
     effects = {ToolEffect.EXTERNAL_SIDE_EFFECT}
-    if any(P.tag(step) == "destructive" for step in args["plan"]["steps"]):
+    if P.on_consoles(args["plan"]) or any(P.tag(step) == "destructive" for step in args["plan"]["steps"]):
         effects.add(ToolEffect.DESTRUCTIVE)
     return ToolCapabilities(frozenset(effects), ResultIntegrity.EXTERNAL_UNTRUSTED)
 

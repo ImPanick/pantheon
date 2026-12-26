@@ -93,6 +93,7 @@ CONFIGS = {
     "samba": ["testparm", "-s", "--suppress-prompt"], "postfix": ["postfix", "check"], "chrony": ["chronyd", "-p"],
     "sudo": ["visudo", "-c"], "fstab": ["findmnt", "--verify"], "prometheus": ["promtool", "check", "config", "/etc/prometheus/prometheus.yml"],
 }
+_DOOR = re.compile(r"^((?:\d{1,3}\.){3}\d{1,3}|\[[0-9a-fA-F:]{2,39}\]):([1-9][0-9]{0,4})$")
 
 ARG_KINDS = {
     "unit": (_UNIT, "a service name, like nginx or nginx.service"),
@@ -106,6 +107,7 @@ ARG_KINDS = {
     "word": (_WORD, "one word to look for, like timeout"),
     "folder": (re.compile("^(" + "|".join(FOLDERS) + ")$"), "one of " + ", ".join(FOLDERS)),
     "config": (re.compile("^(" + "|".join(CONFIGS) + ")$"), "one of " + ", ".join(CONFIGS)),
+    "door": (_DOOR, "an address and a port, like 192.0.2.10:443"),
 }
 
 
@@ -307,6 +309,30 @@ def _proxmox(system: str, arg: str):
     return ["pvesh", "get", "/cluster/resources", "--output-format", "text"]
 
 
+#: `B2800`. One connection, closed as it opens: nothing is sent, nothing read.
+_TRY = ("import errno, socket, sys\n"
+        "try:\n"
+        "    socket.create_connection((sys.argv[1], int(sys.argv[2])), 4).close()\n"
+        "    print('open')\n"
+        "except ConnectionRefusedError:\n"
+        "    print('refused')\n"
+        "except (TimeoutError, socket.timeout):\n"
+        "    print('silent')\n"
+        "except (OSError, OverflowError) as e:\n"
+        "    print('no route' if getattr(e, 'errno', 0) in (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EACCES, errno.EPERM) "
+        "else 'silent')\n")
+
+
+def _open(system: str, arg: str):
+    at, port = _DOOR.match(arg).groups()
+    return [sys.executable, "-I", "-c", _TRY, at.strip("[]"), port]
+
+
+#: `B2800`. Verbs that open a connection somewhere else: a person's press asks
+#: them (`zones.check`), never an agent, for whom one would be a way to look round
+#: a network from inside it (`hosts.diagnose`).
+PERSONS = ("open",)
+
 VERBS: Dict[str, Verb] = {v.name: v for v in (
     Verb("uptime", "how long the host has been up, and its load", None, False, _uptime),
     Verb("memory", "memory and swap in use", None, False, _memory),
@@ -328,6 +354,7 @@ VERBS: Dict[str, Verb] = {v.name: v for v in (
     Verb("container_logs", "one container's last 200 log lines", "container", True, _container_logs),
     Verb("zfs", "ZFS pools that are not healthy", None, False, _zfs),
     Verb("smart", "one disk's SMART health and attributes", "disk", True, _smart),
+    Verb("open", "whether a connection from here to an address and port gets through", "door", True, _open),
     Verb("proxmox", "a Proxmox cluster's nodes, guests and storage", None, False, _proxmox),
 )}
 
@@ -612,6 +639,65 @@ def _biggest(ask: Ask, arg: str) -> Tuple[str, int]:
     return text, 0
 
 
+def _health(ask: Ask, arg: str) -> Tuple[str, int]:
+    """`B2918`. *Is this machine all right?* asked once: every part of it looked at, and
+    only what is not right told whole. What it did not look at, it says."""
+    bad: List[str] = []
+    fine: List[str] = []
+
+    def part(name: str, wrong: Sequence[str]) -> None:
+        bad.extend(wrong) if wrong else fine.append(name)
+    said, code = ask(["systemctl", "--failed", "--no-legend", "--no-pager", "--plain"])
+    if not code:
+        part("services", [f"failed: {ln.split()[0]} (ask `service` about it)" for ln in said.splitlines() if re.match(r"\S+\.\w+\s", ln)][:20])
+    for flag, what in (("-P", "full"), ("-iP", "out of inodes")):
+        said, code = ask(["df", flag, "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs", "-x", "overlay", "-x", "efivarfs", "-x", "iso9660"])
+        rows = [ln.split(None, 5) for ln in said.splitlines()[1:]]
+        full = [f"{r[5]} is {r[4]} {what}" for r in rows if len(r) == 6 and r[4].rstrip("%").isdigit() and int(r[4][:-1]) >= 90]
+        if rows:
+            part("room on disk" if what == "full" else "inodes", full)
+    said, code = ask(["zpool", "status", "-x"])
+    if "all pools" in said or "state:" in said:
+        ok = "all pools are healthy" in said
+        part("ZFS pools", [] if ok else ["a ZFS pool is not healthy: " + "; ".join(
+            ln.strip() for ln in said.splitlines() if re.match(r"\s*(?:pool|state|status):", ln))[:400] + " (ask `pools`)"])
+    arrays = _read("/proc/mdstat") or ""
+    if re.search(r"^md\S* :", arrays, re.M):
+        part("software RAID", [f"{m.group(1)} runs with a disk missing: [{m.group(2)}] (ask `raid`)"
+                               for m in re.finditer(r"^(md\S*) :.*\n(?:.*\n)??.*\[([U_]*_[U_]*)\]", arrays, re.M)])
+    mounts = [ln.split() for ln in (_read("/proc/mounts") or "").splitlines()]
+    part("mounts", [f"{m[1]} went read-only" for m in mounts if len(m) > 3 and m[2] in ("ext4", "xfs", "btrfs", "ext3") and "ro" in m[3].split(",")
+                    and "errors=remount-ro" in m[3]])
+    has = {k: int(v) for k, v in re.findall(r"^(\w+):\s+(\d+)", _read("/proc/meminfo") or "", re.M)}
+    if has.get("MemTotal"):
+        left = 100 * has.get("MemAvailable", 0) // has["MemTotal"]
+        part("memory", [f"only {left}% of the memory is free to use"] if left < 5 else [])
+    said, code = ask(["journalctl", "-k", "--no-pager", "-o", "short-iso", "--since", "24 hours ago", "-n", "5", "--grep=Out of memory|I/O error|Machine check"])
+    if code in (0, 1):
+        part("the kernel's log", [f"the kernel said: {ln[:200]}" for ln in said.splitlines() if ln.strip() and not ln.startswith("--")])
+    counts = re.findall(r": \d+ errors put right, (\d+) not", _memory_errors(ask, "")[0])
+    if counts:
+        part("memory errors", ["memory errors that could not be put right (ask `memory_errors`)"] if any(int(c) for c in counts) else [])
+    busy, cores = (_read("/proc/loadavg") or "").split(), os.cpu_count() or 1
+    if len(busy) > 2:
+        part("load", [f"the load is {busy[1]} on {cores} processors"] if float(busy[1]) > 2 * cores else [])
+    said, code = ask(["timedatectl", "show", "-p", "NTPSynchronized", "--value"])
+    if not code and said.strip():
+        part("the clock", [] if said.strip() == "yes" else ["the clock follows no other clock (ask `time`)"])
+    said, code = _backups(ask, "")
+    if not code and not said.startswith("no backup runs"):
+        part("backups that ran here", [f"a backup failed: {ln[:200]}" for ln in said.splitlines() if "FAILED" in ln][:3])
+    if _read("/var/run/reboot-required") is not None:
+        bad.append("a restart is due for an update to take hold (ask `updates`)")
+    out = ["Not right here:", *(f"- {b}" for b in bad)] if bad else ["Nothing is wrong in what was looked at."]
+    if fine:
+        out.append("Looked at and fine: " + ", ".join(fine) + ".")
+    if said.startswith("no backup runs"):
+        out.append("No backup is known to run on this machine itself.")
+    out.append("Not looked at: a disk's own health (`smart`), certificates (`certificates`), updates (`updates`).")
+    return "\n".join(out), 0
+
+
 def _dmi(ask: Ask, arg: str) -> Tuple[str, int]:
     said, code = ask(["dmidecode", "-q", "-t", "system", "-t", "bios", "-t", "baseboard", "-t", "processor", "-t", "memory"])
     if not code:
@@ -623,6 +709,7 @@ def _dmi(ask: Ask, arg: str) -> Tuple[str, int]:
 
 _REST: Tuple[Verb, ...] = (
     # the machine
+    Verb("health", "whether this machine is all right: all of it looked at, and only what is wrong told", None, False, _function(), root=True, here=_health),
     Verb("load", "what the processor, memory and disks do over three seconds", None, False, _on(["vmstat", "-w", "1", "3"], darwin=["vm_stat"], bsd=["vmstat", "-c", "3", "-w", "1"])),
     Verb("pressure", "how long work waited for processor, memory and disk", None, False, _function(), here=_files(
         ("processor", "/proc/pressure/cpu"), ("memory", "/proc/pressure/memory"), ("disk", "/proc/pressure/io"), none="this kernel does not measure pressure")),
@@ -745,7 +832,7 @@ ALSO = {"cpu": "load", "ram": "memory", "storage": "disk", "space": "disk", "fil
         "dmidecode": "hardware", "bios": "hardware", "ecc": "memory_errors", "logs": "journal", "log": "journal", "status": "service", "dmesg": "kernel", "logins": "sign_ins",
         "last": "sign_ins", "cron": "timers", "schedule": "timers", "schedules": "timers", "wireguard": "vpn", "tailscale": "vpn", "du": "biggest", "iostat": "io", "lsblk": "disks", "df": "disk",
         "free": "memory", "top": "processes", "ps": "processes", "ss": "listening", "netstat": "connections", "ethtool": "nic", "nvidia": "gpu", "nvidia-smi": "gpu", "dhcp": "leases",
-        "configtest": "config", "validate": "config", "interface": "interfaces", "route": "routes", "health": "failed", "services": "failed"}
+        "configtest": "config", "validate": "config", "interface": "interfaces", "route": "routes", "healthy": "health", "ok": "health", "overview": "health", "summary": "health", "services": "failed"}
 
 
 class Refusal(Exception):

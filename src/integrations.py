@@ -1083,6 +1083,10 @@ async def execute_api_call(
         return {"error": "Path must not contain a fragment", "exit_code": 1}
 
     url = _join_integration_url(base_url, path)
+    from src.zones import integration_refusal
+    held = await asyncio.to_thread(integration_refusal, method, url)       # `B2803`
+    if held:
+        return {"error": held, "exit_code": 1}
 
     if not calls_from_server(integration):
         # `B1573`. A member's own connection: from their workstation, never

@@ -38,6 +38,7 @@ import html
 import ipaddress
 import json
 import re
+import shlex
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, quote_plus, urlsplit
@@ -79,6 +80,77 @@ def unseen(text: str) -> bool:
     """Whether `text` holds a letter a person can't see on a card, or one that
     turns the ones around it: what they said yes to would not be what they read."""
     return any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") and c not in "\n\t" for c in text)
+
+
+#: What stands where a login should, in the words of whoever has none to write.
+_STAND_IN = re.compile(r"[{<\[][^{}<>\[\]]{1,40}[}>\]]|\byour[_ -]?\w*(?:key|token|secret|password)\b", re.I)
+
+
+def meant(raw: Any, known: Any = ()) -> Tuple[Any, bool]:
+    """`B2919`. A request as a small model writes it, read for what it means:
+    `(the request, whether a login was left for Pantheon to put in)`.
+
+    A document's example signs in with `X-API-Key: {api_key}`, and a model copies that,
+    or asks the person for the key, though the linked login goes in by itself. A header
+    that is for a login and holds only a stand-in for one is left out. And what is sent
+    is often written after the path, as documents print it."""
+    if isinstance(raw, str):
+        raw = {"request": raw}
+    if not isinstance(raw, dict):
+        return raw, False
+    line = str(raw.get("request") or "").strip()
+    head = re.match(r"([A-Za-z]+ +/\S*)\s+([\[{].*)\Z", line, re.S)
+    if head and all(raw.get(k) in (None, "") for k in ("body", "data", "json")):
+        try:
+            raw = {**raw, "request": head[1], "body": json.loads(head[2])}
+        except ValueError:
+            pass        # not what is sent: the refusal of the path says so
+    left = False
+    if isinstance(raw.get("headers"), dict):
+        fills = {f"{{{n}}}" for n in (*LOGIN_SLOTS, *known)}
+        kept = {k: v for k, v in raw["headers"].items()
+                if not (_AUTH_HEADER.search(str(k)) and _STAND_IN.search(str(v)) and not any(f in str(v) for f in fills))}
+        left = len(kept) < len(raw["headers"])
+        raw = {**raw, "headers": kept}
+    return raw, left
+
+
+def from_curl(command: str, entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The request a `curl` line to `entry`'s own web address makes, or None."""
+    try:
+        words_ = shlex.split(command)
+    except ValueError:
+        return None
+    if not words_ or words_[0] != "curl":
+        return None
+    out: Dict[str, Any] = {"headers": {}}
+    method, at, it = "", "", iter(words_[1:])
+    for w in it:
+        if w in ("-X", "--request"):
+            method = next(it, "")
+        elif w in ("-H", "--header"):
+            name, _, value = next(it, "").partition(":")
+            out["headers"][name.strip()] = value.strip()
+        elif w in ("-d", "--data", "--data-raw", "--data-binary", "--json"):
+            out["body"] = next(it, "")
+        elif w in ("-u", "--user", "-o", "--output", "-m", "--max-time", "-w", "--write-out"):
+            next(it, "")
+        elif w.startswith("-X") and len(w) > 2:
+            method = w[2:]
+        elif not w.startswith("-"):
+            at = at or w
+    url = urlsplit(at if "://" in at else "//" + at)
+    if not entry.get("url") or url.hostname not in (entry.get("at"), entry.get("address"), urlsplit(entry["url"]).hostname):
+        return None
+    out["request"] = f"{(method or ('POST' if 'body' in out else 'GET')).upper()} {url.path or '/'}{'?' + url.query if url.query else ''}"
+    if isinstance(out.get("body"), str):
+        try:
+            out["body"] = json.loads(out["body"])
+        except ValueError:
+            pass        # a form, or text: sent as it stands
+    out, _ = meant(out)
+    out["headers"] = {k: v for k, v in out["headers"].items() if k.lower() not in ("content-type", "accept")}
+    return {k: v for k, v in out.items() if v}
 
 
 def parse(raw: Any) -> Dict[str, Any]:

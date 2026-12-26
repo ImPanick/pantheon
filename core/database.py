@@ -2512,6 +2512,19 @@ class InfraEntry(TimestampMixin, Base):
     y = Column(Float, nullable=True)
 
 
+class InfraZones(TimestampMixin, Base):
+    """`B2802`. What is known of the network under a person's zones (`src/zones.py`),
+    as JSON: `done`, the drawing it was last brought to; `found`, what the last
+    check got through; `by_hand`, what a plan left for them, by zone. `account` is ""
+    for the install's own zones. New table: `create_all` is its migration."""
+    __tablename__ = "infra_zones"
+
+    account = Column(String, primary_key=True)
+    done = Column(Text, nullable=False, default="{}")
+    found = Column(Text, nullable=False, default="{}")
+    by_hand = Column(Text, nullable=False, default="{}")
+
+
 class InfraChange(TimestampMixin, Base):
     """`B2720`. One change to a person's map, or one that waits for their yes
     (`state` `proposed`): who made it, by which door and in which
@@ -2550,6 +2563,74 @@ class InfraPlan(TimestampMixin, Base):
     made = Column(Text, nullable=False, default="[]")      # infra_changes ids
     state = Column(String, nullable=False, default="running")   # infra_plan.STATES
     said = Column(Text, nullable=False, default="")
+
+
+class InfraConsole(TimestampMixin, Base):
+    """`B2794`. The console of one thing on a person's map (`src/consoles.py`):
+    how it is reached, the key kept for the way there, what answered when a
+    person set it up, and what Apollo may do on it. No secret: the logins are
+    the ones linked to the things. New table: `create_all` is its migration."""
+    __tablename__ = "infra_consoles"
+
+    entry_id = Column(String, primary_key=True)            # infra_entries.id: the thing it is the console of
+    account = Column(String, nullable=False, index=True)
+    way = Column(Text, nullable=False)                     # JSON: {way: ssh, via, port, suffix, first, host_key, classical}
+    #                                                        or {way: serial, device, baud}
+    family = Column(String, nullable=False)                # console_words.FAMILIES
+    apollo = Column(String, nullable=False, default="look")    # consoles.APOLLO: nothing | look | change
+    open_prompt = Column(Boolean, nullable=False, default=False)   # a person said it never asks for a login
+    twin = Column(Boolean, nullable=False, default=False)  # a spare to rehearse on
+    facts = Column(Text, nullable=False, default="{}")     # name, serial, model, version, as it answered
+    tested_at = Column(DateTime, nullable=True)
+
+
+class InfraCommandLine(TimestampMixin, Base):
+    """`B2911`. The command line of one thing on a person's map, over SSH on an
+    ordinary network (`src/command_lines.py`): the key a person compared, what
+    answered, and what Apollo may do there. No secret: the login is the one linked
+    to the thing. New table: `create_all` is its migration."""
+    __tablename__ = "infra_command_lines"
+
+    entry_id = Column(String, primary_key=True)            # infra_entries.id
+    account = Column(String, nullable=False, index=True)
+    way = Column(Text, nullable=False)                     # JSON: {at, port, host_key, classical}
+    family = Column(String, nullable=False, default="show")     # console_words.FAMILIES, as its prompt says
+    apollo = Column(String, nullable=False, default="look")     # consoles.APOLLO: nothing | look | change
+    facts = Column(Text, nullable=False, default="{}")     # name, model, version, os (cli_dialects), timer
+    tested_at = Column(DateTime, nullable=True)
+
+
+class InfraConfigCopy(TimestampMixin, Base):
+    """`B2916`. One kept copy of a switch's, router's or firewall's configuration
+    (`src/config_copies.py`). It holds password hashes and keys, so it is sealed at rest;
+    an admin at a screen may read it whole, and a model never. New table: `create_all`
+    is its migration."""
+    __tablename__ = "infra_config_copies"
+
+    id = Column(String, primary_key=True)
+    account = Column(String, nullable=False, index=True)
+    entry_id = Column(String, nullable=False, index=True)      # infra_entries.id
+    taken_at = Column(DateTime, nullable=False)
+    seen_at = Column(DateTime, nullable=False)                 # last looked at and still this
+    why = Column(String, nullable=False)                       # config_copies.WHY
+    digest = Column(String, nullable=False)
+    lines = Column(Integer, nullable=False, default=0)
+    sealed = Column(EncryptedText, nullable=False)
+
+
+class InfraRehearsal(TimestampMixin, Base):
+    """`B2796`. One rehearsal Pantheon ran on a spare (`src/console_trials.py`):
+    the exact lines, on which device, and how each part ended. A change to the
+    real one stands on it, and only on it. New table: `create_all` is its
+    migration."""
+    __tablename__ = "infra_rehearsals"
+
+    id = Column(String, primary_key=True, index=True)
+    account = Column(String, nullable=False, index=True)
+    digest = Column(String, nullable=False, index=True)    # of the lines, the undo, the checks and what they ran on
+    title = Column(String, nullable=False)
+    passed = Column(Boolean, nullable=False, default=False)
+    said = Column(Text, nullable=False, default="[]")      # JSON: what each part answered
 
 
 class GitIdentity(TimestampMixin, Base):

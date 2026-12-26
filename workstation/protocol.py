@@ -201,6 +201,9 @@ ROUTES: Dict[str, Tuple[str, str]] = {
     "health": ("GET", "/v1/health"),
     # Admin settings the daemon enforces itself. Body: any of {"sudo": bool,
     # "network": one of NETWORK_MODES (`P20-06`, added),
+    # "closed": [range, ...] refused in every mode (`B2791`, added); the answer
+    # has "closed", the list held, or null, and "closed_by": "host" (outside
+    # every machine), "accounts" (for its accounts) or "none",
     # "admins": [account, ...] — the accounts admitted to every person's
     # projects folder (`B1424`, added)}.
     # Answers the effective settings, the same shape `health` reports them in.
@@ -954,7 +957,9 @@ GATE_ROUTES: Dict[str, Tuple[str, str]] = {
     # not remembered; `self_test` is one of GATE_SELF_TESTS.
     "health": ("GET", "/v1/network"),
     # {"mode": one of NETWORK_MODES} -> the health answer, after the rules are
-    # in force. Needs the gate's token.
+    # in force. Needs the gate's token. `B2791`, added: {"closed": [range, ...]}
+    # beside it or alone, refused in every mode; `health` answers "closed", the
+    # list the kernel holds, or null when it holds none that was asked for.
     "mode": ("POST", "/v1/network"),
 }
 # `refused`: a connection to a test address the mode excludes (192.0.2.1, a

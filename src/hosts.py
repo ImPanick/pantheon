@@ -498,6 +498,9 @@ def pick(name: Optional[str], user: Optional[str], *, admin: bool, look: bool = 
     as its card did."""
     hosts = list_hosts(user, admin=admin, include_disabled=False)
     if not hosts:
+        entry = _on_map(name, user, admin=admin) if name and user else None
+        if entry and (entry.get("cli") or entry.get("url") and entry.get("login")):
+            raise HostError(_other_way(entry))
         raise HostError("No host is set up for you. An admin, or a host's owner, adds one in "
                         "Settings → Host access.")
     wanted = str(name or "").strip().lower()
@@ -508,17 +511,21 @@ def pick(name: Optional[str], user: Optional[str], *, admin: bool, look: bool = 
     for h in hosts:
         if h["name"].lower() == wanted:
             return load(h["id"])
-    on_map = _by_map_name(name, user, hosts, admin=admin)
+    entry = _on_map(name, user, admin=admin)
+    on_map = next((h for h in hosts if entry and h["name"] == entry.get("host")), None)
     if on_map is not None and look:
         return load(on_map["id"])
+    if entry and not entry.get("host"):
+        raise HostError(_other_way(entry))
     raise HostError(f"No host you may reach is called “{name}”. "
                     + (f"On the map that is the machine whose host name is “{on_map['name']}”: use that name." if on_map is not None
                        else "Yours are " + ", ".join(f"“{h['name']}”" for h in hosts) + "."))
 
 
-def _by_map_name(name: Any, user: Optional[str], hosts: List[Dict[str, Any]], *, admin: bool) -> Optional[Dict[str, Any]]:
-    """`B2902`. The host a name on the person's map stands for: the machine it is,
-    or the one it runs in. A person has one name for a machine, whichever tool asks."""
+def _on_map(name: Any, user: Optional[str], *, admin: bool) -> Optional[Dict[str, Any]]:
+    """`B2902`. The thing a name on the person's map stands for, whose `host` is the
+    machine it is or the one it runs in. A person has one name for a machine, whichever
+    tool asks."""
     from src import infra as I
     if not user:
         return None
@@ -526,13 +533,21 @@ def _by_map_name(name: Any, user: Optional[str], hosts: List[Dict[str, Any]], *,
         from core.database import SessionLocal
         db = SessionLocal()
         try:
-            entry = I.pick(I.entries(db, user, admin=admin), name)
+            return I.pick(I.entries(db, user, admin=admin), name)
         finally:
             db.close()
     except Exception:  # noqa: BLE001 — no map to read is no name found on it
         logger.debug("the map was not read for a host's name", exc_info=True)
         return None
-    return next((h for h in hosts if entry and h["name"] == entry.get("host")), None)
+
+
+def _other_way(entry: Dict[str, Any]) -> str:
+    """`B2915`. A switch asked for as a machine: what it is asked with instead."""
+    from src.infra_plan import way_in
+    asked = {"type": "“say”: a line that looks", "request": "“request”: like GET /api/status"}.get(way_in(entry))
+    return f"“{entry['name']}” is not a machine these questions reach. " + (
+        f"Ask it with `infra` read, its name and {asked}." if asked else
+        "Nothing is set up to sign in to it yet: the person does that on it, on the Network page.")
 
 
 def fix_host(summary: Optional[Dict[str, Any]], owner: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -873,8 +888,12 @@ def delete_host(host_id: str) -> bool:
 
 # ── asking ───────────────────────────────────────────────────────────────────
 
-async def diagnose(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, Any]:
-    """Ask `host` one diagnose question through its backend. Never raises."""
+async def diagnose(host: Dict[str, Any], verb: str, arg: str = "", *, person: bool = False) -> Dict[str, Any]:
+    """Ask `host` one diagnose question through its backend. Never raises.
+    `person`: their own press asked, which the verbs that connect onward need."""
+    from netagent.diag import PERSONS
+    if str(verb).strip().lower() in PERSONS and not person:
+        return {"error": f"“{verb}” is asked by a person, with “Check it” on the Network page.", "exit_code": 1}
     refused = None if host.get("local") else backend_refusal(host.get("backend"), host.get("group_id"))
     if refused:
         return {"error": refused, "exit_code": 1}
@@ -963,10 +982,94 @@ def warnings(host: Dict[str, Any]) -> List[str]:
     return out
 
 
-async def change(host: Dict[str, Any], command: str, *, root: bool = False) -> Dict[str, Any]:
+#: `B2917`. What only root can do on any Unix machine, by the program and what it is asked.
+_NEEDS_ROOT = re.compile(
+    r"(?:systemctl\s+(?:-\S+\s+)*(?:start|stop|restart|reload|try-restart|reload-or-restart|enable|disable|mask|unmask|daemon-reload|reset-failed)\b"
+    r"|service\s+\S+\s+(?:start|stop|restart|reload)\b"
+    r"|(?:apt|apt-get|dnf|yum|zypper|apk|pkg|freebsd-update)\s+(?:-\S+\s+)*(?:update|upgrade|dist-upgrade|full-upgrade|install|remove|purge|autoremove|"
+    r"reinstall|clean|autoclean|add|del|patch|refresh)\b|pacman\s+-[SRU]"
+    r"|journalctl\s+(?:\S+\s+)*--(?:vacuum-\w+|rotate|flush)|timedatectl\s+set-|hostnamectl\s+(?:set-|hostname\s+\S)|localectl\s+set-"
+    r"|qm\s|pct\s|pvesh\s+(?:create|set|delete)\b|pvesm\s|pvecm\s|vzdump\s|qmrestore\s|ha-manager\s"
+    r"|zpool\s+(?!status|list|get|history|iostat)\w|zfs\s+(?!list|get|diff)\w|mdadm\s|(?:lv|vg|pv)(?:create|extend|resize|remove|reduce|change|move)\s"
+    r"|resize2fs\s|xfs_growfs\s|(?:u?mount)\s+\S|swapo(?:n|ff)\s|fstrim\s|mkfs\S*\s"
+    r"|ufw\s+(?!status)\w|nft\s+(?!list)\w|ip6?tables(?:-restore)?\s+(?!-L|-S|--list)\S|firewall-cmd\s+(?:\S+\s+)*--(?:add|remove|reload|set|permanent|runtime-to-permanent)"
+    r"|netplan\s+apply|ifreload\s|ifup\s|ifdown\s|ip\s+(?:-\S+\s+)*(?:addr|address|link|route|rule|neigh)\s+(?:add|del|set|change|replace|flush)\b"
+    r"|sysctl\s+(?:-w|-p|--system)|modprobe\s|(?:user|group)(?:add|del|mod)\s|certbot\s+(?:renew|certonly|delete)|update-ca-certificates\b)")
+
+
+def as_root(command: str) -> str:
+    """`command` with `sudo -n` before each part that only root can do, where nothing in
+    it says how it becomes root. What stood in the way of half the right plans two local
+    models wrote was that one word, and a person had said yes to them by then."""
+    if re.search(r"\b(?:sudo|doas|su|pkexec)\b", command):
+        return command
+    parts, part, quote = [], "", ""
+    for i, ch in enumerate(command):
+        quote = "" if ch == quote else ch if not quote and ch in "'\"`" else quote
+        if not quote and ch in ";&|" and part[-1:] not in (">", "\\"):
+            parts += [part, ch]
+            part = ""
+        else:
+            part += ch
+    parts.append(part)
+    if quote:       # it does not end as a shell would read it: left as it is
+        return command
+    out = []
+    for p in parts:
+        lead = re.match(r"\s*", p).group(0)
+        named = re.match(r"(?:[A-Z_][A-Z0-9_]*=\S*\s+)*", p[len(lead):]).group(0)
+        needs = _NEEDS_ROOT.match(re.sub(r"^/(?:usr/)?(?:local/)?s?bin/", "", p[len(lead) + len(named):]) + " ")
+        out.append(f"{lead}sudo -n {p[len(lead):]}" if needs else p)
+    return "".join(out)
+
+
+#: `B2920`. What takes longer than a change may, and must not be stopped in the middle: an
+#: update cut off leaves a machine half installed.
+_LONG = re.compile(
+    r"\b(?:apt|apt-get|dnf|yum|zypper|pacman|apk|pkg|brew|snap|flatpak|winget|choco|freebsd-update|do-release-upgrade|pveupgrade)\b"
+    r"[^|;&]*\b(?:upgrade|dist-upgrade|full-upgrade|install|update|up|patch|refresh|add|-Syu\w*)\b|-Syu"
+    r"|\bsoftwareupdate\b[^|;&]*\s-\w*i|\b(?:vzdump|qmrestore|pct\s+restore|qm\s+(?:move[-_]disk|importdisk|clone)|pct\s+clone|zfs\s+(?:send|receive|recv)|rsync|restic|borg|"
+    r"proxmox-backup-client|pg_dump(?:all)?|pg_restore|mysqldump|docker\s+(?:compose\s+)?(?:pull|build)|podman\s+pull)\b", re.I)
+LONG_MINUTES = 120
+LONG_ASK_SECONDS = 5.0
+
+
+def takes_long(command: str) -> bool:
+    return bool(_LONG.search(command))
+
+
+async def _to_its_end(host: Dict[str, Any], command: str, *, root: bool, minutes: int) -> Optional[Dict[str, Any]]:
+    """`B2920`. Run it on the host as a job of its own and wait for how it ended: a
+    connection that breaks, or a Pantheon that restarts, does not stop it. None where the
+    host's change gate is from before it could, so nothing was started."""
+    key = secrets.token_hex(16)
+    got = await _sent(host, "@long " + json.dumps({"id": key, "do": command, "minutes": minutes}), root=root)
+    if got.get("long") != "running" and not _lost(got):
+        old = got.get("exit_code") == 127 or "not a guarded change" in str(got.get("error") or "")
+        return None if old else got
+    ends, pause, heard = time.monotonic() + minutes * 60 + 120, 1.0, got.get("long") == "running"
+    while time.monotonic() < ends:
+        await asyncio.sleep(pause)
+        pause = min(pause * 1.6, LONG_ASK_SECONDS)
+        got = await _sent(host, f"@ended {key}", root=root)
+        if got.get("long") == "ended":
+            return {k: v for k, v in got.items() if k != "long"}
+        if got.get("long") == "lost":
+            return {"error": str(got.get("output") or "It was cut off."), "exit_code": 1, "unknown": True}
+        if got.get("long") == "unknown":
+            return {"error": "The connection broke before it started, so nothing was run.", "exit_code": 1} if not heard else {
+                "error": "The host does not know that job any more, so how it ended is not known.", "exit_code": 1, "unknown": True}
+        heard = heard or got.get("long") == "running"
+    return {"error": f"It was still running after {minutes} minutes, or “{host.get('name')}” stopped answering. How it ended is not known.",
+            "exit_code": 124, "timed_out": True, "unknown": True}
+
+
+async def change(host: Dict[str, Any], command: str, *, root: bool = False, planned: str = "") -> Dict[str, Any]:
     """`B2672`. One change a person approved, run on `host` through its
     backend's change gate. `root` (`B2731`): a step of an approved plan, on a
-    host that lets those run anything as root. Never raises."""
+    host that lets those run anything as root. `planned` (`B2798`): a plan's own
+    step, or its way back, which its card held to the drawing already. Never
+    raises."""
     command = str(command or "").strip()
     if not command:
         return {"error": "An empty command is not a change.", "exit_code": 1}
@@ -974,6 +1077,22 @@ async def change(host: Dict[str, Any], command: str, *, root: bool = False) -> D
     refused = None if host.get("local") else backend_refusal(backend, host.get("group_id"))
     if refused:
         return {"error": refused, "exit_code": 1}
+    from src import oob, zones
+    refused = await asyncio.to_thread(oob.host_refusal, host, command, planned=planned)      # `B2790`
+    if not refused and not planned:
+        refused = await asyncio.to_thread(zones.host_refusal, host, command)        # `B2798`
+    if refused:
+        return {"error": refused, "exit_code": 1, "refused": True}
+    if takes_long(command) and not command.startswith("@"):
+        got = await _to_its_end(host, command, root=root, minutes=LONG_MINUTES)
+        if got is not None:
+            return got
+    return await _sent(host, command, root=root)
+
+
+async def _sent(host: Dict[str, Any], command: str, *, root: bool) -> Dict[str, Any]:
+    """One line to the host's change gate, the way it is reached. Never raises."""
+    backend = host.get("backend")
     if backend in ("ssh", "tailscale"):
         from src import host_ssh as S
         return await S.run(host, "root" if root else "change", command, timeout=S.CHANGE_SECONDS)
@@ -992,32 +1111,70 @@ async def change(host: Dict[str, Any], command: str, *, root: bool = False) -> D
 #: `B2728`. How long a change with a timer waits on its host to be kept, and how
 #: often Pantheon tries to get back in meanwhile.
 GUARD_SECONDS = 120
+MOVE_SECONDS = 15
 GUARD_RETRY_SECONDS = 3.0
 GUARD_RETRY_MOST = 15.0
 GUARD_GRACE_SECONDS = 45.0
 
 
+def moved_to(host: Dict[str, Any], address: str) -> Dict[str, Any]:
+    """`host` as it is reached once the machine has another address: the way in,
+    its port and its pinned key are the same."""
+    was = str(host.get("address") or "")
+    from src.infra import _host_address
+    old = _host_address(host)
+    now = f"[{address}]" if ":" in address and "://" in was else address
+    return {**host, "address": was.replace(f"[{old}]", now).replace(old, now, 1) if old else address}
+
+
+def set_address(host_id: str, address: str) -> None:
+    """The machine answers at another address now (`B2802`, a plan moved it)."""
+    from core.database import ManagedHost
+    db = _session()
+    try:
+        row = db.query(ManagedHost).filter(ManagedHost.id == host_id).first()
+        if row is not None:
+            row.address = moved_to(_row_dict(row), address)["address"]
+            db.commit()
+    finally:
+        db.close()
+
+
 async def change_guarded(host: Dict[str, Any], command: str, undo: str, *, root: bool = False,
-                         seconds: Optional[int] = None) -> Dict[str, Any]:
+                         seconds: Optional[int] = None, planned: str = "", then: str = "") -> Dict[str, Any]:
     """`B2728`. A change that could cut the way in: the host arms `undo` first,
     runs `command`, and puts it back by itself unless Pantheon reaches it again
     over a new connection and says to keep it (`netagent/change.py`). `change`'s
-    answer, with `kept` when it stands, or `put_back` when the host undid it."""
+    answer, with `kept` when it stands, or `put_back` when the host undid it.
+    `then` (`B2802`): it moves the machine, so it is kept when Pantheon gets in at
+    that address, with the key it had."""
     problem = await guard_problem(host, root=root)
     if problem:
         return {"error": f"{problem} Nothing was changed.", "exit_code": 1, "refused": True}
     key = secrets.token_hex(16)
     seconds = seconds or GUARD_SECONDS
     ends = time.monotonic() + seconds
-    result = await change(host, "@guarded " + json.dumps({"id": key, "do": command, "undo": undo,
-                                                          "seconds": int(seconds)}), root=root)
+    line = "@guarded " + json.dumps({"id": key, "do": command, "undo": undo, "seconds": int(seconds)})
+    going = asyncio.ensure_future(change(host, line, root=root, planned=planned))
+    if then:
+        # The connection it was sent over goes with the old address, and may only hang.
+        await asyncio.wait({going}, timeout=min(MOVE_SECONDS, seconds / 3))
+        if not going.done():
+            going.cancel()
+            await asyncio.gather(going, return_exceptions=True)
+    else:
+        await going
+    result = going.result() if going.done() and not going.cancelled() else {"error": "The connection was lost.", "exit_code": 1, "lost": True}
+    there = moved_to(host, then) if then else host
     waiting = result.pop("guard", None) == key
-    if not waiting and not _lost(result):
+    if not waiting and not result.pop("lost", False) and not _lost(result):
         return result           # refused: it never ran
-    for pause in _pauses() if waiting else ():
+    if then:
+        result = {k: v for k, v in result.items() if k != "error"} | {"exit_code": 0}
+    for pause in _pauses() if waiting or then else ():
         if time.monotonic() >= ends - GUARD_RETRY_SECONDS:
             break
-        kept = await change(host, f"@keep {key}", root=root)
+        kept = await change(there, f"@keep {key}", root=root)
         if kept.get("guard") == "kept":
             return {**result, "kept": True}     # and as it ended: a failed one failed, with the way in still open
         if kept.get("guard"):

@@ -25,6 +25,8 @@ import { topPortalZ } from './toolWindowZOrder.js';
 import { STATES, iconPath, mountMap, spoken, where } from './infraMap.js';
 import { inside } from './infraLayout.js';
 import { certificate, isMachine, wayInForm } from './infraWayIn.js';
+import { changeZone, drawZone, keptOf, mayKeep, putInZone, zoneDetails, zoneForm, zoneLine } from './infraZones.js';
+import { consoleFact, hasLine, lineFact } from './infraConsole.js';
 import * as Store from './infraStore.js';
 
 const KIND_WORDS = ['internet', 'cloud', 'site', 'firewall', 'router', 'switch', 'wifi', 'server', 'hypervisor',
@@ -102,6 +104,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   let _view = seat === 'page' ? 'map' : 'list';
   let _open = null;          // the entry whose details are open
   let _line = null;          // or the line, `[a, b]`
+  let _zone = null;          // or the zone, as the drawing has it (`B2801`)
   let _form = null;          // `{id | null, preset}` while one is being added or edited
   let _unwide = null;
   let _deaf = null;          // stops hearing the store
@@ -200,11 +203,13 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
     }
     if (e.seen) fact(box, 'Last check', `${e.seen.said} Checked ${when(e.seen.at)} from ${e.seen.from || 'your workstation'}.`);
     if (e.inside_names.length) fact(box, 'Runs inside', e.inside_names.join(', in '));
-    if (e.network) fact(box, 'Network', `${e.network.name}${e.network.trust === 'untrusted' ? ' (untrusted, so nothing here is ever connected to)' : ''}`);
+    if (e.drawn || e.network || _myZones().length) fact(box, 'Network', _networkFact(e));
     fact(box, 'Note', e.notes);
     fact(box, 'Login', _loginFact(e));
     if (e.login && e.login.here && e.url.startsWith('https:')) fact(box, 'Certificate', _certFact(e));
     if (e.host || isMachine(e)) fact(box, 'Apollo', _apolloFact(e));
+    if (hasLine(e, _data)) fact(box, 'Command line', lineFact(e, _data, { took: _took, cancel: () => _render(), when }));
+    if (e.console || (_data.consoles && _data.consoles.marked)) fact(box, 'Console', consoleFact(e, _data, { took: _took, cancel: () => _render(), when }));
     fact(box, 'Connected to', _linksFact(e));
     const acts = el('div', 'infra-acts');
     if (e.at) {
@@ -223,6 +228,78 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
       btn('Add inside', () => _add({ inside: e.id })),
       btn('Remove', () => _remove(e), 'infra-remove'));
     box.appendChild(acts);
+    return box;
+  }
+
+  const _myZones = () => (_data.networks || []).filter((n) => n.yours && n.trust !== 'untrusted');
+
+  /** The network or zone it is in, and a way to put it in another. */
+  function _networkFact(e) {
+    const words = e.drawn ? `Drawn in ${e.drawn}, ${e.network ? `still in ${e.network.name}` : 'not there yet'}` : e.network ? `${e.network.name}${e.network.trust === 'untrusted' ? ' (untrusted, so nothing here is ever connected to)' : ''}` : 'None';
+    const now = e.drawn || (e.network || {}).name;
+    const free = _myZones().filter((n) => n.name !== now);
+    if (!free.length) return words;
+    const wrap = el('span', 'infra-links');
+    const pick = el('select', 'settings-select infra-link-pick');
+    pick.setAttribute('aria-label', `Put ${e.name} in a zone`);
+    pick.append(new Option('Put it in…', ''), ...free.map((n) => new Option(n.name, n.name)));
+    if (e.network) pick.appendChild(new Option('None', ':none'));
+    pick.addEventListener('change', () => { if (pick.value) _putInZone(e.id, pick.value === ':none' ? '' : pick.value); });
+    wrap.append(el('span', '', words), pick);
+    return wrap;
+  }
+
+  async function _putInZone(id, name, spot) {
+    const e = _entry(id);
+    const at = spot || (name && _map ? _map.inZone(name) : null);
+    const r = await putInZone(id, name);
+    if (!r.ok) { if (_map) _map.draw(_drawn(), { zones: _data.networks }); _say(r.sentence, true); return false; }
+    if (at && !e.inside) await Store.ask('PUT', '/api/infrastructure/positions', { positions: { [id]: at } });
+    if (at && !e.inside) Object.assign(r.data.entries.find((o) => o.id === id) || {}, { x: at[0], y: at[1] });
+    return _took(r);
+  }
+
+  /** A line between zones, drawn or taken off, and the way back. */
+  async function _zoneLine(a, b, on = true) {
+    return _tookBack(await zoneLine(a, b, on), () => zoneLine(a, b, !on));
+  }
+
+  /** Take an answer whose change is undone by another request, `back`. */
+  function _tookBack(r, back) {
+    if (!r.ok) { _say(r.sentence, true); return false; }
+    _say('');
+    _have(r.data);
+    if (r.data.done) uiModule.showToast(r.data.done, { duration: 7000, action: 'Undo', onAction: async () => _took(await back()) });
+    return true;
+  }
+
+  function _zonePart() {
+    const net = _zone.declared && (_data.networks || []).find((n) => n.name === _zone.name);
+    if (net && !(_form && _form.zone)) {
+      return zoneDetails(net, _data, {
+        took: (r, { back } = {}) => (back ? _tookBack(r, back) : _took(r)),
+        edit: () => { _form = { zone: net.name }; _drawUnder(); },
+        pick: (id) => { _zone = null; _open = id; _render(); _map?.reveal(id); hooks.selected?.(id); },
+        gone: () => { _zone = null; _drawUnder(); },
+      });
+    }
+    if (net) {
+      const kept = keptOf(net);
+      return zoneForm({ name: net.name, range: net.cidrs.join(' '), kept, choices: mayKeep(net), label: 'Save', page: seat === 'page' }, async (body) => {
+        const r = await changeZone(net.name, body);
+        if (r.ok) { _zone = { declared: true, name: r.data.zone, key: `n:${r.data.zone}` }; _form = null; _took(r); }
+        return r;
+      }, () => { _form = null; _drawUnder(); });
+    }
+    if (_zone.declared || !_data.zones) return _zone.declared ? null : el('div', 'infra-hint', `Things whose addresses start with ${_zone.name.replace(/x$/, '')} Nobody has named this network yet.`);
+    // A part of the drawing nobody has named: naming it is all it takes.
+    const box = el('div', 'infra-details');
+    box.append(el('strong', '', `Name this network`), el('p', 'infra-hint', `These share ${_zone.name}. Named, it is a zone: you say what may talk to it.`),
+      zoneForm({ range: _zone.name, kept: 'open', choices: mayKeep({ mine: _data.zones === 'mine' }), label: 'Name it', page: seat === 'page' }, async (body) => {
+        const r = await drawZone(body);
+        if (r.ok) { _zone = { declared: true, name: r.data.zone, key: `n:${r.data.zone}` }; _took(r); }
+        return r;
+      }, () => { _zone = null; _render(); }));
     return box;
   }
 
@@ -365,6 +442,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   function _add(preset = {}) {
     _form = { id: null, preset };
     _line = null;
+    _zone = null;
     _render();
     $('add-form').querySelector('input')?.focus();
     $('add-form').scrollIntoView?.({ block: 'nearest' });
@@ -475,8 +553,12 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   function _drawMap() {
     if (!_map) {
       _map = mountMap($('map'), {
-        select: (id) => { _open = id; _line = null; _form = null; _drawUnder(); hooks.selected?.(id); },
-        selectLine: (a, b) => { _line = [a, b]; _open = null; _form = null; _drawUnder(); hooks.selected?.(null); },
+        select: (id) => { _open = id; _line = null; _zone = null; _form = null; _drawUnder(); hooks.selected?.(id); },
+        selectZone: (z) => { _zone = z; _open = null; _line = null; _form = null; _drawUnder(); hooks.selected?.(null, z.name); },
+        zoneLine: (a, b) => _zoneLine(a, b),
+        zoneMoved: async (name, at) => { const r = await changeZone(name, { at }); if (!_took(r)) _map.draw(_drawn(), { zones: _data.networks }); },
+        putInZone: _putInZone,
+        selectLine: (a, b) => { _line = [a, b]; _open = null; _zone = null; _form = null; _drawUnder(); hooks.selected?.(null); },
         moved: async (places) => {
           for (const [id, [x, y]] of Object.entries(places)) Object.assign(_entry(id) || {}, { x, y });
           _map.draw(_drawn());
@@ -492,13 +574,13 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
         },
         connected: _connect,
         connectedNowhere: hooks.connectedNowhere,
-        edit: (id) => { _open = id; _line = null; _form = { id }; _render(); hooks.selected?.(id); $('under').querySelector('input')?.focus(); },
+        edit: (id) => { _open = id; _line = null; _zone = null; _form = { id }; _render(); hooks.selected?.(id); $('under').querySelector('input')?.focus(); },
         remove: (id) => { const e = _entry(id); if (e) _remove(e); },
         addAt: hooks.addAt || ((p, prefix) => _add({ at: [p.x, p.y], address: prefix })),
       }, { wheel: seat === 'page' });
     }
-    _map.draw(_drawn());
-    _map.choose(_line ? [..._line].sort().join(' ') : _open);
+    _map.draw(_drawn(), { zones: _data.networks });
+    _map.choose(_line ? [..._line].sort().join(' ') : _zone ? _zone.key : _open);
   }
 
   /** What is drawn: the map, and what the page puts over it (a plan's own
@@ -508,7 +590,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   function _drawUnder() {
     const box = $('under');
     const e = _open && _entry(_open);
-    const part = _line ? _lineDetails(_line) : e ? _details(e) : null;
+    const part = _zone ? _zonePart() : _line ? _lineDetails(_line) : e ? _details(e) : null;
     box.replaceChildren(...(part ? [part] : hooks.nothing ? hooks.nothing() : [el('div', 'infra-hint', 'Drag a thing to move it, or onto another to put it inside. Drag the dot on its edge to something it is connected to. Double-click an empty spot to add something there.')]));
   }
 
@@ -603,6 +685,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   function _render() {
     if (_open && !_entry(_open)) _open = null;
     if (_form && _form.id && !_entry(_form.id)) _form = null;
+    if (_zone && _zone.declared && !(_data.networks || []).some((n) => n.name === _zone.name)) _zone = null;
     const map = seat === 'page' || _drawPanel(_data.entries.length > 0);
     if (map) { _drawMap(); _drawUnder(); }
     _drawSuggestions();
@@ -613,6 +696,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   /** The answer to a change of this seat's: the whole map again. */
   function _have(map) {
     if (!Array.isArray(map.entries)) { _render(); return; }
+    _stand(map);
     _data = map;
     Store.take(map, me);
     _render();
@@ -620,7 +704,13 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
 
   /** A change from somewhere else (the other seat, a chat, Apollo at work). What
    *  the person is typing here is never drawn over: it shows with the next one. */
+  /** Each network with how it stands (`B2802`), for the drawing to say. */
+  function _stand(map) {
+    for (const n of map.networks || []) n.stand = (((map.drawing || {}).stands || {})[n.name] || {}).state || '';
+  }
+
   function _hear(map) {
+    _stand(map);
     _data = map;
     const typing = _form || $('under').contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
     if (!typing) _render();
@@ -683,7 +773,8 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   return {
     open, refresh, redraw, close: () => _deaf?.(), took: _took, say: _say, answer: _answer, connect: _connect,
     entry: _entry, map: () => _map, chosen: () => _open,
-    select: (id) => { _open = id; _line = null; _form = null; _render(); hooks.selected?.(id); },
+    select: (id) => { _open = id; _line = null; _zone = null; _form = null; _render(); hooks.selected?.(id); },
+    selectZone: (name) => { _zone = { declared: true, name, key: `n:${name}` }; _open = null; _line = null; _form = null; _render(); hooks.selected?.(null, name); },
   };
 }
 

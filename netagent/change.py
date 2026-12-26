@@ -25,6 +25,12 @@ everyone out. Sent as the one command `@guarded {json}`; `@keep <id>` keeps it
 and `@state <id>` says what became of it. An older copy of this file runs
 neither: the shell has no command by that name, so nothing changes.
 
+**The long job** (`B2920`). An update, a backup or a copy can take an hour, and one
+cut off halfway is worse than one never started: `dpkg` stopped in the middle leaves a
+machine half installed. `@long {json}` runs one command to its end in a process of its
+own, whatever becomes of the connection that asked, and `@ended <id>` says how it is
+going or how it ended. The hold, the guard and the account are the same.
+
 It is the forced command of a change certificate (`SSH_ORIGINAL_COMMAND`), the
 command Tailscale SSH is sent (its argument), and what the runner calls for a
 change job. Stdlib only; prints one JSON object.
@@ -60,6 +66,8 @@ HELD = ("This host is held by its owner (/etc/pantheon/hold exists), so it makes
 
 #: How long a change waits to be kept before the host puts it back.
 GUARD_SECONDS = (20, 600)
+#: How long a long job may run, in minutes, and how much of its end is kept.
+LONG_MINUTES = (1, 240)
 GUARD_DIR = ".pantheon-guard"
 GUARD_KEPT_SECONDS = 7 * 86400
 _GUARD_ID = re.compile(r"^[0-9a-f]{32}\Z")
@@ -90,8 +98,7 @@ def run(command: str, *, hold_paths: Optional[Sequence[Path]] = None, also_held:
     if also_held or held(hold_paths):
         return {"allowed": False, "error": HELD, "held": True}
     if command.startswith("@"):
-        return guarded(command, lambda c, most=timeout: run(c, hold_paths=hold_paths, timeout=min(most, timeout)),
-                       detach=detach)
+        return guarded(command, lambda c, most=timeout: run(c, hold_paths=hold_paths, timeout=most), detach=detach)
     verdict = guard.check(command)
     if not verdict.allowed:
         return {"allowed": False, "error": verdict.reason, "rule": verdict.rule}
@@ -161,6 +168,8 @@ def guarded(line: str, execute: Callable[..., Dict[str, object]], *, detach: boo
     its account). What a timer is doing is a file's name, moved in one step, so
     a keep and a timer that meet cannot both win."""
     verb, _, rest = line.partition(" ")
+    if verb in ("@long", "@ended"):
+        return _long(verb, rest, execute, detach=detach)
     if verb == "@guarded":
         try:
             ask = json.loads(rest)
@@ -188,7 +197,7 @@ def guarded(line: str, execute: Callable[..., Dict[str, object]], *, detach: boo
         except OSError as e:
             return _refused(f"This host could not arm the way back ({e.__class__.__name__}), so nothing was changed.")
         # It ends before the timer does, so the way back is never run first.
-        result = execute(do, max(1, seconds * 2 // 3))
+        result = execute(do, min(TIMEOUT_SECONDS, max(1, seconds * 2 // 3)))
         if result.get("allowed") is False:
             _claim(folder, key, "failed")       # refused: it never ran
             return result
@@ -214,6 +223,88 @@ def guarded(line: str, execute: Callable[..., Dict[str, object]], *, detach: boo
         return _answer(1, "The host put it back." if ok else "The host tried to put it back, and that failed.",
                        guard="undone" if ok else "undo_failed")
     return _answer(0 if state == "kept" else 1, state, guard=state)
+
+
+# ── the long job ─────────────────────────────────────────────────────────────
+
+def _long(verb: str, rest: str, execute: Callable[..., Dict[str, object]], *, detach: bool) -> Dict[str, object]:
+    """`@long {"id", "do", "minutes"}` starts it and answers at once; `@ended <id>`
+    answers how it stands. `running` and `ended` are a file's name, as a timer's is."""
+    if verb == "@long":
+        try:
+            ask = json.loads(rest)
+            key, do = str(ask["id"]), str(ask["do"]).strip()
+            minutes = min(max(int(ask.get("minutes") or 60), LONG_MINUTES[0]), LONG_MINUTES[1])
+        except (ValueError, KeyError, TypeError):
+            return _refused("That is not a long job.")
+        if not _GUARD_ID.match(key) or not do or do.startswith("@"):
+            return _refused("That is not a long job.")
+        verdict = guard.check(do)       # said now, and asked again where it runs
+        if not verdict.allowed:
+            return {"allowed": False, "error": verdict.reason, "rule": verdict.rule}
+        if detach and _ends_with_us():
+            return _refused(ENDS_WITH_US.replace("keep a timer that puts a change back", "finish a long job"))
+        try:
+            folder = _guard_dir()
+            _tidy(folder)
+            if any(folder.glob(f"{key}.*")):
+                return _refused("That job was started here already.")
+            with open(os.open(folder / f"{key}.running", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+                json.dump({"since": time.time(), "until": time.time() + minutes * 60, "boot": _boot()}, f)
+            _leave_running(lambda: _to_its_end(folder, key, do, minutes * 60, execute), detach)
+        except OSError as e:
+            return _refused(f"This host could not start it as a job of its own ({e.__class__.__name__}), so nothing was run.")
+        return _answer(0, "Started.", long="running")
+    key = rest.strip()
+    if not _GUARD_ID.match(key):
+        return _refused("That is not a long job.")
+    folder = _guard_dir()
+    try:
+        return {**json.loads((folder / f"{key}.ended").read_text()), "long": "ended"}
+    except (OSError, ValueError):
+        pass        # not ended, or never here: the next question says which
+    try:
+        ask = json.loads((folder / f"{key}.running").read_text())
+    except (OSError, ValueError):
+        return _answer(1, "No job by that name was started here.", long="unknown")
+    if time.time() > float(ask["until"]) + 60 or ask.get("boot") != _boot() or ask.get("pid") and not _alive(int(ask["pid"])):
+        try:        # it may have ended between the two looks
+            return {**json.loads((folder / f"{key}.ended").read_text()), "long": "ended"}
+        except (OSError, ValueError):
+            pass    # it left no ending: said below
+        return _answer(1, "It was cut off, by a restart or by hand, and how far it got is not known.", long="lost")
+    return _answer(0, f"Running for {int(time.time() - float(ask['since']))} seconds.", long="running")
+
+
+def _boot() -> str:
+    """Which start of the machine this is, where it says."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True         # there, and another account's
+    return True
+
+
+def _to_its_end(folder: Path, key: str, do: str, seconds: int, execute: Callable[..., Dict[str, object]]) -> None:
+    going = folder / f"{key}.running"
+    begun = folder / f"{key}.begun"
+    begun.write_text(json.dumps({**json.loads(going.read_text()), "pid": os.getpid()}))
+    os.rename(begun, going)
+    result = execute(do, seconds)
+    done = folder / f"{key}.ending"
+    done.write_text(json.dumps(result))
+    os.chmod(done, 0o600)
+    os.rename(done, folder / f"{key}.ended")
+    going.unlink(missing_ok=True)
 
 
 ENDS_WITH_US = ("This host ends everything an account started when it signs out (KillUserProcesses in logind.conf), so it "
@@ -281,11 +372,15 @@ def _start_timer(folder: Path, key: str, undo: str, seconds: int, execute: Calla
     """Wait, then put it back, whatever happens to the connection that asked:
     a process of its own where this one ends with its answer (SSH), else a
     thread of the one that stays (the runner, the network agent)."""
+    _leave_running(lambda: _put_back(folder, key, undo, seconds, execute), detach)
+
+
+def _leave_running(work: Callable[[], None], detach: bool) -> None:
     if not detach:
-        threading.Thread(target=_put_back, args=(folder, key, undo, seconds, execute), daemon=True).start()
+        threading.Thread(target=work, daemon=True).start()
         return
     if not hasattr(os, "fork"):
-        raise OSError("no way to leave a timer behind")
+        raise OSError("no way to leave a process behind")
     child = os.fork()
     if child:
         os.waitpid(child, 0)
@@ -298,7 +393,7 @@ def _start_timer(folder: Path, key: str, undo: str, seconds: int, execute: Calla
         for fd in (0, 1, 2):
             os.dup2(nothing, fd)
         os.closerange(3, 256)
-        _put_back(folder, key, undo, seconds, execute)
+        work()
     finally:
         os._exit(0)
 

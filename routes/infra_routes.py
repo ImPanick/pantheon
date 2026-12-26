@@ -12,7 +12,25 @@
                                                 or {username, secret, totp?} a new one
     PUT    /api/infrastructure/{id}/links/{to}  {label} draw a line; DELETE takes it off
     PUT    /api/infrastructure/positions        {positions} where things stand in the drawing
+    POST   /api/infrastructure/zones            {name, range?, kept?, at?} draw a zone (`B2797`)
+    PUT    /api/infrastructure/zones            {zone, name?, range?, kept?, apollo?, at?} change one
+    POST   /api/infrastructure/zones/remove     {zone} take one off
+    PUT    /api/infrastructure/zones/line       {from, to, on} what may start connections to what
+    PUT    /api/infrastructure/zones/thing      {id, zone} put a thing in one, "" for none
+    POST   /api/infrastructure/zones/so         {zone?} the network is what is drawn already (`B2802`)
+    POST   /api/infrastructure/zones/check      try the real network against the lines (`B2800`)
     POST   /api/infrastructure/changes/{id}/{undo|accept|dismiss}
+    PUT    /api/infrastructure/{id}/console     {way, via?, port?, device?, …} how its console is reached
+                                                (`B2794`); DELETE forgets it. An admin's, as all below
+    POST   /api/infrastructure/{id}/console/keys     {via, port} the SSH keys there, to compare
+    POST   /api/infrastructure/{id}/console/try      sign in, ask it who it is, sign out
+    POST   /api/infrastructure/{id}/console/open     and read, type {line | key, hidden?, sure?},
+                                                     sign-in, close: a person at it (`B2795`)
+    PUT    /api/infrastructure/{id}/line        {port?, host_key, apollo, classical?} its own command line over SSH
+                                                (`B2912`); DELETE forgets it
+    POST   /api/infrastructure/{id}/line/copies {now?, id?} the kept copies of its configuration, or one whole
+    POST   /api/infrastructure/{id}/line/keys   {port?} the SSH keys there, to compare; and try: sign in, see
+                                                what it is, sign out
     POST   /api/infrastructure/{id}/way-in/look {port?} its SSH keys, to compare, and what it may
                                                 run as root now (`B2729`)
     POST   /api/infrastructure/{id}/way-in      {key, port, item | username + secret, elevate?}
@@ -57,11 +75,14 @@ def _as_admin(request: Request) -> bool:
 
 def _whole(db, user: str, admin: bool) -> Dict[str, Any]:
     from src import infra as I
-    from src import networks as N
+    from src import consoles as C
     from src import vault as V
     from src import infra_plan as P
+    from src import zones as Z
     from src.infra_words import learns
     entries = I.entries(db, user, admin=admin)
+    diff = Z.difference(db, user, entries, admin=admin)
+    networks = Z.listing(user, admin=admin)
     return {
         "entries": entries,
         # What waits for a yes, drawn before it runs, and what ran.
@@ -70,8 +91,14 @@ def _whole(db, user: str, admin: bool) -> Dict[str, Any]:
         "changes": I.changes(db, user),
         "logins": [{"id": r.id, "label": r.label} for r in V._rows(db, V.account(user)) if r.kind != "note"],
         "vault_locked": V.is_locked(db, user),
-        "networks": [{"name": n.name, "trust": n.trust, "cidrs": [str(c) for c in n.cidrs], "mine": bool(n.person)}
-                     for n in N.declared_networks(owner=user)],
+        "networks": networks,
+        # `B2794`. What a console needs, for the one who may set one up.
+        "consoles": C.page(networks) if admin else None,
+        # `B2797`. Whose list a zone drawn here goes in, or "" for nobody's.
+        "zones": Z.drawer(user, admin=admin),
+        "walls": Z.WALLS,
+        # `B2802`. What is drawn and not so, and how each zone stands.
+        "drawing": {"differs": diff, "stands": Z.standing(db, user, diff, admin=admin), "digest": Z.digest(diff, user, admin=admin)},
         "learn": learns(user),
     }
 
@@ -114,6 +141,7 @@ def setup_infra_routes() -> APIRouter:
         sentence it returned, when it returned one."""
         from src.infra import InfraRefused
         from src.vault import VaultRefused
+        from src.zones import ZoneRefused
         user = require_user(request)
         if person and not request_is_a_person(request):
             return _refused(ONLY_A_PERSON, 403)
@@ -124,7 +152,7 @@ def setup_infra_routes() -> APIRouter:
             try:
                 said = work(db, user)
                 return {**_whole(db, user, admin), **(said if isinstance(said, dict) else {"done": said or ""})}
-            except (InfraRefused, VaultRefused) as r:
+            except (InfraRefused, VaultRefused, ZoneRefused) as r:
                 db.rollback()
                 return _refused(r.sentence, r.status)
             finally:
@@ -195,6 +223,86 @@ def setup_infra_routes() -> APIRouter:
             finally:
                 db.close()
         return await asyncio.to_thread(_db_work)
+
+    # ── the zones (`B2797`): who may draw one is `zones.drawer`'s to say ──────
+
+    async def _zone(request: Request, work: Callable[[str, Dict[str, Any], bool], Any]):
+        body = await _read(request)
+        if isinstance(body, JSONResponse):
+            return body
+        admin = _as_admin(request)
+        return await _do(request, lambda db, user: work(user, body, admin))
+
+    @router.post("/zones")
+    async def draw_zone(request: Request):
+        from src import zones as Z
+        body = await _read(request)
+        if isinstance(body, JSONResponse):
+            return body
+        admin = _as_admin(request)
+
+        def _work(db, user):
+            from src import infra as I
+            name = Z.add(user, body, admin=admin)
+            wanted = body.get("things") if isinstance(body.get("things"), list) else []      # what the box was drawn round
+            for e in [e for e in I.entries(db, user, admin=admin) if e["id"] in wanted]:
+                Z.put(user, e, name, admin=admin)
+            return {"done": "", "zone": name}
+        return await _do(request, _work)
+
+    @router.put("/zones")
+    async def change_zone(request: Request):
+        from src import zones as Z
+        return await _zone(request, lambda user, body, admin: {
+            "done": "", "zone": Z.update(user, str(body.get("zone") or ""), body, admin=admin)})
+
+    @router.post("/zones/remove")
+    async def remove_zone(request: Request):
+        from src import zones as Z
+        return await _zone(request, lambda user, body, admin: (
+            f"“{Z.remove(user, str(body.get('zone') or ''), admin=admin)}” is gone. What was in it is still on the map."))
+
+    @router.put("/zones/line")
+    async def draw_zone_line(request: Request):
+        from src import zones as Z
+        return await _zone(request, lambda user, body, admin: Z.line(
+            user, str(body.get("from") or ""), str(body.get("to") or ""), body.get("on") is not False, admin=admin))
+
+    @router.put("/zones/thing")
+    async def put_in_zone(request: Request):
+        from src import infra as I
+        from src import zones as Z
+        body = await _read(request)
+        if isinstance(body, JSONResponse):
+            return body
+        admin = _as_admin(request)
+
+        def _work(db, user):
+            entry = next((e for e in I.entries(db, user, admin=admin) if e["id"] == body.get("id")), None)
+            if entry is None:
+                raise I.InfraRefused("That is not on the map any more.", 404)
+            return Z.put(user, entry, str(body.get("zone") or "") or None, admin=admin)
+        return await _do(request, _work)
+
+    @router.post("/zones/so")
+    async def zones_are_so(request: Request):
+        """The person says that the network is what they drew: nothing to do."""
+        from src import zones as Z
+        body = await _read(request)
+        if isinstance(body, JSONResponse):
+            return body
+        admin, zone = _as_admin(request), body.get("zone")
+        return await _do(request, lambda db, user: Z.accept(db, user, [str(zone)] if zone else None, admin=admin))
+
+    @router.post("/zones/check")
+    async def check_zones(request: Request):
+        """A person's press: from the machines Apollo is let into, one connection
+        each to what the drawing says is out of reach."""
+        from src import zones as Z
+        user = require_user(request)
+        if not request_is_a_person(request):
+            return _refused(ONLY_A_PERSON, 403)
+        return await Z.check(user, admin=_as_admin(request))
 
     @router.post("/changes/{change_id}/{answer}")
     async def answer_change(change_id: str, answer: str, request: Request):
@@ -283,6 +391,120 @@ def setup_infra_routes() -> APIRouter:
             return _refused(r.sentence)
         return await _do(request, lambda db, who: done["sentence"])
 
+    # ── the console (`B2794`, `B2795`): an admin at a screen, every one of them ──
+
+    async def _console(request: Request, work: Callable[[str, Dict[str, Any]], Any]):
+        from src.consoles import ConsoleRefused
+        user = require_user(request)
+        if not request_is_a_person(request):
+            return _refused(ONLY_A_PERSON, 403)
+        require_admin(request)
+        body = await _read(request)
+        if isinstance(body, JSONResponse):
+            return body
+        try:
+            return await work(user, body)
+        except ConsoleRefused as r:
+            return _refused(r.sentence, r.status)
+
+    @router.put("/{entry_id}/console")
+    async def set_console_up(entry_id: str, request: Request):
+        from src import consoles as C
+
+        async def _work(user, body):
+            said = await asyncio.to_thread(C.save, user, entry_id, body)
+            return await _do(request, lambda db, who: said)
+        return await _console(request, _work)
+
+    @router.delete("/{entry_id}/console")
+    async def forget_console(entry_id: str, request: Request):
+        from src import consoles as C
+
+        async def _work(user, body):
+            said = await asyncio.to_thread(C.forget, user, entry_id)
+            return await _do(request, lambda db, who: said)
+        return await _console(request, _work)
+
+    @router.post("/{entry_id}/console/{act}")
+    async def at_the_console(entry_id: str, act: str, request: Request):
+        from src import consoles as C
+
+        async def _keys(user, body):
+            return {"keys": await C.keys(user, entry_id, str(body.get("via") or ""), body.get("port") or 22)}
+
+        async def _try(user, body):
+            got = await C.try_it(user, entry_id)
+            return await _do(request, lambda db, who: got)
+
+        async def _type(user, body):
+            return await C.person_type(user, entry_id, line=body.get("line"), key=body.get("key"),
+                                       hidden=body.get("hidden") is True, sure=body.get("sure") is True)
+        acts = {"keys": _keys, "try": _try, "type": _type,
+                "open": lambda user, body: C.person_open(user, entry_id),
+                "read": lambda user, body: C.person_read(user, entry_id),
+                "sign-in": lambda user, body: C.person_sign_in(user, entry_id),
+                "close": lambda user, body: C.person_close(user, entry_id)}
+        if act not in acts:
+            return _refused("A console is opened, read, typed on, signed in to, tried and closed.", 404)
+        return await _console(request, acts[act])
+
+    # ── a switch's own command line (`B2912`): an admin at a screen sets it up ──
+
+    @router.put("/{entry_id}/line")
+    async def set_line_up(entry_id: str, request: Request):
+        from src import command_lines as L
+
+        async def _work(user, body):
+            said = await asyncio.to_thread(L.save, user, entry_id, body)
+            return await _do(request, lambda db, who: said)
+        return await _console(request, _work)
+
+    @router.delete("/{entry_id}/line")
+    async def forget_line(entry_id: str, request: Request):
+        from src import command_lines as L
+
+        async def _work(user, body):
+            said = await asyncio.to_thread(L.forget, user, entry_id)
+            return await _do(request, lambda db, who: said)
+        return await _console(request, _work)
+
+    @router.post("/{entry_id}/line/keys")
+    async def line_keys(entry_id: str, request: Request):
+        from src import command_lines as L
+
+        async def _work(user, body):
+            return {"keys": await L.keys(user, entry_id, body.get("port") or 22)}
+        return await _console(request, _work)
+
+    @router.post("/{entry_id}/line/try")
+    async def try_line(entry_id: str, request: Request):
+        from src import command_lines as L
+
+        async def _work(user, body):
+            got = await L.try_it(user, entry_id)
+            return await _do(request, lambda db, who: got)
+        return await _console(request, _work)
+
+    # Its kept copies (`B2916`). What is in one is an admin's at a screen, like the console.
+
+    @router.post("/{entry_id}/line/copies")
+    async def line_copies(entry_id: str, request: Request):
+        """What there is; with `now`, one taken first; with `id`, that one whole."""
+        from src import command_lines as L
+        from src import config_copies as K
+        from src import consoles as C
+
+        async def _work(user, body):
+            c = await asyncio.to_thread(L.load, user, entry_id)
+            if body.get("id"):
+                text, at = await asyncio.to_thread(K.text, user, entry_id, str(body["id"]))
+                await asyncio.to_thread(C._audit, "line_copy_read", user, c.entry, {"taken": at.isoformat() + "Z"})
+                return {"text": text, "name": f"{c.name} {at:%Y-%m-%d %H%M}.txt"}
+            if body.get("now") is True:
+                await K.take(c, "asked", owner=user, who="The person's copy")
+            return {"copies": await asyncio.to_thread(K.listing, user, entry_id)}
+        return await _console(request, _work)
+
     @router.get("/plans")
     async def my_plans(request: Request):
         """Only the plans: what the page asks for while one runs."""
@@ -296,6 +518,24 @@ def setup_infra_routes() -> APIRouter:
             finally:
                 db.close()
         return await asyncio.to_thread(_db_work)
+
+    @router.get("/plans/{plan_id}/record")
+    async def plan_record(plan_id: str, request: Request):
+        """`B2922`. One plan as a page to file with the change it was for."""
+        user = require_user(request)
+
+        def _work():
+            from src import infra_record as K
+            db = SessionLocal()
+            try:
+                return K.one(db, user, plan_id)
+            finally:
+                db.close()
+        from src.infra import InfraRefused
+        try:
+            return await asyncio.to_thread(_work)
+        except InfraRefused as r:
+            return _refused(r.sentence, r.status)
 
     @router.post("/plans/{plan_id}/back")
     async def put_plan_back(plan_id: str, request: Request):

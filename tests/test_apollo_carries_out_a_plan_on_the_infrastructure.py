@@ -689,7 +689,7 @@ def test_a_host_that_ends_what_an_account_left_behind_keeps_no_timer(timer, monk
 
 def test_a_change_that_was_kept_is_not_called_put_back(monkeypatch):
     """The word that it was kept got lost on the way; the host still knows."""
-    async def change(host, line, root=False):
+    async def change(host, line, root=False, planned=False):
         if line.startswith("@guarded"):
             return {"allowed": True, "exit_code": 0, "output": "ok", "guard": json.loads(line[9:])["id"]}
         if line.endswith("0" * 32):
@@ -711,7 +711,7 @@ def test_trying_to_get_back_in_does_not_get_pantheon_refused(monkeypatch):
     async def sleep(seconds):
         now[0] += seconds
 
-    async def change(host, line, root=False):
+    async def change(host, line, root=False, planned=False):
         now[0] += 0.5
         if line.startswith("@guarded"):
             return {"allowed": True, "exit_code": 0, "guard": json.loads(line[9:])["id"]}
@@ -1099,9 +1099,9 @@ def test_a_yes_from_before_it_was_turned_on_or_after_it_was_taken_back_runs_noth
     _any_root(lab)
     late = _run(P.carry_out(parsed, owner="ada", seen=before))
     assert not late["ok"] and "did not when you saw this" in late["text"] and not f.exists()
-    after = P.shown(parsed, "ada")["targets"]
+    after, paths = (card := P.shown(parsed, "ada"))["targets"], P.edges(card)
     H.save_host({"any_root": False}, _rack()["id"])
-    gone = _run(P.carry_out(parsed, owner="ada", seen=after))
+    gone = _run(P.carry_out(parsed, owner="ada", seen=after, paths=paths))
     assert not gone["ok"] and "its owner has not allowed" in gone["text"] and not f.exists()
     refused = _run(H.change(_rack(), f"sudo mkdir {f}", root=True))
     assert refused["refused"] and not f.exists(), "no certificate for that account without it"

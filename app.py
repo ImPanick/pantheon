@@ -2306,6 +2306,17 @@ async def _startup_event():
     # `_purge_expired_locked`. Jittered, a few seconds apart.
     from src.tool_approvals import approval_sweep_loop
     _startup_tasks.append(asyncio.create_task(approval_sweep_loop()))
+    # `B2796`. A change on a console that a crash cut off is taken back. One copy
+    # runs it: two typing on one console would be neither's session.
+    from src.infra_plan import recover_loop as _console_recover_loop
+    _as_leader(_console_recover_loop)
+    # `B2802`. Zones the person checked once are tried again, and they are told
+    # when one stops being kept the way they drew it.
+    from src.zones import watch_loop as _zone_watch_loop
+    _as_leader(_zone_watch_loop)
+    # `B2916`: a nightly copy of each switch's configuration, where a person set that up.
+    from src.config_copies import night_loop as _config_copies_loop
+    _as_leader(_config_copies_loop)
 
     # Nightly skill audit — at ~02:00 local, test + judge a batch of the
     # least-recently-checked skills, auto-fixing/escalating weak ones (never

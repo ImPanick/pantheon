@@ -114,6 +114,33 @@ def test_a_damaged_loop_is_drawn_and_a_line_is_drawn_once():
 
 
 @needs_node
+def test_a_drawn_zone_stands_with_nothing_in_it_and_says_what_it_is_kept_from():
+    """`B2801`, `B2802`. A thing drawn in a zone stands there, whatever its address
+    says; a zone inside another machine's box is named and not lost; no zone covers
+    a thing that is not in it."""
+    m = _layout("""
+        const net = (name, o = {}) => ({ name, trust: 'trusted', cidrs: [], to: [], from: [], at: null, yours: true, apart: true, ...o });
+        const inn = (name) => ({ name, trust: 'trusted' });
+        const map = L.layoutMap([e('a', { at: '10.1.0.5', network: inn('In') }), e('b', { at: '10.1.0.6', network: inn('In'), drawn: 'Out' }),
+          e('host', { at: '10.1.0.7', network: inn('In') }), e('guest', { inside: 'host', at: '10.3.0.2', network: inn('Lab') })],
+          { networks: [net('In', { apart: false, to: ['Out'] }), net('Out', { stand: 'not_yet', cidrs: ['10.2.0.0/24'] }),
+            net('Lab', { at: [0, 0], to: ['Out'], trust: 'out-of-band' }), net('Empty', { at: [10, 10], to: ['Out', 'gone'] }), net('Theirs', { at: [0, 0], yours: false }),
+            net('Unplaced')] });
+        const out = map.zones.find((z) => z.name === 'Out');
+        return { zones: map.zones, lines: map.zoneLines, nodes: map.nodes, words: map.zones.map((z) => L.keptWords(z)),
+          at: (L.zoneAt(map.zones, { x: out.x + 5, y: out.y + 5 }) || {}).name, prefix: L.prefixAt(map, { x: out.x + 5, y: out.y + 5 }),
+          boxed: L.boxed(map.nodes, { x: -9e3, y: -9e3 }, { x: 9e3, y: 9e3 }), none: L.boxed(map.nodes, { x: -9e3, y: 0 }, { x: -8e3, y: 5 }) };""")
+    by = {z["name"]: z for z in m["zones"]}
+    assert set(by) == {"In", "Out", "Lab", "Empty"} and by["Out"]["roots"] == ["b"] and sorted(by["In"]["roots"]) == ["a", "host"]
+    assert by["Lab"]["within"] == ["guest"] and by["Lab"]["empty"]
+    assert dict(zip(by, m["words"])) == {"In": "", "Out": "not in place yet", "Lab": "out-of-band", "Empty": "kept apart"}
+    assert {(x["a"], x["b"], x["both"]) for x in m["lines"]} == {("In", "Out", False), ("Lab", "Out", False), ("Empty", "Out", False)}
+    assert m["at"] == "Out" and m["prefix"] == "10.2.0." and sorted(m["boxed"]) == ["a", "b", "host"] and m["none"] == []
+    for i, a in enumerate(m["zones"]):
+        assert not any(_hit(a, b) for b in m["zones"][i + 1:]), a["name"]
+
+
+@needs_node
 def test_adding_in_a_zone_starts_the_address():
     got = _layout("""
         const m = L.layoutMap([e('a', { at: '172.16.9.8' }), e('b', { at: '172.16.9.9' }), e('c')]);

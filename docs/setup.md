@@ -1653,10 +1653,12 @@ second tailnet, the production network:
 ]
 ```
 
-**Trust is two levels.** `trusted`: the agent's own connections — a page fetch,
+**Trust.** `trusted`: the agent's own connections — a page fetch,
 a `network reach` check — may go there. `untrusted`: the network is listed, so
 the agent knows it exists, but Pantheon opens no connection there on its behalf.
-(An older third level, `limited`, never behaved differently from `trusted`; a
+`out-of-band`: consoles and
+management controllers, closed to everything but the consoles you set up ([Consoles](#consoles--serial-and-out-of-band)).
+(An older level, `limited`, never behaved differently from `trusted`; a
 saved one reads as `trusted` — the settings form shows it that way and saves it
 as `trusted` — and writing `limited` through the API is refused with a sentence.) Like scoping, this governs Pantheon's own connections, not a shell
 command — see below.
@@ -2364,6 +2366,24 @@ can't sign in again within two minutes, the machine undoes it alone. A web API h
 no such timer. The card says when a step has none, so have another way in to that
 box before you press *Go*.
 
+**The same job on many machines.** *"Update all the web servers, one at a time."* One plan names up to 40 of them. The first
+is done and checked before the second is touched, and it stops at the first that fails, so a bad update reaches one machine
+and not forty. The card lists them all, with how far it got.
+
+**Jobs that take long.** An upgrade, a copy or a scrub can run for hours. The machine carries it on by itself, so closing
+the chat or restarting Pantheon doesn't cut it off, and Apollo waits for its end before the next step.
+
+**What changed?** *"What changed on the file server this week?"* lists every plan and fix with the day, who approved it and
+how it ended. *Save the record* on a plan keeps it as a page: what was planned, what each step did, what proved it, and
+how it goes back.
+
+**Is everything all right?** One question can go to every machine at once: *"is everything healthy?"*, *"which of them still
+run the old firmware?"*, *"can they all reach the new DNS server?"* A machine that didn't answer is named.
+
+**What is plugged in where.** *"Find out what is connected to what."* Switches, routers and machines already keep a list of
+their neighbors, and Apollo asks the ones on your map for it. What the map lacks waits there as a suggestion for you to add
+or dismiss. It also names addresses in use that nothing on the map has. Nothing is scanned.
+
 **What it does not do.** A login for a web API can do whatever that API lets it,
 so make one with no more rights than you want a plan to have. A setup script from
 before this page has no timer: press *Set up again* on that machine, or run the
@@ -2371,12 +2391,83 @@ script under Host access again. Chats with a sensitivity label can't change anyt
 
 ---
 
+### Zones — draw what is kept apart, and Apollo brings the network to it
+
+A **zone** is a network with an edge: a DMZ, a lab, guests, whatever you call it.
+
+1. On **Network**, press *Zone* and draw a box round the things that belong in it, or drag an empty one on. Name it.
+   What the name suggests is ticked for you to see and change.
+2. **Lines** say what may start connections to what. Drag from the dot on one zone to another. No line, no path.
+3. **Drop** things in and out of it. A thing drawn in a zone its address is not in reads *still in …* until it moved.
+4. Once the drawing rests, Apollo looks at the real network and puts one plan in front of you: firewall rules, VLANs,
+   the switch port, the new address, and what to do by hand where it has no way in. Press *Go*, or don't. *Wait* stops the
+   countdown and *It is like this already* says there is nothing to do.
+5. **Check it** tries your real network against the lines, one connection each, and changes nothing.
+
+An edge changes only through a plan you approve. A fix, a playbook, a schedule and Autopilot can't touch a firewall, a
+route or a VLAN while a zone is kept apart. The drawing holds Apollo; your firewall, router and switches hold everything else.
+
+### Consoles — serial and out-of-band
+
+A console is the way in when the network is down. Off until you turn it on.
+
+1. **Mark the network.** Settings → **Networks**: give the network with your console server and management controllers
+   the trust *out-of-band* and save. Everything of Apollo's stops reaching it except consoles. Commands then need a
+   workstation, whose kernel keeps that network closed.
+2. **Turn consoles on**, under *Out-of-band* on the same page. *Stop everything* there closes them all at once.
+3. **Set one up.** On **Network**, choose the device, link its login, and press *Set it up* beside Console. Pick the
+   console server it hangs off and the port, compare the key, and press *Save and try it*.
+   - A console server that picks the port by user name takes it under *More* → *After the user name*, such as `:port03`.
+   - One that wants a command first takes it under *Typed first*. A server's management controller often does.
+4. Press **Open** to type yourself, or ask Apollo about the device. It looks and does not change.
+
+**A serial cable** in the machine Pantheon runs on works too. In Docker on Linux, hand the container the port: see
+[`docker/serial.yml`](../docker/serial.yml). Docker Desktop on Windows and macOS can't pass a USB port on, so use a console server there.
+
+**Letting Apollo change something.** Give it a spare: the same model on the same version, set up the same way, with *This
+one is a spare* ticked. Say what Pantheon runs on and draw the lines, so what hangs on what is known. Apollo rehearses the
+exact lines there, undoes them, compares the whole configuration, and then asks you for a *Go* on the real one. It never
+erases, updates firmware, restarts, or touches accounts. Nothing is saved on the device until you save it there.
+
+**Old gear.** Many consoles have no post-quantum SSH, and some only Telnet. Both are refused as shipped. *Old gear* on the
+Networks page allows older SSH, or that and Telnet, one device at a time, and says what each lets others see.
+
+---
+
+### Switches and routers with only a command line
+
+A switch, router or firewall with no web API is worked over its own SSH, on your ordinary networks.
+
+1. On **Network**, choose it, link its login, and press *Set it up* beside Command line. Compare the key and press
+   *Save and try it*. Pantheon signs in, reads what it is, and signs out.
+2. Ask Apollo about it: *"what is on port 14?"*, *"which VLANs are there?"*, *"why is this uplink dropping?"*. Looking is
+   held to lines that only show something.
+3. Ask for a change. You get a plan with the exact lines, how each is undone, and what proves it worked. Nothing is typed
+   until you press *Go*.
+
+**A change that cuts Pantheon off puts itself back** on Arista EOS, Cisco IOS and IOS XE (with `archive` set up), Aruba CX,
+Juniper Junos and H3C or HPE Comware: the device undoes it after three minutes unless Pantheon gets in again and keeps it.
+Cisco NX-OS and anything with a Cisco-like command line have no such timer, and the card says so: there a change that
+fails its checks is typed back, and nothing is saved until the checks pass, so a restart brings the old one back.
+
+**Copies of its configuration** are kept: one each night, and one before and after every change Apollo makes. Ask *"what
+changed on the core switch since last week?"*, or press *Copies of its configuration* to save one as a file, for the switch
+that replaces it. They are sealed on Pantheon's disk, only an admin can open one, and Apollo is shown what differs with
+passwords and keys taken out. A copy that is no different from the last takes no room. Untick it in the same settings.
+
+Apollo never erases, restarts, updates firmware, or touches accounts, keys or how the device is signed in to. It stops if
+someone else is changing the device or has left changes unsaved. A switch that has no post-quantum SSH is refused as
+shipped: *Old gear* on the Networks page, and a tick on that one switch, allow an older key exchange.
+
+---
+
 ### Host access — Apollo asks your machines how they are
 
 Telemetry says *what* is wrong; a host says *why*. Settings → **Host access**
 lists the machines Apollo may ask, and the agent's `host` tool asks them. There
-are 78 questions, on Linux, macOS, FreeBSD and Windows where each has an answer:
+are 79 questions, on Linux, macOS, FreeBSD and Windows where each has an answer:
 
+- **Is it all right?** `health` looks at all of it at once and tells only what is wrong.
 - **The machine:** memory, load, processes, failed services, one service's status
   or log, errors since a time back, kernel warnings, restarts, timers.
 - **Storage:** disks, what fills them, pools, RAID, SMART health, snapshots, mounts,
