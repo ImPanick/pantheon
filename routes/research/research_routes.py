@@ -515,7 +515,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         return {"ok": True}
 
     @router.get("/api/research/library")
-    # A plain `def` (`B1609`): it reads every report there is, everyone's, and
+    # A plain `def`: it reads every report there is, everyone's, and
     # did so on the event loop each time somebody opened the Library.
     def research_library(
         request: Request,
