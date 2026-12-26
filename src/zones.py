@@ -486,8 +486,17 @@ def names_gear(text: str) -> Optional[str]:
 
 
 def gear() -> Dict[str, str]:
-    """`{address: name}` of every firewall, router, switch and access point on
-    anybody's map, kept briefly."""
+    """`{address: name}` of every firewall, router, switch and access point that a
+    zone in force here may have its edge on: those on the maps of the install's
+    admins and, in a person's run, on their own. Nobody else's map says it."""
+    rows, admins = _all_gear()
+    whose = {*admins, _state_key(N.bound_person(), admin=False)}
+    return {address: name for account, address, name in rows if not admins or account in whose}
+
+
+def _all_gear() -> Tuple[List[Tuple[str, str, str]], List[str]]:
+    """`(account, address, name)` of all of it, and the admins' accounts (none where
+    that can't be told, and then every map counts). Kept briefly."""
     import time
     if _gear_cache and time.monotonic() - _gear_cache["at"] < 20:
         return _gear_cache["got"]
@@ -495,10 +504,12 @@ def gear() -> Dict[str, str]:
     from src.infra import shown_kind
     db = SessionLocal()
     try:
-        got = {_canonical(r.address): r.name for r in db.query(InfraEntry).filter(InfraEntry.address != "").all()
-               if shown_kind({"kind": r.kind, "name": r.name, "port": r.port, "inside": r.inside_id}, False) in GEAR}
+        rows = [(r.account, _canonical(r.address), r.name) for r in db.query(InfraEntry).filter(InfraEntry.address != "").all()
+               if shown_kind({"kind": r.kind, "name": r.name, "port": r.port, "inside": r.inside_id}, False) in GEAR]
     finally:
         db.close()
+    from src.workstation_access import admin_accounts
+    got = rows, admin_accounts()
     _gear_cache.update(at=time.monotonic(), got=got)
     return got
 
