@@ -285,7 +285,7 @@ def test_the_agents_new_git_actions_plan_quoted_and_classified():
 
     args, problem = GT.parse_args({"action": "blame", "path": "src/a b.py", "start": 3, "end": 9})
     assert problem is None
-    assert GT.plan(args, None)[0].endswith("blame --date=short -L 3,9 -- 'src/a b.py'")
+    assert GT.plan(args, None)[0].endswith("blame --no-textconv --date=short -L 3,9 -- 'src/a b.py')")
     assert GT.parse_args({"action": "blame", "path": "-x"})[1]
     assert GT.parse_args({"action": "blame", "path": "a", "start": 5, "end": 2})[1]
 

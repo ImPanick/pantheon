@@ -80,7 +80,8 @@ def _git(gdir: str, project: str) -> str:
     # is the person's own folder, run as the person; this only quiets git
     # when the folder's owner differs (a mounted projects folder).
     return ("git --git-dir=" + shlex.quote(gdir) + " --work-tree=" + shlex.quote(project)
-            + " -c core.hooksPath=/dev/null -c commit.gpgsign=false -c core.autocrlf=false"
+            + " -c core.hooksPath=/dev/null -c core.fsmonitor=false"
+            + " -c commit.gpgsign=false -c core.autocrlf=false"
             + " -c core.quotepath=false -c safe.directory='*'"
             + " -c user.name=Pantheon -c user.email=checkpoints@pantheon.invalid")
 
@@ -120,6 +121,7 @@ async def checkpoint(client, account: str, home: str, project: str, *, when: str
     changed since the last one (no commit is made then) — unless `force`, for
     a mark that has to be in the history even when the files are the same (a
     message's start, a revert)."""
+    from src.agent_tools.git_tools import outside_only
     gdir = await _ensure(client, account, home, project)
     g = _git(gdir, project)
     body = (f"{_clean(when, 20)}: {_clean(tool, 60) or 'checkpoint'}\n\n"
@@ -128,7 +130,7 @@ async def checkpoint(client, account: str, home: str, project: str, *, when: str
             f"Pantheon-Tool: {_clean(tool, 60)}\n"
             f"Pantheon-When: {_clean(when, 20)}\n"
             + (f"Pantheon-Agent: {_clean(agent, 120)}\n" if _clean(agent, 120) else ""))
-    script = (
+    script = outside_only(g, project) + (
         f"{g} add -A . >/dev/null 2>&1 || {g} add -A --ignore-errors . >/dev/null 2>&1 || true; "
         f"if {'false' if force else 'true'} && {g} rev-parse -q --verify HEAD >/dev/null "
         f"&& {g} diff --cached --quiet HEAD; "
@@ -295,6 +297,7 @@ async def diff(client, account: str, home: str, project: str, base: str,
     `names_only`, only which files and how (the chat's "3 files changed")."""
     base = _check_id(base, "base")
     gdir = git_dir(home, project)
+    from src.agent_tools.git_tools import outside_only
     g = _git(gdir, project)
     if head is not None:
         head = _check_id(head, "head")
@@ -305,7 +308,7 @@ async def diff(client, account: str, home: str, project: str, base: str,
         # The files now: stage them in a throwaway index so nothing the
         # person sees moves.
         names = (f"export GIT_INDEX_FILE={shlex.quote(gdir)}/index.review; "
-                 f"{g} read-tree {base} && {g} add -A . >/dev/null 2>&1; "
+                 f"{g} read-tree {base} && {{ " + outside_only(g, project) + f"{g} add -A . >/dev/null 2>&1; }}; "
                  f"{g} diff --cached --no-renames --name-status -z {base}")
     got = await _run(client, account, names, cwd=project)
     if got.get("exit_code") != 0:
