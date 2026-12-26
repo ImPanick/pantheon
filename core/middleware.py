@@ -147,16 +147,16 @@ TOO_LONG_TO_SIGN_IN = "That is longer than a sign-in can be."
 class SignInBodyLimit:
     """Hold what the sign-in doors read to `SIGN_IN_BODY_MAX`.
 
-    `is_door(path)` names them. Every other route is behind the sign-in check,
-    which answers before a body is read; these answer anyone, and a route that
-    reads its body reads all of it into memory. Refused by the length it says,
-    or once it has sent more than that."""
+    `is_door(method, path)` names them. Every other route is behind the sign-in
+    check, which answers before a body is read; these answer anyone, and a route
+    that reads its body reads all of it into memory. Refused by the length it
+    says, or once it has sent more than that."""
 
     def __init__(self, app, is_door):
         self.app, self.is_door = app, is_door
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not self.is_door(get_application_route_path(scope)):
+        if scope["type"] != "http" or not self.is_door(scope["method"], get_application_route_path(scope)):
             return await self.app(scope, receive, send)
         taken = 0
 

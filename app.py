@@ -169,8 +169,9 @@ app = FastAPI(
 
 # ========= THE SIGN-IN DOORS' BODIES =========
 # Innermost, so its refusal is raised in the route that was reading. The doors
-# are `AUTH_EXEMPT_EXACT`, below.
-app.add_middleware(SignInBodyLimit, is_door=lambda path: path in AUTH_EXEMPT_EXACT)
+# are `AUTH_EXEMPT_EXACT`, below: a method on a path, so an admin's save to a
+# path whose read is public is an ordinary route.
+app.add_middleware(SignInBodyLimit, is_door=lambda method, path: method in AUTH_EXEMPT_EXACT.get(path, ()))
 
 # ========= CORS =========
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]

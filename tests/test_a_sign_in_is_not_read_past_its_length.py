@@ -33,6 +33,9 @@ r = c.post("/api/auth/sso/saml/acs", content=pieces(),
 RESULT["unsaid saml"] = r.status_code
 RESULT["a real saml answer"] = c.post("/api/auth/sso/saml/acs", data={"SAMLResponse": "A" * 400_000}).status_code
 RESULT["a real sign-in"] = c.post("/api/auth/login", json={"username": ADMIN, "password": PASSWORD}).status_code
+SETTINGS = {"x": "y" * (2 * 1024 * 1024)}      # the read of this path is public, the save is not
+RESULT["a large save on a public read's path"] = client(ADMIN).post("/api/auth/settings", json=SETTINGS).status_code
+RESULT["the same from a stranger"] = client(None).post("/api/auth/settings", json=SETTINGS).status_code
 RESULT["a large change, signed in"] = client(ADMIN).post(
     "/api/session", data={"name": "x" * (2 * 1024 * 1024)}).status_code
 '''
@@ -54,3 +57,8 @@ def test_a_sign_in_is_read_as_it_was(asked):
     assert asked["a real sign-in"] == 200
     assert asked["a real saml answer"] == 404      # read, and SAML is off here
     assert asked["a large change, signed in"] != 413
+
+
+def test_a_signed_in_save_is_not_a_sign_in_whatever_its_path_reads(asked):
+    assert asked["a large save on a public read's path"] == 200
+    assert asked["the same from a stranger"] == 401
