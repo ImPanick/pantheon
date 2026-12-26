@@ -188,11 +188,12 @@ async def note_agent_writes(client, account: str, home: str, project: str, *,
     command generated (`generated`) is left out, unless the tool wrote it by
     name (`written`, full paths)."""
     from src import code_checkpoints as C
+    from src.agent_tools.git_tools import outside_only
     gdir = C.git_dir(home, project)
     g = C._git(gdir, project)
     got = await C._run(client, account,
                        f"export GIT_INDEX_FILE={shlex.quote(gdir)}/index.pending; "
-                       f"{g} read-tree HEAD && {g} add -A . >/dev/null 2>&1; "
+                       f"{g} read-tree HEAD && {{ " + outside_only(g, project) + f"{g} add -A . >/dev/null 2>&1; }}; "
                        f"{g} diff --cached --no-renames --name-status -z HEAD",
                        cwd=project)
     if got.get("exit_code") != 0:

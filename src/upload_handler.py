@@ -395,6 +395,18 @@ def count_recent_uploads(
 MAX_FILES_PER_REQUEST = DEFAULT_MAX_FILES_PER_REQUEST
 
 
+def shown_size(picture) -> tuple:
+    """The width and height an opened picture is shown at. No pixel is decoded
+    for it: a small file can hold some 700 MB of them. Pillow's own reading of a
+    PNG's tags opens them all when it has no tag ahead of its pixels, so the
+    reading all formats share is asked instead."""
+    from PIL import Image
+    if picture.format == "TIFF":
+        return picture.size     # Pillow has turned this one already
+    turned = Image.Image.getexif(picture).get(0x0112) in (5, 6, 7, 8)   # these lie on their side
+    return picture.size[::-1] if turned else picture.size
+
+
 class UploadHandler:
     def __init__(self, base_dir: str, upload_dir: str):
         self.base_dir = base_dir
@@ -1879,11 +1891,9 @@ class UploadHandler:
         # can size itself to the right aspect ratio before the bytes arrive.
         if content_type.startswith("image/"):
             try:
-                from PIL import Image, ImageOps
+                from PIL import Image
                 with Image.open(file_path) as _im:
-                    _im = ImageOps.exif_transpose(_im)
-                    file_metadata["width"] = _im.width
-                    file_metadata["height"] = _im.height
+                    file_metadata["width"], file_metadata["height"] = shown_size(_im)
             except Exception as e:
                 logger.warning(f"Failed to read image dimensions for {file_id}: {e}")
         

@@ -121,6 +121,23 @@ _WHAT_IS_MISSING = """
 
 
 @needs_postgres
+def test_copies_that_start_together_set_one_database_up(postgres_url, tmp_path):
+    """Three copies on a new, empty database at once: each starts. The one that
+    came first makes the tables and the others find them made."""
+    from concurrent.futures import ThreadPoolExecutor
+    code = """
+        import json
+        import core.database as d
+        d.init_db()
+        with d.SessionLocal() as db:
+            print(json.dumps(db.query(d.LeaderLease).count()))
+    """
+    with ThreadPoolExecutor(3) as pool:
+        copies = [pool.submit(_run, code, postgres_url, tmp_path / f"copy-{n}") for n in range(3)]
+        assert [c.result() for c in copies] == [0, 0, 0]
+
+
+@needs_postgres
 def test_a_new_postgres_database_is_made_whole_and_making_it_again_changes_nothing(postgres_url, tmp_path):
     # Importing `core.database` runs `init_db` once; this runs it a second time.
     _run("import core.database as d; d.init_db(); print('null')", postgres_url, tmp_path)

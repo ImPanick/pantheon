@@ -175,6 +175,27 @@ def test_a_push_over_the_limit_is_refused_before_it_is_read(client, store, monke
     assert r.status_code == 413 and store.got == []
 
 
+def test_a_push_that_names_no_length_is_read_no_further_than_the_limit(client, store, monkeypatch):
+    monkeypatch.setattr(R, "MAX_BODY_BYTES", 3000)
+    r = client.post("/api/v1/write", content=iter([b"x" * 1000] * 20), headers=WRITE_HEADERS)
+    assert r.status_code == 413 and store.got == []
+    fits = client.post("/api/v1/write", content=iter([b"a" * 1000, b"b" * 1000]), headers=WRITE_HEADERS)
+    assert fits.status_code == 204 and len(store.got) == 1
+    # What was not read is not held: the door stops at the piece over the limit.
+    import asyncio
+
+    class Endless:
+        read = 0
+
+        async def stream(self):
+            while True:
+                Endless.read += 1
+                yield b"x" * 1000
+    with pytest.raises(R.Refused):
+        asyncio.run(R.read_body(Endless()))
+    assert Endless.read == 4
+
+
 def test_a_store_that_is_not_running_is_said_so_with_how_to_start_it(client, monkeypatch):
     monkeypatch.setenv("PANTHEON_TELEMETRY_STORE", "http://127.0.0.1:9")
     r = client.post("/api/v1/write", content=BODY, headers=WRITE_HEADERS)

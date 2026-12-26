@@ -121,13 +121,16 @@ class RunFiles:
         # the file as it was when the run looked (`kept_by_checkpoint`): a
         # write over it can be put back from the Code window's review pane.
         self.kept: dict = {str(k): bool(v) for k, v in dict(carried.get("kept") or {}).items()}
+        # `B2762`. What this run has typed on the workstation's screen since it
+        # last pressed Enter: the start of the line the next step carries on.
+        self.typed: str = str(carried.get("typed") or "")
 
     def carried(self) -> dict:
         """What a run resumed from this run's card starts with."""
         return {"made": sorted(self.made), "seen": dict(self.seen),
                 "kinds": dict(self.kinds), "said": dict(self.said),
                 "listed": {k: list(v) for k, v in self.listed.items()},
-                "kept": dict(self.kept)}
+                "kept": dict(self.kept), "typed": self.typed}
 
     def in_workstation(self, tool: str = "write_file") -> bool:
         """Does this run's `tool` run in the person's workstation?"""
@@ -1346,6 +1349,47 @@ def forget_links(tool_name: Any, writes, files: Optional[RunFiles]) -> None:
 # in a copy of the loop's context, so a mutable holder is what the next call
 # (and the gate, which holds the same object) sees.
 _run_files: ContextVar = ContextVar("pantheon_run_files", default=None)
+
+
+#: The keys that type a character, by their X names. A name of one letter is its
+#: own character; any key not here types nothing.
+_TYPES = {"space": " ", "minus": "-", "slash": "/", "period": ".", "asterisk": "*", "asciitilde": "~",
+          "underscore": "_", "greater": ">", "bar": "|", "ampersand": "&", "semicolon": ";", "dollar": "$",
+          "equal": "=", "quotedbl": '"', "apostrophe": "'", "backslash": "\\", "colon": ":", "Tab": "\t"}
+_SENDS_LINE = frozenset({"Return", "KP_Enter", "ctrl+m", "ctrl+j"})
+_DROPS_LINE = frozenset({"ctrl+c", "ctrl+u"})
+_TYPED_MAX = 4000
+
+
+def typed_lines(before: str, action: str, text: Any) -> list:
+    """The lines a `type` or a `key` step makes of what was typed before it,
+    the last of them not sent yet."""
+    if not isinstance(text, str) or action not in ("type", "key"):
+        return [before]
+    if action == "type":
+        return re.split(r"[\r\n]", before + text)
+    lines = [before]
+    for key in text.split():
+        name = key.removeprefix("shift+")
+        if name != key and len(name) == 1:
+            name = name.upper()
+        if name in _SENDS_LINE:
+            lines.append("")
+        elif name in _DROPS_LINE:
+            lines[-1] = ""
+        elif name == "BackSpace":
+            lines[-1] = lines[-1][:-1]
+        else:
+            lines[-1] += _TYPES.get(name, name if len(name) == 1 else "")
+    return lines
+
+
+def note_typed(action: str, text: Any) -> None:
+    """The step went to the workstation's screen: the line it left unsent, so a
+    command typed in parts is read whole. Nothing outside a run."""
+    holder = _run_files.get()
+    if holder is not None:
+        holder.typed = typed_lines(holder.typed, action, text)[-1][-_TYPED_MAX:]
 
 
 def bind_run_files(holder: Optional[RunFiles]) -> None:

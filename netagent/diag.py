@@ -541,6 +541,11 @@ def _backups(ask: Ask, arg: str) -> Tuple[str, int]:
     return "\n".join(lines), 0
 
 
+#: Where LXD answers, once it is there. Ubuntu ships an `lxc` that installs LXD when
+#: root runs it, so the program alone is no sign of it, and is not started to see.
+LXD_AT = ("/var/snap/lxd/common/lxd/unix.socket", "/var/lib/lxd/unix.socket")
+
+
 def _guests(ask: Ask, arg: str) -> Tuple[str, int]:
     """Virtual machines and system containers, whatever runs them."""
     out = []
@@ -548,6 +553,8 @@ def _guests(ask: Ask, arg: str) -> Tuple[str, int]:
                         ("libvirt", ["virsh", "list", "--all"]), ("Incus", ["incus", "list", "--format", "compact"]),
                         ("LXD", ["lxc", "list", "--format", "compact"]), ("Xen", ["xe", "vm-list", "params=name-label,power-state,memory-static-max"]),
                         ("bhyve", ["vm", "list"]), ("jails", ["jls"])):
+        if argv[0] == "lxc" and not any(os.path.exists(at) for at in LXD_AT):
+            continue
         said, code = ask(argv)
         if code != 127:
             out.append(f"{title}:\n{said.rstrip() or '(none)'}")
@@ -845,9 +852,10 @@ def named(verb: str) -> str:
     return name if name in VERBS else ALSO.get(name, name)
 
 
-def programs(verb: str, arg: str = "", system: str = SYSTEM) -> List[List[str]]:
-    """Every argv that would answer `verb` with `arg` on `system`, best first,
-    or `Refusal`. Pure."""
+def question(verb: str, arg: str = "") -> Tuple[str, str]:
+    """One question by its own name, and its argument, each held to this table,
+    or `Refusal`. Whatever machine it is for: Pantheon asks here before anything
+    is sent, and the machine asks again. Pure."""
     name = named(verb)
     v = VERBS.get(name)
     if v is None:
@@ -864,7 +872,14 @@ def programs(verb: str, arg: str = "", system: str = SYSTEM) -> List[List[str]]:
             raise Refusal(f"“{arg}” is not {words}.")
         if arg and v.arg == "address:port":
             _place_of(arg)
-    argv = v.build(system, arg)
+    return name, arg
+
+
+def programs(verb: str, arg: str = "", system: str = SYSTEM) -> List[List[str]]:
+    """Every argv that would answer `verb` with `arg` on `system`, best first,
+    or `Refusal`. Pure."""
+    name, arg = question(verb, arg)
+    argv = VERBS[name].build(system, arg)
     if not argv:
         raise Refusal(f"“{name}” is not something {system or 'this system'} answers here.")
     return argv if isinstance(argv[0], list) else [argv]

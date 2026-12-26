@@ -128,6 +128,7 @@ def _drive_scheduler(monkeypatch, pre_start_setup=None):
             def cancel(self): pass
         return _T()
     monkeypatch.setattr("src.task_scheduler.asyncio.create_task", _fake_create_task)
+    monkeypatch.setattr("src.task_scheduler.spawn_tracked", _fake_create_task)
 
     async def _drive():
         await sch.start()

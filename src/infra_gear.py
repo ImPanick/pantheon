@@ -80,21 +80,31 @@ def _shipped() -> Tuple[Tuple[str, Tuple[str, ...]], ...]:
 def gear(entry: Dict[str, Any]) -> List[str]:
     """The names of the shipped sheets this thing fits, best first: what decides how it
     signs in and what only looks."""
+    return [name for _, name in _gear_placed(entry)]
+
+
+def _gear_placed(entry: Dict[str, Any]) -> List[Tuple[int, str]]:
     entry = {**entry, "cli": None}      # its web API's, whatever its command line is
-    return [s["name"] for s in sheets_for(entry, None, [{"name": n, "fits": f} for n, f in _shipped()])]
+    return [(n, s["name"]) for n, s in _placed(entry, [{"name": n, "fits": f} for n, f in _shipped()])]
+
+
+def _placed(entry: Dict[str, Any], sheets: List[Dict[str, Any]]) -> List[Tuple[int, Dict[str, Any]]]:
+    """`(which of the places said so, the sheet)`, the one its words name first at the front."""
+    found: List[Tuple[int, int, str, Dict[str, Any]]] = []
+    places = says(entry)
+    for sheet in sheets:
+        at = [(n, text.index(_words(word))) for n, text in enumerate(places) for word in sheet["fits"] if _words(word).strip() and _words(word) in text]
+        if at:
+            n, where = min(at)
+            found.append((n, where, sheet["name"], sheet))
+    return [(n, s) for n, _, _, s in sorted(found, key=lambda f: f[:3])]
 
 
 def sheets_for(entry: Dict[str, Any], owner: Optional[str], sheets: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """The sheets that fit this thing, the one its words name first at the front."""
-    found: List[Tuple[Tuple[int, int], str, Dict[str, Any]]] = []
-    places = says(entry)
-    for sheet in _sheets(owner) if sheets is None else sheets:
-        at = [(n, text.index(_words(word))) for n, text in enumerate(places) for word in sheet["fits"] if _words(word).strip() and _words(word) in text]
-        if at:
-            found.append((min(at), sheet["name"], sheet))
-    out = [s for *_, s in sorted(found, key=lambda f: f[:2])]
+    out = [s for _, s in _placed(entry, _sheets(owner) if sheets is None else sheets)]
     # One with a command line and no web address is spoken to in one way.
-    return out[:1] if places[0].strip() and not entry.get("url") else out
+    return out[:1] if says(entry)[0].strip() and not entry.get("url") else out
 
 
 def of(entries: List[Dict[str, Any]], owner: Optional[str], most: int = SHEETS_MOST) -> List[Dict[str, Any]]:
@@ -244,18 +254,63 @@ def dressed(entry: Dict[str, Any], req: Dict[str, Any]) -> Dict[str, Any]:
 _DOES = frozenset("""add apply ban block clear commit create delete destroy disable disconnect downgrade edit enable erase exec execute factoryreset flush forget
  halt import install kick kill modify move off on poweroff poweron powercycle purge reboot remove rename replace reset restart restore resume revert rollback save set shutdown
  start stop suspend toggle trigger unblock uninstall unset update upgrade upload wipe write""".split())
-_SAYS_WHAT = re.compile(r"^(action|act|cmd|command|do|func|function|method|mode|op|operation|task|type)$", re.I)
+#: Of those, the ones that say so wherever they stand: a query's own name, the end of
+#: a longer word, or the word an id or a name comes after.
+_PLAINLY = frozenset("""activate apply clear deactivate delete destroy disable enable erase exec execute factoryreset flush halt kill powercycle poweroff poweron
+ purge reboot remove reset restart restore rollback shutdown toggle uninstall wipe""".split())
+_SAYS_WHAT = re.compile(r"^(action|act|cmd|cmnd|command|do|exec|func|function|method|mode|op|operation|outlet|power|relay|switch|task|turn|type)$", re.I)
+_A_COMMAND = re.compile(r"^(cmd|cmnd|command|exec)$", re.I)
+_LOOKING = frozenset("describe display find get info list print query read search show stat state status version".split())
+#: After a word that does something, these ask how that stands.
+_HOW_IT_STANDS = frozenset("available check config count history info jobs last list log logs pending preview progress reason required results schedule settings state stats status tasks".split())
+_ENDING = frozenset("action asp aspx cgi do htm html json jsp lua php xml".split())
+
+
+def _parts(segment: str) -> List[str]:
+    """`system_reboot.cgi` and `factory-reset`, in words."""
+    out = re.findall(r"[a-z0-9]+", segment.lower())
+    return out[:-1] if len(out) > 1 and "." in segment and out[-1] in _ENDING else out
+
+
+def _acts(segment: str) -> bool:
+    """Whether the last word of a path does something: it is such a word or begins
+    with one, or ends in one (`system_reboot.cgi`, `Switch.Set`, and not
+    `safe_to_destroy`), or runs one into the next (`rebootNow`, and not `restorePoints`)."""
+    words = _parts(segment)
+    if not words:
+        return False
+    first = re.match(r"[a-z]+(?=[A-Z])", segment)
+    return words[0] in _DOES or "".join(words) in _DOES or words[-1] in _PLAINLY and "to" not in words or "." in segment and words[-1] in _DOES \
+        or bool(first) and first[0] in _PLAINLY - {"restore"}
+
+
+def _does(key: str, value: str) -> bool:
+    """Whether one name and value of a query ask for something to be done."""
+    said = re.findall(r"[a-z]+", value.lower())
+    if _SAYS_WHAT.match(key) and set(said) & _DOES:
+        return True
+    if _A_COMMAND.match(key) and len(value.split()) > 1 and not set(said[:1]) & _LOOKING:
+        return True                 # a command with something after it, and none that looks
+    # flag-spelling: what a device takes for "no", whichever; anything else is a yes, and asks
+    return "".join(_parts(key)) in _PLAINLY and value.strip().lower() not in ("0", "false", "no")
 
 
 def _only_reads(req: Dict[str, Any]) -> bool:
-    """A GET whose path and query ask for nothing to be done. The whole last word of
-    the path, and the values of a query's own word for what is wanted: `/api/updates`
-    and `?start=0` read, `/api/zones/delete` and `?action=reboot` do not."""
+    """A GET whose path and query ask for nothing to be done. The last word of the
+    path, or one before an id, and what a query says is wanted: `/api/updates` and
+    `?start=0` read, `/api/zones/delete`, `/reboot.cgi` and `?action=reboot` do not."""
     url = urlsplit(req["path"])
-    last = [w for w in unquote(url.path).rstrip("/").rsplit("/", 1)[-1].lower().replace("-", "_").split("_") if w]
-    if last and (last[0] in _DOES or "".join(last) in _DOES):
+    path = [s for s in unquote(url.path).split("/") if s]
+    if path and _acts(path[-1]) or len(path) > 1 and "".join(_parts(path[-2])) in _PLAINLY and not set(_parts(path[-1])) & _HOW_IT_STANDS:
         return False
-    return not any(_SAYS_WHAT.match(k) and set(re.findall(r"[a-z]+", v.lower())) & _DOES for k, v in parse_qsl(url.query, keep_blank_values=True))
+    # Some services end a name at a “;” too.
+    return not any(_does(k.strip(), v) for k, v in parse_qsl(url.query.replace(";", "&"), keep_blank_values=True))
+
+
+def _straight(path: str) -> bool:
+    """Whether a path is read the same by whoever reads it: nothing in it steps back
+    out of what it begins with, and nothing after a “#” that one drops and another sends on."""
+    return "#" not in path and not any(s.split(";")[0] in (".", "..") for s in re.split(r"[/\\]", unquote(unquote(urlsplit(path).path))))
 
 
 def _shows(lines: Any) -> bool:
@@ -272,6 +327,17 @@ def _once(pairs: Any) -> Dict[str, Any]:
     if len(out) != len(pairs):
         raise ValueError("a name twice")
     return out
+
+
+_PLAIN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,60}\Z")
+
+
+def _fields(pairs: List[Tuple[str, str]]) -> Optional[Dict[str, str]]:
+    """The fields of a query or a form, or None where a service could read a name as
+    another one here: one with a space, a bracket or a letter's other case in it."""
+    if not all(_PLAIN_NAME.match(k) for k, _ in pairs) or len({k.casefold() for k, _ in pairs}) != len(pairs):
+        return None
+    return dict(pairs)
 
 
 def _body(req: Dict[str, Any]) -> Any:
@@ -291,24 +357,21 @@ def _asked(req: Dict[str, Any]) -> Optional[Dict[str, str]]:
     if req["method"] == "POST":
         if pairs or not req.get("form") or not isinstance(req.get("body"), dict):
             return None
-        return {str(k): str(v) for k, v in req["body"].items()}
-    try:
-        return _once(pairs)
-    except ValueError:
-        return None
+        return _fields([(str(k), str(v)) for k, v in req["body"].items()])
+    return _fields(pairs)
 
 
 def _eos(req) -> bool:
-    b = _body(req)
     if req["method"] != "POST":
-        return True
-    cmds = ((b or {}).get("params") or {}).get("cmds") if isinstance(b, dict) and isinstance(b.get("params"), dict) else None
-    return req["path"] == "/command-api" and (b or {}).get("method") == "runCmds" and isinstance(cmds, list) and _shows([c for c in cmds if c != "enable"])
+        return _only_reads(req)
+    b = _body(req)
+    cmds = b["params"].get("cmds") if isinstance(b, dict) and isinstance(b.get("params"), dict) else None
+    return req["path"] == "/command-api" and isinstance(cmds, list) and b.get("method") == "runCmds" and _shows([c for c in cmds if c != "enable"])
 
 
 def _nxos(req) -> bool:
     if req["method"] != "POST":
-        return True
+        return _only_reads(req)
     b = _body(req)
     ask = b.get("ins_api") if isinstance(b, dict) and set(b) == {"ins_api"} else None
     return req["path"] == "/ins" and isinstance(ask, dict) and ask.get("type") in ("cli_show", "cli_show_ascii") \
@@ -320,37 +383,38 @@ def _junos(req) -> bool:
         return bool(re.match(r"/rpc/get-[a-z0-9-]+(@|\?|/|$)", req["path"]))
     tags = re.findall(r"<([^\s/>!?]+)", str(req.get("body") or ""))
     return bool(re.fullmatch(r"/rpc/?(\?.*)?", req["path"])) and bool(tags) and "<!" not in str(req["body"]) \
-        and re.fullmatch(r"\s*(<get-[\w-]+\s*/>\s*|<get-([\w-]+)>(?:(?!<get-)[\s\S])*?</get-\2>\s*)+", str(req["body"])) is not None
+        and re.fullmatch(r"\s*(<get-[\w-]+\s*/>\s*|<get-([\w-]+)>(?:(?!</?get-)[\s\S])*</get-\2>\s*)+", str(req["body"])) is not None
 
 
 def _panos(req) -> bool:
-    path = urlsplit(req["path"])
-    if path.path.startswith("/restapi/"):
+    path = unquote(urlsplit(req["path"]).path)
+    if path.startswith("/restapi/"):
         return req["method"] != "POST"
-    if path.path.rstrip("/") not in ("/api", "/esp/restapi.esp"):
+    if path.rstrip("/") not in ("/api", "/esp/restapi.esp"):
         return req["method"] != "POST" and _only_reads(req)
     ask = _asked(req)
     if ask is None:
         return False
     kind, act = ask.get("type"), ask.get("action")
-    return (kind == "op" and ask.get("cmd", "").lstrip().startswith("<show>") and "<request" not in ask["cmd"]) or (kind == "log" and act in (None, "get")) \
+    return (kind == "op" and re.fullmatch(r"\s*<show>(?:(?!</?show>)[\s\S])*</show>\s*", ask.get("cmd", "")) is not None and "<request" not in ask["cmd"]) or (kind == "log" and act in (None, "get")) \
         or (kind == "report" and act in (None, "get")) or (kind == "config" and act in ("get", "show"))
 
 
 def _vyos(req) -> bool:
     if req["method"] != "POST":
-        return True
+        return _only_reads(req)
     b = _body(req)
     return isinstance(b, dict) and (req["path"] == "/retrieve" and b.get("op") in ("showConfig", "returnValues", "returnValue", "exists")
-                                    or req["path"] == "/show" and b.get("op") == "show")
+                                    or req["path"] == "/show" and b.get("op") == "show" and isinstance(b.get("path"), list)
+                                    and all(isinstance(w, str) and re.fullmatch(r"[\w./:@-]+", w) for w in b["path"]))
 
 
 def _mikrotik(req) -> bool:
     if req["method"] != "POST":
-        return True
+        return req["path"].startswith("/rest/") or _only_reads(req)      # there a GET is its `print`
     b = _body(req)
     if req["path"] == "/rest/ping":
-        return isinstance(b, dict) and set(b) <= {"address", "count", "interface", "size"} and str(b.get("count") or "").isdigit() and int(b["count"]) <= 10
+        return isinstance(b, dict) and set(b) <= {"address", "count", "interface", "size"} and str(b.get("count") or "").isdecimal() and int(b["count"]) <= 10
     return bool(re.fullmatch(r"/rest(/[a-z0-9-]+)+/print", req["path"])) and (b is None or isinstance(b, dict) and set(b) <= {".proplist", ".query", "count-only"})
 
 
@@ -362,6 +426,9 @@ def _synology(req) -> bool:
 def _technitium(req) -> bool:
     if req["method"] == "POST" and not (req.get("form") and isinstance(req.get("body"), dict)):
         return False
+    said = parse_qsl(urlsplit(req["path"]).query, keep_blank_values=True) + [(str(k), str(v)) for k, v in (req["body"].items() if req["method"] == "POST" else ())]
+    if any(k.strip().casefold() == "import" and v.strip().casefold() != "false" for k, v in said):
+        return False                # a lookup that writes what it found into a zone
     return bool(re.search(r"/(list|get|getTop|query|resolve|export|download|viewDS|status)$|/metrics/[\w-]+$", urlsplit(req["path"]).path))
 
 
@@ -372,7 +439,7 @@ _KEA = re.compile(r"(status|version|config|config-hash|build-report|statistic|st
 def _kea(req) -> bool:
     b = _body(req)
     if req["method"] != "POST":
-        return True
+        return _only_reads(req)
     name = str(b.get("command") or "") if isinstance(b, dict) else ""
     return req["path"] == "/" and (name in ("list-commands", "config-test", "build-report", "stat-lease4-get", "stat-lease6-get", "subnet4-list", "subnet6-list", "network4-list",
                                             "network6-list") or "-get" in name and bool(_KEA.match(name)))
@@ -381,13 +448,18 @@ def _kea(req) -> bool:
 def _zabbix_looks(req) -> bool:
     b = _body(req)
     asks = b if isinstance(b, list) else [b]
-    return req["method"] != "POST" or urlsplit(req["path"]).path.endswith("/api_jsonrpc.php") and bool(asks) and all(
+    return _only_reads(req) if req["method"] != "POST" else urlsplit(req["path"]).path.endswith("/api_jsonrpc.php") and bool(asks) and all(
         isinstance(a, dict) and re.fullmatch(r"[a-z]+\.get", str(a.get("method") or "")) for a in asks)
 
 
 def _posts(*paths: str) -> Callable[[Dict[str, Any]], bool]:
     """These fixed paths look though they are a POST; a GET as everywhere."""
-    return lambda req: req["method"] != "POST" or req["path"] in paths
+    return lambda req: req["path"] in paths if req["method"] == "POST" else _only_reads(req)
+
+
+def _gets(path: str) -> Callable[[Dict[str, Any]], bool]:
+    """A GET as everywhere, and one path that reads though its last word does not say so."""
+    return lambda req: req["method"] != "POST" and (bool(re.fullmatch(path, req["path"])) or _only_reads(req))
 
 
 #: By the name of the sheet: whether a GET or a POST only looks. Read in the maker's
@@ -400,21 +472,25 @@ LOOKS: Dict[str, Callable[[Dict[str, Any]], bool]] = {
     if req["method"] == "POST" else _only_reads(req),
     "adguard-home": _posts("/control/clients/search", "/control/test_upstream_dns", "/control/version.json"),
     "netbox": _posts("/graphql/"),
+    "pfsense": _gets(r"/api/v2/[\w/]+/apply"),                          # whether changes wait to be applied
+    "proxmox-ve": _gets(r"/api2/json/nodes/[\w.-]+/apt/update"),        # the updates that wait
     "reverse-proxies": _posts("/adapt", "/v3/services/haproxy/configuration/raw?only_validate=true"),
 }
 
 
 def only_looks(entry: Dict[str, Any], req: Dict[str, Any]) -> bool:
     """Whether this request only asks. A GET, unless its maker is one that acts on
-    those or its words say it does something; a POST only in a shape held above."""
+    those or its words say it does something; a POST only in a shape held above.
+    Where the same words name two makers ("Palo Alto, kept in NetBox"), a GET is one
+    that only asks on both."""
     from src.infra_request import READS
-    if req["method"] not in (*READS, "POST") or req.get("save"):
+    if req["method"] not in (*READS, "POST") or req.get("save") or not _straight(req["path"]):
         return False
-    rule = next((LOOKS[name] for name in gear(entry) if name in LOOKS), None)
-    if rule is not None:
-        return rule(req)
-    # A maker with a sheet and no rule here was read, and keeps to the verbs.
-    return req["method"] in READS and (bool(gear(entry)) or _only_reads(req))
+    held = [(n, LOOKS[name]) for n, name in _gear_placed(entry) if name in LOOKS]
+    rules = [rule for n, rule in held if n == held[0][0]]
+    if req["method"] == "POST":
+        return any(rule(req) for rule in rules)
+    return all(rule(req) for rule in rules) if rules else _only_reads(req)
 
 
 #: Gear nothing here changes: a server's own controller can cut its power, its boot

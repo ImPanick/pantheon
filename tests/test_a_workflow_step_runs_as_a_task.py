@@ -207,7 +207,8 @@ async def test_each_delivery_takes_a_stand_in(task_db, monkeypatch):
                         lambda cfg, frm, to, raw, timeout=30: sent.append((to, raw)))
     await s._deliver_task_result(_stand_in(task_db, output_target="email"), "Hi", task_db)
     assert sent and sent[0][0] == ["me@example.com"] and "X-Pantheon-Ref: wf" in sent[0][1]
-    # Through an MCP tool.
+    # Through an MCP tool: an admin's delivery, as the tool is in a chat.
+    monkeypatch.setattr(ts, "owner_has_admin_task_privileges", lambda owner: True)
     import src.tool_utils as tool_utils
     calls = []
 

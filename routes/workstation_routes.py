@@ -191,7 +191,10 @@ stream routes ask for themselves what the middleware would: a session cookie
 that `validate_token` accepts (a bearer token is not a person, `B70`), and an
 `Origin` whose host is this request's own `Host` — a page on another site
 cannot open a person's desktop with their cookie. Then `_watched` (the
-browser's: `_browser_mine`), the same door the frames go through.
+browser's: `_browser_mine`), the same door the frames go through. A stream
+stays open for hours, so both are asked again every `VIEW_CHECK_S` for as long
+as it does (`_still_theirs`): a sign-in that ended, an access taken back or an
+admin who no longer is one closes it.
 
 **The token never reaches the browser**: a frame is the daemon's picture
 re-sent, and nothing else of its answer passes through; the stream is the
@@ -313,6 +316,10 @@ async def _body(request: Request) -> Dict[str, Any]:
 #: `(loop, websocket)`: closed when the owner takes control back or the pair
 #: ends, here or on another copy (`src.workstation_pairs.cut`).
 _guest_views: Dict[str, set] = {}
+
+
+#: How often an open live view is asked again whether its viewer may have it.
+VIEW_CHECK_S = 5.0
 
 
 def _cut_guest_views(pair_id: str) -> None:
@@ -610,7 +617,7 @@ def setup_workstation_routes() -> APIRouter:
         except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e))
         from src.settings import load_settings, save_settings
-        settings = dict(load_settings())
+        settings = load_settings()
         settings["workstation_backend"] = choice
         save_settings(settings)
         wa.wc.forget_vm_accel()
@@ -949,6 +956,23 @@ def setup_workstation_routes() -> APIRouter:
         websocket.state.api_token = False
         return user
 
+    def _still_theirs(websocket: WebSocket, door, granted):
+        """What `_relay` asks while a stream is open: None while the person
+        who opened it is still signed in and `door` still answers `granted`,
+        else `(code, reason)` to close with. A workstation that is down for a
+        moment (a 5xx) is not a right taken away."""
+        who = websocket.state.current_user
+
+        def ask() -> Optional[tuple]:
+            if _socket_person(websocket) != who:
+                return 4401, "Your sign-in ended. Sign in again to see this screen."
+            try:
+                now = door()
+            except HTTPException as e:
+                return None if e.status_code >= 500 else (4403, str(e.detail))
+            return None if now == granted else (4403, "Your access to this screen changed.")
+        return ask
+
     @router.websocket("/desktop/websockify")
     async def workstation_desktop_stream(websocket: WebSocket, person: str = ""):
         """The live desktop's stream, relayed (module docstring)."""
@@ -966,6 +990,12 @@ def setup_workstation_routes() -> APIRouter:
             return
         # `B2570`: a pair guest the owner handed control drives as the owner.
         viewer = "watch" if (person or "").strip() and not (pair and pair["control"]) else "person"
+
+        def seat() -> tuple:
+            _client, now, theirs = _looking(websocket, person)  # type: ignore[arg-type]
+            lost = pair and viewer == "person" and not (theirs and theirs["control"])
+            return now, "watch" if lost else viewer
+
         try:
             async with client.desktop_stream(account, viewer) as upstream:
                 await websocket.accept(subprotocol=P.DESKTOP_SUBPROTOCOL)
@@ -974,7 +1004,8 @@ def setup_workstation_routes() -> APIRouter:
                     _guest_views.setdefault(pair["id"], set()).add(
                         (asyncio.get_running_loop(), websocket))
                 try:
-                    await _relay(websocket, upstream)
+                    ended = await _relay(websocket, upstream,
+                                         _still_theirs(websocket, seat, (account, viewer)))
                 finally:
                     if pair:
                         _guest_views.get(pair["id"], set()).discard(
@@ -983,7 +1014,7 @@ def setup_workstation_routes() -> APIRouter:
             logger.info("workstation desktop of %s: %s", account, e.message)
             await _close_quietly(websocket, 1011, e.message)
             return
-        await _close_quietly(websocket, 1000, "")
+        await _close_quietly(websocket, *(ended or (1000, "")))
         logger.info("workstation desktop of %s: %s viewer gone", account, viewer)
 
     # ── `B2570`: the pair view, and who is looking ─────────────────────────────
@@ -1128,12 +1159,13 @@ def setup_workstation_routes() -> APIRouter:
             async with client.browser_screen_stream(account, "person") as upstream:
                 await websocket.accept(subprotocol=P.DESKTOP_SUBPROTOCOL)
                 logger.info("browser screen of %s: viewer connected", account)
-                await _relay(websocket, upstream)
+                ended = await _relay(websocket, upstream, _still_theirs(
+                    websocket, lambda: _browser_mine(websocket)[1], account))  # type: ignore[arg-type]
         except WorkstationError as e:
             logger.info("browser screen of %s: %s", account, e.message)
             await _close_quietly(websocket, 1011, e.message)
             return
-        await _close_quietly(websocket, 1000, "")
+        await _close_quietly(websocket, *(ended or (1000, "")))
         logger.info("browser screen of %s: viewer gone", account)
 
     @router.post("/browser")
@@ -1346,22 +1378,26 @@ def setup_workstation_routes() -> APIRouter:
             async with client.phone_screen_stream(account, "person") as upstream:
                 await websocket.accept(subprotocol=P.DESKTOP_SUBPROTOCOL)
                 logger.info("phone screen of %s: viewer connected", account)
-                await _relay(websocket, upstream)
+                ended = await _relay(websocket, upstream, _still_theirs(
+                    websocket, lambda: _phone_mine(websocket)[1], account))  # type: ignore[arg-type]
         except WorkstationError as e:
             logger.info("phone screen of %s: %s", account, e.message)
             await _close_quietly(websocket, 1011, e.message)
             return
-        await _close_quietly(websocket, 1000, "")
+        await _close_quietly(websocket, *(ended or (1000, "")))
         logger.info("phone screen of %s: viewer gone", account)
 
     return router
 
 
-async def _relay(websocket: WebSocket, upstream: Any) -> None:
+async def _relay(websocket: WebSocket, upstream: Any, still: Any) -> Optional[tuple]:
     """`D-2026-10-31-01`. Messages both ways between the person's browser and
     the workstation's stream until either side ends; whichever ends first ends
     the other. Bytes are passed as they came — RFB is the client's and the
-    display's business, and the workstation already decided who may drive."""
+    display's business, and the workstation already decided who may drive.
+
+    `still` (`_still_theirs`) is asked every `VIEW_CHECK_S`, off the loop; the
+    `(code, reason)` it ends the stream with is what this answers."""
 
     async def down() -> None:
         async for message in upstream:
@@ -1380,7 +1416,21 @@ async def _relay(websocket: WebSocket, upstream: Any) -> None:
             elif message.get("text") is not None:
                 await upstream.send(message["text"])
 
-    tasks = [asyncio.create_task(down()), asyncio.create_task(up())]
+    from src.jitter import sleep_jittered
+
+    async def check() -> tuple:
+        while True:
+            await sleep_jittered(VIEW_CHECK_S)
+            try:
+                over = await asyncio.to_thread(still)
+            except Exception:  # noqa: BLE001 — not an answer: asked again next time
+                logger.warning("A live view's access could not be checked", exc_info=True)
+                continue
+            if over:
+                return over
+
+    checking = asyncio.create_task(check())
+    tasks = [asyncio.create_task(down()), asyncio.create_task(up()), checking]
     try:
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
@@ -1391,6 +1441,7 @@ async def _relay(websocket: WebSocket, upstream: Any) -> None:
     for result in results:
         if isinstance(result, Exception) and not isinstance(result, asyncio.CancelledError):
             logger.debug("workstation desktop relay ended: %s", type(result).__name__)
+    return None if checking.cancelled() else checking.result()
 
 
 def _close_reason(text: str) -> str:

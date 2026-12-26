@@ -470,6 +470,7 @@ async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optiona
     if not await asyncio.to_thread(H.may_change, host, owner, admin=admin):
         return {"error": NOT_THEIRS.format(name=host["name"]), "exit_code": 1}
     from src import host_autopilot as AP
+    from src.device_secrets import said
     held = AP.current_claim.get()
     if held is not None and (held.get("host_id") != host.get("id") or args.get("action") != "play"):
         held = None     # a claim is for its own play on its own host
@@ -484,6 +485,8 @@ async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optiona
         result = await H.change(host, command)
         await asyncio.to_thread(_audit, host, owner, agent_id, n, command, result,
                                 args.get("playbook_id"), held)
+        # What a command prints may hold a password, as a log may (`hosts._shaped`).
+        result = {**result, **{k: said(result[k]) for k in ("output", "stderr", "error") if isinstance(result.get(k), str)}}
         code = result.get("exit_code")
         if result.get("error") or code not in (0,):
             refused = bool(result.get("refused") or result.get("held") or result.get("allowed") is False)

@@ -5012,7 +5012,7 @@ async function _loadScheduled(grid, sp) {
     const card = document.createElement('div');
     card.className = 'doclib-card memory-item';
 
-    const sendDate = new Date(it.send_at);
+    const sendDate = new Date(`${it.send_at}Z`);   // stored as UTC with no suffix
     const dateStr = sendDate.toLocaleString([], {
       month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
     });
@@ -5045,7 +5045,9 @@ async function _loadScheduled(grid, sp) {
       const ok = await styledConfirm(`Cancel scheduled email "${subject}"?`, { confirmText: 'Cancel Send', cancelText: 'Keep', danger: true });
       if (!ok) return;
       try {
-        await fetch(`${API_BASE}/api/email/scheduled/${it.id}`, { method: 'DELETE' });
+        const res = await fetch(`${API_BASE}/api/email/scheduled/${it.id}`, { method: 'DELETE' });
+        const said = await res.json().catch(() => ({}));
+        if (said.success === false && said.error) showToast?.(said.error);
         _loadEmails();
       } catch (err) { console.error(err); }
     });

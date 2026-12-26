@@ -766,9 +766,10 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
         raise HostError(str(no))
     # `B2675`. A group's per-member rights stay with the host while it stays
     # that group's, whatever else the edit changes.
-    if (owner.lower(), group_id) != ((ex.get("owner") or "").lower(), ex.get("group_id") or "") and "any_root" not in data:
-        # `B2731`. Whoever it belongs to now has not said that plans may be root on it.
-        options = {k: v for k, v in options.items() if k not in ("any_root", "root_reads")}
+    if (owner.lower(), group_id) != ((ex.get("owner") or "").lower(), ex.get("group_id") or ""):
+        # `B2731`. Whoever it belongs to now has not said that plans may be root on
+        # it, nor that its questions may be.
+        options = {k: v for k, v in options.items() if k not in ("any_root", "root_reads") or k in data}
     rights = (ex.get("options") or {}).get("rights")
     if rights and group_id and group_id == (ex.get("group_id") or ""):
         options = dict(options, rights=rights)
@@ -891,13 +892,21 @@ def delete_host(host_id: str) -> bool:
 async def diagnose(host: Dict[str, Any], verb: str, arg: str = "", *, person: bool = False) -> Dict[str, Any]:
     """Ask `host` one diagnose question through its backend. Never raises.
     `person`: their own press asked, which the verbs that connect onward need."""
-    from netagent.diag import PERSONS
-    if str(verb).strip().lower() in PERSONS and not person:
+    from netagent.diag import PERSONS, Refusal, question
+    try:
+        # Held to the table here too: what follows judges the question by its name,
+        # and only a name and an argument the table takes are ever sent.
+        verb, arg = question(verb, arg) if verb or arg else ("", "")      # no question: which ones it answers
+    except Refusal as no:
+        return {"error": str(no), "refused": True, "exit_code": 1}
+    if verb in PERSONS and not person:
         return {"error": f"“{verb}” is asked by a person, with “Check it” on the Network page.", "exit_code": 1}
-    refused = None if host.get("local") else backend_refusal(host.get("backend"), host.get("group_id"))
+    from src import oob
+    refused = None if host.get("local") else (backend_refusal(host.get("backend"), host.get("group_id"))
+                                              or await asyncio.to_thread(oob.look_refusal, host))        # `B2790`
     if refused:
         return {"error": refused, "exit_code": 1}
-    refused, arg = await _elsewhere(host, verb, arg)
+    refused, arg = await _elsewhere(host, verb, arg) if verb else (None, "")
     if refused:
         return {"error": refused, "exit_code": 1}
     return _said_plainly(host, verb, await _asked(host, verb, arg))
@@ -912,34 +921,73 @@ async def _elsewhere(host: Dict[str, Any], verb: str, arg: str) -> Tuple[Optiona
     address that was judged, so the name can't come to mean another in between.
     `(a sentence or None, what to ask)`."""
     from netagent import diag as D
-    asked = D.VERBS.get(D.named(verb))
-    if asked is None or asked.arg not in ("target", "address:port") or not arg:
+    asked = D.VERBS[verb]
+    if asked.arg not in ("target", "address:port"):
         return None, arg
-    try:
-        at = D._place_of(arg)[0] if asked.arg == "address:port" else arg
-        D.check(verb, arg, "Linux")
-    except D.Refusal as no:
-        return str(no), arg
+    at = D._place_of(arg)[0] if asked.arg == "address:port" else arg
     places, ask = [at], arg
     try:
         ipaddress.ip_address(at)
     except ValueError:
         if asked.name != "lookup":
             found = await _asked(host, "lookup", at)
-            places += list(dict.fromkeys(re.findall(r"^\s*([0-9A-Fa-f.:]*[.:][0-9A-Fa-f.:]+)\s", str(found.get("output") or ""), re.M)))[:16]
+            places += _addresses(found.get("output"))[:16]
             if len(places) == 1:
                 return (f"“{host.get('name')}” finds no address for {at}: " + " ".join(str(found.get("error") or found.get("output") or found.get("stderr")
                                                                                           or "nothing answered").split())[:200]), arg
             to = f"[{places[1]}]" if ":" in places[1] else places[1]
             ask = places[1] if asked.arg == "target" else (f"{at}@" if asked.name == "certificate" else "") + f"{to}:{arg.rsplit(':', 1)[1]}"
+    return await asyncio.to_thread(_no_look_there, host, places), ask
+
+
+def _no_look_there(host: Dict[str, Any], places: List[str]) -> Optional[str]:
     from src import networks as N
     for place in places:
         if not N.host_allowed(place):
-            return f"{place} is not in the networks this run may reach, so “{host.get('name')}” was not asked to look there.", arg
+            return f"{place} is not in the networks this run may reach, so “{host.get('name')}” was not asked to look there."
         no = N.untrusted_refusal(place)
         if no:
-            return no, arg
-    return None, ask
+            return no
+    return None
+
+
+def _addresses(said: Any) -> List[str]:
+    """The addresses that begin the lines of a lookup's answer, each once."""
+    out: Dict[str, None] = {}
+    for line in str(said or "").splitlines():
+        word = line.split(None, 1)[:1]
+        try:
+            if word and "%" not in word[0] and len(line.split(None, 1)) > 1:
+                ipaddress.ip_address(word[0])
+                out[word[0]] = None
+        except ValueError:
+            continue
+    return list(out)
+
+
+#: As much of an answer as is read on: the table there cuts its own at 12,000.
+ANSWER_CHARS = 13_000
+VERBS_MOST = 200
+
+
+def _shaped(got: Any) -> Dict[str, Any]:
+    """What a machine answered, held to what an answer is: a machine somebody else
+    got into sends what it likes, of any size and shape. A log or a service's own
+    command line may hold a password, which goes no further than here."""
+    from src.device_secrets import said
+    if not isinstance(got, dict):
+        return {"error": "it answered with something that is not an answer", "exit_code": 1}
+    out: Dict[str, Any] = {k: got[k] for k in ("allowed", "refused", "timed_out", "needs_root") if isinstance(got.get(k), bool)}
+    for k in ("verb", "output", "stderr", "error"):
+        if got.get(k) is not None:
+            text = got[k] if isinstance(got[k], str) else json.dumps(got[k])[:ANSWER_CHARS]
+            out[k] = said(text if len(text) <= ANSWER_CHARS else text[:ANSWER_CHARS] + "\n… [cut here]")
+    if "exit_code" in got:
+        out["exit_code"] = got["exit_code"] if isinstance(got["exit_code"], int) else 1
+    if isinstance(got.get("verbs"), list):
+        out["verbs"] = [{k: v[:300] if isinstance(v, str) else bool(v) if v is not None else None for k, v in row.items() if k in ("verb", "says", "arg", "arg_words", "required", "area")}
+                        for row in got["verbs"][:VERBS_MOST] if isinstance(row, dict)]
+    return out
 
 
 def _said_plainly(host: Dict[str, Any], verb: str, result: Dict[str, Any]) -> Dict[str, Any]:
@@ -957,7 +1005,11 @@ def _said_plainly(host: Dict[str, Any], verb: str, result: Dict[str, Any]) -> Di
 
 
 async def _asked(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, Any]:
-    """The question, put to the host the way it is reached."""
+    """The question, put to the host the way it is reached, and its answer."""
+    return _shaped(await _put(host, verb, arg))
+
+
+async def _put(host: Dict[str, Any], verb: str, arg: str) -> Dict[str, Any]:
     if host.get("backend") == "netagent":
         from src import netagent_client as N
         return await N.diag(host, verb, arg)

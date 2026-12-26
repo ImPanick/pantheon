@@ -8,6 +8,7 @@ command-allowlist guard. Each impl keeps its `do_*(content, owner)` shape;
 ADMIN_TOOL_HANDLERS wraps them into registry `execute(content, ctx)` adapters
 via one factory.
 """
+import asyncio
 import json
 import os
 import re
@@ -526,13 +527,13 @@ async def do_manage_webhooks(content: str, owner: Optional[str] = None) -> Dict:
             if not url:
                 return {"error": "url is required", "exit_code": 1}
             try:
-                url = validate_webhook_url(url)
+                url = await asyncio.to_thread(validate_webhook_url, url)
                 events = validate_events(events)
             except ValueError as e:
                 return {"error": str(e), "exit_code": 1}
             wid = str(_uuid.uuid4())[:8]
             hook = Webhook(id=wid, name=name or url, url=url,
-                           events=events, is_active=True,
+                           events=events, is_active=True, public_only=True,
                            created_at=utcnow_naive(), updated_at=utcnow_naive())
             db.add(hook)
             db.commit()

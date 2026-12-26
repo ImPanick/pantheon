@@ -19,10 +19,12 @@ from pathlib import Path
 from fastapi import APIRouter, Body, HTTPException, Request, Depends
 
 from src.auth_helpers import require_user
+from src.background_tasks import spawn_tracked
 from src.constants import COOKBOOK_STATE_FILE
 from pydantic import BaseModel
 
 from core.middleware import require_admin, require_operator
+from core.shared_store import holding
 from routes._validators import validate_remote_host, validate_ssh_port
 from core.platform_compat import (
     IS_WINDOWS,
@@ -414,7 +416,6 @@ def setup_cookbook_routes() -> APIRouter:
     router = APIRouter(tags=["cookbook"])
     _cookbook_state_path = Path(COOKBOOK_STATE_FILE)
     _state_get_cache = {"ts": 0.0, "mtime": 0.0, "value": None}
-    _hf_token_lock = threading.Lock()   # `B1258`: one token write at a time
     _tasks_status_cache = {"ts": 0.0, "value": None}
     _tasks_status_inflight = {"task": None}
 
@@ -2652,7 +2653,7 @@ def setup_cookbook_routes() -> APIRouter:
         # created. Skipped for diffusion (different image-endpoint cleanup
         # path) and pip-install tasks (no endpoint to drop).
         if endpoint_id and not is_image_endpoint and not is_pip_install:
-            asyncio.create_task(_serve_crash_watchdog(
+            spawn_tracked(_serve_crash_watchdog(
                 endpoint_id=endpoint_id,
                 session_id=session_id,
                 remote=remote,
@@ -3256,7 +3257,7 @@ def setup_cookbook_routes() -> APIRouter:
                     400, "That is not a Hugging Face token: a token is one word of letters, digits, "
                          "dots, dashes and underscores (hf_…). Nothing was changed.") from None
         from core.atomic_io import atomic_write_json
-        with _hf_token_lock:
+        with holding(_cookbook_state_path):
             try:
                 state = (json.loads(_cookbook_state_path.read_text(encoding="utf-8"))
                          if _cookbook_state_path.exists() else {})
@@ -3397,7 +3398,7 @@ def setup_cookbook_routes() -> APIRouter:
         # One lock for every read-modify-write of the file — the token's, this,
         # and the whole-state save's — so none of them writes back what another
         # just changed.
-        with _hf_token_lock:
+        with holding(_cookbook_state_path):
             try:
                 state = (json.loads(_cookbook_state_path.read_text(encoding="utf-8"))
                          if _cookbook_state_path.exists() else {})
@@ -3553,7 +3554,7 @@ def setup_cookbook_routes() -> APIRouter:
             # `B1258`. Under the file's one lock, against the file as it is
             # now: what the token's and the servers' doors keep is read here,
             # not when this request began.
-            with _hf_token_lock:
+            with holding(_cookbook_state_path):
                 try:
                     fresh = (json.loads(_cookbook_state_path.read_text(encoding="utf-8"))
                              if _cookbook_state_path.exists() else {})
@@ -3775,7 +3776,7 @@ def setup_cookbook_routes() -> APIRouter:
             if isinstance(t, dict) and t.get("sessionId")
         }
 
-        adopted_any = False
+        adopted_any, known = False, len(tasks)   # what is adopted goes after these
         for srv in servers:
             if not isinstance(srv, dict):
                 continue
@@ -3939,8 +3940,14 @@ def setup_cookbook_routes() -> APIRouter:
         if adopted_any:
             try:
                 from core.atomic_io import atomic_write_json
-                state["tasks"] = tasks
-                atomic_write_json(_cookbook_state_path, state)
+                # Onto the state as it is now: asking the hosts took seconds
+                # each, and a token, a server or a task saved meanwhile stays.
+                with holding(_cookbook_state_path):
+                    fresh = json.loads(_cookbook_state_path.read_text(encoding="utf-8"))
+                    now = fresh.get("tasks") if isinstance(fresh.get("tasks"), list) else []
+                    have = {t.get("sessionId") for t in now if isinstance(t, dict)}
+                    fresh["tasks"] = now + [t for t in tasks[known:] if t["sessionId"] not in have]
+                    atomic_write_json(_cookbook_state_path, fresh)
             except Exception as e:
                 logger.warning(f"orphan sweep: state write failed: {e}")
 

@@ -57,6 +57,8 @@ MAX_WEBHOOK_ALERTS = 500
 _RANK = {"critical": 2, "warning": 1}
 
 _lock = threading.Lock()
+#: Held from looking for a recent goal for an alert to having made one.
+_making_goal = threading.Lock()
 # source id -> {fingerprint: alert}; None until a source's first round.
 _firing: Dict[str, Optional[Dict[str, Dict[str, Any]]]] = {}
 _last_round: Dict[str, Any] = {"at": None, "sources": 0, "problems": []}
@@ -390,6 +392,11 @@ def _recent_goal(db, owner: str, title: str) -> bool:
 
 def _make_goal(alert: Dict[str, Any], auth_manager: Any) -> Optional[str]:
     """Sync, for a thread: the goal and its run, or None (cooldown, no owner)."""
+    with _making_goal:
+        return _make_goal_now(alert, auth_manager)
+
+
+def _make_goal_now(alert: Dict[str, Any], auth_manager: Any) -> Optional[str]:
     from core.database import SessionLocal
     from src.apollo import runs, tasks
     owner = goal_owner(alert)

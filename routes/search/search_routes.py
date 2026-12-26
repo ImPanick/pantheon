@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Search routes — /api/search/config GET, /api/search POST."""
 
+import asyncio
 import logging
 from typing import Dict, Any
 
@@ -68,8 +69,10 @@ def setup_search_routes() -> APIRouter:
             time_filter = str(time_filter).strip() or None
         try:
             report: Dict[str, Any] = {}
-            context, sources = comprehensive_web_search(
-                query, return_sources=True, time_filter=time_filter, report=report,
+            # In a worker thread: how long a search engine and the pages it
+            # names take to answer is theirs to choose.
+            context, sources = await asyncio.to_thread(
+                comprehensive_web_search, query, return_sources=True, time_filter=time_filter, report=report,
             )
             # `B492`: a search the limiter held says so, and until when.
             return {"context": context, "sources": sources, **({"sync": report["sync"]}
@@ -118,7 +121,7 @@ def setup_search_routes() -> APIRouter:
             # place every other caller uses (`Law 7`). Before this it was the
             # third different answer to "what string goes to the engine".
             sent = build_enhanced_query(query)
-            results = _call_provider(provider, sent, min(count, 20))
+            results = await asyncio.to_thread(_call_provider, provider, sent, min(count, 20))
             elapsed = round(time.time() - t0, 2)
             return {"results": results, "provider": provider, "query_sent": sent,
                     "time": elapsed}

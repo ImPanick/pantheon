@@ -38,14 +38,17 @@ from email.mime.multipart import MIMEMultipart
 
 from fastapi import APIRouter, Query, UploadFile, File, BackgroundTasks, HTTPException, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from src.background_tasks import spawn_tracked
 from src.constants import DATA_DIR
 from src import mail_auth, providers
+from src.imap_expunge import expunge_only
 from src import mail_tls as _mail_tls  # `B2096`: which certificate gets a password
 from src import mail_reach as _mail_reach  # `B2102`: which servers an account may reach
 
 from src.llm_core import llm_call_async
 from src.upload_limits import read_upload_limited, resolve_byte_limit
 from src.file_names import display_name as _file_display_name  # `B1000`
+from src.mail_schedule import WHEN_APPROVED, stored_send_time
 
 from routes.email_helpers import (
     _strip_think, _extract_reply, _extract_translation, _apply_email_style_mechanics,
@@ -772,7 +775,7 @@ def _record_email_received_events(owner: str, account_id: str | None, folder: st
                     "an event — none of the %d listed had been seen before, so they cannot be told "
                     "from older mail", not_announced, folder, account_key, len(keys))
             try:
-                loop = asyncio.get_running_loop()
+                asyncio.get_running_loop()
 
                 async def _run_away_reply_check():
                     try:
@@ -787,7 +790,7 @@ def _record_email_received_events(owner: str, account_id: str | None, folder: st
                     except Exception:
                         logger.warning("Auto away-reply pass after email_received failed", exc_info=True)
 
-                loop.create_task(_run_away_reply_check())
+                spawn_tracked(_run_away_reply_check())
             except RuntimeError:
                 logger.debug("No running event loop for immediate away-reply check")
         return (len(announced), not_announced) if count else (0, 0)
@@ -1633,7 +1636,7 @@ def _move_email_message(conn, uid: str, dest: str, role: str = "") -> bool:
         return False
     status, _ = conn.uid("STORE", _uid_bytes(uid), "+FLAGS", "\\Deleted")
     if status == "OK":
-        conn.expunge()
+        expunge_only(conn, [uid])
         return True
     return False
 
@@ -3660,7 +3663,7 @@ def setup_email_routes():
                     await _asyncio.sleep(0.35)
 
         try:
-            _asyncio.create_task(_warm())
+            spawn_tracked(_warm())
         except RuntimeError:
             pass
 
@@ -3824,12 +3827,18 @@ def setup_email_routes():
                 # the same to `Q3 – chart.png`. Only an image reaches here
                 # (the `image/` check above, `FORBIDDEN.md` Part 2), so it
                 # stays `inline`, named by the ASCII fold.
-                from src.file_names import ascii_filename
+                from src.file_names import ascii_filename, attachment_disposition
                 shown = _attachment_name(msg, idx) or filepath.name
+                # An SVG, like any `image/…+xml`, is a picture in an `<img>` and
+                # a page of this app's own address when it is opened, so opened
+                # it is a download. An `<img>` reads no disposition: the mail
+                # shows the same.
+                disposition = (attachment_disposition(shown, "image") if "xml" in ct.lower()
+                               else f'inline; filename="{ascii_filename(shown, "image")}"')
                 return FileResponse(
                     path=str(filepath),
                     media_type=ct,
-                    headers={"Content-Disposition": f'inline; filename="{ascii_filename(shown, "image")}"'},
+                    headers={"Content-Disposition": disposition},
                 )
             raise HTTPException(status_code=404, detail="Inline image not found")
         except HTTPException:
@@ -4347,7 +4356,8 @@ def setup_email_routes():
                 if not gone:
                     if not _store_email_flag(conn, uid, "\\Deleted", add=True):
                         return {"success": False, "error": "Could not delete email"}
-                    conn.expunge()
+                    if not expunge_only(conn, [uid]):
+                        return {"success": False, "error": "Could not delete email"}
             _email_index_delete(owner, account_id, folder, uid)
             _invalidate_list_cache(account_id, folder)
             return {"success": True, "already_deleted": True} if gone else {"success": True}
@@ -4386,6 +4396,7 @@ def setup_email_routes():
 
             with _imap(account_id, owner=owner) as conn:
                 sent_folder = _detect_sent_folder(conn)
+                trash = _resolve_mail_folder(conn, "Trash", "trash")
                 candidates = ["INBOX", sent_folder, "All Mail", "[Gmail]/All Mail"]
                 seen = set()
                 for folder_name in candidates:
@@ -4417,17 +4428,16 @@ def setup_email_routes():
                             uids.update(_search_uids(conn, f'(FROM {addr_q} SUBJECT {_search_quote("Reminder:")})'))
                         if not uids:
                             continue
+                        going = []
                         for uid in sorted(uids, key=lambda b: int(b)):
-                            if permanent:
-                                conn.uid("STORE", uid, "+FLAGS", "\\Deleted")
-                            else:
-                                copy_st, _ = conn.uid("COPY", uid, _q("Trash"))
-                                if copy_st == "OK":
-                                    conn.uid("STORE", uid, "+FLAGS", "\\Deleted")
-                                else:
-                                    conn.uid("STORE", uid, "+FLAGS", "\\Deleted")
-                            deleted += 1
-                        conn.expunge()
+                            # Not permanent means into Trash: one that did not
+                            # get there stays where it is.
+                            if not permanent and conn.uid("COPY", uid, _q(trash))[0] != "OK":
+                                continue
+                            if conn.uid("STORE", uid, "+FLAGS", "\\Deleted")[0] == "OK":
+                                going.append(uid)
+                        if expunge_only(conn, going):
+                            deleted += len(going)
                     except Exception as e:
                         logger.warning(f"Skipped reminder cleanup in {folder_name!r}: {e}")
             _invalidate_list_cache(account_id)
@@ -4821,28 +4831,12 @@ def setup_email_routes():
             _acct = req.get("account_id")
             if _acct:
                 _assert_owns_account(_acct, owner)
-            # Validate parseable + reject past times (the poller fires
-            # anything in the past immediately on the next tick — a
-            # 1970-dated schedule would deliver right now).
-            from datetime import datetime as _dt, timezone as _tz
+            # A past time is refused (the poller fires anything in the past on
+            # its next tick), and the rest is stored as the poller compares it.
             try:
-                parsed_at = _dt.fromisoformat(send_at.replace("Z", "+00:00"))
-            except ValueError:
-                return {"success": False, "error": "send_at must be ISO8601"}
-            now_utc = _dt.now(_tz.utc) if parsed_at.tzinfo else utcnow_naive()
-            # Tiny 30s grace so a user clicking Send right at the chosen
-            # minute doesn't trip the past-time guard.
-            if parsed_at < now_utc:
-                return {"success": False, "error": "send_at must be in the future"}
-            # Normalize to naive UTC before storing: the poller selects due
-            # rows with a lexicographic string compare against a naive
-            # datetime.utcnow().isoformat(), so storing the raw client string
-            # makes "+02:00" schedules fire hours late, negative offsets fire
-            # hours early, and a "Z" suffix compares after the fractional
-            # seconds of the poller timestamp.
-            if parsed_at.tzinfo:
-                parsed_at = parsed_at.astimezone(_tz.utc).replace(tzinfo=None)
-            send_at = parsed_at.isoformat()
+                send_at = stored_send_time(send_at)
+            except ValueError as e:
+                return {"success": False, "error": str(e)}
 
             sid = _uuid.uuid4().hex[:16]
             conn = sqlite3.connect(SCHEDULED_DB)
@@ -4903,12 +4897,22 @@ def setup_email_routes():
         import sqlite3
         try:
             conn = sqlite3.connect(SCHEDULED_DB)
-            conn.execute(
-                "DELETE FROM scheduled_emails WHERE id = ? AND status = 'pending' AND owner = ?",
+            # A failed one goes too: it is listed, and this is its only way off
+            # the list. One a poller has taken to send is not cancelled, and
+            # says so rather than answering as if it were.
+            gone = conn.execute(
+                "DELETE FROM scheduled_emails WHERE id = ? AND status IN ('pending', 'failed') "
+                "AND owner = ?",
                 (sid, owner or ""),
-            )
+            ).rowcount
+            left = None if gone else conn.execute(
+                "SELECT status FROM scheduled_emails WHERE id = ? AND owner = ?",
+                (sid, owner or "")).fetchone()
             conn.commit()
             conn.close()
+            if left and left[0] in ("sending", "sent"):
+                return {"success": False, "error": "Too late to cancel: it is being sent."
+                        if left[0] == "sending" else "Too late to cancel: it was already sent."}
             return {"success": True}
         except Exception as e:
             logger.error(f"cancel_scheduled {sid!r} failed: {e}")
@@ -4939,11 +4943,10 @@ def setup_email_routes():
 
     # ── Agent send-confirm: list/approve/cancel ──────────────────────────
     # When `agent_email_confirm` is on, the MCP send_email tool drops the
-    # composed email into scheduled_emails with status='agent_draft' (a
-    # far-future send_at so the poller never picks it up). These endpoints
-    # let the chat UI surface them for the user and either approve (flip
-    # to status='pending' with send_at=now so the poller delivers it) or
-    # cancel (status='cancelled').
+    # composed email into scheduled_emails with status='agent_draft', which
+    # the poller never picks up. These endpoints let the chat UI surface them
+    # for the user and either approve (flip to status='pending', due now or at
+    # the time it was written for) or cancel (status='cancelled').
     @router.get("/pending")
     async def list_pending_agent_drafts(owner: str = Depends(require_owner)):
         """Every agent-composed email waiting for a decision (`H01`).
@@ -4964,7 +4967,7 @@ def setup_email_routes():
             conn = sqlite3.connect(SCHEDULED_DB)
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
-                """SELECT id, to_addr, cc, bcc, subject, body, created_at, account_id
+                """SELECT id, to_addr, cc, bcc, subject, body, created_at, account_id, send_at
                    FROM scheduled_emails
                    WHERE status = 'agent_draft' AND owner = ?
                    ORDER BY created_at DESC""",
@@ -4976,6 +4979,8 @@ def setup_email_routes():
             for row in pending:
                 age = _draft_age_seconds(row.get("created_at"))
                 row["age_seconds"] = age
+                if row["send_at"] >= WHEN_APPROVED:
+                    row["send_at"] = None       # it goes when it is approved
                 if age is not None and (oldest is None or age > oldest):
                     oldest = age
             return {"pending": pending, "count": len(pending),
@@ -5019,19 +5024,28 @@ def setup_email_routes():
             logger.error(f"discard_all_agent_drafts failed: {e}")
             return {"success": False, "error": "Mail operation failed"}
 
-    @router.post("/pending/{sid}/approve")
+    def _a_person(request: Request) -> None:
+        """The draft waits for the person because the assistant wrote it: its
+        own loopback, which arrives as that person, does not answer for them."""
+        from src.auth_helpers import only_a_person_can, request_is_a_person
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("send a message that is waiting for approval"))
+
+    @router.post("/pending/{sid}/approve", dependencies=[Depends(_a_person)])
     async def approve_agent_draft(sid: str, owner: str = Depends(require_owner)):
-        """Approve a draft staged by the agent: flip status → pending and
-        backdate send_at so the scheduled-send poller picks it up
-        immediately."""
+        """Approve a draft staged by the agent: flip status → pending. One
+        written for a time still to come waits in the scheduled queue for it;
+        any other goes at the poller's next look."""
         import sqlite3
+        now = utcnow_naive().isoformat()
         try:
             conn = sqlite3.connect(SCHEDULED_DB)
             cur = conn.execute(
                 """UPDATE scheduled_emails
-                   SET status = 'pending', send_at = ?
+                   SET status = 'pending',
+                       send_at = CASE WHEN send_at < ? THEN max(send_at, ?) ELSE ? END
                    WHERE id = ? AND status = 'agent_draft' AND owner = ?""",
-                (utcnow_naive().isoformat(), sid, owner or ""),
+                (WHEN_APPROVED, now, now, sid, owner or ""),
             )
             conn.commit()
             affected = cur.rowcount

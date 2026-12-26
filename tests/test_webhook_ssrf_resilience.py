@@ -175,4 +175,4 @@ def test_the_admin_route_allows_it_and_the_agent_tool_does_not():
     route = (root / "routes" / "webhook" / "webhook_routes.py").read_text()
     tool = (root / "src" / "agent_tools" / "admin_tools.py").read_text()
     assert "validate_webhook_url(url, allow_lan=True)" in route and "is_lan_destination(url)" in route
-    assert "validate_webhook_url(url)" in tool and "allow_lan" not in tool
+    assert "asyncio.to_thread(validate_webhook_url, url)" in tool and "allow_lan" not in tool

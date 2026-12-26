@@ -564,18 +564,21 @@ export function handleStreamSteerable(data) {
  */
 export function handleSteerApplied(data) {
   _steerConfirmSeen = true;
-  const landed = _steerPending;
-  const fromQueue = _steerPendingQueued;
-  _steerPending = 0;
-  _steerPendingQueued = 0;
-  if (!landed) return;
+  // The words the step picked up, as the loop names them. One steered while
+  // this event was on its way is not among them: it waits for the next step.
+  const steers = data && Array.isArray(data.steers) ? data.steers.map(String) : null;
+  const landed = steers ? Math.min(_steerPending, steers.length) : _steerPending;
+  const fromQueue = Math.min(_steerPendingQueued, landed);
+  _steerPending -= landed;
+  _steerPendingQueued -= fromQueue;
+  if (!landed && !(steers && steers.length)) return;
   const round = Number((data && data.round) || 0);
   // `B1741`. The queue's rows that were steered leave the queue now, not at
-  // acceptance: the loop consumes every pending steer at one step, so all of
-  // them landed together. chat.js listens.
+  // acceptance: the ones this step picked up, by their words. chat.js listens.
   try {
-    window.dispatchEvent(new CustomEvent('pantheon:steer-applied', { detail: { count: landed, queued: fromQueue, round } }));
+    window.dispatchEvent(new CustomEvent('pantheon:steer-applied', { detail: { count: landed, queued: fromQueue, round, ...(steers ? { steers } : {}) } }));
   } catch (_) {}
+  if (!landed) return;
   try {
     uiModule.showToast && uiModule.showToast(
       (landed === 1 ? 'Your steer was picked up' : `${landed} steers were picked up`)

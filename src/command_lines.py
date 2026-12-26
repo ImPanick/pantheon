@@ -83,6 +83,7 @@ class Line(C.Console):
 
     def __init__(self, entry: Dict[str, Any], row: Any):
         self.entry, self.id, self.name = entry, entry["id"], entry["name"]
+        self.as_kept = row.way
         self.way = {"way": "ssh", "via": entry["id"], **json.loads(row.way)}
         self.family, self.apollo, self.via = row.family, row.apollo, entry
         self.facts: Dict[str, str] = json.loads(row.facts or "{}")
@@ -279,7 +280,7 @@ async def session(line: Line, *, owner: Optional[str], who: str, agent: Optional
     """An opened command line at a prompt, signed out of afterwards. One at a time on
     one device: the next waits its turn."""
     ends = time.monotonic() + TURN_SECONDS
-    while line.port_key in C._open and time.monotonic() < ends:
+    while C._on(line.port_key) and time.monotonic() < ends:
         await asyncio.sleep(0.2)
     s = LineSession(line, who)
     await s.open(owner, agent=agent, session_id=session_id)
@@ -344,6 +345,8 @@ async def try_it(owner: str, entry_id: str) -> Dict[str, Any]:
             row = db.query(InfraCommandLine).filter(InfraCommandLine.account == I.account(owner), InfraCommandLine.entry_id == entry_id).first()
             if row is None:
                 raise ConsoleRefused("Its command line was removed meanwhile.", 409)
+            if row.way != c.as_kept:
+                raise ConsoleRefused(f"The command line of “{c.name}” was set up anew while it was tried, so what answered was not kept. Try it again.", 409)
             row.family, row.facts, row.tested_at = c.family, json.dumps(found), utcnow_naive()
             db.commit()
             return _public(row)

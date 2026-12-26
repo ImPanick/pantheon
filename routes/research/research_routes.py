@@ -26,6 +26,7 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from core.atomic_io import atomic_write_text
 from core.middleware import INTERNAL_TOOL_USER
 from src.endpoint_resolver import resolve_endpoint
 from src.auth_helpers import get_current_user
@@ -514,7 +515,9 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         return {"ok": True}
 
     @router.get("/api/research/library")
-    async def research_library(
+    # A plain `def`: it reads every report there is, everyone's, and
+    # did so on the event loop each time somebody opened the Library.
+    def research_library(
         request: Request,
         search: Optional[str] = Query(None),
         sort: str = Query("recent"),
@@ -602,7 +605,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
             if data.get("owner") != user:
                 raise HTTPException(404, "Research not found")
             data["archived"] = bool(archived)
-            path.write_text(json.dumps(data), encoding="utf-8")
+            atomic_write_text(str(path), json.dumps(data))
         except HTTPException:
             raise
         except Exception as e:

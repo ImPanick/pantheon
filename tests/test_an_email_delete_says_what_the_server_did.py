@@ -105,6 +105,9 @@ class Mailbox:
             if self.store == "OK":
                 self.flagged.add(uid)
             return self.store, [b""]
+        if command == "EXPUNGE":          # UID EXPUNGE: the ones it names
+            self.present -= self.flagged & {uid}
+            return "OK", [b""]
         raise AssertionError(f"unexpected IMAP command {command}")
 
     def expunge(self):

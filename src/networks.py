@@ -293,14 +293,18 @@ def closed_ranges() -> List[str]:
     the zones Apollo is not let into (`B2797`), for the kernel to hold
     (`workstation/netrules.clean_closed`). An admin's alone: the kernel holds
     them for everyone."""
+    from workstation.netrules import clean_closed
+    return clean_closed(_closed_of(install_networks()))
+
+
+def _closed_of(nets: Iterable[Network]) -> List[str]:
     out: List[str] = []
-    for net in (n for n in install_networks() if n.trust == OOB or (n.apart and not n.apollo)):
+    for net in (n for n in nets if n.trust == OOB or (n.apart and not n.apollo)):
         out += [str(c) for c in net.cidrs]
         for host in net.hosts:
             with contextlib.suppress(ValueError):
                 out.append(str(ipaddress.ip_network(host.strip("[]"))))
-    from workstation.netrules import clean_closed
-    return clean_closed(out)
+    return out
 
 
 def oob_network_of(*hosts: str) -> Optional[str]:
@@ -538,7 +542,7 @@ def _oob_ranges_problems(where: str, cidrs: List[Any]) -> List[str]:
             "controllers are in." for r in ranges if _too_wide(r)]
 
 
-def validate_networks(value: Any) -> List[str]:
+def validate_networks(value: Any, *, install: bool = True) -> List[str]:
     """Problems with a proposed `networks` value, as sentences an operator reads.
 
     `P17-09`. **Lenient on read, strict on write, and the asymmetry is the
@@ -554,6 +558,9 @@ def validate_networks(value: Any) -> List[str]:
     So this runs only at the write boundary and it never mutates. It returns
     every problem rather than the first, because a form that reports one typo per
     round trip is a form people give up on.
+
+    `install`: the list everyone shares, whose closed ranges the kernel holds
+    (`closed_ranges`), and it holds only so many.
     """
     problems: List[str] = []
     if isinstance(value, str):
@@ -625,6 +632,12 @@ def validate_networks(value: Any) -> List[str]:
         enabled = raw.get("enabled", True)
         if not isinstance(enabled, bool):
             problems.append(f"{where}: enabled must be true or false.")
+    if install and not problems:
+        from workstation.netrules import CLOSED_MAX
+        many = len(_closed_of(_built(value, False)))
+        if many > CLOSED_MAX:
+            problems.append(f"The networks closed to Apollo hold {many} ranges and single addresses, and {CLOSED_MAX} can be kept "
+                            "closed. Give one of them its range, such as 192.0.2.0/24, in place of its addresses.")
     return problems
 
 
