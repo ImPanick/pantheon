@@ -93,6 +93,7 @@ CONFIGS = {
     "samba": ["testparm", "-s", "--suppress-prompt"], "postfix": ["postfix", "check"], "chrony": ["chronyd", "-p"],
     "sudo": ["visudo", "-c"], "fstab": ["findmnt", "--verify"], "prometheus": ["promtool", "check", "config", "/etc/prometheus/prometheus.yml"],
 }
+_DOOR = re.compile(r"^((?:\d{1,3}\.){3}\d{1,3}|\[[0-9a-fA-F:]{2,39}\]):([1-9][0-9]{0,4})$")
 
 ARG_KINDS = {
     "unit": (_UNIT, "a service name, like nginx or nginx.service"),
@@ -106,6 +107,7 @@ ARG_KINDS = {
     "word": (_WORD, "one word to look for, like timeout"),
     "folder": (re.compile("^(" + "|".join(FOLDERS) + ")$"), "one of " + ", ".join(FOLDERS)),
     "config": (re.compile("^(" + "|".join(CONFIGS) + ")$"), "one of " + ", ".join(CONFIGS)),
+    "door": (_DOOR, "an address and a port, like 192.0.2.10:443"),
 }
 
 
@@ -307,6 +309,30 @@ def _proxmox(system: str, arg: str):
     return ["pvesh", "get", "/cluster/resources", "--output-format", "text"]
 
 
+#: `B2786`. One connection, closed as it opens: nothing is sent, nothing read.
+_TRY = ("import errno, socket, sys\n"
+        "try:\n"
+        "    socket.create_connection((sys.argv[1], int(sys.argv[2])), 4).close()\n"
+        "    print('open')\n"
+        "except ConnectionRefusedError:\n"
+        "    print('refused')\n"
+        "except (TimeoutError, socket.timeout):\n"
+        "    print('silent')\n"
+        "except (OSError, OverflowError) as e:\n"
+        "    print('no route' if getattr(e, 'errno', 0) in (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EACCES, errno.EPERM) "
+        "else 'silent')\n")
+
+
+def _open(system: str, arg: str):
+    at, port = _DOOR.match(arg).groups()
+    return [sys.executable, "-I", "-c", _TRY, at.strip("[]"), port]
+
+
+#: `B2786`. Verbs that open a connection somewhere else: a person's press asks
+#: them (`zones.check`), never an agent, for whom one would be a way to look round
+#: a network from inside it (`hosts.diagnose`).
+PERSONS = ("open",)
+
 VERBS: Dict[str, Verb] = {v.name: v for v in (
     Verb("uptime", "how long the host has been up, and its load", None, False, _uptime),
     Verb("memory", "memory and swap in use", None, False, _memory),
@@ -328,6 +354,7 @@ VERBS: Dict[str, Verb] = {v.name: v for v in (
     Verb("container_logs", "one container's last 200 log lines", "container", True, _container_logs),
     Verb("zfs", "ZFS pools that are not healthy", None, False, _zfs),
     Verb("smart", "one disk's SMART health and attributes", "disk", True, _smart),
+    Verb("open", "whether a connection from here to an address and port gets through", "door", True, _open),
     Verb("proxmox", "a Proxmox cluster's nodes, guests and storage", None, False, _proxmox),
 )}
 

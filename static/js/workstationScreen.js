@@ -57,12 +57,15 @@ import * as Modals from './modalManager.js?v=20261009census';
 import uiModule from './ui.js';
 import { makeWindowDraggable } from './windowDrag.js';
 import {
-  changeStartingPoint, confirmAndResetMine, confirmAndRestartMine, readComputerUse,
-  setComputerUse,
+  changeStartingPoint, confirmAndPowerOffMine, confirmAndResetMine, confirmAndRestartMine,
+  powerOnMine, readComputerUse, readPower, setComputerUse,
 } from './workstation.js';
 import { mountPairPanel, onPairs, pairWith, pairs, readPairs } from './workstationPair.js';
 
 export const MODAL_ID = 'workstation-screen-modal';
+/** The address that opens this window. */
+export const ROUTE = '#/workstation';
+const isScreenRoute = (hash) => String(hash || '') === ROUTE;
 
 // The cadence, in milliseconds. A few frames a second is the row; a frame
 // through Pantheon took about 200 ms under load in `P20-01`'s measurement, so
@@ -99,6 +102,7 @@ const GLYPHS = {
   save: '<path d="M7 4.5h10v15.5l-5-3.6-5 3.6z"/>',
   reset: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.2 4.2v4.5h4.5"/>',
   restart: '<path d="M12 3.5v7"/><path d="M7.4 6.3a7.5 7.5 0 1 0 9.2 0"/>',
+  off: '<circle cx="12" cy="12" r="7.5"/><path d="M9.8 9.8h4.4v4.4H9.8z"/>',
   hand: '<path d="M8.5 12.5V6.8a1.3 1.3 0 0 1 2.6 0V11M11.1 10.6V5.4a1.3 1.3 0 0 1 2.6 0v5.2M13.7 10.6V6.9a1.3 1.3 0 0 1 2.6 0v6.6a6 6 0 0 1-6 6h-.5a5 5 0 0 1-3.9-1.9l-2.4-3a1.4 1.4 0 0 1 2.1-1.8l1.3 1.4"/>',
   giveback: '<path d="M9 7.5L4.5 12 9 16.5"/><path d="M4.8 12h9.7a5 5 0 0 1 0 10"/>',
   agent: '<path d="M12 3.5l7.5 4.2v8.6L12 20.5l-7.5-4.2V7.7z"/><path d="M12 12l7.5-4.3M12 12v8.5M12 12L4.5 7.7"/>',
@@ -258,7 +262,9 @@ let _win = null;          // { modal, content, header, status, statusText, take,
 let _digest = '';         // the frame on screen
 let _size = { w: 1280, h: 800 };   // the screen's own pixels, from the last frame
 let _holder = null;       // 'agent' | 'person' | null (not known yet)
-let _state = 'checking';  // 'checking' | 'up' | 'down' | 'off' | 'not_permitted'
+let _state = 'checking';  // 'checking' | 'up' | 'down' | 'off' | 'powered_off' | 'not_permitted'
+let _power = null;        // `B2762`: `GET /api/workstation/power`'s answer, or null (not asked, not known)
+let _waking = false;      // the person pressed *Turn it on* and it has not answered yet
 let _timer = null;
 let _inFlight = false;
 let _soon = false;
@@ -350,8 +356,13 @@ async function _detail(res) {
   return detail;
 }
 
-function _stateFor(status) {
+function _stateFor(res) {
+  const status = res.status;
   if (status === 403) return 'not_permitted';
+  // `B2762`. Turned off, by the person or an agent of theirs: the one refusal
+  // this window has a button for. The server names it beside its sentence.
+  const code = res.headers && typeof res.headers.get === 'function' ? res.headers.get('X-Workstation-Code') : '';
+  if (code === 'powered_off') return 'powered_off';
   if (status === 409) return 'off';
   return 'down';
 }
@@ -380,6 +391,13 @@ function _render() {
   // `B1725`, `B1733`: this person's own switch and starting point — never
   // on a screen they only watch.
   _hidden(_win.save, !up || !!_watching);
+  // `B2762`. Off is for a machine of the person's own; where people share one
+  // system there is no power to cut without cutting everyone's.
+  _hidden(_win.powerOff, !up || !!_watching || !_power || _power.scope !== 'machine');
+  _hidden(_win.off, _state !== 'powered_off');
+  _hidden(_win.powerOn, !!_watching);
+  _win.powerOn.disabled = _waking;
+  _win.powerOnText.textContent = _waking ? 'Turning it on\u2026' : 'Turn it on';
   // `PHW-CTL`. The rarer acts live behind ⋯; it goes when both are gone.
   _hidden(_win.moreWrap, _win.save.hidden && _win.reset.hidden);
   if (_win.moreWrap.hidden) _menu(false);
@@ -454,6 +472,7 @@ function _setUp() {
     _error = false;
     _holderAt = 0;
     _say(_holderSentence);
+    _askPower();
     // The workstation may stream now where it did not (rebuilt, restarted).
     if (!_live) _askDesktop();
   }
@@ -511,7 +530,7 @@ function _kick(ms = 0) {
 async function _readHolder() {
   const res = await fetch(`/api/workstation/control${_whose()}`, { credentials: 'same-origin' });
   if (!res.ok) {
-    _setRefused(_stateFor(res.status), await _detail(res));
+    _setRefused(_stateFor(res), await _detail(res));
     return false;
   }
   _applyHolder(await res.json());
@@ -536,7 +555,7 @@ async function _tick() {
       _showFrame(await res.json());
       if (_state !== 'up') _setUp();
     } else {
-      _setRefused(_stateFor(res.status), await _detail(res));
+      _setRefused(_stateFor(res), await _detail(res));
       wait = TIMING.RETRY_MS;
     }
     if (_state === 'up' && (_holder === null || Date.now() - _holderAt >= TIMING.HOLDER_MS)) {
@@ -1147,6 +1166,50 @@ export async function restartWorkstation() {
   return true;
 }
 
+async function _askPower() {
+  if (!_win || _watching) return;
+  const answer = await readPower();
+  if (!_win) return;
+  _power = answer;
+  _render();
+}
+
+/** *Turn off*: the person's own VM shut down cleanly, behind a question that
+ *  names what is open in it. It stays off until someone turns it on. */
+export async function powerOffWorkstation() {
+  const answer = await confirmAndPowerOffMine(() => { _say('Turning your VM off…'); });
+  if (!answer) return false;
+  if (!answer.ok) { _sayError(answer.message); _kick(0); return false; }
+  _digest = '';
+  _dropFrame();
+  _live = '';
+  _setRefused('powered_off', answer.message);
+  _kick(TIMING.RETRY_MS);
+  return true;
+}
+
+/** *Turn it on*, from the window that says it is off. */
+export async function powerOnWorkstation() {
+  if (_waking) return false;
+  _waking = true;
+  _say('Turning your VM on…');
+  _render();
+  const answer = await powerOnMine();
+  _waking = false;
+  if (!answer.ok) { _sayError(answer.message); _render(); _kick(0); return false; }
+  _digest = '';
+  _state = 'checking';
+  _error = false;
+  // The picture from before it was turned off is not its screen now.
+  if (_win) { _hidden(_win.img, true); _hidden(_win.empty, false); }
+  _say(answer.message);
+  _render();
+  _askDesktop();
+  _askPower();
+  _kick(0);
+  return true;
+}
+
 /** *Reset to clean*, behind the Settings panel's own confirmation. */
 export async function resetToClean() {
   const answer = await confirmAndResetMine();
@@ -1230,7 +1293,7 @@ function _menu(open) {
     }).catch(() => {});
   }
   if (on) {
-    const first = [_win.save, _win.reset].find((x) => !x.hidden);
+    const first = [_win.restart, _win.save, _win.reset].find((x) => !x.hidden);
     try { if (first) first.focus(); } catch (_) {}
   }
 }
@@ -1334,6 +1397,9 @@ function _build() {
   const restart = _menuItem('wsv-restart', 'restart', 'Restart…',
     'Start the workstation again. Nothing is erased. Asks first.',
     () => { restartWorkstation(); });
+  const powerOff = _menuItem('wsv-power-off', 'off', 'Turn off…',
+    'Shut the VM down until it is needed again. Asks first.',
+    () => { powerOffWorkstation(); });
   const save = _menuItem('wsv-save', 'save', 'Save starting point…', 'Make the workstation as it is now what Reset puts back.',
     () => { saveStartingPoint(); });
   const rule = _el('div', 'ctl-menu-rule');
@@ -1342,11 +1408,12 @@ function _build() {
     () => { resetToClean(); });
   reset.dataset.tone = 'danger';
   menu.appendChild(restart);
+  menu.appendChild(powerOff);
   menu.appendChild(save);
   menu.appendChild(rule);
   menu.appendChild(reset);
   menu.addEventListener('keydown', (e) => {
-    const items = [save, reset].filter((x) => !x.hidden);
+    const items = [restart, powerOff, save, reset].filter((x) => !x.hidden);
     const at = items.indexOf(document.activeElement);
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _menu(false); try { more.focus(); } catch (_) {} return; }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -1361,6 +1428,7 @@ function _build() {
   give.hidden = true;
   reset.hidden = true;
   save.hidden = true;
+  powerOff.hidden = true;
   cu.hidden = true;
   paste.hidden = true;
   copy.hidden = true;
@@ -1416,6 +1484,19 @@ function _build() {
   caption.setAttribute('role', 'status');
   caption.setAttribute('aria-live', 'polite');
   stage.appendChild(caption);
+  // `B2762`. In the screen's place while the VM is off: the way back on.
+  const off = _el('div', 'wsv-off');
+  off.hidden = true;
+  const offMark = _el('span', 'wsv-off-mark');
+  offMark.innerHTML = _glyph('off');   // a constant above, never server text
+  off.appendChild(offMark);
+  off.appendChild(_el('strong', 'wsv-off-title', 'The VM is off'));
+  const powerOn = _el('button', 'memory-toolbar-btn wsv-power-on');
+  powerOn.type = 'button';
+  const powerOnText = _el('span', 'ctl-lbl', 'Turn it on');
+  powerOn.appendChild(powerOnText);
+  powerOn.addEventListener('click', (e) => { e.preventDefault(); powerOnWorkstation(); });
+  off.appendChild(powerOn);
   const hint = _el('p', 'wsv-hint');
   hint.id = 'wsv-hint';
   hint.hidden = true;
@@ -1441,6 +1522,7 @@ function _build() {
   content.appendChild(bar);
   content.appendChild(pairBox);
   content.appendChild(stage);
+  content.appendChild(off);
   content.appendChild(hint);
   content.appendChild(note);
   modal.appendChild(content);
@@ -1461,7 +1543,7 @@ function _build() {
   }
 
   return { modal, content, header, status, statusText, take, give, reset, save, cu, paste, copy,
-    hold, thumb, agentSide, youSide, more, menu, moreWrap,
+    restart, powerOff, off, powerOn, powerOnText, hold, thumb, agentSide, youSide, more, menu, moreWrap,
     stage, screen, img, empty, hint, note, whoLabel, who, agent, hand, caption, pairBox, pairToggle };
 }
 
@@ -1505,6 +1587,8 @@ function _teardown() {
   _holderSentence = '';
   _error = false;
   _state = 'checking';
+  _power = null;
+  _waking = false;
   _soon = false;
   _watching = '';
   if (modal.parentNode) modal.parentNode.removeChild(modal);
@@ -1546,7 +1630,13 @@ export function openWorkstationScreen({ focus = false } = {}) {
     _offerPeople();
     _offerPairs();       // `B2570`
     _askComputerUse();   // `B1725`
+    _askPower();         // `B2762`
     _scheduleActivity(0);   // `B1754`
+  }
+  // `B2760`. In the cockpit the window sits in the workspace column, which may
+  // be tucked away or showing another surface: it is asked to show this one.
+  if (typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    document.dispatchEvent(new CustomEvent('pantheon:show-surface', { detail: { surface: 'vm' } }));
   }
   if (focus && _win) {
     // Opened from the keyboard somewhere `a11y.js` does not watch (a tool
@@ -1555,6 +1645,20 @@ export function openWorkstationScreen({ focus = false } = {}) {
     try { (handle || _win.take).focus(); } catch (_) {}
   }
   return true;
+}
+
+/**
+ * `B2760`. An agent starts a job the person asked for in the VM: its screen
+ * comes up so they can watch, without taking the focus from what they type.
+ * Not on a phone, a narrow or a touch screen, where it would cover the chat
+ * or squeeze it (the note's button is there), and a window they minimized stays minimized. Answers whether it came up.
+ */
+export function showWork() {
+  if (_win) return !_isMinimized();
+  try {
+    if (window.innerWidth < 1024 || window.matchMedia('(pointer: coarse)').matches) return false;
+  } catch (_) { /* a page that can't say is a desktop */ }
+  return openWorkstationScreen({ focus: false });
 }
 
 /**
@@ -1701,6 +1805,22 @@ if (typeof document !== 'undefined' && document && typeof document.addEventListe
   });
 }
 if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+  // `B2762`. A notice about the VM links here (`#/workstation`): it opens the
+  // window over whatever the page shows, and the address goes back to that.
+  const fromHash = (ev) => {
+    if (!isScreenRoute(window.location && window.location.hash)) return;
+    const was = ev && typeof ev.oldURL === 'string' && ev.oldURL.includes('#') ? ev.oldURL.slice(ev.oldURL.indexOf('#')) : '';
+    const back = isScreenRoute(was) ? '' : was;
+    try {
+      window.history.replaceState(window.history.state, '', back || `${window.location.pathname}${window.location.search}`);
+    } catch (_) {}
+    openWorkstationScreen({ focus: true });
+  };
+  window.addEventListener('hashchange', fromHash);
+  if (typeof document !== 'undefined' && document && isScreenRoute(window.location && window.location.hash)) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => fromHash(null), { once: true });
+    else fromHash(null);
+  }
   // A person who leaves the page while holding the screen cannot hand it
   // back; the page does, on the way out.
   window.addEventListener('pagehide', () => {
@@ -1727,7 +1847,7 @@ export const _test = {
     note: _win && !_win.note.hidden ? _win.note.textContent : null }),
 };
 
-export default { openWorkstationScreen, closeWorkstationScreen, takeOver, handBack, resetToClean,
+export default { openWorkstationScreen, showWork, powerOffWorkstation, powerOnWorkstation, closeWorkstationScreen, takeOver, handBack, resetToClean,
   restartWorkstation,
   toggleComputerUse, saveStartingPoint,   // `B1725`, `B1733`
   watchPerson, pasteToDesktop, copyFromDesktop };

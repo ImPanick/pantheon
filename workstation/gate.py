@@ -69,6 +69,8 @@ from workstation.agentd import VERSION, WorkstationError, bearer, load_or_create
 logger = logging.getLogger("pantheon.workstation.gate")
 
 MODE_FILENAME = "mode"
+#: `B2791`: the ranges refused in every mode, one a line.
+CLOSED_FILENAME = "closed"
 #: Before Pantheon has said anything, and with nothing kept: the narrowest.
 BOOT_MODE = "none"
 
@@ -87,7 +89,7 @@ class Gate:
         self._self_test = self_test
         self._resolvers = resolvers
         self._lock = threading.Lock()
-        self._state: Dict = {"mode": None, "self_test": None, "applied_at": None}
+        self._state: Dict = {"mode": None, "self_test": None, "applied_at": None, "closed": None}
 
     def kept_mode(self) -> str:
         try:
@@ -96,9 +98,18 @@ class Gate:
             return BOOT_MODE
         return mode if mode in P.NETWORK_MODES else BOOT_MODE
 
-    def _keep(self, mode: str) -> None:
+    def kept_closed(self) -> List[str]:
+        """What was closed last. A list that can't be read is an error, not an
+        empty one: the gate does not open what an admin closed."""
+        try:
+            text = (self.state_dir / CLOSED_FILENAME).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return []
+        return netrules.clean_closed(text.split())
+
+    def _keep(self, mode: str, name: str = MODE_FILENAME) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        path = self.state_dir / MODE_FILENAME
+        path = self.state_dir / name
         tmp = path.with_name("." + path.name + ".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -130,15 +141,45 @@ class Gate:
             logger.info("network mode %s in force (self-test: %s)", mode, tested)
             return self.health()
 
+    def set_closed(self, raw: object) -> Dict:
+        """`B2791`. Refuse these ranges whatever the mode, read back from the
+        kernel and tested before it is said."""
+        try:
+            closed = netrules.clean_closed(raw)
+        except ValueError as e:
+            raise WorkstationError("bad_request", f"“closed” is a list of network ranges: {e}.")
+        with self._lock:
+            try:
+                netrules.apply(netrules.closed_ruleset(closed), run=self._run, nft=self._nft)
+                if not netrules.closed_in_force(closed, run=self._run, nft=self._nft):
+                    raise netrules.RulesError("the kernel has something else loaded")
+                if closed:
+                    self._self_test()
+            except netrules.RulesError as e:
+                self._state["closed"] = None
+                logger.error("closed ranges were not put in force: %s", e)
+                raise WorkstationError("unavailable", f"The workstation's network gate could not close the "
+                                                      f"out-of-band network: {e}.")
+            self._keep("\n".join(closed), CLOSED_FILENAME)
+            self._state["closed"] = closed
+            logger.info("%d range(s) closed in every mode", len(closed))
+            return self.health()
+
     def start(self) -> Dict:
+        # What is closed is closed before the mode opens anything.
+        self.set_closed(self.kept_closed())
         return self.set_mode(self.kept_mode())
 
     def health(self) -> Dict:
         # `B1021`: `refused` is the kernel's count of sends and connections its
         # rules refused since the mode was written — read fresh, so Pantheon
         # can compare it either side of a command whose output says nothing.
+        # `closed` is read back too: a list the kernel no longer has is None.
+        closed = self._state["closed"]
+        if closed and not netrules.closed_in_force(closed, run=self._run, nft=self._nft):
+            closed = None
         return {"ok": True, "agent": P.GATE_AGENT_NAME, "protocol": P.PROTOCOL_VERSION,
-                "version": VERSION, "enforcement": "gate", **self._state,
+                "version": VERSION, "enforcement": "gate", **self._state, "closed": closed,
                 "refused": netrules.refused(netrules.GATE_TABLE, run=self._run, nft=self._nft)}
 
 
@@ -185,7 +226,10 @@ class GateHandler(BaseHTTPRequestHandler):
                 raise WorkstationError("bad_request", "The request body is not JSON.")
             if not isinstance(body, dict):
                 raise WorkstationError("bad_request", "The request body is a JSON object.")
-            self._send(200, self.gate.set_mode(body.get("mode")))
+            if "closed" in body:       # first, so nothing is open between the two
+                self.gate.set_closed(body["closed"])
+            self._send(200, self.gate.set_mode(body.get("mode")) if "mode" in body or "closed" not in body
+                       else self.gate.health())
         except WorkstationError as e:
             self._send(P.ERRORS[e.code], P.error_body(e.code, e.message))
         except Exception as e:  # noqa: BLE001 — the caller gets a sentence, the log the trace

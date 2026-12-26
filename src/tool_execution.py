@@ -1528,6 +1528,14 @@ async def execute_tool_block(
         return _refused(block, {"error": held_back, "exit_code": 1, "blocked": True,
                                 "policy": "labels"}, session_id=session_id, owner=owner)
 
+    # `B2790`. Nothing but a console goes to an out-of-band network: asked of
+    # every call, an approved one and a hire's included.
+    from src import oob
+    closed_off = await asyncio.to_thread(oob.call_refusal, getattr(block, "tool_type", None),
+                                         getattr(block, "content", None))
+    if closed_off:
+        return _refused(block, {"error": closed_off, "exit_code": 1, "blocked": True,
+                                "policy": "out_of_band"}, session_id=session_id, owner=owner)
     # `B2907`. What could not run whatever the person says is told to the model now,
     # and never put in front of them as a thing to allow.
     if not approval_claimed and getattr(block, "tool_type", None) in ("infra", "host"):

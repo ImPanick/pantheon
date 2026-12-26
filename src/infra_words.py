@@ -181,7 +181,7 @@ def held(messages: List[str], action: str, ref: Any, data: Dict[str, Any]
     if "scheme" in want and not said.says(want["scheme"]):
         kept.pop("scheme")       # a check finds it out
     if want.get("kind") and want["kind"] not in I.KINDS and not said.says(want["kind"]):
-        kept.pop("kind")         # a word of the model's own; a known kind is only a picture
+        kept.pop("kind")         # a word of the model's own
     if "notes" in want and not said.says(want["notes"]):
         _off("notes", "the note")
     if "inside" in want and not said.says(want["inside"]):
@@ -193,6 +193,22 @@ def held(messages: List[str], action: str, ref: Any, data: Dict[str, Any]
         if not kept["connects"]:
             kept.pop("connects")
     return bool(action == "add" or kept), kept, left
+
+
+def has_consoles(db, owner: Optional[str]) -> bool:
+    from core.database import InfraConsole
+    return db.query(InfraConsole).filter(InfraConsole.account == I.account(owner)).first() is not None
+
+
+def guards_an_edge(row: Any, kept: Dict[str, Any]) -> bool:
+    """Whether this makes a firewall, router, switch or access point something
+    else, or puts it at another address: Pantheon guards it by both."""
+    from src.zones import GEAR
+    is_now = I.shown_kind({"kind": row.kind, "name": row.name, "port": row.port, "inside": row.inside_id}, False)
+    after = {"kind": kept.get("kind", row.kind), "name": kept.get("name", row.name), "port": kept.get("port", row.port),
+             "inside": row.inside_id}
+    return is_now in GEAR and (I.shown_kind(after, False) not in GEAR
+                               or bool(kept.get("address")) and kept["address"].lower() != (row.address or "").lower())
 
 
 def put(owner: Optional[str], session_id: Optional[str], action: str, data: Dict[str, Any], *,
@@ -207,6 +223,11 @@ def put(owner: Optional[str], session_id: Optional[str], action: str, data: Dict
             row = I._must_find(I._rows(db, I.account(owner)), ref)
             ref = row.name
         own, kept, left = held(messages, action, ref, data)
+        # `B2789`: only the person says what their zones' gear is, or where; and, with
+        # a console set up, what the way back runs through (`console_trials`).
+        if own and (action == "update" and guards_an_edge(row, kept) or (kept.get("connects") or kept.get("inside"))
+                    and action == "update" and has_consoles(db, owner)):
+            own = False
         if own:
             if action == "add":
                 entry, change = I.add(db, owner, kept, by="apollo", via=via, session_id=session_id)
@@ -263,6 +284,14 @@ def new_addresses(owner: Optional[str], words: str) -> List[str]:
     return out[:10]
 
 
+def zones_in(owner: Optional[str], words: str) -> List[str]:
+    """The zones kept apart (`B2797`) and out-of-band networks these words name."""
+    from src import networks as N
+    from src import zones as Z
+    tokens = _tokens(words)
+    return [n.name for n in Z.kept_apart(N.declared_networks(owner=owner)) if _says(tokens, n.name)][:6]
+
+
 def turn_messages(owner: Optional[str], words: str, agent: Optional[str] = None) -> List[Dict[str, Any]]:
     """What a turn is told about the person's map, or nothing when their words
     touch none of it: the entries they named, as their own material, and what
@@ -285,6 +314,11 @@ def turn_messages(owner: Optional[str], words: str, agent: Optional[str] = None)
         note.append("The message names something on the person's infrastructure map. To see whether it is up, "
                     "use `infra` with action \"check\" and its name; \"show\" gives the way in, and \"change\" makes a change on it, as a plan they approve. Say what was "
                     "checked and what came back, and never that something is up without a check.")
+    zones = zones_in(owner, words)
+    if zones:
+        note.append(f"The message names {' and '.join(f'“{z}”' for z in zones)} on the person's Network page, a network kept apart from "
+                    "the others. `infra` with action \"zones\" says what may talk to it and what is not in place yet. Its edge is "
+                    "changed only by an `infra change` plan they approve: no command, fix or schedule of yours touches it.")
     if fresh:
         note.append(f"The person gave {'an address' if len(fresh) == 1 else 'addresses'} not on their map: "
                      f"{', '.join(fresh)}. If they are telling you about a machine or service of theirs, put "
@@ -297,4 +331,4 @@ def turn_messages(owner: Optional[str], words: str, agent: Optional[str] = None)
 
 
 __all__ = ["Said", "held", "learns", "named_in", "near", "new_addresses", "person_words", "put",
-           "turn_messages"]
+           "turn_messages", "zones_in"]

@@ -443,12 +443,12 @@ CLAIMS: Tuple[Claim, ...] = (
     Claim(
         id="tests",
         area="Verification apparatus",
-        headline="Test files 792 -> 2639, and a suite of 20,309 passing with nothing red.",
+        headline="Test files 792 -> 2656, and a suite of 20,309 passing with nothing red.",
         stock="792 test files.",
-        pantheon=("2639 test files, and 20,309 tests passing, 0 failing, 113 skipped, "
+        pantheon=("2656 test files, and 20,309 tests passing, 0 failing, 113 skipped, "
                   "0 xfailed when the suite was last run whole — 2026-10-18, at `c66fe54`."),
         before="792 test files",
-        after="2639 test files · 20,309",
+        after="2656 test files · 20,309",
         provenance="diffed",
         repro=f"git ls-tree -r --name-only {FORK_POINT} | grep -c '^tests/test_.*\\.py$' && python3 -m pytest -q",
         evidence=("tests",),
@@ -524,7 +524,7 @@ CLAIMS: Tuple[Claim, ...] = (
     Claim(
         id="host-guard",
         area="Reaching the host",
-        headline="Agents can run commands on the host. 52 rules they cannot reach say what never runs.",
+        headline="Agents can run commands on the host. 55 rules they cannot reach say what never runs.",
         stock="The shell runs in the container and cannot reach the host. There is no host agent.",
         pantheon=(
             "A small standard-library process on the host answers a narrow protocol. "
@@ -532,7 +532,7 @@ CLAIMS: Tuple[Claim, ...] = (
             "be asked."
         ),
         before="no host reach",
-        after="52 compiled-in rules · 0 bypasses",
+        after="55 compiled-in rules · 0 bypasses",
         provenance="counted",
         repro="python3 -c \"from netagent import guard; print(len(guard.rules()))\"",
         evidence=("netagent/guard.py", "netagent/execute.py", "src/host_exec_policy.py"),
@@ -552,14 +552,14 @@ CLAIMS: Tuple[Claim, ...] = (
     Claim(
         id="guard-opaque",
         area="Reaching the host",
-        headline="Five of the 52 rules aren't about danger. They keep the other 47 enforceable.",
+        headline="Five of the 55 rules aren't about danger. They keep the other 50 enforceable.",
         stock="—",
         pantheon=(
             "`base64 -d | sh`, `powershell -EncodedCommand`, `curl | sh`, `eval` of a "
             "variable and `xxd -r` are refused as a category."
         ),
         before="—",
-        after="5 opaque · 47 nuclear",
+        after="5 opaque · 50 nuclear",
         provenance="counted",
         repro="python3 -c \"from netagent import guard; print(len(guard._OPAQUE), len(guard._NUCLEAR))\"",
         evidence=("netagent/guard.py",),
@@ -575,11 +575,11 @@ CLAIMS: Tuple[Claim, ...] = (
     Claim(
         id="guard-rules-fire",
         area="Reaching the host",
-        headline="Four of the 52 rules were dead on arrival. A test now proves all 52 fire.",
+        headline="Four of the 55 rules were dead on arrival. A test now proves all 55 fire.",
         stock="—",
-        pantheon="Every rule carries a real example and a test walks all 52.",
+        pantheon="Every rule carries a real example and a test walks all 55.",
         before="4 rules matched nothing",
-        after="52 of 52 proven to fire",
+        after="55 of 55 proven to fire",
         provenance="measured",
         repro="python3 -m pytest tests/test_the_host_can_be_reached_but_not_widened.py -q",
         evidence=("netagent/guard.py", "tests/test_the_host_can_be_reached_but_not_widened.py"),

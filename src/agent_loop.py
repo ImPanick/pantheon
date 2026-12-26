@@ -75,6 +75,7 @@ from src.tool_policy import (
     WEB_TOOL_NAMES,
     ToolPolicy,
     TurnToolAccess,
+    AGENT_KIT,
     WITHHELD_BY_CALLER,
     WITHHELD_BY_FEATURE,
     WITHHELD_BY_PLAN_MODE,
@@ -82,6 +83,7 @@ from src.tool_policy import (
     WITHHELD_BY_PRIVILEGE,
     WITHHELD_BY_STEP_TOOLS,
     WITHHELD_BY_TURN,
+    WITHHELD_BY_VM_ASK,
     WITHHELD_BY_WORKSTATION,
     turn_tool_access,
 )
@@ -662,6 +664,10 @@ def consume_steers_for_round(session_id: Optional[str], messages: List[Dict]) ->
     return applied
 
 
+#: How a steer's wrapping starts, so its words can be read without it (`B2760`).
+STEER_OPENING = "[Course correction from the user"
+
+
 def steer_directive(text: str) -> str:
     """Wrap one steer for delivery to the model.
 
@@ -678,7 +684,7 @@ def steer_directive(text: str) -> str:
     message is converted to one.
     """
     return (
-        "[Course correction from the user, sent while you were still working. "
+        STEER_OPENING + ", sent while you were still working. "
         "It reached you at a step boundary, so anything already done stands. "
         "It supersedes earlier instructions that conflict with it. Continue "
         "from where you are — do not restart the task unless this says to.]\n\n"
@@ -1981,6 +1987,8 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "addresses works out networks exactly, so never do it in your head: "
         '{"action": "addresses", "network": "10.0.0.0/22", "parts": 4} splits it, "sizes": [100, 50] fits networks to '
         "that many machines, and the network alone says who uses it and which addresses are free.\n"
+        "A thing with a console: read with “say”, one line that only looks. rehearse types a plan's “type” lines on a spare like it, "
+        "and only then can change type them on the thing.\n"
         "read asks a thing's own web API, signed in with its login: "
         '{"action": "read", "name": "FIREWALL NAME", "request": "GET /api/status"}.\n'
         "change makes a change on the things themselves: the whole plan in one call, which the person sees and "
@@ -1988,6 +1996,8 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "machine or the one it runs in) or “request” (to its web API), and “undo”, how to put it back. “add” is what "
         "will be new on the map, “check” what must be up after. Look first (show, read, host diagnose): never guess a "
         "command, a path or a port.\n"
+        "zones says what the person drew on the Network page (a DMZ, a lab, any zone), what of it is not in place yet and how to plan "
+        "it. The edge of a zone is changed only by a change plan they approve, never by host fix or a command.\n"
         '{"action": "change", "title": "Run a wiki, open to the office", "steps": ['
         '{"on": "MACHINE NAME", "do": "docker run -d --name wiki -p 8080:80 wiki", "undo": "docker rm -f wiki"}, '
         '{"on": "FIREWALL NAME", "request": "POST /api/rules", "body": {"to": "10.0.0.5:8080", "do": "allow"}, '
@@ -2121,7 +2131,10 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "but screenshot returns a screenshot of the result — look at it before the next "
         "action. Add \"screen\": \"phone\" to work the person's Android phone instead: a "
         "click is a tap, a drag a swipe, right_click is Back and middle_click is Home. "
-        "For commands and files use bash, python and the file tools instead."
+        "power_status, power_on, power_off and restart are the VM's own switch; restart answers "
+        "with the screen once it is back, and the person is told. "
+        "For commands and files use bash, python and the file tools instead, unless the person "
+        "asked for the work to be done in the VM, where they can watch it."
     ),
 }
 
@@ -2416,7 +2429,7 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
     (`TurnToolAccess.reasons_for`), never guessed."""
     from src.tool_policy import (
         WITHHELD_BY_FEATURE, WITHHELD_BY_PLAN_MODE, WITHHELD_BY_POLICY,
-        WITHHELD_BY_PRIVILEGE, WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_WORKSTATION,
+        WITHHELD_BY_PRIVILEGE, WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_VM_ASK, WITHHELD_BY_WORKSTATION,
     )
     if outside_step:
         return "not in this agent's own tools."
@@ -2438,6 +2451,9 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
             return (said or "the workstation is not set up or not allowed for this "
                     "person.") + " Tell the person; do not look for another way."
         return "the workstation is not available to this person."
+    if why == {WITHHELD_BY_VM_ASK}:   # `B2760`
+        return ("off for this job: the person asked for it to be done in the VM, on its screen, "
+                "where they can watch. Use `computer`.")
     if WITHHELD_BY_FEATURE in why:
         if name == "telemetry":
             return "no telemetry source is linked; an admin links one in Settings → Telemetry."
@@ -4822,10 +4838,36 @@ _DEVOPS_REQUEST_RE = re.compile(
 
 def _rules_for_a_model_that_cannot_see(messages: List[Dict]) -> List[Dict]:
     """The request's system prompt with `COMPUTER_USE_VERIFY_RULE` swapped for
-    `COMPUTER_USE_NO_VISION_RULE`, once a model refused a tool's picture."""
-    return [{**m, "content": m["content"].replace(COMPUTER_USE_VERIFY_RULE, COMPUTER_USE_NO_VISION_RULE)}
+    `COMPUTER_USE_NO_VISION_RULE`, once a model refused a tool's picture. The
+    rules of a job asked for in the VM become the ones that say it can't be
+    done there by this model (`B2760`)."""
+    from src import vm_request as _vmr
+    _no_screen = _vmr.turn_rules(_vmr.Standing(_vmr.Hold.FIRM), sees=False)   # `B2760`
+    return [{**m, "content": m["content"].replace(COMPUTER_USE_VERIFY_RULE, COMPUTER_USE_NO_VISION_RULE)
+             .replace(_vmr.RULES, _no_screen)}
             if m.get("role") == "system" and isinstance(m.get("content"), str) else m
             for m in messages]
+
+
+def _persons_messages(messages: List[Dict]) -> List[str]:
+    """`B2760`. Everything the person typed in this conversation, oldest first:
+    no Pantheon notes, no attached file's text, a steer without its wrapping."""
+    from src.attachment_refs import SAID_WITH_ATTACHMENTS
+    said = []
+    for msg in messages or ():
+        if msg.get("role") != "user" or is_framed_context_content(msg.get("content")):
+            continue
+        typed = (msg.get("metadata") or {}).get(SAID_WITH_ATTACHMENTS)
+        content = msg.get("content", "")
+        if isinstance(typed, str) and typed.strip():
+            content = typed
+        elif isinstance(content, list):
+            content = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
+        content = str(content or "")
+        if content.startswith(STEER_OPENING):
+            content = content.split("]\n\n", 1)[-1]
+        said.append(content)
+    return said
 
 
 def _turn_is_coding_work(messages: List[Dict], workspace: Optional[str] = None) -> bool:
@@ -4876,6 +4918,7 @@ def _build_system_prompt(
     project_rules: Optional[Dict] = None,
     repo_map: Optional[Dict] = None,
     child_reports: Optional[List[Dict]] = None,
+    vm_rules: str = "",
 ) -> List[Dict]:
     """Build agent system prompt, inject MCP/document context, merge consecutive system msgs.
 
@@ -4888,6 +4931,10 @@ def _build_system_prompt(
     `skills_on_demand` (`B2130`): no catalogue and no matched procedure; the
     turn reaches skills through `use_skill`. A tool's manual (`B1719`) still
     rides with its tool.
+
+    `vm_rules` (`B2760`): the person asked for this job in the VM. These rules
+    then stand in place of the Computer Use ones below, coding turn or not:
+    their ask comes before the house's order of tools.
 
     `computer_use` (`B1725`): this person's Computer Use is on, so a turn
     offered `computer` is told to work the workstation screen-first — or, on
@@ -5336,7 +5383,13 @@ def _build_system_prompt(
             _local_computer_rules(), _avail_for_rules)
     # `B1725` / `D-2026-11-01-02`. Computer Use: the workstation is a computer
     # the agent operates — screen first — not a shell it reaches into.
-    if (computer_use and not suppress_local_context
+    if vm_rules and not suppress_local_context:   # `B2760`
+        agent_prompt += vm_rules
+        from src import screen_marks as _screen_marks
+        if (_screen_marks.ENABLED and "computer" not in (disabled_tools or ())
+                and (relevant_tools is None or "computer" in relevant_tools)):
+            agent_prompt += COMPUTER_USE_MARKS_RULE
+    elif (computer_use and not suppress_local_context
             and (relevant_tools is None or "computer" in relevant_tools)
             and "computer" not in (disabled_tools or ())):
         # `code-ide` P22: a coding or devops turn works through the tools, and
@@ -8076,8 +8129,14 @@ async def stream_agent_loop(
     pinned_tools: Optional[Set[str]] = None,
     on_model_call: Optional[Callable[[int, int], None]] = None,
     workspace_rules: bool = True,
+    vm_hold=None,
 ) -> AsyncGenerator[str, None]:
     """Streaming agent loop generator.
+
+    ``vm_hold`` (`B2760`): a `vm_request.Hold` for a run whose person asked for
+    the VM somewhere this conversation doesn't show — a goal, a hand-off, a
+    scheduled job. It is the answer then; ``None``, every chat turn, reads the
+    messages themselves. A steer is read either way.
 
     ``on_model_call`` (Apollo): called with the step and the request's size in
     tokens (messages and tool schemas, estimated) just before each request goes
@@ -8135,6 +8194,13 @@ async def stream_agent_loop(
                                                              again when a tool
                                                              raised one for this
                                                              run)
+      - data: {"type": "vm_work", "state": ..., "text": ...} (B2760: the job was asked
+                                                             for in the VM: "watch"
+                                                             (being done on its
+                                                             screen), "asks" (each
+                                                             step asks first),
+                                                             "blocked" (it can't be
+                                                             used, and why), "ended")
       - data: {"type": "metrics", "data": {...}}            (final metrics)
       - data: [DONE]                                        (end)
 
@@ -9051,6 +9117,65 @@ async def stream_agent_loop(
             _intent["domains"] = _about_gear(_intent.get("domains") or set(), _last_user, on_the_map=True)
         for _infra_msg in _infra_said:
             messages = _insert_before_latest_user(messages, _infra_msg)
+    # `B2760`. The person asked for the VM: the work happens on its screen, where
+    # they can watch, on any job and for any model. Read before the suite is
+    # planned, so the tools that work unwatched are not planned for.
+    from src import vm_request as _vmr
+    _vm = _vmr.NOTHING
+    _vm_blocked: Optional[str] = None
+
+    def _why_no_vm() -> Optional[str]:
+        """Why the VM's screen can't be used on this turn, in a sentence for the
+        person; `None` when it can."""
+        if disabled_tools.allows("computer"):
+            return None
+        why = set(disabled_tools.reasons_for("computer"))
+        if WITHHELD_BY_WORKSTATION in why:
+            said = _computer_unavailable_reason(owner, delegated_credential=bool(delegated_credential))
+            if said:
+                return said
+        if WITHHELD_BY_STEP_TOOLS in why:
+            return "This agent wasn't given the VM's screen (the `computer` tool)."
+        said = _find_tools_refusal("computer", disabled_tools, owner=owner)
+        return "The VM's screen can't be used here: " + said
+
+    def _hold_to_the_vm(state) -> set:
+        """Hold the rest of this turn to the VM's screen, or stop holding it.
+        Returns the tools that came back."""
+        nonlocal _vm, _vm_blocked
+        _vm, _vm_blocked = state, None
+        if not state.firm or plan_mode:
+            return disabled_tools.end(WITHHELD_BY_VM_ASK)
+        _vm_blocked = _why_no_vm()
+        _doing = set(_vmr.DOING_TOOLS) | {
+            n for n in (_suite_mcp_names or ()) if n.startswith(_vmr.BROWSER_MCP_PREFIX)}
+        if state.shell_too:
+            _doing -= {"bash", "python", "shell_with_login", "manage_bg_jobs"}
+        disabled_tools.withhold(_doing, because=WITHHELD_BY_VM_ASK)
+        return set()
+
+    def _vm_frame(*, fresh: bool, sees: bool = True) -> str:
+        """The `vm_work` row: what the person sees about where the work is."""
+        why = _vm_blocked or (None if sees else _vmr.CANNOT_SEE)
+        shown = ("ended" if not _vm.firm else "blocked" if why
+                 else "watch" if _workstation_lift else "asks")
+        return "data: " + json.dumps({"type": "vm_work", "state": shown, "fresh": bool(fresh),
+                                      "text": why or _vmr.SAID.get(shown, "")}) + "\n\n"
+
+    if not guide_only and not (
+            # A workflow step's tools are its author's pick; a step without the
+            # screen keeps doing what it does (`P22-16`).
+            _allowed_tools is not None and tool_policy.outside_allowed("computer")
+            and tool_policy.allowed_owner != AGENT_KIT):
+        _vm_said = (_vmr.standing(_persons_messages(messages)) if vm_hold is None
+                    else _vmr.Standing(_vmr.Hold(vm_hold), fresh=True))
+        if _vm_said.firm:
+            _hold_to_the_vm(_vm_said)
+        elif _vm_said.hold is _vmr.Hold.SOFT and disabled_tools.allows("computer"):
+            messages = _insert_before_latest_user(
+                messages, turn_note_message(_vmr.soft_note(_vm_said)))
+        if _vm_said.hold is not _vmr.Hold.NONE and disabled_tools.allows("computer"):
+            _turn_pinned_tools.add("computer")
     # The owner's Keystone run in Code (2026-12-07): a Build turn in a project
     # was told by the workspace coding rules to change files with `apply_patch`
     # and `write_file` and to run commands with `bash`, but a short "continue"
@@ -9088,7 +9213,8 @@ async def stream_agent_loop(
         # tools) and clamps the selection to them — the notes mode even lifts
         # its three managers out of the denylist the step's list built. The
         # step's own list is the selection; the full prompt names only it.
-        finetune_modes = is_ody and _allowed_tools is None
+        # `B2760`: nor one asked for in the VM, whose tool is the screen.
+        finetune_modes = is_ody and _allowed_tools is None and not _vm.firm
         doc_mode = (
             finetune_modes
             and not _runtime_skill_tools
@@ -9879,13 +10005,13 @@ async def stream_agent_loop(
         # check its work on, asked once per model and run, and only with
         # Computer Use on (the endpoint may be asked over the network).
         _route_sees = True
-        if _workstation_lift and _pictures_refused:
+        if (_workstation_lift or _vm.firm) and _pictures_refused:
             # A model that refused a tool's picture this turn is told, from
             # the next round on, to check its work by text (the owner's
             # Keystone run, 2026-12-07: told it could see, it planned to drive
             # the desktop blind).
             _route_sees = False
-        elif _workstation_lift:
+        elif _workstation_lift or _vm.firm:   # `B2760`: a job asked for on the screen
             _sees_key = (candidate_url, candidate_model)
             if _sees_key not in _route_sees_cache:
                 _route_sees_cache[_sees_key] = await asyncio.to_thread(
@@ -9953,6 +10079,10 @@ async def stream_agent_loop(
             project_rules=_project_rules_msg,   # `B2324`
             repo_map=_repo_map_msg,             # `B2326`
             child_reports=_child_reports,       # `B2329`
+            vm_rules=(                          # `B2760`
+                "" if not _vm.firm else _vmr.PLAN_RULE if plan_mode
+                else _vmr.turn_rules(_vm, blocked=_vm_blocked, asks=not _workstation_lift,
+                                     sees=_route_sees)),
         )
         # `P4-16`. Up to a dozen procedures enter a request and until now
         # nothing said which. One source since `B60`: this loop is the only
@@ -9980,6 +10110,7 @@ async def stream_agent_loop(
         elif (
             is_ody
             and _allowed_tools is None   # `B1100`: a step's list stands it down
+            and not _vm.firm             # `B2760`
             and not _runtime_skill_tools
             and not plan_mode
             and not approved_plan
@@ -10053,6 +10184,12 @@ async def stream_agent_loop(
     if _injected_skills_seen:
         yield ("data: " + json.dumps(
             {"type": "skills_injected", "data": list(_injected_skills_seen)}) + "\n\n")
+    if _vm.firm and not plan_mode:   # `B2760`: said before the first round
+        _vm_sees = _route_sees_cache.get((endpoint_url, model), True)
+        # Once a job, not once a turn of it: a later turn says it again only
+        # when something stands in the way.
+        if _vm.fresh or _vm_blocked or not _vm_sees:
+            yield _vm_frame(fresh=_vm.fresh, sees=_vm_sees)
     messages = _route_state["messages"]
     mcp_schemas = _route_state["mcp_schemas"]
     _relevant_tools = _route_state["relevant_tools"]
@@ -11175,6 +11312,29 @@ async def stream_agent_loop(
                 })
                 + "\n\n"
             )
+            # `B2760`. "Use the VM" said while the work is running moves the rest
+            # of it there, and "use bash after all" moves it back.
+            _vm_asks = [t for t in _steers_applied if _vmr.read(t) is not _vmr.Ask.NONE]
+            if _vm_asks and not guide_only and not plan_mode:
+                _vm_ask = _vmr.standing(_vm_asks[-1:])
+                if _vm_ask.firm and not _vm.firm:
+                    _hold_to_the_vm(_vm_ask)
+                    if _relevant_tools is not None:
+                        _relevant_tools = disabled_tools.allowed_among(
+                            _relevant_tools | _within_allowed({"computer"}))
+                    _steer_sees = not _pictures_refused and await asyncio.to_thread(
+                        tool_result_images.sees_images, model, endpoint_url)
+                    _loop_note(messages, _vmr.turn_rules(
+                        _vm, blocked=_vm_blocked, asks=not _workstation_lift, sees=_steer_sees).strip())
+                    yield _vm_frame(fresh=True, sees=_steer_sees)
+                elif _vm.firm and not _vm_ask.firm:
+                    _back = _hold_to_the_vm(_vmr.NOTHING)
+                    if _relevant_tools is not None:
+                        _relevant_tools = _relevant_tools | _within_allowed(_back)
+                    _loop_note(messages, _vmr.ENDED_NOTE)
+                    yield _vm_frame(fresh=True)
+                if _relevant_tools is not None and _base_relevant_tools is not None:
+                    _base_relevant_tools = set(_relevant_tools)
 
         _active_route_state = {
             "messages": messages,
@@ -12811,8 +12971,10 @@ async def stream_agent_loop(
             # readers that honoured `email_tool_policy_names`; it is now the
             # same call every other reader makes.
             blocked_by_disabled_tools = disabled_tools.blocks(block.tool_type)
+            _plan_not_in_vm = (_vm.firm and not plan_mode   # `B2760`
+                               and _vmr.does_unwatched(block.tool_type, block.content))
             if (
-                (blocked_by_tool_policy or blocked_by_disabled_tools)
+                (blocked_by_tool_policy or blocked_by_disabled_tools or _plan_not_in_vm)
                 and not _pan_clamped_tool_allowed
             ):
                 # `B1101`. One rule with the dispatcher's backstop: the
@@ -12840,6 +13002,10 @@ async def stream_agent_loop(
                     reason = _privilege_reason
                 elif _policy_reason:
                     reason = _policy_reason
+                elif WITHHELD_BY_VM_ASK in disabled_tools.reasons_for(block.tool_type):
+                    reason = _vmr.refusal(block.tool_type)   # `B2760`
+                elif _plan_not_in_vm and not blocked_by_disabled_tools:
+                    reason = _vmr.plan_refusal()
                 else:
                     reason = (
                         f"Tool '{block.tool_type}' is disabled by the current "

@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Tuple
 
+from src import oob
+
 SETTING = "agent_commands_only_in_workstation"
 
 #: The tools that run a command where the shell runs: in the workstation for
@@ -54,12 +56,17 @@ def refused_here(tool: Any, runs_in_workstation: bool) -> bool:
     """Would this call run a command on Pantheon's machine while the admin has
     said commands run only in a workstation?"""
     return (isinstance(tool, str) and tool in COMMAND_TOOLS and not runs_in_workstation
-            and only_in_workstation())
+            and (only_in_workstation() or oob.commands_refusal() is not None))
 
 
 def refusal(tool: str) -> Tuple[str, Dict[str, Any]]:
-    return f"{tool}: NOT RUN", {"error": REFUSAL, "exit_code": 1, "blocked": True,
-                                "policy": SETTING}
+    """`B2791`: while a network is marked out-of-band, commands run only where
+    the kernel keeps it closed, whatever the switch says."""
+    if only_in_workstation():
+        said, policy = REFUSAL, SETTING
+    else:
+        said, policy = oob.commands_refusal() or REFUSAL, "out_of_band"
+    return f"{tool}: NOT RUN", {"error": said, "exit_code": 1, "blocked": True, "policy": policy}
 
 
 def ran_on_fields(tool: Any, result: Any) -> Dict[str, str]:

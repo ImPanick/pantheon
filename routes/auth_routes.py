@@ -1819,8 +1819,14 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
     async def get_settings(request: Request):
         """Returns app settings. Admins get the full set; non-admins get
         a scrubbed copy with secret keys blanked. The frontend uses this
-        for keybinds + TTS prefs, so it stays callable without admin."""
+        for keybinds + TTS prefs, so it stays callable without admin.
+
+        A caller with no session is answered, and told nothing: the sign-in page
+        asks only once it has signed in, and what is configured here is not a
+        stranger's to read."""
         user = _get_current_user(request)
+        if not user:
+            return {}
         # `P20-02`. `for_browser`, not the generic view: `workstation_token` is
         # written from a browser and never read back into one, an admin's
         # included (`WITHHELD_SETTING_KEYS`). Left out rather than masked, so a
@@ -2208,6 +2214,8 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 problems = validate_networks(val)
                 if problems:
                     raise HTTPException(400, "networks: " + " ".join(problems))
+                from src.zones import tidy
+                val = tidy(json.loads(val) if isinstance(val, str) else val)
             if key in ENV_BACKED_FLAGS:
                 # `B95`. The tri-state, refused at the door rather than stored
                 # and silently misread. `null` is *unset* — let the environment
@@ -2230,6 +2238,20 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 # `B2510`. Read as `is not False` (`model_swap.unloading_on`),
                 # so a string would store and switch nothing off.
                 raise HTTPException(400, f"{key} must be true or false")
+            if key in ("consoles_enabled", "consoles_stopped") and not isinstance(val, bool):
+                # `B2790`. Read as `is True` and `is not False` (`src/oob.py`).
+                raise HTTPException(400, f"{key} must be true or false")
+            if key == "consoles_old_gear":
+                from src.oob import OLD_GEAR
+                if val not in OLD_GEAR:
+                    raise HTTPException(400, "consoles_old_gear must be empty, “ssh” or “clear”")
+            if key in ("consoles_enabled", "consoles_stopped", "consoles_old_gear", "networks") and not request_is_a_person(request):
+                # `B2790`. A token or the agent's own loopback may close the
+                # out-of-band network, never open or move it.
+                from src.oob import person_only
+                said_no = person_only(key, val)
+                if said_no:
+                    raise HTTPException(403, said_no)
             if key == "networks_per_person" and not isinstance(val, bool):
                 # `B1475`. Read as `is True` (`person_networks.enabled`), so a
                 # string would store and turn nothing on.

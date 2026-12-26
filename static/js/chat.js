@@ -5627,6 +5627,20 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                 if (_rcNote && holder && holder.parentNode === _rcBox) _rcBox.insertBefore(_rcNote, holder);
                 uiModule.scrollHistory();
 
+              } else if (json.type === 'vm_work') {
+                if (_isBg) continue;
+                // `B2760`. The person asked for this job in the VM: said above
+                // the step that starts it there, where a reload draws it, and
+                // its screen comes up beside the chat so they can watch.
+                const _vmBox = document.getElementById('chat-history');
+                const _vmNote = renderAgentNote(_vmBox, json);
+                const _vmStep = [roundHolder, holder].find((h) => h && h.parentNode === _vmBox);
+                if (_vmNote && _vmStep) _vmBox.insertBefore(_vmNote, _vmStep);
+                uiModule.scrollHistory();
+                if (json.fresh && (json.state === 'watch' || json.state === 'asks')) {
+                  import('./workstationScreen.js').then((m) => m.showWork()).catch(() => {});
+                }
+
               } else if (json.type === 'mcp_unavailable') {
                 if (_isBg) continue;
                 // `B1326`. A registered MCP server is down: said before the
@@ -7392,6 +7406,14 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
             // `B917`: the skill notes, by the live stream's builder.
             rich = true;
             if (renderAgentNote(box, json)) uiModule.scrollHistory();
+          } else if (json.type === 'vm_work') {
+            // `B2760`: as the live arm draws it, above its step. The window is
+            // not opened again: a person who came back may have closed it.
+            rich = true;
+            const vmNote = renderAgentNote(box, json);
+            const vmStep = [roundHolder, holder].find((h) => h && h.parentNode === box);
+            if (vmNote && vmStep) box.insertBefore(vmNote, vmStep);
+            uiModule.scrollHistory();
           } else if (json.type === 'mcp_unavailable') {
             // `B1326`: as the live arm draws it, above the reply.
             rich = true;
