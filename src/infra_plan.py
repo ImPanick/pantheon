@@ -743,13 +743,15 @@ def card(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, owner: Optional[s
     by_id = {e["id"]: e for e in whole + new}
     rows = []
     logins = list(dict.fromkeys(a["login"]["label"] for a in _acts(steps, checks) if a.get("login")))
+    per = len(steps) // len(plan["each"]) if plan.get("each") else len(steps)
+    open_ = {at + i for at in range(0, len(steps), per) for i in _held_open(steps[at:at + per])}
     for n, s in enumerate(steps):
         risky = _risky(s)
         rows.append({
             "on": s["entry"]["name"], "id": s["entry"]["id"], "command": say(s), "why": s.get("why", ""), "tag": tag(s),
             "where": _where(s),
             "undo": say(s["undo"]) if s.get("undo") else "",
-            "note": (_line_note(s["entry"]["cli"]) if s.get("over") == "cli" else
+            "note": (_line_note(s["entry"]["cli"], n in open_) if s.get("over") == "cli" else
                      "Puts itself back if Pantheon can't get in after it." if s["timer"] else
                      "If this cuts Pantheon off from it, it can't be put back from here." if risky else ""),
             "edges": paths.get(n, []),
@@ -793,10 +795,11 @@ def _each_back(steps: List[Dict[str, Any]], typed: bool, many: int) -> str:
             + _no_way([n for n, s in enumerate(steps[:len(steps) // many], 1) if not s.get("undo")]))
 
 
-def _line_note(cli: Dict[str, Any]) -> str:
+def _line_note(cli: Dict[str, Any], to_the_end: bool) -> str:
     """What holds a change on one command line, on the card."""
     if cli["timer"]:
-        return f"The device puts itself back after {cli['timer']} minutes unless Pantheon can still get in."
+        return f"The device puts itself back after {cli['timer']} minutes unless " + (
+            "every check passed and Pantheon can still get in." if to_the_end else "Pantheon can still get in.")
     return "If this cuts Pantheon off from it, it stays that way until it restarts." + (f" {cli['no_timer']}" if cli["no_timer"] else "")
 
 
@@ -1070,6 +1073,7 @@ class _Run:
         self.opened = 0
         self.consoles: Dict[str, Any] = {}    # entry id -> its console (`B2796`)
         self.lines: Dict[str, Any] = {}       # entry id -> its command line (`B2911`)
+        self.held: Dict[int, Any] = {}        # step -> its change, while the device's own timer runs (`B2923`)
         self.did: List[Dict[str, Any]] = []   # what each step changed on the spare
         self.at: Dict[str, str] = {}          # host -> the address a step gave it (`B2788`)
 
@@ -1176,7 +1180,11 @@ class _Run:
         from src.consoles import _audit
         n, thing = act.get("n", 0), act["entry"]["id"]
         c, who = self.lines[thing], {"owner": self.owner, "agent": self.agent, "session_id": self.session_id}
-        if act.get("back"):
+        held = self.held.pop(n, None) if act.get("back") else None
+        gone = await L.let_go(c, held, act["type"], **who) if held else {"ok": False, "ran": True}
+        if gone["ok"] or not gone.get("ran"):
+            got = gone
+        elif act.get("back"):
             before = self.saved.get(f"state:{n}")
             got = {"ok": True, "said": "Nothing had been typed there."} if before is None else \
                 {"ok": True, "said": "It had changed nothing there."} if self.saved.get(f"same:{n}") else \
@@ -1186,7 +1194,9 @@ class _Run:
                 self.saved[f"state:{n}"] = before
                 self.saved.setdefault(f"clean:{thing}", "yes" if saved else "no")
                 await asyncio.to_thread(_keep, self.plan_id, saved=_plain(self))
-            got = await L.apply(c, act["type"], first=first, undo=(act.get("undo") or {}).get("type"), **who)
+            got = await L.apply(c, act["type"], first=first, undo=(act.get("undo") or {}).get("type"), hold=bool(act.get("hold")), **who)
+            if got.get("held"):
+                self.held[n] = got["held"]
             if got["ok"]:
                 self.saved[f"after:{n}"] = got["after"]
                 if not got["ran"]:
@@ -1196,6 +1206,15 @@ class _Run:
                                 self.agent)
         return {"ok": got["ok"], "said": _short(got["said"]), "ran": bool(got.get("ran")), "put_back": bool(got.get("put_back")),
                 "unknown": bool(got.get("unknown"))}
+
+    async def let_stay(self, n: int, step: Dict[str, Any]) -> Dict[str, Any]:
+        """`B2923`. Every check passed, so the device is told to keep what step `n` typed."""
+        from src import command_lines as L
+        try:
+            return await L.let_stay(self.lines[step["entry"]["id"]], self.held.pop(n), owner=self.owner, agent=self.agent, session_id=self.session_id)
+        except Exception as e:  # noqa: BLE001 — as `act`: a plan goes on to its way back
+            logger.warning("a change on a command line was not kept", exc_info=True)
+            return {"ok": False, "ran": True, "said": f"It broke off here ({type(e).__name__})."}
 
     async def save_lines(self) -> str:
         """`B2911`. Everything passed: each command line that was changed is saved there,
@@ -1704,14 +1723,45 @@ async def _carry_each(run: _Run, plan, steps, checks, plan_id: str, results: Lis
     return {"ok": True, "text": _text(plan, results, said), "plan": plan_id}
 
 
+def _held_open(steps: List[Dict[str, Any]]) -> set:
+    """`B2923`. The steps whose device keeps its own timer until the checks passed, by their place:
+    the last ones typed on a command line, each on another device. A device has one timer, and what
+    another kind of step takes can't be told, so those before them are kept as soon as Pantheon gets in
+    again. Three at most: more of them, and the first one's timer could end before the last was typed."""
+    out, seen = set(), set()
+    for i in range(len(steps) - 1, -1, -1):
+        s = steps[i]
+        if s.get("over") != "cli" or s["entry"]["id"] in seen or len(seen) == 3:
+            break
+        seen.add(s["entry"]["id"])
+        out.add(i)
+    return out
+
+
+async def _kept_now(run: _Run, steps: List[Tuple[int, Dict[str, Any]]], results: List[Dict[str, Any]], note: Any) -> str:
+    """`B2923`. Every check passed: each device that still holds its timer keeps the change. What
+    was not kept, or ""."""
+    for n, s in steps:
+        if n not in run.held:
+            continue
+        got = await run.let_stay(n, s)
+        if got["ok"]:
+            continue
+        row = next(r for r in results if r.get("step") == n)
+        row.update(ok=False, ran=bool(got.get("ran")), said=_short(got["said"]), state="put_back" if got.get("put_back") else "unknown" if got.get("unknown") else "failed")
+        await note()
+        return f"Every check passed, and what step {n} typed did not stay on “{s['entry']['name']}”."
+    return ""
+
+
 async def _one_go(run: _Run, steps: List[Tuple[int, Dict[str, Any]]], checks, results: List[Dict[str, Any]], note: Any) -> str:
     """Steps in order, then checks, to the first that fails: what failed, or ""."""
-    failed = ""
+    failed, open_ = "", {steps[i][0] for i in _held_open([s for _, s in steps])}
     for n, s in steps:
         row = {"step": n, "on": s["entry"]["name"], "what": say(s), "state": "running", "ok": False}
         results.append(row)
         await note()
-        got = await run.act({**s, "n": n, **({"lands": s["moves"]["to"]} if (s.get("moves") or {}).get("itself") else {})},
+        got = await run.act({**s, "n": n, "hold": n in open_, **({"lands": s["moves"]["to"]} if (s.get("moves") or {}).get("itself") else {})},
                             timer_undo=s["undo"]["do"] if s["timer"] else "")
         if got["ok"] and s.get("moves"):
             run.moved(s["moves"], s["moves"]["to"])
@@ -1735,7 +1785,7 @@ async def _one_go(run: _Run, steps: List[Tuple[int, Dict[str, Any]]], checks, re
             if not got["ok"]:
                 failed = f"The check on “{c['entry']['name']}” failed."
                 break
-    return failed
+    return failed or await _kept_now(run, steps, results, note)
 
 
 def _plain(run: _Run) -> Dict[str, str]:

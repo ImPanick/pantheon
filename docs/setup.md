@@ -2498,7 +2498,9 @@ A switch, router or firewall with no web API is worked over its own SSH, on your
    until you press *Go*.
 
 **A change that cuts Pantheon off puts itself back** on Arista EOS, Cisco IOS and IOS XE (with `archive` set up), Aruba CX,
-Juniper Junos and H3C or HPE Comware: the device undoes it after three minutes unless Pantheon gets in again and keeps it.
+Juniper Junos and H3C or HPE Comware: the device undoes it after five minutes by itself. Pantheon tells it to keep the change only once every check of the plan has
+passed and it could sign in again, so a mistake goes back even if Pantheon stops halfway. In a plan with several steps that
+holds for the last ones, up to three devices, and the card says beside each step what its device waits for.
 Cisco NX-OS and anything with a Cisco-like command line have no such timer, and the card says so: there a change that
 fails its checks is typed back, and nothing is saved until the checks pass, so a restart brings the old one back.
 

@@ -28,7 +28,7 @@ import json
 import logging
 import secrets
 import time
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from src import cli_dialects as D
 from src import console_words as CW
@@ -177,6 +177,18 @@ def forget(owner: str, entry_id: str) -> str:
 
 
 # ── a session ────────────────────────────────────────────────────────────────
+
+class Held(NamedTuple):
+    """`B2923`. A change that works and is not kept yet: the device's own timer still runs."""
+    tag: str
+    since: float                    # before the timer began, so it has never less left than this says
+    before: List[str]
+    after: List[str]
+
+    @property
+    def late(self) -> bool:
+        return time.monotonic() > self.since + D.MINUTES * MINUTE * 0.9
+
 
 class LineSession(C.Session):
     """A console session on the thing's own SSH."""
@@ -466,9 +478,11 @@ def changed(before: List[str], after: List[str]) -> str:
 
 
 async def apply(c: Line, lines: List[str], *, owner: str, agent: Optional[str] = None, session_id: Optional[str] = None,
-                first: Callable[[str, bool], Awaitable[None]], undo: Optional[List[str]] = None, going_back: str = "") -> Dict[str, Any]:
+                first: Callable[[str, bool], Awaitable[None]], undo: Optional[List[str]] = None, going_back: str = "",
+                hold: bool = False) -> Dict[str, Any]:
     """Type a change, sign in again and keep it: `{ok, said, ran?, put_back?, unknown?,
-    after?}`. Never raises for what a device does. `first` is given a digest of how it was
+    after?, held?}`. With `hold` the device's own timer is left running, for `let_stay` once the
+    plan's checks passed or `let_go` where one did not. Never raises for what a device does. `first` is given a digest of how it was
     and whether that was saved, before anything is typed. `undo` is held against how it
     was: one that would remove what was there is said, and nothing is typed. `going_back` is the digest an
     undo is to end at: every line is typed whatever is said to one, and none where it is
@@ -479,6 +493,7 @@ async def apply(c: Line, lines: List[str], *, owner: str, agent: Optional[str] =
     before: List[str] = []
     after: List[str] = []
     armed = typed = False
+    since = time.monotonic()
     try:
         async with session(c, **who) as s:
             await s.same()
@@ -493,6 +508,7 @@ async def apply(c: Line, lines: List[str], *, owner: str, agent: Optional[str] =
             await first(digest(before), await s.is_saved(before) is True)
             if digest(before) == going_back:        # the device's own timer was there first
                 return {"ok": True, "said": "", "ran": False, "after": going_back, "now": before}
+            since = time.monotonic()
             no = await s.own(timer.enter if timer else d.enter, tag)
             if no:
                 if timer:       # it may have started: it ends by itself, or was never taken
@@ -518,14 +534,56 @@ async def apply(c: Line, lines: List[str], *, owner: str, agent: Optional[str] =
     except ConsoleRefused as e:
         if not armed and not typed:
             return {"ok": False, "said": e.sentence}
-        return await _broken_off(c, before, e.sentence, armed, who)
-    lost = await _keep(c, tag, who) if timer else await _still_there(c, who)
+        return await _broken_off(c, before, e.sentence, armed, who, since)
+    hold = hold and bool(timer) and before != after
+    lost = await _keep(c, tag, who) if timer and not hold else await _still_there(c, who)
     if lost:
-        return await _broken_off(c, before, lost, armed, who)
+        return await _broken_off(c, before, lost, armed, who, since)
     await kept(c, after, "after", owner)
     if before == after:
         return {"ok": True, "said": f"“{c.name}” was already so, and nothing changed there.", "ran": False, "after": digest(after), "now": after}
-    return {"ok": True, "said": f"Now different on “{c.name}”: {changed(before, after)}.", "ran": True, "after": digest(after), "now": after}
+    return {"ok": True, "said": f"Now different on “{c.name}”: {changed(before, after)}.", "ran": True, "after": digest(after), "now": after,
+            **({"held": Held(tag, since, before, after)} if hold else {})}
+
+
+async def let_stay(c: Line, held: Held, **who: Any) -> Dict[str, Any]:
+    """`B2923`. Every check passed: the device is told to keep it, by signing in once more."""
+    who = {"who": "Apollo", **who}
+    lost = "The checks took longer than the device waits." if held.late else await _keep(c, held.tag, who, held.before)
+    return {"ok": True, "said": ""} if not lost else await _broken_off(c, held.before, lost, True, who, held.since)
+
+
+async def let_go(c: Line, held: Held, undo: List[str], **who: Any) -> Dict[str, Any]:
+    """`B2923`. It is not to stay, and nobody told the device to keep it: it goes back at once
+    where its maker has a line for that, else by the undo with the timer still behind it, and
+    else when the timer ends. `ran` where the undo is still to be typed the ordinary way."""
+    who, d = {"who": "Apollo", **who}, c.dialect
+    try:
+        async with session(c, **who) as s:
+            await s.raise_rights()
+            now = await s.state()
+            if now not in (held.before, held.after):        # the device's own way back would take that too
+                await s.own(d.timer.keep, held.tag)
+                await s.leave()
+                return {"ok": False, "ran": True, "said": "Somebody changed other things there meanwhile."}
+            if now != held.before and d.timer.drop:
+                await s.own(d.timer.drop, held.tag)
+            elif now != held.before:
+                await s.own(d.enter)
+                for line in undo:
+                    await s.line(line)
+                if d.set_lines:
+                    await s.own(("commit",))
+                await s.leave()
+                if not d.set_lines and await s.state() == held.before:
+                    await s.own(d.timer.keep, held.tag)     # as it was, so the timer has nothing left to do
+                    await s.leave()
+            if await s.state() == held.before:
+                return {"ok": True, "said": "It is as it was, line by line."}
+    except ConsoleRefused:
+        pass                    # the timer is what is left
+    got = await _broken_off(c, held.before, "", True, who, held.since)
+    return {**got, "ok": True} if got.get("put_back") else got
 
 
 async def saw(c: Line, line: str, expect: str, *, owner: str, agent: Optional[str] = None, session_id: Optional[str] = None) -> Dict[str, Any]:
@@ -567,9 +625,9 @@ async def _still_there(c: Line, who: Dict[str, Any]) -> str:
     return said
 
 
-async def _keep(c: Line, tag: str, who: Dict[str, Any]) -> str:
+async def _keep(c: Line, tag: str, who: Dict[str, Any], before: Optional[List[str]] = None) -> str:
     """Sign in again, as proof the way in still works, and tell the device to keep it.
-    Why it was not kept, or ""."""
+    Why it was not kept, or "". `before`: how it was, which it is again where the timer was first."""
     said = ""
     for wait in (0, 3, 8, 15):
         await asyncio.sleep(wait)
@@ -578,21 +636,25 @@ async def _keep(c: Line, tag: str, who: Dict[str, Any]) -> str:
                 await s.raise_rights()
                 no = await s.own(c.dialect.timer.keep, tag)
                 await s.leave()
+                if not no and before is not None and await s.state() == before:
+                    no = "Its own timer had ended."
                 return f"“{c.name}” did not keep it. {no}" if no else ""
         except ConsoleRefused as e:
             said = e.sentence
     return f"Pantheon could not sign in again after it. {said}"
 
 
-async def _wait() -> None:
-    await asyncio.sleep(D.MINUTES * MINUTE + MINUTE / 4)
+async def _wait(since: Optional[float] = None) -> None:
+    """Until the device's own timer has ended, one that began at `since` or just now."""
+    began = time.monotonic() if since is None else since
+    await asyncio.sleep(max(0.0, began + D.MINUTES * MINUTE + MINUTE / 4 - time.monotonic()))
 
 
-async def _broken_off(c: Line, before: List[str], why: str, armed: bool, who: Dict[str, Any]) -> Dict[str, Any]:
+async def _broken_off(c: Line, before: List[str], why: str, armed: bool, who: Dict[str, Any], since: Optional[float] = None) -> Dict[str, Any]:
     """The connection went, or the change was not kept: wait for the device's own timer
     and see what is there."""
     if armed:
-        await _wait()
+        await _wait(since)
     try:
         async with session(c, **who) as s:
             await s.raise_rights()
@@ -660,5 +722,5 @@ async def keep_for_good(c: Line, clean: bool, *, owner: str, agent: Optional[str
     return {"ok": True, "said": f"It is saved on “{c.name}”."}
 
 
-__all__ = ["LOOKS", "Line", "LineSession", "apply", "ask", "digest", "forget", "keep_for_good", "keys", "listing", "load", "may", "save", "saw",
+__all__ = ["Held", "LOOKS", "Line", "LineSession", "apply", "ask", "digest", "forget", "keep_for_good", "keys", "let_go", "let_stay", "listing", "load", "may", "save", "saw",
            "session", "short", "take_back", "try_it", "usable", "way_problem"]

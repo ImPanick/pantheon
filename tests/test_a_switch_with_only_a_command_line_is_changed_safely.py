@@ -31,9 +31,9 @@ def test_it_sees_what_it_is_without_asking_the_person(rack, kind):  # noqa: F811
     said = rack.be(kind).tried()
     cli = rack.entry()["cli"]
     assert cli["facts"]["os"] == kind and cli["family"] == ("display" if kind == "comware" else "show")
-    assert (cli["timer"] == 3) == (kind in TIMED), said
+    assert (cli["timer"] == 5) == (kind in TIMED), said
     assert cli["facts"].get("version") and cli["changes"]
-    assert ("puts itself back after 3 minutes" in said["done"]) == (kind in TIMED)
+    assert ("puts itself back after 5 minutes" in said["done"]) == (kind in TIMED)
 
 
 @pytest.mark.parametrize("kind", ALL)
@@ -349,7 +349,7 @@ def test_a_command_line_is_set_up_by_an_admin_at_a_screen(rack, monkeypatch):  #
         assert kept.status_code == 200, kept.text
         tried = web.post(f"{at}/try", json={}, headers=ada).json()
         cli = next(e for e in tried["entries"] if e["name"] == "Core switch")["cli"]
-        assert cli["tested_at"] and cli["apollo"] == "look" and cli["timer"] == 3 and "Arista" in cli["maker"]
+        assert cli["tested_at"] and cli["apollo"] == "look" and cli["timer"] == 5 and "Arista" in cli["maker"]
         assert "PRIVATE" not in json.dumps(tried)
         copies = web.post(f"{at}/copies", json={"now": True}, headers=ada).json()["copies"]
         assert len(copies) == 1 and set(copies[0]) == {"id", "at", "seen", "why", "lines"}

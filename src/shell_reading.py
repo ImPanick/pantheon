@@ -752,7 +752,8 @@ _DELETERS = {
     "killall": "killall ends processes", "xkill": "xkill ends a program",
     "dropdb": "dropdb deletes a database", "dropuser": "dropuser deletes a database user",
     "lvremove": "lvremove deletes a volume", "vgremove": "vgremove deletes a volume group",
-    "pvremove": "pvremove wipes a volume",
+    "pvremove": "pvremove wipes a volume", "userdel": "userdel deletes an account",
+    "deluser": "deluser deletes an account", "groupdel": "groupdel deletes a group",
 }
 #: A subcommand anywhere among the plain words removes what was installed.
 _REMOVERS = {
@@ -763,8 +764,22 @@ _REMOVERS = {
     "pip": {"uninstall"}, "pip3": {"uninstall"}, "npm": {"uninstall", "remove", "rm", "un", "r"},
     "pnpm": {"remove", "rm", "uninstall", "un"}, "yarn": {"remove"}, "gem": {"uninstall"},
     "cargo": {"uninstall"}, "conda": {"remove", "uninstall"}, "helm": {"uninstall", "delete"},
-    "kubectl": {"delete"}, "zfs": {"destroy"}, "zpool": {"destroy"}, "virsh": {"undefine"},
+    "kubectl": {"delete"}, "zfs": {"destroy", "rollback"},
+    # `B2924`: a machine, a container, a disk or a pool, which no package manager brings back.
+    "zpool": {"destroy", "labelclear", "create"}, "btrfs": {"delete", "remove"},
+    "virsh": {"undefine", "destroy", "vol-delete", "vol-wipe", "pool-delete", "snapshot-delete", "snapshot-revert"},
+    "qm": {"destroy", "delsnapshot", "rollback", "unlink"}, "pct": {"destroy", "delsnapshot", "rollback"},
+    "pvesm": {"remove", "free"}, "pvesh": {"delete"}, "pvecm": {"delnode"}, "ha-manager": {"remove"},
+    "ceph": {"purge", "destroy", "rm", "remove", "delete"}, "ceph-volume": {"zap"}, "rbd": {"rm", "remove", "purge"},
+    "rados": {"rm", "rmpool", "purge"}, "gluster": {"delete", "remove-brick", "detach"},
+    "lxc": {"delete"}, "incus": {"delete"}, "vagrant": {"destroy"}, "terraform": {"destroy"}, "tofu": {"destroy"},
+    "cryptsetup": {"luksformat", "erase", "lukserase", "lukskillslot", "luksremovekey"}, "nvme": {"format", "sanitize", "delete-ns"},
+    "restic": {"forget", "prune"}, "borg": {"delete", "prune"}, "proxmox-backup-client": {"forget", "prune"},
+    "vim-cmd": {"vmsvc/destroy", "vmsvc/snapshot.removeall"},
 }
+#: Options that do the same, where no word of the command says it.
+_REMOVING_FLAGS = {"mdadm": ("--zero-superblock", "--remove", "--fail"), "bhyvectl": ("--destroy",),
+                   "hdparm": ("--security-erase", "--security-erase-enhanced", "--trim-sector-ranges"), "sg_format": ("--format",)}
 #: Wrappers that run the rest of their words, and their options that take a value.
 _WRAPPERS = {
     "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "--user", "--group",
@@ -2262,6 +2277,11 @@ class _Judge:
             return
         if name in _DB_CLIENTS:
             self._database(name, args)
+            return
+        if name in _REMOVING_FLAGS:
+            hit = next((f for f in _flags(args) if f.split("=")[0] in _REMOVING_FLAGS[name]), None)
+            if hit:
+                self.destroys(f"{name} {hit.split('=')[0]} takes away what is there")
             return
         if name in _REMOVERS:
             plain = [p.lower() for p in _plain_words(args)]
