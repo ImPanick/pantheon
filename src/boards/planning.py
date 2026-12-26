@@ -1021,8 +1021,12 @@ def context_for(db, board, card) -> str:
     if card.parent_id:
         epic = db.query(Card).filter(Card.id == card.parent_id, Card.kind == "epic").first()
         if epic is not None:
+            from src.boards.tool import outside_text
+            said = (epic.body or "").strip()[:1200]
+            if said and epic.source == "issue":
+                said = "\n" + outside_text(said, epic.source_ref)
             bits.append(f"It is part of the epic {board.key}-{epic.number}, {epic.title}."
-                        + (f" What the epic is for: {epic.body.strip()[:1200]}" if epic.body else ""))
+                        + (f" What the epic is for: {said}" if said else ""))
     if card.stage_id and method_of(board) != "flow":
         stage = db.query(BoardStage).filter(BoardStage.id == card.stage_id).first()
         if stage is not None and stage.kind == STAGE_KIND[method_of(board)]:

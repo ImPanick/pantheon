@@ -292,6 +292,14 @@ def remove(db, owner: str, space_id: Any) -> None:
     from src.apollo import knows
     if knows.lines_in(owner, row.id, edge_of(spaces, row.id)):
         raise ApolloRefused("Apollo still keeps lines there. Forget them first.", 409)
+    # `B2944`. Its chats outlive it: inside an airgap they would be open to the
+    # rest from then on, so they go first. Any other's are ordinary chats after.
+    from core.database import ChatMessage, Session as DbSession
+    chats = db.query(DbSession).filter(DbSession.owner == owner, DbSession.apollo_space_id == row.id)
+    if edge_of(spaces, row.id) and chats.filter((DbSession.message_count > 0) | DbSession.id.in_(
+            db.query(ChatMessage.session_id))).first():
+        raise ApolloRefused("It's airgapped and still has conversations. Delete them first, or turn the airgap off.", 409)
+    chats.update({"apollo_space_id": None}, synchronize_session=False)
     db.query(G).filter(G.owner == owner, (G.reader_id == row.id) | (G.source_id == row.id)).delete(
         synchronize_session=False)
     from src.apollo import group_spaces      # `B2567`: its group share ends too

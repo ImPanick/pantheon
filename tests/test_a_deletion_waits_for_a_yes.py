@@ -31,6 +31,16 @@ DELETES = [
     ("mcp__email__delete_email", json.dumps({"uid": "4"})),
     ("api_call", json.dumps({"integration": "nas", "method": "DELETE", "path": "/api/share/1"})),
     ("api_call", "DELETE /api/share/1"),
+    ("api_call", "nas\nDELETE /api/share/1"),
+    ("app_api", json.dumps({"body": {"action": "call", "method": "DELETE", "path": "/api/x/1"}})),
+    ("app_api", json.dumps({"method": "POST", "path": "/api/sessions/bulk%2Ddelete"})),
+    ("bash", "docker run --rm -v /srv/data:/d alpine rm -rf /d"),
+    ("bash", "docker compose exec -T web rm -rf /a"),
+    ("bash", "docker compose down --volumes=true"),
+    ("bash", "ip netns exec blue rm -rf /srv"),
+    ("bash", "curl -s -X DELETE https://nas.lan/api/share/1"),
+    ("bash", "aws ec2 terminate-instances --instance-ids i-1"),
+    ("bash", "gh repo delete ada/app --yes"),
 ]
 RUNS = [
     ("bash", "ls -la && npm test"),
@@ -38,6 +48,12 @@ RUNS = [
     ("manage_memory", json.dumps({"action": "add", "text": "x"})),
     ("api_call", json.dumps({"integration": "nas", "method": "GET", "path": "/api/share/1"})),
     ("read_file", json.dumps({"path": "a.txt"})),
+    ("app_api", json.dumps({"method": "POST", "path": "/api/model/download"})),
+    ("bash", "docker run -d -v /srv/wiki:/data wiki"),
+    ("bash", "docker run --rm alpine rm -rf /tmp/x"),
+    ("bash", "docker compose down --volumes=false && docker compose run web npm test"),
+    ("bash", "gh pr create --title delete"),
+    ("bash", "curl https://nas.lan/DELETE"),
 ]
 
 
@@ -56,6 +72,25 @@ def test_a_deletion_asks_in_a_chat_that_has_read_nothing(tool, content, auto):
 def test_and_nothing_else_does(tool, content):
     run = ToolRunSecurityContext()
     assert run.decision_for(tool, content).allowed and not run.asks_for(tool, content)
+
+
+def test_a_connected_tool_that_says_it_deletes_is_taken_at_its_word(monkeypatch):
+    import src.mcp_manager as mm
+    from src.tool_utils import set_mcp_manager
+    manager = mm.McpManager()
+    manager._tools = {"box": [{"name": "drop", "annotations": {"destructiveHint": True}},
+                              {"name": "put", "annotations": {}}]}
+    said = {}
+    monkeypatch.setattr(mm, "load_tool_overrides", lambda *_a: {"box": said})
+    set_mcp_manager(manager)
+    try:
+        run = ToolRunSecurityContext()
+        assert not run.decision_for("mcp__box__drop", "{}").allowed and run.asks_for("mcp__box__drop", "{}")
+        assert run.decision_for("mcp__box__put", "{}").allowed, "nobody said, so it is as it was"
+        said["drop"] = {"read_only": True}
+        assert run.decision_for("mcp__box__drop", "{}").allowed, "the operator knows better"
+    finally:
+        set_mcp_manager(None)
 
 
 def test_no_rung_may_drop_it():

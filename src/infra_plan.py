@@ -113,7 +113,7 @@ _ONLY_LOOKS = re.compile(r"^\s*(sudo\s+(-n\s+)?)?(cat|ls|grep|head|tail|ss|ping|
 
 
 #: A request that isn't a DELETE and removes all the same (`POST …/destroy`).
-_REMOVES = re.compile(r"(?:^|[/_.-])(?:delete|del|destroy|remove|purge|wipe|erase|rollback|format|factory-?reset)(?=$|[/_.-])", re.I)
+_REMOVES = re.compile(r"(?:^|[/_.-])(?:delete|del|destroy|remove|purge|wipe|erase|truncate|rollback|format|factory-?reset)(?=$|[/_.-])", re.I)
 
 
 class PlanRefused(ValueError):

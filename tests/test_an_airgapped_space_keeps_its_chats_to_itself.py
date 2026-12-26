@@ -227,6 +227,80 @@ def test_it_is_not_indexed_by_meaning_or_shared(db, sealed):
     assert chat_snapshots.refusal(db, row) and not chat_snapshots.refusal(db, plain)
 
 
+def test_nor_by_the_routes_a_person_uses(db, sealed, monkeypatch):
+    from src.tools import system
+    chat(db, "plain")
+    asked = []
+
+    class Client:
+        def __init__(self, **_k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_a): return False
+
+        async def request(self, method, url, **_k):
+            asked.append(url)
+            text = json.dumps([{"id": sealed.chat, "name": "Apollo · Sealed"}] if url.endswith("/sessions") else {"id": "plain"})
+            return SimpleNamespace(status_code=200, text=text, json=lambda: json.loads(text))
+    import httpx
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+
+    def call(**args):
+        return asyncio.run(system.do_app_api(json.dumps(args), owner=ADA))
+    assert "airgapped" in call(path=f"/api/history/{sealed.chat}")["error"]
+    assert "airgapped" in call(path="/api/x", method="POST", body={"ids": [sealed.chat]})["error"]
+    assert asked == []
+    assert "airgapped" in call(path="/api/sessions")["error"], "a list with it in"
+    assert call(path="/api/history/plain")["exit_code"] == 0
+
+
+# ── what is started from it ──
+
+
+def test_work_handed_on_from_it_stays_inside(db, sealed, monkeypatch):
+    from src import bg_monitor, code_children
+    from src.tools.system import do_manage_tasks
+    chat(db, "plain")
+    for sid, space in ((sealed.chat, sealed.space), ("plain", None)):
+        goal = code_children._goal(db, ADA, sid, name="x", disabled=())
+        db.commit()
+        assert goal.space_id == space
+        policy_there = policy(sid)
+        with nobody_mode.turn_scope(policy_there):
+            made = asyncio.run(do_manage_tasks(json.dumps(
+                {"action": "create", "name": f"from {sid}", "prompt": "look", "schedule": "daily"}), owner=ADA, session_id=sid))
+        assert made["exit_code"] == 0, made
+        row = db.query(database.ScheduledTask).filter_by(name=f"from {sid}").one()
+        assert row.session_id == (sid if space else None)
+
+        seen = []
+
+        async def drain(_sess, _context):
+            seen.append(nobody_mode.current_policy())
+            return "done", []
+        monkeypatch.setattr(bg_monitor, "_drain_agent", drain)
+        sess = SimpleNamespace(id=sid, owner=ADA, name="x", label_set="", history=[], model="m",
+                               get_context_messages=lambda: [], add_message=lambda *_a: None)
+        manager = SimpleNamespace(get_session=lambda _sid, s=sess: s, save_sessions=lambda: None, add_message=lambda *_a: None)
+        monkeypatch.setattr("src.ai_interaction.get_session_manager", lambda m=manager: m)
+        monkeypatch.setattr(bg_monitor.bg_jobs, "result_text", lambda _rec: "ok")
+        asyncio.run(bg_monitor._run_followup({"id": "j", "session_id": sid}))
+        assert seen == [policy_there]
+
+
+def test_the_space_is_not_deleted_from_around_its_chats(db, sealed):
+    from src.apollo.errors import ApolloRefused
+    with pytest.raises(ApolloRefused, match="conversations"):
+        S.remove(db, ADA, sealed.space)
+    db.rollback()
+    space = S.create(db, ADA, "Work")
+    sid = S.chat_for(db, ADA, space.id)
+    db.commit()
+    say(db, sid, "hello")
+    S.remove(db, ADA, space.id)
+    db.commit()
+    assert db.query(database.Session).filter_by(id=sid).one().apollo_space_id is None
+
+
 # ── a goal's run ──
 
 
@@ -262,15 +336,17 @@ def test_a_database_from_before_says_which_space_each_chat_was_in(tmp_path):
     con = sqlite3.connect(path)
     con.executescript("""
         CREATE TABLE sessions (id TEXT, name TEXT, owner TEXT, folder TEXT);
-        CREATE TABLE apollo_spaces (id TEXT, owner TEXT, name TEXT, session_id TEXT);
+        CREATE TABLE apollo_spaces (id TEXT, owner TEXT, name TEXT, session_id TEXT, airgapped BOOLEAN);
         CREATE TABLE apollo_tasks (id TEXT, space_id TEXT, session_id TEXT, hire_id TEXT);
         CREATE TABLE agent_hire_tasks (hire_id TEXT, task_id TEXT);
         CREATE TABLE scheduled_tasks (id TEXT, session_id TEXT);
         INSERT INTO sessions VALUES ('now', 'Apollo · Sealed', 'ada', 'Apollo'),
             ('before', 'Apollo · Sealed, Dec 3, 2026', 'ada', 'Apollo · earlier'),
+            ('renamed', 'Apollo · Its old name, Dec 1, 2026', 'ada', 'Apollo · earlier'),
+            ('top', 'Apollo, Dec 1, 2026', 'ada', 'Apollo · earlier'),
             ('hers', 'Apollo · Sealed, Dec 3, 2026', 'bea', 'Apollo · earlier'),
             ('goal', 'x', 'ada', NULL), ('run', 'y', 'ada', 'Tasks'), ('plain', 'z', 'ada', NULL);
-        INSERT INTO apollo_spaces VALUES ('s1', 'ada', 'Sealed', 'now');
+        INSERT INTO apollo_spaces VALUES ('s0', 'ada', 'Open', NULL, 0), ('s1', 'ada', 'Sealed', 'now', 1);
         INSERT INTO apollo_tasks VALUES ('t', 's1', 'goal', 'h'), ('u', NULL, 'plain', NULL);
         INSERT INTO agent_hire_tasks VALUES ('h', 'r');
         INSERT INTO scheduled_tasks VALUES ('r', 'run');
@@ -283,5 +359,5 @@ def test_a_database_from_before_says_which_space_each_chat_was_in(tmp_path):
     engine.dispose()
     con = sqlite3.connect(path)
     assert dict(con.execute("SELECT id, apollo_space_id FROM sessions")) == {
-        "now": "s1", "before": "s1", "goal": "s1", "run": "s1", "hers": None, "plain": None}
+        "now": "s1", "before": "s1", "renamed": "s1", "top": None, "goal": "s1", "run": "s1", "hers": None, "plain": None}
     con.close()

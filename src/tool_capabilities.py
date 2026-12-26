@@ -562,6 +562,20 @@ def _mcp_declared_read_only(tool_name: str) -> bool:
         return False
 
 
+def _mcp_declared_destructive(tool_name: Any) -> bool:
+    """`B2942`. A connected server's tool that says itself it deletes or
+    overwrites. A claim that can only add a question."""
+    if not isinstance(tool_name, str) or not tool_name.startswith("mcp__"):
+        return False
+    try:
+        from src.tool_utils import get_mcp_manager
+        manager = get_mcp_manager()
+        return bool(manager is not None and manager.declared_destructive(tool_name))
+    except Exception:  # noqa: BLE001 — a manager that can't be asked declares nothing, as for reads
+        logger.debug("MCP declaration unreadable for %r", tool_name, exc_info=True)
+        return False
+
+
 # ── The assistant may take its own reach away, never give itself more (P7-02) ─
 #
 # `ui_control` moves the chat's own switches — the shell, web search, Deep
@@ -2102,11 +2116,24 @@ def _infra_change_capabilities(content: Any) -> "ToolCapabilities | None":
 _METHOD_TOOLS = frozenset({"api_call", "app_api"})
 
 
-def _method_of(content: Any) -> str:
-    said = _call_object(content)
-    if said is not None:
-        return str(said.get("method") or "").strip().upper()
-    return str(content or "").strip().split(None, 1)[0].upper() if str(content or "").strip() else ""
+def _request_removes(tool_name: str, content: Any) -> bool:
+    """`B2942`. Whether the request deletes: by its method, or by an address that
+    says so (`POST …/bulk-delete`). Read as the tool reads it, an envelope and
+    the form in lines (`integration`, then `METHOD path`) included."""
+    from src.infra_plan import _REMOVES
+    from src.tool_utils import _parse_tool_args
+    try:
+        said = _parse_tool_args(content)
+        method, path = str(said.get("method") or ""), str(said.get("path") or "")
+    except ValueError:
+        line = next((words for words in (row.split(None, 1) for row in str(content or "").splitlines()[:2])
+                     if words and words[0].upper() in ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE")), [""])
+        method, path = line[0], line[1] if len(line) > 1 else ""
+    method = method.strip().upper()
+    if method in ("", "GET", "HEAD", "OPTIONS"):
+        return False
+    from urllib.parse import unquote
+    return method == "DELETE" or bool(_REMOVES.search(unquote(path).split("?")[0]))
 
 
 def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) -> ToolCapabilities:
@@ -2213,7 +2240,7 @@ def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) 
         if action in ("type", "key") and _types_a_command_that_destroys(content, files):
             return ToolCapabilities(frozenset(base.effects | {ToolEffect.DESTRUCTIVE}),
                                     base.result_integrity, known=base.known)
-    if tool_name in _METHOD_TOOLS and _method_of(content) == "DELETE":
+    if tool_name in _METHOD_TOOLS and _request_removes(tool_name, content):
         return ToolCapabilities(frozenset(base.effects | {ToolEffect.DESTRUCTIVE}),
                                 base.result_integrity, known=base.known)
     if tool_name in _ACTION_CAPABILITIES:
@@ -3235,6 +3262,8 @@ class ToolRunSecurityContext:
             if tool_name == "host_shell" and _command_readings(tool_name, content)[0] is None:
                 return False    # registered as deleting whatever it runs; here its command says
             capabilities = capabilities_for_action(tool_name, content, files=self.files)
+            if not capabilities.known and _mcp_declared_destructive(tool_name):
+                return True
         except Exception:  # noqa: BLE001 — unreadable to the gate is unreadable to the tool
             logger.debug("could not tell whether %r deletes", tool_name, exc_info=True)
             return False

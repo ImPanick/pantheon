@@ -5117,6 +5117,7 @@ NX-OS and anything that only talks like a Cisco have no timer. The card says so,
 ### What was weighed
 
 - **Asking only in Manual.** Auto's own warning says a deletion still asks, and it is the mode where nobody is looking.
+- **Letting a scheduled prompt delete as it did.** A model writes a schedule as easily as a person, so it would have been the way around the question. A workflow step and a hire allowed to delete are the two answers a person gives ahead of time.
 - **Asking again after *Allow for this chat*.** The person has answered for that chat. It would be a second question about the same thing.
 - **Dropping the chat's copy of the key and reading the endpoint's each time.** Smaller, but a chat can hold headers no endpoint has, and those would be lost.
 - **Keeping the notes, events and documents made from an airgapped chat inside the space.** A person who asks for a note is told where it goes. It is theirs to put there, and spaces have no files of their own yet.

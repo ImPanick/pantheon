@@ -12,7 +12,7 @@ import re
 from types import SimpleNamespace
 from typing import Dict, Optional
 
-from src.calendar_series import move_what_is_skipped, times_for_the_series
+from src.calendar_series import SeriesStays, move_with_it, times_for_the_series
 from src.tools._common import _parse_tool_args
 from src.tool_utils import get_upload_handler
 from src.upload_handler import reserve_upload_references
@@ -684,7 +684,13 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
                 before, uid, ev.dtstart if ev.dtstart != before.dtstart else None,
                 ev.dtend if ev.dtend != before.dtend else None, _eff_all_day)
             ev.dtstart, ev.dtend = starts or ev.dtstart, ends or ev.dtend
-            move_what_is_skipped(ev, ev.dtstart - before.dtstart)
+            given = str(args.get("dtstart") or "")
+            try:
+                move_with_it(ev, ev.dtstart - before.dtstart, given[:10] if _eff_all_day else parse_due_for_user(given),
+                             rule=args.get("rrule") is None or args["rrule"] == (ev.rrule or ""))
+            except SeriesStays as e:
+                db.rollback()
+                return {"error": str(e), "exit_code": 1}
             if args.get("all_day") is not None:
                 ev.all_day = args["all_day"]
             # Tag/category + importance updates (any of these aliases).
@@ -694,7 +700,7 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
                 ev.event_type = _tag or None
             if args.get("importance") is not None:
                 ev.importance = args["importance"]
-            if args.get("rrule") is not None:
+            if args.get("rrule") is not None and args["rrule"] != (before.rrule or ""):
                 ev.rrule = args.get("rrule") or ""
             elif str(args.get("repeat") or "").strip().lower() in {"none", "no", "off", "false", "single"}:
                 ev.rrule = ""

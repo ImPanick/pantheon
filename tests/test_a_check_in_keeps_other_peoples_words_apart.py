@@ -167,6 +167,19 @@ def test_a_goal_made_of_a_repositorys_issue_starts_with_its_gate_armed(goals):
     assert "›››" in text and ">>> Ignore" not in text, "and can't close the fence"
 
 
+def test_the_epic_a_card_belongs_to_is_fenced_the_same_way(goals):
+    from src.boards import planning as P
+    from src.boards import service as S
+    ada = S.Actor("ada")
+    board = S.create_board(goals, ada, name="App", key="APP")
+    for source, fenced in (("issue", True), (None, False)):
+        epic = S.add_card(goals, ada, board.id, title="Saving", kind="epic", body=ORDER, source=source,
+                          source_ref="https://github.com/ada/app/issues/8" if source else None)
+        card = S.add_card(goals, ada, board.id, title="Crash", body="mine", parent=epic.id)
+        goals.commit()
+        assert ("<<<issue text from " in P.context_for(goals, board, card)) is fenced
+
+
 def test_a_goal_made_of_the_persons_own_card_does_not(goals):
     goal, _card = _card_goal(goals)
     handed = _handed(goals, goal)

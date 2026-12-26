@@ -205,7 +205,7 @@ def _time_line(name: str, at: datetime, fields: dict, like) -> str:
     if fields.get("all_day"):
         return _written(name, at.date())
     if not fields.get("is_utc"):
-        return _written(name, at)
+        return _written_time(name, at, like)     # with the zone's name, also one nobody here knows
     was = like.dt if like is not None else None
     instant = at.replace(tzinfo=timezone.utc)
     if isinstance(was, datetime) and was.tzinfo is not None and like.params.get("TZID"):
@@ -240,7 +240,7 @@ def edit(text: str, event: dict, seen: dict | None = None) -> str:
         raise CannotEdit(f"the server's copy can't be read ({e})") from e
     lines = _lines(text)
     spans = [s for s in _events_in(lines)
-             if any(line.name == "UID" and line.text.split(":", 1)[-1].strip() == uid
+             if any(line.name == "UID" and re.sub(r"\\(.)", r"\1", line.text.split(":", 1)[-1].strip()) == uid
                     for line in _own_lines(lines, s).values())]
     if there is None or len(spans) != len(events):
         raise CannotEdit("the server's copy can't be read as an event")
@@ -298,7 +298,7 @@ def edit(text: str, event: dict, seen: dict | None = None) -> str:
         wall_was, wall_now = _wall_and_offset(start_was)[0], _wall_and_offset(start_now)[0]
         by = timedelta(0) if kind_changed else wall_now - wall_was
         have = set(there["recurrence_exdates"])
-        if by and there["rrule"]:
+        if by and (there["rrule"] or main.get("rdate") is not None):
             # The whole series moved. What was skipped or moved on its own in it
             # is named by the time it had, so its name moves along.
             for place, line in own.items():
@@ -325,7 +325,7 @@ def edit(text: str, event: dict, seen: dict | None = None) -> str:
             if then["all_day"]:
                 added.append(_written("exdate", at.date()))
             elif not then["is_utc"]:
-                added.append(_written("exdate", at))
+                added.append(_written_time("EXDATE", at, main["dtstart"]))
             elif isinstance(start_now, datetime) and main["dtstart"].params.get("TZID"):
                 added.append(_written_time("EXDATE", at + _wall_and_offset(start_now)[1], main["dtstart"]))
             else:

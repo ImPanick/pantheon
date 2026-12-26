@@ -141,7 +141,7 @@ INSIDE_AN_AIRGAP = TurnPolicy(
 REACHES_OTHER_SPACES = frozenset({
     "manage_memory", "manage_skills", "use_skill",
     "search_chats", "read_chat", "list_sessions", "create_session", "manage_session",
-    "send_to_session", "chat_with_model",
+    "send_to_session", "chat_with_model", "manage_rag", "app_api",
 })
 #: Nobody: every flag off. History is held only in the request-local
 #: transcript, which ends with the chat.

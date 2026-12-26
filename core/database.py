@@ -3971,12 +3971,16 @@ def _migrate_add_session_apollo_space(bind=None):
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sessions_apollo_space_id ON sessions (apollo_space_id)"))
             links = []
             if "apollo_spaces" in tables:
-                spaces = conn.execute(text("SELECT id, owner, name, session_id FROM apollo_spaces")).fetchall()
-                links += [(chat, space) for space, _, _, chat in spaces]
+                spaces = conn.execute(text("SELECT id, owner, name, session_id, airgapped FROM apollo_spaces")).fetchall()
+                links += [(chat, space) for space, _, _, chat, _ in spaces]
                 for chat, owner, name in conn.execute(text(
                         "SELECT id, owner, name FROM sessions WHERE folder = 'Apollo · earlier'")).fetchall():
-                    links += [(chat, space) for space, whose, called, _ in spaces
-                              if whose == owner and f" · {called}, " in (name or "")]
+                    if " · " in (name or ""):
+                        hers = [s for s in spaces if s[1] == owner]
+                        # One whose space was renamed since says no space there is. It
+                        # may be an airgapped one's, so with one it is held inside.
+                        links += [(chat, s[0]) for s in ([s for s in hers if f" · {s[2]}, " in name]
+                                                         or [s for s in hers if s[4]])[:1]]
             if "apollo_tasks" in tables:
                 links += conn.execute(text("SELECT session_id, space_id FROM apollo_tasks")).fetchall()
                 if {"agent_hire_tasks", "scheduled_tasks"} <= tables:   # the chat a goal's lead writes its runs into

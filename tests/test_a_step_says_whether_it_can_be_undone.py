@@ -37,7 +37,35 @@ pct exec 101 -- rm -rf /srv
 ssh other 'qm destroy 101'
 curl -X DELETE https://nas.lan/api/share/1
 awk 'BEGIN { system("reboot") }'
-echo hi > /etc/motd""".splitlines()
+echo hi > /etc/motd
+docker run -d -v /srv/data:/d alpine rm -rf /d
+docker run -d --privileged alpine
+docker run -d --mount type=bind,src=/,dst=/h nginx
+ip netns exec x rm -rf /a
+ip netns exec x frob
+bash < x.sh
+sh -s < x
+cat x | sh
+redis-cli < x
+echo flushall | redis-cli
+docker compose down --volumes=true
+kubectl drain n --force=true --delete-emptydir-data=true
+qm guest passwd 101 root
+apt-get install foo-
+ufw delete 3
+iptables -D INPUT 1
+yq -i .a=1 f
+uniq a /etc/hosts
+xxd -r a f
+tree -o f
+find / -fprint f
+git log --output=f
+curl -K cfg
+curl -X DELETE https://x
+node x.js
+fdisk /dev/sda
+parted /dev/sda mkpart
+mv a b""".splitlines()
 
 UNKNOWN = """/usr/local/bin/tidy
 ./wipe.sh
@@ -61,7 +89,36 @@ nginx -t && systemctl reload nginx
 zfs snapshot tank/vm@before
 apt-get -y install nginx
 qm list | awk '$3 == "running" {print $1}' | sort
-Restart-Service -Name w3svc -Force""".splitlines()
+Restart-Service -Name w3svc -Force
+docker run -d --name wiki -p 8080:80 -v /srv/wiki:/data wiki
+ip netns exec x ip a
+docker compose down
+docker compose down --volumes=false
+kubectl drain n --ignore-daemonsets
+qm guest cmd 101 ping
+apt-get -y install g++ nginx
+apt-get install -y libstdc++6
+ufw delete allow 80
+iptables -D INPUT -p tcp --dport 80 -j ACCEPT
+yq .a f
+uniq a
+redis-cli info
+redis-cli -h x ping
+tree /srv
+find / -name x
+git log -3
+node -v
+chronyc tracking
+bridge link
+nmap 10.0.0.1
+systemctl list-jobs
+storcli /c0 show
+getenforce
+docker context ls
+certbot certificates
+iscsiadm -m session
+pveam list local
+ps aux | uniq | sort""".splitlines()
 
 
 @pytest.mark.parametrize("command", GOES + UNKNOWN)

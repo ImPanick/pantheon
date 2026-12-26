@@ -107,6 +107,67 @@ def test_a_later_end_on_one_day_makes_each_longer(calendar):
     assert (event.dtstart, event.dtend) == (FIRST, FIRST + timedelta(hours=2))
 
 
+@pytest.mark.parametrize("by", [save, lambda uid, **f: tool(uid=uid, **f)], ids=["form", "tool"])
+@pytest.mark.parametrize("rule, moved, after", [
+    ("FREQ=WEEKLY;BYDAY=TU,SU", timedelta(days=1), "FREQ=WEEKLY;BYDAY=MO,WE"),
+    ("FREQ=WEEKLY;BYDAY=TU", timedelta(hours=2), "FREQ=WEEKLY;BYDAY=TU"),
+    ("FREQ=WEEKLY;INTERVAL=2;BYDAY=TU", timedelta(days=14), "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU"),
+    ("FREQ=WEEKLY;BYDAY=TU;UNTIL=20260804T170000Z", timedelta(days=1, hours=1), "FREQ=WEEKLY;BYDAY=WE;UNTIL=20260805T180000Z"),
+    ("FREQ=WEEKLY;UNTIL=20260804", timedelta(days=-1), "FREQ=WEEKLY;UNTIL=20260803"),
+])
+def test_the_days_and_the_end_a_rule_names_move_with_it(calendar, by, rule, moved, after):
+    from dateutil.rrule import rrulestr
+    db_ = calendar()
+    db_.query(db.CalendarEvent).update({"rrule": rule})
+    db_.commit()
+    def days(event):
+        return list(rrulestr(event.rrule.replace("Z", ""), dtstart=event.dtstart).xafter(event.dtstart, count=8, inc=True))
+    before = days(stored(calendar))
+    later = occurrence(4) + moved
+    by(named(4), dtstart=iso(later), dtend=iso(later + timedelta(hours=1)), rrule=rule)
+    event = stored(calendar)
+    assert event.rrule == after
+    assert days(event) == [d + moved for d in before], "an occurrence was lost or came back"
+    db_.close()
+
+
+@pytest.mark.parametrize("rule", ["FREQ=MONTHLY;BYDAY=1TU", "FREQ=MONTHLY;BYMONTHDAY=2"])
+def test_a_rule_with_no_such_move_says_so_and_nothing_changes(calendar, rule):
+    from fastapi import HTTPException
+    db_ = calendar()
+    db_.query(db.CalendarEvent).update({"rrule": rule})
+    db_.commit()
+    later = FIRST + timedelta(days=1)
+    with pytest.raises(HTTPException) as refused:
+        save("s", dtstart=iso(later), dtend=iso(later + timedelta(hours=1)))
+    assert refused.value.status_code == 400 and "Change how it repeats" in refused.value.detail
+    assert "Change how it repeats" in tool(uid="s", dtstart=iso(later))["error"]
+    event = stored(calendar)
+    assert (event.dtstart, event.rrule) == (FIRST, rule)
+    save("s", dtstart=iso(FIRST + timedelta(hours=1)), dtend=iso(FIRST + timedelta(hours=2)))
+    assert stored(calendar).dtstart == FIRST + timedelta(hours=1), "a later hour on the same day is fine"
+    db_.close()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node binary not on PATH")
+def test_the_form_says_only_what_was_changed_of_when_an_event_is():
+    script = f"""
+        import {{ whenFields, _shiftDT }} from {json.dumps(UTILS.as_uri())};
+        const was = {{date: '2026-06-02', dateEnd: '2026-06-02', start: '10:00', end: '11:00', allDay: false}};
+        console.log(JSON.stringify([whenFields({{...was}}, was), whenFields({{...was, start: '09:00'}}, was),
+            whenFields({{...was, date: '2026-12-02', dateEnd: '2026-12-02'}}, null),
+            whenFields({{...was, allDay: true, dateEnd: '2026-06-03'}}, was),
+            _shiftDT('2026-12-27T02:00:00Z', 1), _shiftDT('2026-12-27T02:00:00', 1)]));"""
+    import os
+    said = json.loads(subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+                                     check=True, env={**os.environ, "TZ": "America/Anchorage"}).stdout)
+    assert said[0] == {}
+    assert said[1] == {"dtstart": "2026-06-02T09:00:00-08:00", "dtend": "2026-06-02T11:00:00-08:00", "all_day": False}
+    assert said[2]["dtstart"] == "2026-12-02T10:00:00-09:00"
+    assert said[3] == {"dtstart": "2026-06-02", "dtend": "2026-06-03", "all_day": True}
+    assert said[4:] == ["2026-12-28T02:00:00Z", "2026-12-28T02:00:00"]
+
+
 def test_made_an_all_day_event_it_still_starts_when_it_did():
     event = SimpleNamespace(dtstart=FIRST, dtend=FIRST + timedelta(hours=1), rrule="FREQ=WEEKLY", all_day=False)
     day = datetime(2026, 6, 30)

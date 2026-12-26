@@ -28,13 +28,13 @@ def _set(words: str) -> FrozenSet[str]:
 LOOKS = _set(
     "cat tac ls ll dir grep egrep fgrep zgrep zcat head tail less more ss netstat ping ping6 stat test [ [[ dig host "
     "nslookup getent uptime df du free ps pgrep pidof top htop id who w whoami last lastlog uname arch env printenv echo "
-    "printf true false : sleep wait wc sort uniq cut tr find xargs lsblk blkid lscpu lsmod lspci lsusb "
+    "printf true false : sleep wait wc sort cut tr xargs lsblk blkid lscpu lsmod lspci lsusb "
     "lshw lsof lsns lsattr findmnt md5sum sha1sum sha256sum sha512sum b2sum cksum cmp comm diff file which whereis type "
-    "readlink realpath basename dirname column jq yq xxd od strings nproc vmstat iostat mpstat sar pidstat traceroute "
+    "readlink realpath basename dirname column jq od strings nproc vmstat iostat mpstat sar pidstat traceroute "
     "tracepath mtr whois journalctl sensors base64 seq date expr read cd pushd popd pwd export set unset local "
     "exit return break continue shift trap ulimit umask timeout pveversion pveperf corosync-quorumtool pg_isready "
-    "pvs vgs lvs pvdisplay vgdisplay lvdisplay pvscan vgscan lvscan arp getfacl namei tree cal nl fold rev "
-    "get-service get-process get-eventlog get-winevent get-childitem get-content get-item get-date get-netipaddress "
+    "pvs vgs lvs pvdisplay vgdisplay lvdisplay pvscan vgscan lvscan arp getfacl namei cal nl fold rev "
+    "getenforce nmap get-service get-process get-eventlog get-winevent get-childitem get-content get-item get-date get-netipaddress "
     "get-netadapter get-volume get-disk get-psdrive get-hotfix get-computerinfo get-scheduledtask get-smbshare "
     "test-path test-netconnection test-connection resolve-dnsname select-object where-object sort-object format-table "
     "format-list measure-object out-string write-output write-host select-string "
@@ -46,9 +46,9 @@ _CARRIES = _set("sudo doas nice ionice stdbuf flock nohup time setsid command bu
 OPPOSITES: Dict[str, FrozenSet[str]] = {
     "systemctl": _set("start stop restart try-restart reload reload-or-restart enable disable reenable mask unmask "
                       "daemon-reload reset-failed reboot status show cat is-active is-enabled is-failed "
-                      "is-system-running list-units list-unit-files list-timers list-sockets list-dependencies"),
+                      "is-system-running list-jobs list-units list-unit-files list-timers list-sockets list-dependencies"),
     "service": _set("start stop restart reload status force-reload"),
-    "docker": _set("start stop restart pause unpause run create pull ps logs inspect images top stats port diff version "
+    "docker": _set("context:ls context:show start stop restart pause unpause run create pull ps logs inspect images top stats port diff version "
                    "info events search history exec wait rename attach "
                    "network:create network:connect network:disconnect network:ls network:inspect volume:create "
                    "volume:ls volume:inspect container:start container:stop container:restart container:ls "
@@ -57,7 +57,7 @@ OPPOSITES: Dict[str, FrozenSet[str]] = {
                    "compose:config compose:pull compose:images compose:top compose:pause compose:unpause compose:down "
                    "compose:create compose:build service:ls service:ps service:logs service:inspect node:ls stack:ls"),
     "qm": _set("start stop shutdown reboot reset suspend resume snapshot listsnapshot list status config showcmd pending "
-               "clone create guest wait migrate resize"),
+               "clone create guest:cmd guest:exec-status wait migrate resize"),
     "pct": _set("start stop shutdown reboot suspend resume snapshot listsnapshot list status config pending clone create "
                 "exec cpusets df fsck mount unmount migrate"),
     "pvesm": _set("status list add path scan alloc apiinfo extractconfig"),
@@ -89,6 +89,8 @@ OPPOSITES: Dict[str, FrozenSet[str]] = {
     "pip3": _set("install list show freeze check download"),
     "npm": _set("install ls list view outdated audit"),
     "snap": _set("install list info start stop restart find enable disable"),
+    "chronyc": _set("tracking sources sourcestats activity ntpdata"), "bridge": _set("link fdb vlan mdb"),
+    "pveam": _set("list available update download"), "iscsiadm": _set("-m"), "certbot": _set("certificates"),
     "git": _set("status log diff show fetch clone branch tag remote add commit rev-parse ls-files describe blame"),
     "crontab": _set("-l"),
     "nginx": _set("-t -T -v -V reload reopen"),
@@ -163,7 +165,7 @@ def _has(args: List[str], *flags: str) -> bool:
 
 def _web(args: List[str]) -> bool:
     if _has(args, "-d", "-F", "-T", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "--form",
-            "--upload-file", "--post-data", "--post-file", "--body-data"):
+            "--upload-file", "-K", "--config", "--post-data", "--post-file", "--body-data"):
         return False
     for j, a in enumerate(args):
         if re.fullmatch(r"-[A-Za-z]*X", a) or a in ("--request", "--method"):
@@ -176,9 +178,19 @@ def _web(args: List[str]) -> bool:
 
 
 def _tables(args: List[str]) -> bool:
-    """`iptables`: a rule put in or taken out by itself, or a look."""
+    """`iptables`: a rule put in or taken out by itself, or a look. One taken
+    out by its number isn't in the command, so the command can't put it back."""
+    if any(a in ("-D", "--delete") and args[j + 2:] and args[j + 2].isdigit() for j, a in enumerate(args)):
+        return False
     return not _has(args, "-F", "-X", "-Z", "-P", "-R", "-E", "--flush", "--delete-chain", "--policy", "--replace",
                     "--zero", "--rename-chain")
+
+
+def _shell_reads_input(command: str) -> bool:
+    """`bash < x.sh`, `… | sh`: what it runs is not in the words shown."""
+    words = command.split()
+    return _named(command) in ("sh", "bash", "zsh", "dash", "ash", "ksh") and not any(
+        re.fullmatch(r"-[a-z]*c[a-z]*", w) for w in words[1:])
 
 
 def _said(args: List[str]) -> List[str]:
@@ -205,9 +217,23 @@ _FOR_GOOD = {
     "docker": _set("-v --volumes --rmi --remove-orphans"),
 }
 _FOR_GOOD["apt-get"] = _FOR_GOOD["apt"]
+_FOR_GOOD["git"] = _set("--output")
 
 #: Programs that look or change by their options.
+def _one_file(args: List[str]) -> bool:
+    return len(_said(args)) < 2
+
+
 BY_OPTION: Dict[str, Callable[[List[str]], bool]] = {
+    # The second name `uniq` and `xxd -r` are given is one they write.
+    "uniq": _one_file, "xxd": _one_file,
+    "yq": lambda a: not _has(a, "-i", "--inplace"), "tree": lambda a: not _has(a, "-o"),
+    "find": lambda a: not any(x.startswith("-fprint") or x == "-fls" for x in a),
+    "ufw": lambda a: not ("delete" in a and a[-1].isdigit() and a[-2] in ("delete", "--force")),
+    "apt": lambda a: not any(re.fullmatch(r"[a-z0-9][a-z0-9.+:]*(?:-[a-z0-9.+:]+)*-", x) for x in a),
+    "redis-cli": lambda a: bool(_plain("redis-cli", a)),        # with none it takes them from its input
+    "node": lambda a: a == ["-v"],
+    "storcli": lambda a: "show" in a, "storcli64": lambda a: "show" in a, "perccli": lambda a: "show" in a,
     "sed": _sed, "awk": _awk, "gawk": _awk, "mawk": _awk, "nawk": _awk,
     "curl": _web, "wget": _web,
     "iptables": _tables, "ip6tables": _tables, "ebtables": _tables,
@@ -224,6 +250,7 @@ BY_OPTION: Dict[str, Callable[[List[str]], bool]] = {
     "vzdump": lambda a: not _has(a, "--remove", "--prune-backups", "--maxfiles"),
     "firewall-cmd": lambda a: not any(x.startswith(("--delete", "--load-", "--reset-to-defaults")) for x in a),
 }
+BY_OPTION["apt-get"] = BY_OPTION["apt"]
 
 
 def _plain(program: str, args: List[str]) -> List[str]:
@@ -257,11 +284,17 @@ def _one(command: str) -> bool:
     if known is None:
         return program in BY_OPTION
     if program in ("docker", "podman", "nerdctl") and "run" in args:
-        # Left running, it is a service that can be stopped. Run now, or on the
-        # host's own disk, it is a program that does what it does.
-        if not _has(args, "-d", "--detach") or "--rm" in args or any(re.match(r"/:", a) for a in args):
+        # Left running from an image as it comes, it is a service that can be
+        # stopped. Run now, or told what to run on the host's files or with its
+        # powers, it is a program that does what it does.
+        from src.shell_reading import _run_options, _Word
+        options, rest = _run_options([_Word(text=a) for a in args[args.index("run") + 1:]])
+        said = [w.text for w in options]
+        reaches = any(re.match(r"-v|--(volume|mount|volumes-from|device|privileged|cap-add|pid)\b", a) for a in said)
+        if (not (_has(said, "-d", "--detach")) or "--rm" in said or (reaches and len(rest) > 1)
+                or any(re.match(r"(-v|--volume=)?/:|--privileged\b", a) or "src=/," in a or "source=/," in a for a in said)):
             return False
-    elif any(a in _FOR_GOOD.get("docker" if program in ("docker", "podman", "nerdctl", "docker-compose") else program, ())
+    elif any(not a.endswith("=false") and a.split("=")[0] in _FOR_GOOD.get("docker" if program in ("docker", "podman", "nerdctl", "docker-compose") else program, ())
              for a in args):
         return False
     if "*" in known:
@@ -270,6 +303,8 @@ def _one(command: str) -> bool:
     if not said:
         return not args or any(a in known for a in args)
     if program == "ip":
+        if said[:2] == ["netns", "exec"]:
+            return len(args) > args.index("exec") + 2 and _one(" ".join(args[args.index("exec") + 2:]))
         # An address or a route taken out is written in the command; a device's
         # own settings, or what was in a namespace, are not.
         gone = {"flush", "replace", "change"} | ({"del", "delete"} if said[0] in ("l", "link", "netns") else set())
@@ -321,4 +356,4 @@ def can_be_undone(command: str) -> bool:
                     and re.fullmatch(r"[.~_-][\w.~:+-]*", f.path[len(f.sources[0][0]):])):
                 return False
     runs, unread = commands_run(text)
-    return not unread and all(_one(r) and not _carried(r) for r in runs)
+    return not unread and all(_one(r) and not _carried(r) and not _shell_reads_input(r) for r in runs)

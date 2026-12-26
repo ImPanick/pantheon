@@ -444,7 +444,9 @@ the next one is cut.
 
 - **A step that deletes or overwrites something asks first, in every chat** (2026-12-26, `B2942`). In
   Manual and in Auto, whether or not the chat has read anything from outside. *Allow for this chat*
-  answers it for the rest of a chat, and a hired agent you allowed to delete doesn't ask.
+  answers it for the rest of a chat, and a hired agent you allowed to delete doesn't ask. **A scheduled
+  prompt that deletes now waits for your yes at each run**, which it did only after reading something from
+  outside. For one that shouldn't, make the deletion a step of a workflow, or hire an agent allowed to delete.
 - **Chats' provider keys are sealed at the first start** (2026-12-26, `B2945`). Nothing to do. Going back
   to an older version after that means picking the model again in each chat.
 

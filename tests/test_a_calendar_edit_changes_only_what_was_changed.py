@@ -383,3 +383,16 @@ def test_an_occurrence_past_a_clock_change_is_skipped_on_both_sides(synced):
     assert edit(text, event) == text
     event["recurrence_exdates"].append("2027-07-13T14:00")
     assert "EXDATE;TZID=America/New_York:20270713T090000" in edit(text, event)
+
+
+def test_a_zone_nobody_here_knows_a_uid_with_a_comma_and_listed_days_are_kept():
+    """Read back by the server's own reader of them, whatever ours makes of it."""
+    from src.ical_in_place import edit, main_event, read_fields
+    text = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\\,b\r\nSUMMARY:x\r\n"
+            "DTSTART;TZID=Office/HQ:20270706T090000\r\nDTEND;TZID=Office/HQ:20270706T100000\r\n"
+            "RDATE;TZID=Office/HQ:20270713T090000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+    there = read_fields(main_event(Calendar.from_ical(text).walk("VEVENT")), [])
+    event = {**there, "uid": "a,b", "dtstart": there["dtstart"] + timedelta(hours=1), "dtend": there["dtend"] + timedelta(hours=1)}
+    after = edit(text, event)
+    assert "DTSTART;TZID=Office/HQ:20270706T100000" in after and "DTEND;TZID=Office/HQ:20270706T110000" in after
+    assert "RDATE;TZID=Office/HQ:20270713T100000" in after

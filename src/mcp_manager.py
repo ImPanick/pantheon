@@ -2063,6 +2063,19 @@ class McpManager:
                 return declared_read_only(tool, override)
         return False
 
+    def declared_destructive(self, qualified_name: Any) -> bool:
+        """`B2942`. Whether a connected tool's own server says it deletes or
+        overwrites (`destructiveHint: true`) and the operator hasn't said it
+        only reads. Said by nobody, it is a guess and not made here."""
+        parts = split_mcp_tool_name(qualified_name)
+        for tool in self._tools.get(parts[0], ()) if parts else ():
+            if tool.get("name") == parts[1]:
+                ann = tool.get("annotations")
+                said = ann.get("destructiveHint") if isinstance(ann, dict) else getattr(ann, "destructiveHint", None)
+                return said is True and not self.declared_read_only(qualified_name) and (
+                    load_tool_overrides(parts[0]).get(parts[0], {}).get(parts[1]) or {}).get("read_only") is not True
+        return False
+
     def plan_mode_blocked_mcp(self) -> Tuple[Dict[str, Set[str]], Set[str]]:
         """Plan mode: block every MCP tool that isn't clearly read-only.
 
