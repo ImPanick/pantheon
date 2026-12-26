@@ -445,13 +445,15 @@ def _part_refusal(host: Dict[str, Any], command: str) -> Optional[str]:
     nets = N.declared_networks()
     if _READS.match(command):
         return None
-    no, says = crossing([of(host.get("address"), nets)], command, nets)
+    from src.infra import _host_address
+    at = _host_address(host)
+    no, says = crossing([of(at, nets)], command, nets)
     if no:
         return no
     got = filter_change(command, nets)
     if got["refused"]:
         return got["refused"]
-    where = gear().get(_canonical(host.get("address")))
+    where = gear().get(_canonical(at))
     to = next((names_gear(c) for c in _clauses(command) if (_GOES.search(c) or _CONNECTS.search(c)) and names_gear(c)), None)
     if got["edge"] or says or where or to or _HIDDEN.search(command):
         about = where or to

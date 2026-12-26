@@ -879,7 +879,9 @@ async def diagnose(host: Dict[str, Any], verb: str, arg: str = "", *, person: bo
     from netagent.diag import PERSONS
     if str(verb).strip().lower() in PERSONS and not person:
         return {"error": f"“{verb}” is asked by a person, with “Check it” on the Network page.", "exit_code": 1}
-    refused = None if host.get("local") else backend_refusal(host.get("backend"), host.get("group_id"))
+    from src import oob
+    refused = None if host.get("local") else (backend_refusal(host.get("backend"), host.get("group_id"))
+                                              or await asyncio.to_thread(oob.look_refusal, host))        # `B2790`
     if refused:
         return {"error": refused, "exit_code": 1}
     refused, arg = await _elsewhere(host, verb, arg)

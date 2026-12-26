@@ -34,6 +34,7 @@ not something Pantheon can check.
 """
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import logging
@@ -220,6 +221,31 @@ def _could_connect(tool: str) -> bool:
                                       ToolEffect.NETWORK_EGRESS})
 
 
+def host_in(host: Dict[str, Any]) -> Optional[str]:
+    """The out-of-band network a host is in, whatever its way in makes of the
+    address, and where a name leads now. Blocking: it may ask DNS."""
+    if not marked():
+        return None
+    from src.infra import _host_address
+    at = _host_address(host)
+    if not at:
+        return None             # it dials in, and is nowhere Pantheon connects to
+    found = [at]
+    try:
+        ipaddress.ip_address(at)
+    except ValueError:
+        with contextlib.suppress(OSError, UnicodeError):        # no such name is no such place
+            found += [str(a[4][0]) for a in socket.getaddrinfo(at, None)]
+    return N.oob_network_of(*found)
+
+
+def look_refusal(host: Dict[str, Any]) -> Optional[str]:
+    """Why nothing of Pantheon's connects to `host` at all, or None. Blocking."""
+    where = host_in(host)
+    return (f"“{host.get('name') or host.get('address')}” is in “{where}”, an out-of-band network. Nothing connects there but its "
+            "console, which a person sets up on the Network page.") if where else None
+
+
 def host_refusal(host: Dict[str, Any], command: str, *, planned: str = "") -> Optional[str]:
     """Why a change may not run on `host`: it is in an out-of-band network
     itself, or the command names an address in one. A plan the person said yes to
@@ -227,7 +253,7 @@ def host_refusal(host: Dict[str, Any], command: str, *, planned: str = "") -> Op
     (`zones.only_closes`). Blocking."""
     if not marked():
         return None
-    where = N.oob_network_of(str(host.get("address") or ""))
+    where = host_in(host)
     if where:
         return (f"“{host.get('name')}” is in “{where}”, an out-of-band network. Nothing there is changed over host "
                 "access; use its console on the Network page.")
@@ -368,4 +394,4 @@ def walls(daemon: Optional[Dict[str, Any]], *, station: bool) -> List[Dict[str, 
 
 
 __all__ = ["ENABLED_SETTING", "HOLD_SETTING", "OLD_GEAR", "OLD_GEAR_SETTING", "call_refusal", "commands_refusal", "enabled", "firewall_words",
-           "host_refusal", "marked", "named_in", "named_nets", "old_gear", "person_only", "refusal", "stopped", "walls"]
+           "host_in", "host_refusal", "look_refusal", "marked", "named_in", "named_nets", "old_gear", "person_only", "refusal", "stopped", "walls"]
