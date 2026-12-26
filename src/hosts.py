@@ -984,17 +984,30 @@ def warnings(host: Dict[str, Any]) -> List[str]:
 
 #: `B2917`. What only root can do on any Unix machine, by the program and what it is asked.
 _NEEDS_ROOT = re.compile(
-    r"(?:systemctl\s+(?:-\S+\s+)*(?:start|stop|restart|reload|try-restart|reload-or-restart|enable|disable|mask|unmask|daemon-reload|reset-failed)\b"
+    r"(?:systemctl\s+(?:start|stop|restart|reload|try-restart|reload-or-restart|enable|disable|mask|unmask|daemon-reload|reset-failed)\b"
     r"|service\s+\S+\s+(?:start|stop|restart|reload)\b"
-    r"|(?:apt|apt-get|dnf|yum|zypper|apk|pkg|freebsd-update)\s+(?:-\S+\s+)*(?:update|upgrade|dist-upgrade|full-upgrade|install|remove|purge|autoremove|"
+    r"|(?:apt|apt-get|dnf|yum|zypper|apk|pkg|freebsd-update)\s+(?:update|upgrade|dist-upgrade|full-upgrade|install|remove|purge|autoremove|"
     r"reinstall|clean|autoclean|add|del|patch|refresh)\b|pacman\s+-[SRU]"
-    r"|journalctl\s+(?:\S+\s+)*--(?:vacuum-\w+|rotate|flush)|timedatectl\s+set-|hostnamectl\s+(?:set-|hostname\s+\S)|localectl\s+set-"
+    r"|timedatectl\s+set-|hostnamectl\s+(?:set-|hostname\s+\S)|localectl\s+set-"
     r"|qm\s|pct\s|pvesh\s+(?:create|set|delete)\b|pvesm\s|pvecm\s|vzdump\s|qmrestore\s|ha-manager\s"
     r"|zpool\s+(?!status|list|get|history|iostat)\w|zfs\s+(?!list|get|diff)\w|mdadm\s|(?:lv|vg|pv)(?:create|extend|resize|remove|reduce|change|move)\s"
     r"|resize2fs\s|xfs_growfs\s|(?:u?mount)\s+\S|swapo(?:n|ff)\s|fstrim\s|mkfs\S*\s"
-    r"|ufw\s+(?!status)\w|nft\s+(?!list)\w|ip6?tables(?:-restore)?\s+(?!-L|-S|--list)\S|firewall-cmd\s+(?:\S+\s+)*--(?:add|remove|reload|set|permanent|runtime-to-permanent)"
-    r"|netplan\s+apply|ifreload\s|ifup\s|ifdown\s|ip\s+(?:-\S+\s+)*(?:addr|address|link|route|rule|neigh)\s+(?:add|del|set|change|replace|flush)\b"
+    r"|ufw\s+(?!status)\w|nft\s+(?!list)\w|ip6?tables(?:-restore)?\s+(?!-L|-S|--list)\S"
+    r"|netplan\s+apply|ifreload\s|ifup\s|ifdown\s|ip\s+(?:addr|address|link|route|rule|neigh)\s+(?:add|del|set|change|replace|flush)\b"
     r"|sysctl\s+(?:-w|-p|--system)|modprobe\s|(?:user|group)(?:add|del|mod)\s|certbot\s+(?:renew|certonly|delete)|update-ca-certificates\b)")
+#: Those whose verb may stand after options, and those where an option is the verb.
+_OPTIONS_FIRST = frozenset(("systemctl", "apt", "apt-get", "dnf", "yum", "zypper", "apk", "pkg", "freebsd-update", "ip"))
+_ROOT_OPTIONS = {"journalctl": ("--vacuum-", "--rotate", "--flush"),
+                 "firewall-cmd": ("--add", "--remove", "--reload", "--set", "--permanent", "--runtime-to-permanent")}
+
+
+def _needs_root(command: str) -> bool:
+    program, *words = command.split() or [""]
+    if program in _ROOT_OPTIONS:
+        return any(w.startswith(_ROOT_OPTIONS[program]) for w in words)
+    while words and program in _OPTIONS_FIRST and words[0].startswith("-"):
+        words.pop(0)
+    return bool(_NEEDS_ROOT.match(" ".join([program, *words]) + " "))
 
 
 def as_root(command: str) -> str:
@@ -1018,7 +1031,7 @@ def as_root(command: str) -> str:
     for p in parts:
         lead = re.match(r"\s*", p).group(0)
         named = re.match(r"(?:[A-Z_][A-Z0-9_]*=\S*\s+)*", p[len(lead):]).group(0)
-        needs = _NEEDS_ROOT.match(re.sub(r"^/(?:usr/)?(?:local/)?s?bin/", "", p[len(lead) + len(named):]) + " ")
+        needs = _needs_root(re.sub(r"^/(?:usr/)?(?:local/)?s?bin/", "", p[len(lead) + len(named):]))
         out.append(f"{lead}sudo -n {p[len(lead):]}" if needs else p)
     return "".join(out)
 
