@@ -206,7 +206,7 @@ def test_the_mermaid_config_is_understood_and_not_merely_stored(mermaid):
     """
     assert mermaid["callSiteConfig"]["startOnLoad"] is False, mermaid["callSiteConfig"]
     assert mermaid["callSiteConfig"]["theme"] == "dark", mermaid["callSiteConfig"]
-    assert mermaid["callSiteConfig"]["securityLevel"] == "loose", mermaid["callSiteConfig"]
+    assert mermaid["callSiteConfig"]["securityLevel"] == "strict", mermaid["callSiteConfig"]
     # The stroke override is not decoration: the node outline is the only thing
     # that says where a box is (`mainBkg` measures 1.00-1.10:1 against the
     # panel), and `strokeOverrides` sets it to the theme's own `lineColor`.
@@ -215,7 +215,7 @@ def test_the_mermaid_config_is_understood_and_not_merely_stored(mermaid):
     ), mermaid["callSiteConfig"]
     cfg = mermaid["config"]
     assert cfg["theme"] == "dark", cfg
-    assert cfg["securityLevel"] == "loose", cfg
+    assert cfg["securityLevel"] == "strict", cfg
     assert cfg["startOnLoad"] is False, cfg
     assert cfg["layout"] == "dagre", (
         "mermaid's layout is no longer dagre. Mermaid 12 defaults to elk, which "

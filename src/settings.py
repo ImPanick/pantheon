@@ -58,6 +58,15 @@ RETIRED_SETTING_KEYS = frozenset({"default_model_fallbacks"})
 WITHHELD_SETTING_LABELS = {"workstation_token": "the workstation's pairing key"}
 WITHHELD_SETTING_KEYS = frozenset(WITHHELD_SETTING_LABELS)
 
+# What the store keeps per mail account: each person's own writing style and
+# away message. Their owner reads and writes them through the mail routes, which
+# ask whose account it is; the settings answer is the whole instance's, so they
+# are left out of it. They stay in the backup, which restores them.
+PER_ACCOUNT_SETTING_KEYS = frozenset({
+    "email_writing_styles_by_account",
+    "email_auto_reply_by_account",
+})
+
 # Tiny TTL cache for settings/features. get_setting() is called on hot paths
 # (every chat, every preprocess); without this it re-parses the JSON each call.
 # Picks up edits within _CACHE_TTL seconds, which is fine for human-edited config.
@@ -1519,8 +1528,11 @@ def without_withheld_settings(settings: dict) -> dict:
 def for_browser(settings: dict) -> dict:
     """What a settings answer may carry to a page: the generic view, less the
     keys that are written from a browser and never read back into one
-    (`WITHHELD_SETTING_KEYS`, `P20-02`)."""
-    return without_withheld_settings(without_retired_settings(settings))
+    (`WITHHELD_SETTING_KEYS`, `P20-02`) and what belongs to one person's mail
+    account (`PER_ACCOUNT_SETTING_KEYS`)."""
+    return {key: value
+            for key, value in without_withheld_settings(without_retired_settings(settings)).items()
+            if key not in PER_ACCOUNT_SETTING_KEYS}
 
 # `P2-18`. Every switch ships ON, and `deep_research` was the one that did not.
 #

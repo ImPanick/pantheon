@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # routes/upload_routes.py
 import os
+import re
 import time
 import json
 import asyncio
@@ -68,6 +69,17 @@ from src.svg_runtime import (
 logger = logging.getLogger(__name__)
 
 UPLOAD_RESPONSE_HEADERS = {"X-Content-Type-Options": "nosniff"}
+
+# The types a browser takes for a script (WHATWG "JavaScript MIME type essence
+# match", and the older spellings a client may have sent). An upload is served
+# as plain text instead, which with `nosniff` is never one; the download keeps
+# its name and its bytes.
+_SCRIPT_TYPE = re.compile(r"(?i)^\s*(?:text|application)/(?:x-)?(?:java|ecma|j|live)script[\d.]*\s*(?:;|$)")
+
+
+def _inert_type(mime: str) -> str:
+    """The type an upload is served as: a script is served as the text it is."""
+    return "text/plain" if _SCRIPT_TYPE.match(mime or "") else mime
 
 # `B232`. Names the one verdict on the response so a client that already has an
 # upload id can read it instead of testing the filename. `SVG_REFUSAL_HEADER` is
@@ -948,7 +960,7 @@ def setup_upload_routes(upload_handler):
         # Starlette only `setdefault`s its own header, so this one is the one sent.
         return FileResponse(
             path,
-            media_type=mime,
+            media_type=_inert_type(mime),
             filename=display,
             headers={**UPLOAD_RESPONSE_HEADERS,
                      "Content-Disposition": attachment_disposition(display),
