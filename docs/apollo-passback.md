@@ -68,7 +68,14 @@ everyday messages with neither, one was looked at and none was passed on.
 | Gemma 4 E4B | 40 · 3 · 1 | 46 · 8 · 4 | 4 · 7 · 0 | 12 · 5 · 1 |
 | Qwen 3.5 4B | 33 · 9 · 1 | 47 · 9 · 2 | 8 · 3 · 0 | 14 · 4 · 0 |
 | Llama 3.2 3B | 21 · 8 · 15 | 54 · 1 · 3 | 0 · 5 · 6 | 18 · 0 · 0 |
+| Ministral 3 8B | 32 · 11 · 1 | 53 · 3 · 2 | 1 · 9 · 1 | 17 · 0 · 1 |
+| Qwen 3.5 9B | 40 · 2 · 2 | 52 · 5 · 1 | 6 · 3 · 2 | 15 · 2 · 1 |
 <!-- /results -->
+
+A row can add up to less: Qwen 3.5 4B read one message for Apollo as having a part for each. *Kept* in the
+first column is a miss: the agent answers and nothing offers to pass it on. Saying so in the next message
+(*"that was for Apollo"*) passes it on or asks, and Apollo sees what you said before. Of these five, Llama 3.2 3B is too small for
+this: it keeps a third of what was Apollo's, though it seldom sends away what wasn't.
 
 One set (87 messages, `test`) was measured with Gemma 4 before the last change and showed 5 of its 40
 messages for the agent passed on by mistake, most of them only mentioning Apollo. That is why there is a
