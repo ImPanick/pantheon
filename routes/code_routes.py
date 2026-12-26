@@ -2674,8 +2674,7 @@ def setup_code_routes() -> APIRouter:
         try:
             return await LV.join(client, account, full, user=owner, name=owner, room=room,
                                  client_id=body.get("client"),
-                                 # A viewer's window never writes what an editor has not saved.
-                                 autosave=body.get("autosave") if place.role != "viewer" else False)
+                                 autosave=body.get("autosave"), viewer=place.role == "viewer")
         except LV.LiveError as e:
             raise _live_http(e)
         except WorkstationError as e:

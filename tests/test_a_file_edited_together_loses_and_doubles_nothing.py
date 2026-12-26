@@ -147,13 +147,52 @@ def test_a_viewer_opening_the_file_saves_nothing_and_drops_nothing():
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("autosave", [True, False])
+def test_the_last_editors_text_is_in_the_file_while_a_viewer_reads_on(autosave):
+    async def go():
+        disk = _Disk({PATH: "one\n"})
+        await _join(disk, "ann", "ea", autosave=autosave)
+        await _join(disk, "vic", "ev", autosave=True, viewer=True)
+        await _push("ann", "ea", 0, 0, "zero\n", 4)
+        await LV.leave("acct", PATH, user="ann", client_id="ea")
+        assert disk.files[PATH] == b"zero\none\n"
+        got = await LV.pull("acct", PATH, user="vic", client_id="ev", version=0)
+        assert got["version"] == 1 and not got["unsaved"]
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("last,ends", [(True, b"zero\none\n"), (False, b"one\n")])
+def test_what_autosave_would_have_written_is_written_when_it_leaves(monkeypatch, last, ends):
+    monkeypatch.setattr(LV, "FLUSH_DELAY_S", 60)
+
+    async def go():
+        disk = _Disk({PATH: "one\n"})
+        await _join(disk, "ann", "ea", autosave=True)
+        await _join(disk, "cal", "ec", autosave=not last)     # cal saves by hand, or autosaves too
+        await _push("ann", "ea", 0, 0, "zero\n", 4)
+        await LV.leave("acct", PATH, user="ann", client_id="ea")
+        assert disk.files[PATH] == ends
+    asyncio.run(go())
+
+
+def test_dont_save_writes_nothing_while_a_viewer_reads_on():
+    async def go():
+        disk = _Disk({PATH: "one\n"})
+        await _join(disk, "ann", "ea", autosave=False)
+        await _join(disk, "vic", "ev", viewer=True)
+        await _push("ann", "ea", 0, 0, "zero\n", 4)
+        await LV.leave("acct", PATH, user="ann", client_id="ea", save=False)
+        assert disk.files[PATH] == b"one\n"
+    asyncio.run(go())
+
+
 def test_a_viewers_window_is_never_what_saves_a_file():
     import inspect
     import routes.code_routes as RR
     src = inspect.getsource(RR)
     join = src[src.index("async def code_live_join"):src.index("async def code_live_kept")]
     leave = src[src.index("async def code_live_leave"):src.index("async def code_live_leave") + 900]
-    assert 'autosave=body.get("autosave") if place.role != "viewer" else False' in join
+    assert 'viewer=place.role == "viewer"' in join
     assert 'viewer=place.role == "viewer"' in leave
 
 

@@ -353,6 +353,7 @@ class Peer:
     sel: Optional[Dict[str, int]] = None   # {"anchor", "head", "version"}
     seen: float = field(default_factory=time.monotonic)
     autosave: bool = True   # `B2443`: this person's editor writes on its own after typing
+    viewer: bool = False    # reads along in a shared project, and never writes
 
     def public(self) -> Dict[str, Any]:
         return {"id": self.client_id, "name": self.name, "kind": self.kind,
@@ -454,6 +455,12 @@ class LiveDoc:
         now = time.monotonic()
         return sum(1 for p in self.peers.values()
                    if p.kind == "person" and now - p.seen <= PEER_GONE_S)
+
+    def editors(self) -> int:
+        """The people in it who may change the file."""
+        now = time.monotonic()
+        return sum(1 for p in self.peers.values()
+                   if p.kind == "person" and not p.viewer and now - p.seen <= PEER_GONE_S)
 
     # ── changes ──
 
@@ -783,13 +790,14 @@ def _client_id(raw: Any) -> str:
 
 
 async def join(client, account: str, path: str, *, user: str, name: str, client_id: Any,
-               autosave: Any = None, room: Optional[str] = None) -> Dict[str, Any]:
+               autosave: Any = None, room: Optional[str] = None, viewer: bool = False) -> Dict[str, Any]:
     """Open `path`'s live document for `user`'s editor (made from disk the
     first time): its text and version, and who else is in it. `account` is
     the one the file is read and written as; `room` what the document is
-    keyed by, the account itself unless it is a shared project's."""
+    keyed by, the account itself unless it is a shared project's; a `viewer`'s
+    window never writes what an editor has not saved."""
     cid = _client_id(client_id)
-    auto = _autosave(autosave)
+    auto = False if viewer else _autosave(autosave)
     key = room or account
     while True:
         doc = doc_for(key, path)
@@ -805,10 +813,11 @@ async def join(client, account: str, path: str, *, user: str, name: str, client_
         async with doc.lock:
             if doc.gone:
                 continue        # its last editor left while this one waited: open it anew
-            return await _join_locked(doc, cid, user, name, auto)
+            return await _join_locked(doc, cid, user, name, auto, viewer)
 
 
-async def _join_locked(doc: LiveDoc, cid: str, user: str, name: str, auto: Optional[bool]) -> Dict[str, Any]:
+async def _join_locked(doc: LiveDoc, cid: str, user: str, name: str, auto: Optional[bool],
+                       viewer: bool) -> Dict[str, Any]:
     if doc.fresh:
         doc.fresh = False       # one editor puts it back, and any other gets it so
         try:
@@ -824,6 +833,7 @@ async def _join_locked(doc: LiveDoc, cid: str, user: str, name: str, auto: Optio
     elif peer.who != user:
         raise LiveError(403, "That editor belongs to someone else.")
     peer.seen = time.monotonic()
+    peer.viewer = viewer
     if auto is not None:
         peer.autosave = auto
     doc._bump()
@@ -875,6 +885,7 @@ async def push(account: str, path: str, *, user: str, client_id: Any, version: A
         if doc.gone:
             raise LiveError(409, "Open the file again: nobody has it open live.")
         peer = _peer(doc, cid, user)
+        peer.viewer = False     # only an editor's changes reach this
         if auto is not None:
             peer.autosave = auto
         ok = doc.push(v, updates, peer)
@@ -967,7 +978,9 @@ async def leave(account: str, path: str, *, user: str, client_id: Any,
     """This editor closed the file. The last person out writes it and lets it go,
     unless they chose not to save (`B2443`: Don't save, or autosave off). That
     is said of what they typed: text of somebody who left without a word (a
-    laptop that slept) is kept for them, as it is when a `viewer` is last."""
+    laptop that slept) is kept for them, as it is when a `viewer` is last.
+    The last one who would have written it writes it too, though others still
+    have it open: they only read, or save by hand."""
     doc = doc_for(account, path)
     if doc is None:
         return {"left": True}
@@ -978,11 +991,17 @@ async def leave(account: str, path: str, *, user: str, client_id: Any,
         if not keep and not viewer:
             doc.unsaved_by -= {user, ""}
         peer = doc.peers.get(cid)
+        writes = False
         if peer is not None and peer.who == user:
             del doc.peers[cid]
             doc._bump()
             _roster_soon()
-        if not doc.people():
+            writes = not doc.editors() or (peer.autosave and not doc.autosaves())
+        if doc.people():
+            if keep and writes and doc.unsaved():
+                await check_disk_locked(doc)
+                await _flush_locked(doc, kind="save", who=user)
+        else:
             try:
                 if keep:
                     try:
