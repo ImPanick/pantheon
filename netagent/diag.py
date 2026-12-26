@@ -541,6 +541,11 @@ def _backups(ask: Ask, arg: str) -> Tuple[str, int]:
     return "\n".join(lines), 0
 
 
+#: Where LXD answers, once it is there. Ubuntu ships an `lxc` that installs LXD when
+#: root runs it, so the program alone is no sign of it, and is not started to see.
+LXD_AT = ("/var/snap/lxd/common/lxd/unix.socket", "/var/lib/lxd/unix.socket")
+
+
 def _guests(ask: Ask, arg: str) -> Tuple[str, int]:
     """Virtual machines and system containers, whatever runs them."""
     out = []
@@ -548,6 +553,8 @@ def _guests(ask: Ask, arg: str) -> Tuple[str, int]:
                         ("libvirt", ["virsh", "list", "--all"]), ("Incus", ["incus", "list", "--format", "compact"]),
                         ("LXD", ["lxc", "list", "--format", "compact"]), ("Xen", ["xe", "vm-list", "params=name-label,power-state,memory-static-max"]),
                         ("bhyve", ["vm", "list"]), ("jails", ["jls"])):
+        if argv[0] == "lxc" and not any(os.path.exists(at) for at in LXD_AT):
+            continue
         said, code = ask(argv)
         if code != 127:
             out.append(f"{title}:\n{said.rstrip() or '(none)'}")

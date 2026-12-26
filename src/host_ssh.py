@@ -821,6 +821,7 @@ def _account_and_table(user: str, diag: str, root: bool = False) -> str:
         rights = f"""install -d -m 0755 {os.path.dirname(ROOT_MARK)}
 cat > /etc/sudoers.d/pantheon-questions.tmp <<'PANTHEON_SUDO_END'
 # Pantheon host access (B2902): the questions only root can answer, asked by the table itself.
+Defaults!{DIAG_COMMAND} env_reset, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 {user} ALL=(root) NOPASSWD: {DIAG_COMMAND} --root *
 PANTHEON_SUDO_END
 chmod 0440 /etc/sudoers.d/pantheon-questions.tmp
