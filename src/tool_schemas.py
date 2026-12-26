@@ -840,14 +840,16 @@ FUNCTION_TOOL_SCHEMAS = [
                 "change; remove (asks them). Give only what they said: anything else waits for their yes. "
                 "Never a login: they link one on the Network page. read: a GET to a thing's web API, "
                 "signed in with its login. change: one plan across machines, which the person sees and "
-                "approves before it runs. Look first; never guess a command, a path or a port."
+                "approves before it runs. zones: what the person drew and what of it is not in place, with how to "
+                "plan it; only a plan they approve changes a zone's edge. "
+                "Look first; never guess a command, a path or a port."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string",
-                               "enum": ["list", "show", "check", "read", "change", "add", "update", "undo",
-                                        "remove"]},
+                               "enum": ["list", "show", "zones", "check", "read", "rehearse", "change", "add", "update",
+                                        "undo", "remove"]},
                     "name": {"type": "string", "description": "What the person calls it."},
                     "address": {"type": "string",
                                 "description": "Leave out for a service at the address of what it is inside."},
@@ -863,6 +865,12 @@ FUNCTION_TOOL_SCHEMAS = [
                     "new_name": {"type": "string", "description": "To rename it."},
                     "request": {"type": "string", "description": "read: like GET /api/status."},
                     "title": {"type": "string", "description": "change: what it gets the person."},
+                    "say": {"type": "string",
+                            "description": "read: one line that only looks, on the thing's console."},
+                    "drawing": {"type": "array", "items": {"type": "string"},
+                                "description": "change: the zones it puts in place."},
+                    "by_hand": {"type": "array", "items": {"type": "string"},
+                                "description": "change: what is left for the person, where there is no way in."},
                     "steps": {
                         "type": "array",
                         "items": {"type": "object", "properties": {
@@ -880,6 +888,10 @@ FUNCTION_TOOL_SCHEMAS = [
                                      "description": "{\"rule\": \"data.id\"} keeps that value as {rule} for later steps."},
                             "undo": {"description": "The command or request that puts it back. A firewall, route, "
                                                     "interface or SSH needs one."},
+                            "type": {"type": "array", "items": {"type": "string"},
+                                     "description": "Lines typed on its console, rehearsed on a spare first (rehearse)."},
+                            "moves": {"type": "object", "properties": {"on": {"type": "string"}, "address": {"type": "string"}},
+                                      "description": "What has another address after this step."},
                             "why": {"type": "string"},
                         }, "required": ["on"]},
                     },

@@ -53128,7 +53128,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .infra-state-down, .infra-dot-down { --infra-state: var(--color-error); }
 
 .infra-details { margin: 2px 0 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--fg) 4%, transparent); display: flex; flex-direction: column; gap: 7px; font-size: 12px; line-height: 1.5; }
-.infra-details-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.infra-details-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 .infra-fact { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
 .infra-fact-label { font-size: 11px; color: color-mix(in oklab, var(--fg) 65%, var(--fg-muted)); }
 .infra-links, .infra-login { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -53171,6 +53171,45 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .infra-zone-guess rect { stroke-dasharray: 6 5; }
 .infra-zone text { font-size: 11.5px; font-weight: 600; fill: color-mix(in oklab, var(--fg) 72%, var(--fg-muted)); stroke: none; }
 .infra-zone-untrusted rect { stroke: var(--warn); }
+/* `B2787`. Zones: how one is kept, its lines, and the same in its details. */
+.infra-zone-apart > rect { stroke: color-mix(in srgb, var(--fg) 62%, var(--bg)); stroke-width: 1.8; }
+.infra-zone-oob > rect { stroke: var(--color-error); stroke-width: 2; }
+.infra-zone.infra-chosen > rect { stroke: var(--fg); stroke-width: 2.4; }
+.infra-zone.infra-zone-drop > rect { stroke: var(--green); stroke-width: 3; }
+.infra-zone .infra-zone-kept { font-size: 10.5px; font-weight: 500; text-anchor: end; }
+.infra-zone-oob .infra-zone-kept { fill: var(--color-error); }
+.infra-zone .infra-zone-note { font-size: 10.5px; font-weight: 500; text-anchor: middle; }
+.infra-zone:hover > .infra-handle, .infra-zone:focus > .infra-handle, .infra-zone.infra-chosen > .infra-handle { opacity: 1; }
+.infra-zone-line .infra-line { stroke: color-mix(in srgb, var(--fg) 70%, var(--bg)); stroke-width: 2.2; }
+.infra-arrow { fill: color-mix(in srgb, var(--fg) 70%, var(--bg)); }
+/* `B2788`. What is drawn and not known to be so is never drawn as if it were. */
+.infra-zone-not_yet > rect { stroke: var(--warn); stroke-dasharray: 9 5; }
+.infra-zone-leaks > rect { stroke: var(--color-error); stroke-dasharray: 3 4; }
+.infra-zone-not_yet .infra-zone-kept { fill: color-mix(in oklab, var(--warn) 70%, var(--fg)); }
+.infra-zone-leaks .infra-zone-kept { fill: var(--color-error); }
+.infra-not-there > .infra-card { stroke: var(--warn); stroke-dasharray: 6 4; }
+.infra-zone-differs { margin: 0; padding-left: 18px; line-height: 1.5; }
+.infra-zone-differs li + li { margin-top: 3px; }
+.infra-zone-so-not_yet { border-color: var(--warn); }
+.infra-zone-so-leaks { border-color: var(--color-error); color: var(--color-error); }
+.infra-zone-so-holds { border-color: var(--green); }
+.infra-boxing { fill: color-mix(in srgb, var(--fg) 7%, transparent); stroke: var(--fg); stroke-width: 2; stroke-dasharray: 7 5; }
+.infra-svg.infra-boxing-on, .infra-svg.infra-boxing-on * { cursor: crosshair; }
+.infra-zone-starts { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+.infra-zone-starts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.infra-zone-starts legend { flex: 1 1 100%; padding: 0; }
+fieldset.infra-zone-starts { margin: 0; padding: 0; border: 0; min-width: 0; }
+.infra-zone-switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+.infra-zone-thing { padding: 2px 8px; min-height: 24px; font-size: 11px; }
+.infra-zone-why { margin: 0; font-size: 12px; line-height: 1.45; color: var(--color-error); }
+.infra-zone-why[hidden] { display: none; }
+.infra-zone-found { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.infra-zone-found:empty { display: none; }
+.infra-zone-found p { margin: 0; }
+.infra-zone-try { display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; }
+.infra-zone-try .infra-state { flex: 0 0 auto; }
+.infra-zone-form p { margin: 0; }
+.infra-plan-path { font-weight: 600; }
 .infra-node { cursor: pointer; }
 .infra-card { fill: var(--panel); stroke: var(--border); stroke-width: 1.2; }
 .infra-box > .infra-card { fill: color-mix(in srgb, var(--fg) 5%, var(--panel)); }
@@ -55419,3 +55458,19 @@ textarea.cde-design-input { min-height: 56px; resize: vertical; }
 }
 .cde-design-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; }
 .cde-design-empty { margin: 8px 0; color: var(--ctl-text-3); }
+/* `B2794`, `B2795`. A thing's console, and a person at it. */
+.infra-console { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.infra-console > .infra-acts, .infra-console > p { flex: 1 1 100%; margin: 0; }
+.infra-console > p:empty { display: none; }
+.infra-console .hosts-check { margin: 2px 0; font-size: 12px; align-items: flex-start; }
+.infra-console-open[open] { display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; width: min(860px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 16px; color: var(--fg); background: var(--panel); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
+.infra-console-open::backdrop { background: rgba(0, 0, 0, 0.35); }
+.infra-console-screen { margin: 0; padding: 10px; flex: 1 1 420px; min-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; line-height: 1.45; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+.infra-console-say { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.infra-console-say:empty { display: none; }
+.infra-console-line { display: flex; gap: 8px; }
+.infra-console-line .settings-select { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono, ui-monospace, monospace); }
+#oob-card .admin-toggle-row { margin-top: 12px; gap: 16px; }
+#oob-card select { flex: 0 0 auto; width: 210px; }
+#oob-walls { margin-top: 14px; gap: 8px; }
+#oob-walls .infra-state { min-width: 58px; }

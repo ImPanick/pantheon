@@ -656,6 +656,14 @@ class System:
         return {"network_in_force": None, "network_enforcement": "none",
                 "root_can_change_network": netrules.capability(netrules.CAP_NET_ADMIN, "CapBnd")}
 
+    # -- `B2791`: ranges refused in every mode. The base holds none of them.
+
+    def set_closed(self, closed: List[str]) -> None:
+        self.closed = closed
+
+    def closed_report(self) -> Dict:
+        return {"closed": None, "closed_by": "none"}
+
     def screen(self, account: str) -> Screen:
         return NoScreen("This workstation has no display.")
 
@@ -894,6 +902,7 @@ class Workstation:
                 # whether anything is mounted there.
                 "projects_root": str(root), "projects_mounted": root.is_dir(),
                 **self.system.network_report(),  # `P20-06`
+                **self.system.closed_report(),  # `B2791`
                 **self.system.memory_report(),
                 **self.system.cpus_report(),
                 **self.system.placement_report(),
@@ -911,6 +920,13 @@ class Workstation:
                 raise WorkstationError("bad_request",
                                        f"“network” is one of {', '.join(P.NETWORK_MODES)}.")
             self.system.set_network(body["network"])
+        # `B2791`: the ranges an admin marked out-of-band, refused in every mode.
+        if "closed" in body:
+            from workstation import netrules
+            try:
+                self.system.set_closed(netrules.clean_closed(body["closed"]))
+            except ValueError as e:
+                raise WorkstationError("bad_request", f"“closed” is a list of network ranges: {e}.")
         # The VM backend's memory for each machine, in MiB; null is automatic.
         if "memory_mib" in body:
             size = body["memory_mib"]

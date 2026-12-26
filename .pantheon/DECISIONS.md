@@ -4827,3 +4827,95 @@ it". Only what a turn names is told in full, and past 40 things the list is one 
 - **The Workbench's canvas.** It joins an outgoing port to an incoming one and has no box in a box.
 - **Saving the first login for Apollo to sign in with.** It would work, and it would be root's password in use
   every day. The accounts the setup script makes have a list of what they may do.
+
+---
+
+## D-2026-12-25-20 — The out-of-band network is closed to everything but its consoles
+
+*Rows `B2790`–`B2795`. The owner, 2026-12-25: "inform Apollo that this network is one of the highest
+privilege networks... and MUST be safeguarded and protected"; "Plan for being platform agnostic tbh....
+so let's include as much as we can".*
+
+**Decided:** an out-of-band network is a mark an admin puts on a network. From then on nothing of the agent's
+goes there except through a console a person set up, and the kernel holds that where Pantheon runs the
+machine the command runs on. Consoles are off until they are turned on.
+
+### Why closed first and opened by one door
+
+A console is the way in to everything and has nothing of its own to protect it: no command has an exit code,
+whoever is signed in stays signed in, and a break at the wrong moment is a boot loader. A list of things Apollo
+must not do there would always miss one. So the network is closed to every tool, one added tomorrow
+included, and the one door knows what a console is.
+
+### What the door asks
+
+- A person at a screen sets a console up and says yes to its key. No tool, token or schedule can.
+- Lines that look are an allow-list, by the family of the command line and never by a brand.
+- What can't be taken back is never typed by Apollo at all, rehearsed or not.
+- Pantheon does not type into a session that is someone else's, a question, or a boot loader.
+
+### Old gear
+
+Post-quantum key exchange is asked for as everywhere. Much management gear can't. Refusing it all would leave a
+person with the vendor's own client and none of this; quietly allowing it would break the rule this
+product makes. So it is a choice, off as shipped: an admin sets how far (`consoles_old_gear`), then a person
+says so for each thing. An older SSH key exchange exposes a session someone records now to a computer that may
+exist later. Telnet exposes the login and the session today to anyone on that network, who can also type
+along, so Apollo changes nothing over it. SSH that only SHA-1 opens is refused either way.
+
+### What was weighed
+
+- **A serial break.** Not offered: on most gear it is the door to password recovery.
+- **IPMI.** Not offered: its login can be taken from it by anyone who can reach it.
+- **A list of products.** What a product is called says little about what its firmware does.
+
+---
+
+## D-2026-12-25-21 — A change on a console is rehearsed on a spare, or a person types it
+
+*Row `B2796`. The owner, 2026-12-25: "zero destructive commands unless backed up by tested blast radius, and
+other failsafes".*
+
+**Decided:** *tested* means Pantheon saw it happen on a device of the same model and version that a person
+marked as a spare. The evidence is tied to the exact lines, undo and checks, the device's serial number, model and
+version, and what the map says depends on it, and lapses after seven days. Without it nothing is typed.
+
+### What it does not show
+
+A spare is not the real one: what is plugged in, and configuration the two don't share, is not tested. The card says
+how many lines differ. A device with no spare, one the map shows nothing hanging on, and one the way back runs through
+are a person's to change; Apollo writes the lines out.
+
+### Why nothing is saved
+
+After a change the running configuration is new and the saved one is not. A restart brings the old one
+back, which is the last way out when everything else failed. Saving it is the person's.
+
+---
+
+## D-2026-12-25-22 — A drawn zone is what is wanted, and its edge moves only on a person's Go
+
+*Rows `B2797`–`B2799`, `B2786`–`B2789`. The owner, 2026-12-25: "The moment that gets drawn, Apollo should verify the change, and
+then make the change where applicable"; asked whether it waits or runs by itself, "Wait for my Go"; "these
+are protected and rule based boundaries. They shouldnt be auto-piloted."*
+
+**Decided:** drawing a zone, a line or a thing in a zone says what the network should be. Apollo looks at what is
+there, prepares one plan and waits. That plan is the only way an edge changes: not a fix, a playbook, a schedule,
+Autopilot, another agent, Auto mode, or a host where any command may run as root.
+
+### Why the plan is prepared without being asked for
+
+Finding out what is there and what would have to change costs nothing and changes nothing. The drawing has to rest for twenty
+seconds first, so a slip of the hand starts nothing.
+
+### What is said, and never more
+
+- A zone reads *not in place yet* until a plan ran or the person says it is so, and *holds* only when each try was held.
+- A card says *closes* only of a rule that can do nothing else. What can't be read says so.
+- An edge is on the person's firewall, router and switches. Pantheon holds Apollo to it and tries it; it is not the wall.
+
+### What reading a command can't hold
+
+A program beside Pantheon with its own way into the firewall (an MCP server somebody added), a script whose text
+doesn't show what it does, a name that only DNS turns into the firewall's address, and, in an approved plan, a shell
+that hides its command on a host with any command as root. `THREAT_MODEL.md` lists them.

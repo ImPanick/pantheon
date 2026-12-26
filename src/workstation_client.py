@@ -1441,6 +1441,10 @@ class NetGateClient(WorkstationClient):
         payload = await self._call("mode", body={"mode": mode})
         return payload
 
+    async def set_closed(self, closed: List[str]) -> Dict:
+        """`B2791`. The ranges refused in every mode."""
+        return await self._call("mode", body={"closed": closed})
+
 
 __all__ = ["display_pin", "resolve_pin",  # `B980`
            "CertificatePinMismatch", "NetGateClient", "SOURCE_ENVIRONMENT", "SOURCE_NONE",

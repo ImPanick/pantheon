@@ -39,7 +39,8 @@ logger = logging.getLogger(__name__)
 
 #: Tables whose person column is `account` rather than `owner`. `ledger_entries`
 #: has an `account` too, but that one is a bank account, not a person.
-ACCOUNT_TABLES = ("person_networks", "infra_entries", "infra_changes", "infra_plans", "git_identities", "git_credentials",
+ACCOUNT_TABLES = ("person_networks", "infra_entries", "infra_changes", "infra_plans", "infra_consoles",
+                  "infra_rehearsals", "git_identities", "git_credentials",
                   "design_systems", "vault_keys", "vault_items")
 
 #: Rows that are about the person but kept when they are erased: the

@@ -856,7 +856,7 @@ class QemuMachine(Machine):
         # QEMU's own messages to a file, not a pipe: nothing reads a pipe
         # while the machine runs, and a full one would stall it.
         with open(self.dir / "qemu.log", "wb") as log:
-            self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            self.proc = subprocess.Popen(confined(argv), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                          stderr=log, start_new_session=True)
 
     def stop(self, *, graceful: bool = True) -> None:
@@ -976,7 +976,7 @@ class OwnImageMachine(QemuMachine):
     def _launch(self, argv: List[str]) -> subprocess.Popen:
         """QEMU, its messages to a file (`QemuMachine.start` says why)."""
         with open(self.dir / "qemu.log", "wb") as log:
-            return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            return subprocess.Popen(confined(argv), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=log, start_new_session=True)
 
     def stop(self, *, graceful: bool = True) -> None:
@@ -1025,6 +1025,23 @@ def _image_id(image: Optional[Dict]) -> Optional[str]:
 
 
 # ── every person's machine ────────────────────────────────────────────────────
+
+#: `B2791`. Set in the image: this service has a network namespace to itself.
+OWN_NAMESPACE_ENV = "PANTHEON_WORKSTATION_VM_OWN_NETWORK"
+
+
+def confined(argv: List[str]) -> List[str]:
+    """`B2791`. QEMU without the one capability this service holds, so what a
+    guest could do by breaking out of its machine is not lift the rules that
+    keep the out-of-band network closed. A Pantheon container has `setpriv`
+    (util-linux); where this service holds no such capability, nothing changes."""
+    from workstation import netrules
+    tool = shutil.which("setpriv")
+    # env-spelling: the service's own Dockerfile sets this, and `src/env_flags.py` is not in its image.
+    if os.environ.get(OWN_NAMESPACE_ENV) != "1" or not tool or not netrules.capability(netrules.CAP_NET_ADMIN):
+        return argv
+    return [tool, "--bounding-set=-net_admin", "--inh-caps=-net_admin", "--", *argv]
+
 
 class Fleet(System):
     """The VM backend's `System`: what `health`, `config` and `account` ask
@@ -1082,6 +1099,8 @@ class Fleet(System):
         self.image_options = dict(image_options or {})
         self.start_timeout = start_timeout
         self.network = self._persisted_network()  # `B992`
+        self._closed_held: Optional[List[str]] = None  # `B2791`
+        self._close_again()
         # Per machine: whether it was started with `restrict=on`, and what its
         # own daemon last said it holds (`network_report`).
         self._restricted: Dict[str, bool] = {}
@@ -1499,6 +1518,50 @@ class Fleet(System):
             return said["network_in_force"]
         return "full"
 
+    # -- `B2791`: ranges refused in every mode, for every machine --------------
+    # A machine's traffic leaves as this service's own (libslirp opens it), so
+    # rules in this container's namespace hold it, and root in a machine has no
+    # way to them. Only in a container of its own: on a machine shared with
+    # anything else the same rule would close the range to that too.
+
+    def _hold_closed(self, closed: List[str]) -> None:
+        from workstation import netrules
+        self._closed_held = None
+        # env-spelling: as in `confined`: set by this service's Dockerfile.
+        if os.environ.get(OWN_NAMESPACE_ENV) != "1" or not netrules.capability(netrules.CAP_NET_ADMIN):
+            return
+        try:
+            netrules.apply(netrules.closed_ruleset(closed))
+            if not netrules.closed_in_force(closed):
+                raise netrules.RulesError("the kernel has something else loaded")
+            if closed:
+                netrules.self_test()
+        except netrules.RulesError as e:
+            logger.error("out-of-band ranges not closed for the machines: %s", e)
+            return
+        self._closed_held = closed
+
+    def set_closed(self, closed: List[str]) -> None:
+        path = self.state / "closed.json"
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(closed), encoding="utf-8")
+        os.replace(tmp, path)
+        self.closed = closed
+        self._hold_closed(closed)
+
+    def _close_again(self) -> None:
+        """What was closed is closed again before a machine starts."""
+        try:
+            self._hold_closed(json.loads((self.state / "closed.json").read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            pass    # nothing was ever closed here
+        except (OSError, ValueError) as e:
+            logger.error("the closed ranges kept here could not be read: %s", e)
+
+    def closed_report(self) -> Dict:
+        held = self._closed_held
+        return {"closed": held, "closed_by": "host" if held is not None else "none"}
+
     def network_report(self) -> Dict:
         """What is in force on every machine that can reach anything: the
         widest mode any running machine holds — never more than is kept — or,
@@ -1789,7 +1852,7 @@ class Fleet(System):
                          console=console, qmp=work / "qmp.sock")
         logger.info("making the machine image (%s); its console is %s", self.accel, console)
         with open(work / "qemu.log", "wb") as log:
-            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            proc = subprocess.Popen(confined(argv), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=log, start_new_session=True)
         try:
             proc.wait(timeout=IMAGE_TIMEOUT_S)

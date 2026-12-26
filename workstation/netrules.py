@@ -42,6 +42,7 @@ from the kernel after every write: what the daemon or the gate reports is what
 from __future__ import annotations
 
 import errno
+import hashlib
 import ipaddress
 import json
 import re
@@ -57,6 +58,11 @@ from workstation import protocol as P
 GATE_TABLE = "pantheon_workstation"
 #: The daemon's own table: workstation accounts only.
 ACCOUNTS_TABLE = "pantheon_accounts"
+#: `B2791`. The ranges an admin marked out-of-band, refused in every mode. A
+#: table of its own, so no rule of the mode's can let one through: a refusal in
+#: any table is final, and an accept only ends the chain it is in.
+CLOSED_TABLE = "pantheon_closed"
+CLOSED_MAX = 256
 COMMENT_PREFIX = "pantheon-workstation network="
 #: Docker's embedded DNS, on loopback in every container on a user network.
 DOCKER_DNS = "127.0.0.11"
@@ -167,6 +173,63 @@ def ruleset(mode: str, *, table: str = GATE_TABLE, uids: Optional[Tuple[int, int
             "  }",
             "}"]
     return "\n".join(head + body) + "\n"
+
+
+def clean_closed(raw: object) -> List[str]:
+    """`B2791`. A list of ranges and addresses as the kernel will hold it, or
+    `ValueError`. Sorted, so two lists that say the same are the same."""
+    if not isinstance(raw, list) or len(raw) > CLOSED_MAX:
+        raise ValueError(f"a list of at most {CLOSED_MAX} ranges")
+    nets = [ipaddress.ip_network(str(r), strict=False) for r in raw]
+    out = []
+    for version in (4, 6):
+        out += [str(n) for n in ipaddress.collapse_addresses(n for n in nets if n.version == version)]
+    return out
+
+
+def _digest(closed: Sequence[str]) -> str:
+    return hashlib.sha256("\n".join(closed).encode()).hexdigest()[:24]
+
+
+def closed_ruleset(closed: Sequence[str], *, uids: Optional[Tuple[int, int]] = None) -> str:
+    """`B2791`. The whole `nft -f` input that refuses `closed` (as
+    `clean_closed` gives it) both ways, or takes the table off for none. The
+    self-test's address is in it, so what was written can be measured whatever
+    the mode is. An answer to a connection opened from there still leaves, so a
+    range Pantheon itself sits in can be closed without cutting Pantheon off.
+    `uids` as in `ruleset`: a rule for some accounts only."""
+    head = [f"table inet {CLOSED_TABLE} {{}}", f"delete table inet {CLOSED_TABLE}"]
+    if not closed:
+        return "\n".join(head) + "\n"
+    nets = [ipaddress.ip_network(c) for c in [*closed, SELF_TEST_ADDRESS[0]]]
+    who = ""
+    if uids is not None:
+        lo, hi = int(uids[0]), int(uids[1])
+        if not 0 < lo <= hi:
+            raise ValueError("a uid range is two positive numbers, low to high")
+        who = f"meta skuid {lo}-{hi} "
+    sets, rules = [], ["    ct direction reply ct state established,related accept"]
+    for fam, kind, version in (("ip", "ipv4_addr", 4), ("ip6", "ipv6_addr", 6)):
+        mine = [str(n) for n in ipaddress.collapse_addresses(n for n in nets if n.version == version)]
+        if mine:
+            sets.append(f"  set closed{version} {{ type {kind}; flags interval; elements = {{ {', '.join(mine)} }} }}")
+            rules.append(f"    {who}{fam} daddr @closed{version} counter reject with icmpx admin-prohibited")
+    chains = [f"  chain {hook} {{\n    type filter hook {hook} priority filter - 5; policy accept;\n"
+              + "\n".join(rules) + "\n  }" for hook in (("output",) if who else ("output", "forward"))]
+    return "\n".join([*head, f"table inet {CLOSED_TABLE} {{", f'  comment "{COMMENT_PREFIX}closed {_digest(closed)}"',
+                      *sets, *chains, "}"]) + "\n"
+
+
+def closed_in_force(closed: Sequence[str], *, run: Runner = _run, nft: Optional[str] = None) -> bool:
+    """Whether the kernel has exactly `closed` loaded: the digest its table was
+    loaded with, in one transaction with the ranges it names."""
+    binary = nft or nft_path()
+    if not binary:
+        return False
+    code, out, err = run([binary, "list", "table", "inet", CLOSED_TABLE], None)
+    if code != 0:
+        return not closed and "No such file or directory" in (err or "")
+    return f"{COMMENT_PREFIX}closed {_digest(closed)}" in out
 
 
 class RulesError(Exception):
@@ -295,7 +358,8 @@ def capabilities(field: str = "CapEff",
     return None
 
 
-__all__ = ["ACCOUNTS_TABLE", "CAP_NET_ADMIN", "COMMENT_PREFIX", "DOCKER_DNS", "GATE_TABLE",
+__all__ = ["CLOSED_TABLE", "clean_closed", "closed_in_force", "closed_ruleset",  # `B2791`
+           "ACCOUNTS_TABLE", "CAP_NET_ADMIN", "COMMENT_PREFIX", "DOCKER_DNS", "GATE_TABLE",
            "RulesError", "SELF_TEST_ADDRESS", "apply", "capability", "in_force", "lan_resolvers",
            "nft_path", "ruleset", "self_test",
            "capabilities",  # `B976`, added

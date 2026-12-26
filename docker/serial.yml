@@ -1,0 +1,15 @@
+# A serial cable for Pantheon's consoles (`B2794`, `src/console_wire.py`): hands
+# the container one serial port of the machine Docker runs on, and nothing else.
+# Enable by setting COMPOSE_FILE in .env, and the port by its lasting name:
+#   COMPOSE_FILE=docker-compose.yml:docker/serial.yml
+#   PANTHEON_SERIAL_DEVICE=/dev/serial/by-id/usb-...      (ls -l /dev/serial/by-id)
+#   PANTHEON_SERIAL_GID=<numeric output of: stat -Lc %g /dev/ttyUSB0>
+#
+# Linux only: Docker Desktop on Windows and macOS does not hand USB ports to a
+# container. A console server reached over SSH needs none of this.
+services:
+  pantheon:
+    devices:
+      - ${PANTHEON_SERIAL_DEVICE:?Set the serial port to hand to Pantheon, see docker/serial.yml}:/dev/ttyUSB0
+    group_add:
+      - ${PANTHEON_SERIAL_GID:-20}

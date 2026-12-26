@@ -845,8 +845,12 @@ def delete_host(host_id: str) -> bool:
 
 # ── asking ───────────────────────────────────────────────────────────────────
 
-async def diagnose(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, Any]:
-    """Ask `host` one diagnose question through its backend. Never raises."""
+async def diagnose(host: Dict[str, Any], verb: str, arg: str = "", *, person: bool = False) -> Dict[str, Any]:
+    """Ask `host` one diagnose question through its backend. Never raises.
+    `person`: their own press asked, which the verbs that connect onward need."""
+    from netagent.diag import PERSONS
+    if str(verb).strip().lower() in PERSONS and not person:
+        return {"error": f"“{verb}” is asked by a person, with “Check it” on the Network page.", "exit_code": 1}
     refused = None if host.get("local") else backend_refusal(host.get("backend"), host.get("group_id"))
     if refused:
         return {"error": refused, "exit_code": 1}
@@ -874,10 +878,12 @@ def warnings(host: Dict[str, Any]) -> List[str]:
     return out
 
 
-async def change(host: Dict[str, Any], command: str, *, root: bool = False) -> Dict[str, Any]:
+async def change(host: Dict[str, Any], command: str, *, root: bool = False, planned: str = "") -> Dict[str, Any]:
     """`B2672`. One change a person approved, run on `host` through its
     backend's change gate. `root` (`B2731`): a step of an approved plan, on a
-    host that lets those run anything as root. Never raises."""
+    host that lets those run anything as root. `planned` (`B2798`): a plan's own
+    step, or its way back, which its card held to the drawing already. Never
+    raises."""
     command = str(command or "").strip()
     if not command:
         return {"error": "An empty command is not a change.", "exit_code": 1}
@@ -885,6 +891,12 @@ async def change(host: Dict[str, Any], command: str, *, root: bool = False) -> D
     refused = None if host.get("local") else backend_refusal(backend, host.get("group_id"))
     if refused:
         return {"error": refused, "exit_code": 1}
+    from src import oob, zones
+    refused = await asyncio.to_thread(oob.host_refusal, host, command, planned=planned)      # `B2790`
+    if not refused and not planned:
+        refused = await asyncio.to_thread(zones.host_refusal, host, command)        # `B2798`
+    if refused:
+        return {"error": refused, "exit_code": 1, "refused": True}
     if backend in ("ssh", "tailscale"):
         from src import host_ssh as S
         return await S.run(host, "root" if root else "change", command, timeout=S.CHANGE_SECONDS)
@@ -903,32 +915,70 @@ async def change(host: Dict[str, Any], command: str, *, root: bool = False) -> D
 #: `B2728`. How long a change with a timer waits on its host to be kept, and how
 #: often Pantheon tries to get back in meanwhile.
 GUARD_SECONDS = 120
+MOVE_SECONDS = 15
 GUARD_RETRY_SECONDS = 3.0
 GUARD_RETRY_MOST = 15.0
 GUARD_GRACE_SECONDS = 45.0
 
 
+def moved_to(host: Dict[str, Any], address: str) -> Dict[str, Any]:
+    """`host` as it is reached once the machine has another address: the way in,
+    its port and its pinned key are the same."""
+    was = str(host.get("address") or "")
+    from src.infra import _host_address
+    old = _host_address(host)
+    now = f"[{address}]" if ":" in address and "://" in was else address
+    return {**host, "address": was.replace(f"[{old}]", now).replace(old, now, 1) if old else address}
+
+
+def set_address(host_id: str, address: str) -> None:
+    """The machine answers at another address now (`B2788`, a plan moved it)."""
+    from core.database import ManagedHost
+    db = _session()
+    try:
+        row = db.query(ManagedHost).filter(ManagedHost.id == host_id).first()
+        if row is not None:
+            row.address = moved_to(_row_dict(row), address)["address"]
+            db.commit()
+    finally:
+        db.close()
+
+
 async def change_guarded(host: Dict[str, Any], command: str, undo: str, *, root: bool = False,
-                         seconds: Optional[int] = None) -> Dict[str, Any]:
+                         seconds: Optional[int] = None, planned: str = "", then: str = "") -> Dict[str, Any]:
     """`B2728`. A change that could cut the way in: the host arms `undo` first,
     runs `command`, and puts it back by itself unless Pantheon reaches it again
     over a new connection and says to keep it (`netagent/change.py`). `change`'s
-    answer, with `kept` when it stands, or `put_back` when the host undid it."""
+    answer, with `kept` when it stands, or `put_back` when the host undid it.
+    `then` (`B2788`): it moves the machine, so it is kept when Pantheon gets in at
+    that address, with the key it had."""
     problem = await guard_problem(host, root=root)
     if problem:
         return {"error": f"{problem} Nothing was changed.", "exit_code": 1, "refused": True}
     key = secrets.token_hex(16)
     seconds = seconds or GUARD_SECONDS
     ends = time.monotonic() + seconds
-    result = await change(host, "@guarded " + json.dumps({"id": key, "do": command, "undo": undo,
-                                                          "seconds": int(seconds)}), root=root)
+    line = "@guarded " + json.dumps({"id": key, "do": command, "undo": undo, "seconds": int(seconds)})
+    going = asyncio.ensure_future(change(host, line, root=root, planned=planned))
+    if then:
+        # The connection it was sent over goes with the old address, and may only hang.
+        await asyncio.wait({going}, timeout=min(MOVE_SECONDS, seconds / 3))
+        if not going.done():
+            going.cancel()
+            await asyncio.gather(going, return_exceptions=True)
+    else:
+        await going
+    result = going.result() if going.done() and not going.cancelled() else {"error": "The connection was lost.", "exit_code": 1, "lost": True}
+    there = moved_to(host, then) if then else host
     waiting = result.pop("guard", None) == key
-    if not waiting and not _lost(result):
+    if not waiting and not result.pop("lost", False) and not _lost(result):
         return result           # refused: it never ran
-    for pause in _pauses() if waiting else ():
+    if then:
+        result = {k: v for k, v in result.items() if k != "error"} | {"exit_code": 0}
+    for pause in _pauses() if waiting or then else ():
         if time.monotonic() >= ends - GUARD_RETRY_SECONDS:
             break
-        kept = await change(host, f"@keep {key}", root=root)
+        kept = await change(there, f"@keep {key}", root=root)
         if kept.get("guard") == "kept":
             return {**result, "kept": True}     # and as it ended: a failed one failed, with the way in still open
         if kept.get("guard"):

@@ -15,7 +15,11 @@ import uiModule from './ui.js';
 // go there) and untrusted (listed, never connected to). The retired "limited"
 // always behaved as trusted, so a saved one reads as that.
 export const TRUST_LEVELS = ['trusted', 'untrusted'];
-export const trustOf = (t) => (t === 'untrusted' ? 'untrusted' : 'trusted');
+// `B2790`. The highest-privilege network, offered where an admin's list is
+// (`opts.oob`): it closes every shell on the install.
+export const OOB = 'out-of-band';
+export const trustOf = (t) => (t === 'untrusted' || t === OOB ? t : 'trusted');
+const ZONE_KEYS = ['apart', 'apollo', 'to', 'from', 'things', 'at'];
 export const EMPTY_ROW = { name: '', cidrs: '', hosts: '', trust: 'trusted', enabled: true, login: '' };
 
 /** The on-screen rows as the shape the API and the setting both use. A row's
@@ -31,6 +35,9 @@ export function rowsToValue(rows, { withLogin = false } = {}) {
       enabled: r.enabled !== false,
     };
     if (r.notes) out.notes = String(r.notes);
+    // `B2787`. What the Network page drew stays with it, and a new name takes
+    // its lines along (`was`, `src/zones.py` `tidy`).
+    if (r.zone) Object.assign(out, r.zone, r.was && r.was !== out.name ? { was: r.was } : {});
     if (withLogin && r.login) out.login = String(r.login);
     return out;
   });
@@ -44,6 +51,8 @@ export function valueToRows(list) {
     trust: trustOf(n && n.trust),
     enabled: !(n && n.enabled === false),
     notes: n && n.notes ? String(n.notes) : '',
+    was: n && n.name ? String(n.name) : '',
+    zone: n && ZONE_KEYS.some((k) => k in n) ? Object.fromEntries(ZONE_KEYS.filter((k) => k in n).map((k) => [k, n[k]])) : null,
     login: n && n.login ? String(n.login) : '',
     loginMissing: !!(n && n.login_missing),
   }));
@@ -82,8 +91,9 @@ function _rowEl(rows, row, i, opts, redraw) {
   const trustCell = _cell('Trust', '0 0 120px');
   const trust = document.createElement('select');
   trust.className = 'settings-select';
-  trust.title = 'Trusted: the agent may connect there (a page fetch, a reach check). Untrusted: listed, never connected to.';
-  for (const level of TRUST_LEVELS) {
+  trust.title = 'Trusted: the agent may connect there (a page fetch, a reach check). Untrusted: listed, never connected to.'
+    + (opts.oob ? ' Out-of-band: consoles and management controllers, the highest privilege. Nothing of the agent’s goes there but a console you set up.' : '');
+  for (const level of opts.oob ? [...TRUST_LEVELS, OOB] : TRUST_LEVELS) {
     const opt = document.createElement('option');
     opt.value = level;
     opt.textContent = level;
