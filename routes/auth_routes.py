@@ -1361,6 +1361,17 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         """`B2450`. Erase what a just-deleted account owned, hold its name
         while anything is left, and write down that it happened."""
         report = erase_owner(app_state, [username], workstation_owner=username)
+        # What a rename left under a name they had before was held for them;
+        # it goes with them, and the name is free again.
+        for name in [n for n, row in auth_manager.held_names.items()
+                     if account_id and n != username and row.get("id") == account_id]:
+            before = erase_owner(app_state, [name], workstation_owner=name)
+            for store, n in before["erased"].items():
+                report["erased"][store] = report["erased"].get(store, 0) + n
+            if before["left"]:
+                auth_manager.hold_name(name, account_id=account_id, left=before["left"])
+            else:
+                auth_manager.release_name(name)
         # `B2553`: their group memberships end, and a group they alone ran
         # is handed to its longest-standing member; the rows stay, so each
         # group page shows "Former member".
@@ -1511,9 +1522,13 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
     @router.get("/held-names")
     async def list_held_names(request: Request):
         """Names a deleted account's data still sits under, and every deleted
-        account with whether its data is gone. Admin only."""
+        account with whether its data is gone. Admin only. `account` is the
+        name of the person a held name's data belongs to, when their account is
+        still here: they were renamed, and what stayed behind is theirs."""
         require_admin(request)
-        return {"held": auth_manager.held_names, "deleted": auth_manager.deleted_accounts}
+        return {"held": {name: {**row, "account": auth_manager.username_for_id(row.get("id"))}
+                         for name, row in auth_manager.held_names.items()},
+                "deleted": auth_manager.deleted_accounts}
 
     @router.post("/held-names/{username}/erase")
     async def erase_held_name(username: str, request: Request):
@@ -1526,6 +1541,10 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         if name in auth_manager.users:
             raise HTTPException(409, "An account has that name. Delete the account instead.")
         held = auth_manager.held_names.get(name) or {}
+        living = auth_manager.username_for_id(held.get("id"))
+        if living:
+            raise HTTPException(409, f"What is kept under {name} belongs to {living}, who had that name "
+                                     f"before. It is erased when {living}'s account is removed.")
         report = await asyncio.to_thread(erase_owner, request.app.state, [name],
                                          workstation_owner=name)
         if not report["left"]:

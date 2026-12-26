@@ -55,6 +55,7 @@ def _auth_manager(delete_result):
         is_admin=lambda user: True,
         delete_user=lambda username, requesting_user: delete_result,
         account_id=lambda username: None,
+        held_names={},
         hold_name=lambda *a, **k: None,
         record_deleted_account=lambda *a, **k: None,
     )
@@ -69,6 +70,7 @@ def _auth_manager_raising():
         is_admin=lambda user: True,
         delete_user=_delete_user,
         account_id=lambda username: None,
+        held_names={},
         hold_name=lambda *a, **k: None,
         record_deleted_account=lambda *a, **k: None,
     )
