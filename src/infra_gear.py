@@ -286,6 +286,7 @@ def _does(key: str, value: str) -> bool:
         return True
     if _A_COMMAND.match(key) and len(value.split()) > 1 and not set(said[:1]) & _LOOKING:
         return True                 # a command with something after it, and none that looks
+    # flag-spelling: what a device takes for "no", whichever; anything else is a yes, and asks
     return "".join(_parts(key)) in _PLAINLY and value.strip().lower() not in ("0", "false", "no")
 
 
