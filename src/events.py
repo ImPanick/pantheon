@@ -332,13 +332,26 @@ def record_auth_event(action: str, *, actor: Optional[str] = None,
     payload = _audit_detail(detail) or {}
     if subject:
         payload["subject"] = str(subject)[:200]
-    return record_event(
-        AUTH_EVENT_KIND,
-        name=str(action or "").strip()[:200] or None,
-        owner=str(actor).strip().lower()[:200] if actor else None,
-        outcome=outcome,
-        detail=payload or None,
-    )
+    # `B2745`. Where the request came from, when there is one: what a SIEM's
+    # sign-in rules group failures by.
+    from src import audit_context
+    came_from = audit_context.client_ip()
+    if came_from and "ip" not in payload:
+        payload["ip"] = came_from
+    name = _safe_label(str(action or "").strip()[:200] or None)
+    try:
+        from src import audit_chain
+        # Chained since `B2745` (`src/audit_chain.py`), so an edited or removed
+        # sign-in shows.
+        audit_chain.append(AUTH_EVENT_KIND, {"detail": payload}, name=name,
+                           owner=str(actor).strip().lower()[:200] if actor else None,
+                           outcome=(outcome or "ok")[:32], run_id=_run_id.get())
+    except Exception as e:  # noqa: BLE001 — an audit row never stops the sign-in it records
+        logger.warning("auth audit not recorded: %s", type(e).__name__)
+        return False
+    audit_context.mark_recorded()
+    _maybe_prune()
+    return True
 
 
 #: `B684`. The outcomes a reader may ask for. `failures` and `ok` narrow;
@@ -376,6 +389,7 @@ def auth_events(limit: int = 100, *, outcome: str = "all",
         limit = 100
     out["limit"] = limit
     who = (party or "").strip().lower()
+    from src import audit_chain
     try:
         from core.database import SessionLocal, Event
 
@@ -399,6 +413,16 @@ def auth_events(limit: int = 100, *, outcome: str = "all",
             detail = json.loads(e.detail) if e.detail else {}
         except (TypeError, ValueError):
             detail = {}
+        if isinstance(detail, dict):
+            # `B2745`. The chain's own fields are not what happened. A row
+            # whose person was erased says so, and one from before a rename
+            # keeps the name it was written under.
+            was, erased = detail.get("owner_was"), detail.get("erased")
+            detail = audit_chain.recorded(detail)
+            if erased:
+                detail["erased"] = erased
+            elif was and was != e.owner:
+                detail["name then"] = was
         subject = detail.pop("subject", None) if isinstance(detail, dict) else None
         return {"ts": e.ts.isoformat() + "Z" if e.ts else None, "action": e.name or "",
                 "actor": e.owner or "", "subject": subject or "",
@@ -543,32 +567,34 @@ def prune_events(days: Optional[int] = None, *,
     # access audit keeps its own too.
     removed_total = prune_label_audit(budget_seconds=budget_seconds)
     removed_total += prune_access_audit()
+    removed_total += prune_admin_audit()
     if days <= 0 and auth_days <= 0:
         return removed_total
     try:
         from sqlalchemy import and_, or_, select
         from core.database import SessionLocal, Event, utcnow_naive
+        from src import audit_chain
         now = utcnow_naive()
-        expired = []
-        if days > 0:
-            expired.append(and_(Event.kind != AUTH_EVENT_KIND,
-                                Event.kind != LABEL_AUDIT_KIND,
-                                Event.kind != ACCESS_AUDIT_KIND,
-                                Event.ts < now - timedelta(days=days)))
-        if auth_days > 0:
-            expired.append(and_(Event.kind == AUTH_EVENT_KIND,
-                                Event.ts < now - timedelta(days=auth_days)))
-        is_expired = or_(*expired) if len(expired) > 1 else expired[0]
         started = time.monotonic()
         db = SessionLocal()
         try:
+            expired = []
+            if days > 0:
+                expired.append(and_(Event.kind.notin_(audit_chain.KINDS),
+                                    Event.ts < now - timedelta(days=days)))
+            if auth_days > 0:
+                # `B2745`. Only the oldest end of the chain, and only what every
+                # audit destination already has.
+                expired.append(audit_chain.prunable(db, AUTH_EVENT_KIND,
+                                                    now - timedelta(days=auth_days)))
+            is_expired = or_(*expired) if len(expired) > 1 else expired[0]
             while True:
                 # Delete by id, in batches. `LIMIT` on a DELETE is not portable
                 # (SQLite needs a compile-time option, and this runs on whatever
                 # `DATABASE_URL` points at), so the batch is selected first and
                 # deleted by primary key.
                 ids = [row[0] for row in db.execute(
-                    select(Event.id).where(is_expired).limit(max(1, batch_rows))
+                    select(Event.id).where(is_expired).order_by(Event.id).limit(max(1, batch_rows))
                 ).all()]
                 if not ids:
                     _prune_unfinished = False
@@ -1104,16 +1130,6 @@ LABEL_AUDIT_ACTIONS = (
 )
 _TEXTISH = ("content", "text", "message", "body", "prompt", "reply", "title",
             "name", "summary", "query")
-_label_audit_lock = threading.Lock()
-_GENESIS = "0" * 64
-
-
-def _label_row_hash(ts_iso: str, owner: Optional[str], session_id: Optional[str],
-                    payload: Dict[str, Any]) -> str:
-    import hashlib
-    body = json.dumps({"ts": ts_iso, "owner": owner, "session_id": session_id,
-                       "payload": payload}, sort_keys=True, default=str)
-    return hashlib.sha256(body.encode()).hexdigest()
 
 
 def _audit_retention_for(labels: List[str]) -> int:
@@ -1172,33 +1188,15 @@ def record_label_audit(action: str, *, owner: Optional[str] = None,
     whether it was written. *detail* is cleaned of anything credential- or
     text-shaped, so a caller cannot put a message in the audit by mistake."""
     try:
-        from core.database import SessionLocal, Event, utcnow_naive
+        from src import audit_chain, audit_context
         label_list = sorted({str(x) for x in (labels or []) if x})
-        clean = _label_audit_detail(detail)
-        retain = int(retain_days or _audit_retention_for(label_list))
-        with _label_audit_lock:
-            db = SessionLocal()
-            try:
-                last = (db.query(Event.detail).filter(Event.kind == LABEL_AUDIT_KIND)
-                        .order_by(Event.id.desc()).first())
-                prev = _GENESIS
-                if last and last[0]:
-                    try:
-                        prev = json.loads(last[0]).get("row_hash") or _GENESIS
-                    except (TypeError, ValueError):
-                        prev = _GENESIS
-                ts = utcnow_naive().replace(microsecond=0)
-                payload = {"action": str(action), "labels": label_list,
-                           "actor": actor or (owner or "system"),
-                           "retain_days": retain, "detail": clean, "prev_hash": prev}
-                row_hash = _label_row_hash(ts.isoformat(), owner, session_id, payload)
-                db.add(Event(kind=LABEL_AUDIT_KIND, ts=ts, name=_safe_label(action),
-                             session_id=session_id, owner=owner, outcome="ok",
-                             detail=json.dumps({**payload, "row_hash": row_hash},
-                                               sort_keys=True, default=str)))
-                db.commit()
-            finally:
-                db.close()
+        audit_chain.append(
+            LABEL_AUDIT_KIND,
+            {"action": str(action), "labels": label_list, "actor": actor or (owner or "system"),
+             "retain_days": int(retain_days or _audit_retention_for(label_list)),
+             "detail": _label_audit_detail(detail)},
+            name=_safe_label(action), owner=owner, session_id=session_id)
+        audit_context.mark_recorded()
         return True
     except Exception as e:
         logger.warning("label audit not recorded: %s", type(e).__name__)
@@ -1242,37 +1240,11 @@ def label_audit_rows(*, limit: int = 200, owner: Optional[str] = None,
 
 
 def verify_label_audit() -> Dict[str, Any]:
-    """Walk the whole chain, oldest first. A row whose hash does not match its
-    fields, or whose `prev_hash` is not the row before it, is where the chain
-    breaks. The oldest row left after a prune starts the chain."""
-    from core.database import SessionLocal, Event
-    db = SessionLocal()
-    try:
-        prev = None
-        checked = 0
-        for ev in (db.query(Event).filter(Event.kind == LABEL_AUDIT_KIND)
-                   .order_by(Event.id.asc()).yield_per(1000)):
-            row = _audit_row(ev)
-            try:
-                d = json.loads(ev.detail or "{}")
-            except (TypeError, ValueError):
-                return {"ok": False, "checked": checked, "broken_at": ev.id,
-                        "why": "the row's detail is not readable"}
-            payload = {k: d.get(k) for k in ("action", "labels", "actor", "retain_days",
-                                              "detail", "prev_hash")}
-            expect = _label_row_hash(ev.ts.isoformat() if ev.ts else "", ev.owner,
-                                     ev.session_id, payload)
-            if expect != d.get("row_hash"):
-                return {"ok": False, "checked": checked, "broken_at": ev.id,
-                        "why": "the row was changed after it was written"}
-            if prev is not None and row["prev_hash"] != prev:
-                return {"ok": False, "checked": checked, "broken_at": ev.id,
-                        "why": "a row before this one was changed or removed"}
-            prev = d.get("row_hash")
-            checked += 1
-        return {"ok": True, "checked": checked, "broken_at": None, "why": None}
-    finally:
-        db.close()
+    """Walk the whole chain, oldest first (`audit_chain.verify`). A row whose
+    hash does not match its fields, or whose `prev_hash` is not the row before
+    it, is where the chain breaks."""
+    from src import audit_chain
+    return audit_chain.brief(LABEL_AUDIT_KIND)
 
 
 def label_audit_head() -> Dict[str, Any]:
@@ -1314,37 +1286,48 @@ def prune_label_audit(*, budget_seconds: float = _PRUNE_BUDGET_SECONDS,
                       batch_rows: int = _PRUNE_BATCH_ROWS) -> int:
     """Delete label audit rows past their own `retain_days`. Rows are only
     looked at once they are older than the shortest window any label has, so
-    a young audit costs nothing to keep."""
+    a young audit costs nothing to keep.
+
+    `B2745`. A row is taken out only at the oldest end of the chain; one whose
+    window ended behind a row kept longer is blanked in place instead
+    (`audit_chain.expire_label_rows`), so a short label beside a long one no
+    longer reads as tampering. A row no audit destination has yet waits."""
     removed = 0
     try:
         from core.database import SessionLocal, Event, SensitivityLabel, utcnow_naive
+        from src import audit_chain
+        from src.audit_forward import sent_floor
         db = SessionLocal()
         try:
             from sqlalchemy import func
+            sent = sent_floor(LABEL_AUDIT_KIND)
             floor = db.query(func.min(SensitivityLabel.audit_retention_days)).scalar() or 2190
             now = utcnow_naive()
             started = time.monotonic()
             last_id = 0
             while True:
-                rows = (db.query(Event.id, Event.ts, Event.detail)
-                        .filter(Event.kind == LABEL_AUDIT_KIND, Event.id > last_id,
-                                Event.ts < now - timedelta(days=int(floor)))
-                        .order_by(Event.id.asc()).limit(max(1, batch_rows)).all())
+                q = (db.query(Event.id, Event.ts, Event.detail)
+                     .filter(Event.kind == LABEL_AUDIT_KIND, Event.id > last_id,
+                             Event.ts < now - timedelta(days=int(floor))))
+                if sent is not None:
+                    q = q.filter(Event.id <= sent)
+                rows = q.order_by(Event.id.asc()).limit(max(1, batch_rows)).all()
                 if not rows:
                     break
                 doomed = []
                 for rid, ts, raw in rows:
                     last_id = rid
                     try:
-                        keep = int(json.loads(raw or "{}").get("retain_days") or 2190)
-                    except (TypeError, ValueError):
+                        kept = json.loads(raw or "{}")
+                        keep = int(kept.get("retain_days") or 2190)
+                    except (TypeError, ValueError, AttributeError):
                         keep = 2190
                     if ts < now - timedelta(days=keep):
                         doomed.append(rid)
                 if doomed:
-                    removed += int(db.query(Event).filter(Event.id.in_(doomed))
-                                   .delete(synchronize_session=False) or 0)
-                    db.commit()
+                    with audit_chain.writing(db, LABEL_AUDIT_KIND):
+                        removed += audit_chain.expire_label_rows(db, doomed)
+                        db.commit()
                 if budget_seconds and (time.monotonic() - started) >= budget_seconds:
                     break
         finally:
@@ -1381,9 +1364,8 @@ ACCESS_AUDIT_ACTIONS = (
     "pair_invite", "pair_join", "pair_decline", "pair_control", "pair_end", "admin_watch",
 )
 ACCESS_AUDIT_DAYS = 2190
-_access_audit_lock = threading.Lock()
 _ACCESS_FIELDS = ("action", "actor", "actor_id", "subject", "subject_id",
-                  "group_id", "group", "detail", "retain_days", "prev_hash")
+                  "group_id", "group", "detail")
 
 
 def record_access_audit(action: str, *, actor: Optional[str], actor_id: Optional[str] = None,
@@ -1393,31 +1375,15 @@ def record_access_audit(action: str, *, actor: Optional[str], actor_id: Optional
     """Write one hash-chained `access_audit` row. Never raises; returns
     whether it was written. *detail* is cleaned like the label audit's."""
     try:
-        from core.database import SessionLocal, Event, utcnow_naive
-        with _access_audit_lock:
-            db = SessionLocal()
-            try:
-                last = (db.query(Event.detail).filter(Event.kind == ACCESS_AUDIT_KIND)
-                        .order_by(Event.id.desc()).first())
-                prev = _GENESIS
-                if last and last[0]:
-                    try:
-                        prev = json.loads(last[0]).get("row_hash") or _GENESIS
-                    except (TypeError, ValueError):
-                        prev = _GENESIS
-                ts = utcnow_naive().replace(microsecond=0)
-                payload = {"action": str(action), "actor": actor or "system", "actor_id": actor_id,
-                           "subject": subject, "subject_id": subject_id, "group_id": group_id,
-                           "group": (group or "")[:80] or None, "detail": _label_audit_detail(detail),
-                           "retain_days": ACCESS_AUDIT_DAYS, "prev_hash": prev}
-                row_hash = _label_row_hash(ts.isoformat(), None, None, payload)
-                db.add(Event(kind=ACCESS_AUDIT_KIND, ts=ts, name=_safe_label(action),
-                             owner=None, outcome="ok",
-                             detail=json.dumps({**payload, "row_hash": row_hash},
-                                               sort_keys=True, default=str)))
-                db.commit()
-            finally:
-                db.close()
+        from src import audit_chain, audit_context
+        audit_chain.append(
+            ACCESS_AUDIT_KIND,
+            {"action": str(action), "actor": actor or "system", "actor_id": actor_id,
+             "subject": subject, "subject_id": subject_id, "group_id": group_id,
+             "group": (group or "")[:80] or None, "detail": _label_audit_detail(detail),
+             "retain_days": ACCESS_AUDIT_DAYS},
+            name=_safe_label(action))
+        audit_context.mark_recorded()
         return True
     except Exception as e:
         logger.warning("access audit not recorded: %s", type(e).__name__)
@@ -1439,7 +1405,7 @@ def access_audit_rows(*, limit: int = 200, group_id: Optional[str] = None) -> Li
             except (TypeError, ValueError):
                 d = {}
             out.append({"id": ev.id, "ts": ev.ts.isoformat() + "Z" if ev.ts else None,
-                        **{k: d.get(k) for k in _ACCESS_FIELDS if k not in ("prev_hash", "retain_days")},
+                        **{k: d.get(k) for k in _ACCESS_FIELDS},
                         "row_hash": d.get("row_hash")})
         return out
     finally:
@@ -1449,45 +1415,135 @@ def access_audit_rows(*, limit: int = 200, group_id: Optional[str] = None) -> Li
 def verify_access_audit() -> Dict[str, Any]:
     """Walk the access audit oldest first; where a row's hash or link to the
     row before it doesn't hold is where it was changed."""
-    from core.database import SessionLocal, Event
-    db = SessionLocal()
-    try:
-        prev = None
-        checked = 0
-        for ev in (db.query(Event).filter(Event.kind == ACCESS_AUDIT_KIND)
-                   .order_by(Event.id.asc()).yield_per(1000)):
-            try:
-                d = json.loads(ev.detail or "{}")
-            except (TypeError, ValueError):
-                return {"ok": False, "checked": checked, "broken_at": ev.id,
-                        "why": "the row's detail is not readable"}
-            payload = {k: d.get(k) for k in _ACCESS_FIELDS}
-            if _label_row_hash(ev.ts.isoformat() if ev.ts else "", None, None, payload) != d.get("row_hash"):
-                return {"ok": False, "checked": checked, "broken_at": ev.id,
-                        "why": "the row was changed after it was written"}
-            if prev is not None and d.get("prev_hash") != prev:
-                return {"ok": False, "checked": checked, "broken_at": ev.id,
-                        "why": "a row before this one was changed or removed"}
-            prev = d.get("row_hash")
-            checked += 1
-        return {"ok": True, "checked": checked, "broken_at": None, "why": None}
-    finally:
-        db.close()
+    from src import audit_chain
+    return audit_chain.brief(ACCESS_AUDIT_KIND)
 
 
-def prune_access_audit() -> int:
-    """Delete access audit rows older than their six years."""
+def _prune_chain(kind: str, days: int) -> int:
+    """Delete `kind`'s rows older than `days`, from the oldest end only."""
     try:
         from core.database import SessionLocal, Event, utcnow_naive
+        from src import audit_chain
         db = SessionLocal()
         try:
-            n = (db.query(Event).filter(Event.kind == ACCESS_AUDIT_KIND,
-                                        Event.ts < utcnow_naive() - timedelta(days=ACCESS_AUDIT_DAYS))
+            n = (db.query(Event)
+                 .filter(audit_chain.prunable(db, kind, utcnow_naive() - timedelta(days=days)))
                  .delete(synchronize_session=False))
             db.commit()
             return int(n or 0)
         finally:
             db.close()
     except Exception as e:
-        logger.debug("access audit prune skipped: %s: %s", type(e).__name__, e)
+        logger.debug("%s prune skipped: %s: %s", kind, type(e).__name__, e)
         return 0
+
+
+def prune_access_audit() -> int:
+    """Delete access audit rows older than their six years."""
+    return _prune_chain(ACCESS_AUDIT_KIND, ACCESS_AUDIT_DAYS)
+
+
+# ── `B2745`, `B2746`. The admin audit ───────────────────────────────────────
+#
+# What an admin, or whoever an admin let run the instance, changed: one row of
+# kind `admin_audit` for every request that changes something and stood behind
+# an admin gate, let through or refused, one for every settings save naming the
+# keys that changed, and one for every admin tool the assistant ran. The first
+# is written by the request path itself (`src/audit_middleware.py`), so a route
+# added tomorrow is covered by standing behind `require_admin`, not by someone
+# remembering this file. A handler that records its own row (an account made, a
+# share ended) is not recorded twice.
+#
+# Hash-chained and kept six years like the access audit. The `owner` column is
+# empty for the same reason: a record of what an admin changed outlives the
+# account. Never a request's body and never a secret's value.
+
+ADMIN_AUDIT_KIND = "admin_audit"
+ADMIN_AUDIT_DAYS = 2190
+
+
+def record_admin_audit(action: str, *, actor: Optional[str], subject: Optional[str] = None,
+                       outcome: str = "ok", via: Optional[str] = None,
+                       detail: Optional[Dict[str, Any]] = None) -> bool:
+    """Write one hash-chained `admin_audit` row. Never raises; returns whether
+    it was written. *outcome* is `ok`, `refused` or `error`; *via* is
+    `browser`, `token`, `assistant` or `system`. *detail* is cleaned like the
+    label audit's: a credential- or text-shaped key is dropped."""
+    try:
+        from src import audit_chain
+        audit_chain.append(
+            ADMIN_AUDIT_KIND,
+            {"action": str(action)[:200], "actor": (str(actor)[:200] if actor else "system"),
+             "subject": str(subject)[:200] if subject else None, "outcome": outcome,
+             "via": via, "detail": _label_audit_detail(detail), "retain_days": ADMIN_AUDIT_DAYS},
+            name=_safe_label(action), outcome=outcome)
+        return True
+    except Exception as e:  # noqa: BLE001 — said, never raised into what it records
+        logger.warning("admin audit not recorded: %s", type(e).__name__)
+        return False
+
+
+def prune_admin_audit() -> int:
+    """Delete admin audit rows older than their six years."""
+    return _prune_chain(ADMIN_AUDIT_KIND, ADMIN_AUDIT_DAYS)
+
+
+# ── `B2747`. All four trails, read as one ───────────────────────────────────
+
+def names_in(kind: str, ev, d: Dict[str, Any]) -> Dict[str, Any]:
+    """Who, whom and the detail of a row of any audit kind, in one shape."""
+    from src import audit_chain
+    if "erased" in d:
+        return {"actor": None, "subject": None, "detail": {"erased": d["erased"]}}
+    if kind == AUTH_EVENT_KIND:
+        detail = audit_chain.recorded(d)
+        subject = detail.pop("subject", None)
+        return {"actor": audit_chain.hashed_owner(ev.owner, d), "subject": subject, "detail": detail}
+    detail = dict(d.get("detail") or {})
+    if kind == ACCESS_AUDIT_KIND and d.get("group"):
+        detail["group"] = d["group"]
+    if kind == LABEL_AUDIT_KIND:
+        if d.get("labels"):
+            detail["labels"] = d["labels"]
+        if ev.session_id:
+            detail["chat"] = ev.session_id
+        subject = audit_chain.hashed_owner(ev.owner, d)
+        return {"actor": d.get("actor"), "subject": subject if subject != d.get("actor") else None,
+                "detail": detail}
+    if d.get("via"):
+        detail["via"] = d["via"]
+    return {"actor": d.get("actor"), "subject": d.get("subject"), "detail": detail}
+
+
+def audit_trail(*, kinds: Optional[Iterable[str]] = None, outcome: str = "all",
+                party: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
+    """The newest rows of the audit trails together, for the admin's Audit
+    trail page and its CSV. `party` matches who acted or whom it was done to."""
+    from core.database import SessionLocal, Event
+    from src import audit_chain
+    wanted = [k for k in (kinds or audit_chain.KINDS) if k in audit_chain.KINDS]
+    limit = max(1, min(int(limit), 100_000))
+    who = (party or "").strip().lower()
+    out: List[Dict[str, Any]] = []
+    db = SessionLocal()
+    try:
+        q = db.query(Event).filter(Event.kind.in_(wanted))
+        if outcome == "failures":
+            q = q.filter(Event.outcome != "ok")
+        q = q.order_by(Event.id.desc())
+        for ev in q.limit(max(limit, 100_000) if who else limit).yield_per(1000):
+            try:
+                d = json.loads(ev.detail or "{}")
+            except (TypeError, ValueError):
+                d = {}
+            row = {"id": ev.id, "ts": ev.ts.isoformat() + "Z" if ev.ts else None, "kind": ev.kind,
+                   "action": ev.name or "", "outcome": ev.outcome or "ok", **names_in(ev.kind, ev, d),
+                   "row_hash": d.get("row_hash")}
+            if who and who not in (str(row["actor"] or "").lower(), str(row["subject"] or "").lower()):
+                continue
+            out.append(row)
+            if len(out) >= limit:
+                break
+    finally:
+        db.close()
+    return out

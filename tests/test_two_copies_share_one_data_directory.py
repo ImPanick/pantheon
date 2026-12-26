@@ -78,7 +78,9 @@ def test_sign_ins_on_both_copies_are_both_kept(two_copies):
     on_second = second.create_session("alice", "alice-password")
     on_first_again = first.create_session("alice", "alice-password")
     stored = json.loads(Path(first._sessions_path).read_text(encoding="utf-8"))
-    assert {on_first, on_second, on_first_again} <= set(stored)
+    # `B2452`: the file holds each token's digest, never the token.
+    from core.auth import _session_key
+    assert {_session_key(t) for t in (on_first, on_second, on_first_again)} <= set(stored)
     for copy in (first, second):
         for token in (on_first, on_second, on_first_again):
             assert copy.validate_token(token)

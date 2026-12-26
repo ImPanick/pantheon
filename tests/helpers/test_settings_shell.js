@@ -306,6 +306,9 @@ function buildFixture(document) {
     'agents',
     // `B2554`, 2026-12-11. Settings → Access review: every share, an admin's.
     'access',
+    // `B2745`, 2026-12-25. Settings → Audit trail: who did what, whether the
+    // record was changed, and where it is sent. An admin's.
+    'audit',
     // `P20-02`, 2026-09-30. The Workstation panel: in the Admin group, visible
     // to a non-admin who may use it (their status and their reset).
     'workstation',
@@ -446,6 +449,7 @@ function moduleSource(relativePath) {
       'telemetry',  // `B2595` — see the fixture list above
       'agents',     // `P24-15` — see the fixture list above
       'access',     // `B2554` — see the fixture list above
+      'audit',      // `B2745` — see the fixture list above
       'workstation', // `P20-02` — see the fixture list above
       'system',
     ].join(','),
@@ -481,7 +485,7 @@ function moduleSource(relativePath) {
     // admin-only route. Integrations is still admin-controlled and not hidden.
     ['tools', 'users', 'embeddings', 'networks', 'system',
       'services', 'added-models', 'ai', 'voice', 'search', 'reminders',
-      'forge', 'access', 'telemetry'].every(id => context.isAdminOnlySettingsTab(id))
+      'forge', 'access', 'audit', 'telemetry'].every(id => context.isAdminOnlySettingsTab(id))
       // `B2555`: Notifications is everyone's, push card included.
       && ['integrations', 'workstation', 'appearance', 'account', 'notifications']
         .every(id => !context.isAdminOnlySettingsTab(id)),

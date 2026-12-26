@@ -33,6 +33,7 @@ spec:
       labels:
         {{- include "pantheon.selector" (dict "ctx" . "component" "chromadb") | nindent 8 }}
     spec:
+      enableServiceLinks: false  # `B2752`, _helpers.tpl
       containers:
         - name: chromadb
           image: {{ .Values.chromadb.image }}
@@ -111,6 +112,7 @@ spec:
       annotations:
         checksum/config: {{ printf "%s%s" (.Files.Get "files/searxng-settings.yml") (.Files.Get "files/migrate-searxng-settings.py") | sha256sum | trunc 16 }}
     spec:
+      enableServiceLinks: false  # `B2752`, _helpers.tpl
       containers:
         - name: searxng
           image: {{ .Values.searxng.image }}
@@ -131,6 +133,9 @@ spec:
                 sed "s|__SEARXNG_SECRET__|$secret|g" /tmp/searxng-settings.yml.template > /etc/searxng/settings.yml
               fi
               /usr/local/searxng/.venv/bin/python /tmp/migrate-searxng-settings.py /etc/searxng/settings.yml || true
+              # `B2755`: the image listens on `::`, and a host with IPv6 switched off
+              # has no such address: SearXNG exits, and the app waits on it.
+              [ -e /proc/net/if_inet6 ] || export GRANIAN_HOST=0.0.0.0
               exec /usr/local/searxng/entrypoint.sh
           env:
             - name: SEARXNG_BASE_URL
@@ -209,6 +214,7 @@ spec:
       labels:
         {{- include "pantheon.selector" (dict "ctx" . "component" "ntfy") | nindent 8 }}
     spec:
+      enableServiceLinks: false  # `B2752`, _helpers.tpl
       containers:
         - name: ntfy
           image: {{ .Values.ntfy.image }}

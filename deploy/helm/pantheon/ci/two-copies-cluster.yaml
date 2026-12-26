@@ -1,0 +1,58 @@
+# `B2752`. What `two-copies-values.yaml` expects a cluster to have, for a
+# throwaway one-node cluster only: a PostgreSQL that keeps nothing, the Secret
+# with its address, and two volumes both copies can mount. On one node a
+# hostPath is a shared folder; on more it is not, and neither is this.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: pantheon-env
+stringData:
+  DATABASE_URL: postgresql://pantheon:throwaway@postgres:5432/pantheon
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+spec:
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:19.0-alpine
+          env:
+            - {name: POSTGRES_USER, value: pantheon}
+            - {name: POSTGRES_PASSWORD, value: throwaway}
+            - {name: POSTGRES_DB, value: pantheon}
+          readinessProbe:
+            exec: {command: [pg_isready, -U, pantheon, -h, 127.0.0.1]}
+            periodSeconds: 3
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pantheon-smoke-data
+spec:
+  storageClassName: smoke-shared
+  accessModes: [ReadWriteMany]
+  capacity: {storage: 5Gi}
+  hostPath: {path: /var/pantheon-smoke/data, type: DirectoryOrCreate}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pantheon-smoke-projects
+spec:
+  storageClassName: smoke-shared
+  accessModes: [ReadWriteMany]
+  capacity: {storage: 5Gi}
+  hostPath: {path: /var/pantheon-smoke/projects, type: DirectoryOrCreate}

@@ -709,6 +709,10 @@ DEFAULT_SETTINGS = {
     # them — see `_SELF_RESTRAINT_KEYS` in `src/agent_tools/admin_tools.py`:
     # a credential-stuffing throttle that prompt injection can raise is not a
     # throttle.
+    # `B2741`. The longest a new or extended API token may last, in days; 0 is
+    # no ceiling. In `_SELF_RESTRAINT_KEYS` too: a ceiling a prompt injection
+    # can lift is not one.
+    "api_token_max_days": 0,
     "auth_login_rate_limit": None,
     "auth_login_rate_window_seconds": None,
     "auth_signup_rate_limit": None,
@@ -1351,6 +1355,7 @@ def int_setting_ranges() -> dict[str, tuple[int, int]]:
         MIN_UPLOAD_BURST_LIMIT,
         MIN_UPLOAD_BURST_WINDOW_SECONDS,
     )
+    from core.api_tokens import MAX_DAYS_RANGE as API_TOKEN_MAX_DAYS_RANGE
     from src.events import RETENTION_DAYS_RANGE
     from src.research_workers import CAP_RANGE as RESEARCH_PARALLEL_CAP_RANGE
     from src.research_workers import CAP_SETTING as RESEARCH_PARALLEL_CAP_SETTING
@@ -1370,6 +1375,7 @@ def int_setting_ranges() -> dict[str, tuple[int, int]]:
         # trail's may also be unset (`INT_SETTINGS_UNSET_BY_NULL`).
         "events_retention_days": RETENTION_DAYS_RANGE,
         "auth_events_retention_days": RETENTION_DAYS_RANGE,
+        "api_token_max_days": API_TOKEN_MAX_DAYS_RANGE,
         # `P12-06`. The per-client upload burst gate — N uploads per W
         # seconds, not N uploads in flight, whatever it used to be called.
         "upload_burst_limit": (
@@ -1729,8 +1735,35 @@ def save_settings(settings: dict):
     written by ~20 read-modify-write call sites. `P3-16`.
     """
     from core.atomic_io import atomic_write_json
+    before = _stored(SETTINGS_FILE, DEFAULT_SETTINGS)
     atomic_write_json(SETTINGS_FILE, settings, indent=2, preserve_unreadable=True)
     _invalidate_caches()
+    _note_change("settings", before, {**DEFAULT_SETTINGS, **settings})
+
+
+def _stored(path: str, defaults: dict) -> dict | None:
+    """`B2746`. What `path` holds now, over the defaults, for the audit row
+    that says what a save changed; None when it cannot be read."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        return {**defaults, **saved} if isinstance(saved, dict) else None
+    except FileNotFoundError:
+        return dict(defaults)
+    except (OSError, ValueError):
+        return None
+
+
+def _note_change(store: str, before: dict | None, after: dict) -> None:
+    """`B2746`. The one place settings and features are saved is the one place
+    that says which of them changed and who did it (`src/settings_audit.py`)."""
+    if before is None:
+        return
+    try:
+        from src.settings_audit import note
+        note(store, before, after)
+    except Exception:  # noqa: BLE001 — the save is done; its record never undoes it
+        logger.warning("a %s change was saved and not recorded", store, exc_info=True)
 
 
 def get_setting(key: str, default: Any = None) -> Any:
@@ -2292,5 +2325,7 @@ def _cached_features() -> dict:
 def save_features(features: dict):
     """Persist feature flags to disk (atomic). `preserve_unreadable`: `P3-16`."""
     from core.atomic_io import atomic_write_json
+    before = _stored(FEATURES_FILE, DEFAULT_FEATURES)
     atomic_write_json(FEATURES_FILE, features, indent=2, preserve_unreadable=True)
     _invalidate_caches()
+    _note_change("features", before, {**DEFAULT_FEATURES, **features})

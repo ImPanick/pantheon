@@ -90,6 +90,7 @@ and the one step above that no test can do.
 
 One file per version, for the person deciding whether to upgrade.
 
+- **[0.3.0](docs/release-notes/0.3.0.md)**: a draft, not released yet.
 - **[0.2.0](docs/release-notes/0.2.0.md)** — the first release (`P10-12`). It
   leads with the Odysseus credit, then names every rename an Odysseus install
   has to follow, what each phase since the fork added, the gates still open, and
@@ -101,6 +102,8 @@ One file per version, for the person deciding whether to upgrade.
 
 ## [Unreleased]
 
+**This becomes `0.3.0`, which is not released yet.**
+
 The first fixes from `v0.2.0` in use: the owner ran the release on their own install and reported
 two things on 2026-10-09, then ruled on the two questions those fixes raised and reported a third
 thing (`D-2026-10-09-01`). All of it is here, and these entries move under a version heading when
@@ -108,6 +111,33 @@ the next one is cut.
 
 ### Added
 
+- **Every admin change is on record, and the record can leave the machine** (2026-12-25, `B2745`,
+  `B2746`, `B2747`). Settings → Audit trail shows sign-ins, admin and settings changes, shares and
+  labeled chats, each row chained to the one before so an edited or missing one shows. Send it to
+  Wazuh, Splunk, Elasticsearch, an OpenTelemetry collector or any syslog server: nothing goes anywhere
+  until you give an address. See [the audit trail](docs/audit-trail.md).
+- **Backups are sealed with a passphrase** (2026-12-25, `B2451`). `scripts/pantheon-backup snapshot`
+  writes an encrypted `.pbk` file instead of a plain tarball that carried the key to every secret in
+  it. It runs in the container and leaves its files in `./backups` on the host, streams out of a pod
+  with `--out -`, and refuses a changed or cut backup before touching your data. Every old tarball
+  still restores, and restoring now works inside a container. See
+  [backup and restore](docs/backup-restore.md).
+- **People who step away are signed out** (2026-12-25, `B2740`). Settings → Users → Registration sets
+  how long a browser may sit untouched, from 15 minutes to never; it is a day until you change it. A
+  notice comes a minute before, and work already running carries on.
+- **API tokens have an end date** (2026-12-25, `B2741`). A new token lasts 90 days unless you choose
+  30 days, a year or no end; a paired phone lasts a year. Settings → MCP & Integrations shows when each
+  ends and gives it longer, the self check warns two weeks ahead, and an admin can cap how long any may
+  last. Tokens you already have keep working and have no end date.
+
+- **An install is started before it reaches you** (2026-12-25, `B2751`, `B2752`, `B2754`). Every change
+  now starts the images it builds: Docker Compose from nothing, across a restart, new containers and an
+  upgrade from the published 0.2.0; the Helm chart in a real cluster, with one copy and with two; and
+  the host-access tests inside the shipped image. `scripts/deploy-smoke.py` is what asks, and works on
+  your own new install too: [Prove an install works](docs/deployment.md#prove-an-install-works).
+- **Images you can check** (2026-12-25, `B2753`). From 0.3.0 each published image is signed by the
+  workflow that built it and carries a list of what is in it (SBOM) and how it was built (provenance).
+  [One line checks it](docs/setup.md#check-that-an-image-is-ours).
 - **An admin chooses, per person, a desktop VM of their own or an account on a shared one**
   (2026-11-17). On the VM workstation, Settings → Workstation has *New people's machine* (a
   machine of their own, as before, or an account on the shared machine) and *Each person's
@@ -411,6 +441,25 @@ the next one is cut.
   button all close it. `/toggle mode [agent|chat]` is the same control, typed.
 
 ### Changed — read this before upgrading
+
+- **A scheduled `pantheon-backup snapshot` needs a passphrase now** (2026-12-25, `B2451`). Without one
+  it writes nothing and exits with an error, so give your cron job `--passphrase-file` (or
+  `PANTHEON_BACKUP_PASSPHRASE`), or `--plain` for the old tarball. The host's own `python3` may lack
+  the package that seals it: run it with `docker compose exec`, and recreate the container once
+  (`docker compose up -d`) so `./backups` is mounted.
+- **Two-factor secrets and sessions are no longer readable in the account files** (2026-12-25,
+  `B2452`). They are converted at the first start; nobody is signed out and nobody's authenticator
+  changes. A version from before this can't read them, so going back means restoring the backup you
+  took before upgrading. A two-factor code also works once now: signing in twice inside half a minute
+  needs the next code.
+- **A browser left untouched for a day is signed out** (2026-12-25, `B2740`). It used to stay signed in
+  for seven days. Set *Never* in Settings → Users → Registration for the old behavior.
+
+- **`docker compose up -d` leaves the image you built alone** (2026-12-25, `B2361`, `B2750`). It used to
+  replace it with a published one of the same version. After a release, `docker compose pull` is what
+  fetches the published images, even over your own.
+- **This checkout calls itself 0.3.0** (2026-12-25, `B2750`), so it no longer runs under the name of the
+  published 0.2.0. Rebuild with `docker compose up -d --build`.
 
 - **`use_rag` left out of a chat request now means no document search** (2026-11-15, `B2141`).
   `POST /api/chat_stream` and `POST /api/chat` used to search your personal documents on every turn
@@ -806,6 +855,21 @@ the next one is cut.
   arming that a non-empty memory store did on its own.
 
 ### Fixed
+
+- **Going to another board as a card closed could leave you on the old one.** The card's
+  drawer says it closed a moment after it does, and the page then wrote the old board's
+  address over the new one.
+- **The stack starts on a host with IPv6 off** (2026-12-25, `B2755`): SearXNG only listened on IPv6 and
+  kept restarting there.
+- **A workstation always has a real Firefox** (2026-12-25, `B2755`). When Mozilla's repository could not
+  be reached, the build quietly took Ubuntu's placeholder, which needs snap and opens nothing. It now
+  fails and says why.
+- **The workstation starts on Kubernetes** (2026-12-25, `B2752`). Kubernetes put its own values in the
+  settings Pantheon reads, and the workstation's pod never came up.
+- **An API token revoked on one copy stops on every copy** (2026-12-25, `B2756`), within about a second.
+  It used to keep working on the others until they restarted.
+- **`docker compose restart` keeps the workstation reachable** (2026-12-25, `B2757`). It used to be cut
+  off until the next `down` and `up`.
 
 - **Android image choice survives an unavailable runtime and an open browser preview**
   (2026-11-09, `B2104`). Selecting the Google Play developer image saves the preference

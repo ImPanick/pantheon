@@ -37,6 +37,11 @@ The rules:
      reach people through the router: in the stack the app publishes no port,
      `router` publishes `APP_PORT` and reads the chart's
      `files/router.conf.template`, so one file routes both.
+  8  Every pod in the chart says `enableServiceLinks: false` (`B2752`).
+     Kubernetes otherwise writes a variable per Service into each container, and
+     for a release called `pantheon` one of them is PANTHEON_WORKSTATION_PORT,
+     a name the workstation reads: it never started on Kubernetes until a real
+     cluster ran it.
 
 Offline. PyYAML is installed by requirements.txt (chromadb-client and
 huggingface_hub require it) and by requirements-dev.txt by name; the chart is
@@ -255,6 +260,14 @@ def chart_problems(root: Path, compose: dict, version: str) -> list[str]:
         if target not in dirs:
             problems.append(f"{CHART}: the app reads {target}/token in {COMPOSE} and "
                             "pantheon.pairingDirs does not mount it")
+    for template in sorted((chart / "templates").glob("*.yaml")):
+        lines = template.read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines):
+            if line == "    spec:" and not lines[number + 1].startswith(
+                    "      enableServiceLinks: false"):
+                problems.append(f"{CHART}/templates/{template.name}:{number + 1}: a pod without "
+                                "enableServiceLinks: false; Kubernetes would name its variables "
+                                "like Pantheon's own settings")
     for mine, source in CHART_FILES.items():
         a, b = chart / mine, root / source
         if not a.is_file() or a.read_bytes() != b.read_bytes():
