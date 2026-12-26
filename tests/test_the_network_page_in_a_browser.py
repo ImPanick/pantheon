@@ -405,6 +405,77 @@ finish(async () => {
 """
 
 
+_ZONES = _HEAD + r"""
+finish(async () => {
+  const page = await start();
+  const call = async (method, path, data) => (await page.request.fetch(BASE + path, { method, data })).json();
+  const map = () => call('GET', '/api/infrastructure');
+  const net = async (name) => (await map()).networks.find((n) => n.name === name);
+  await call('POST', '/api/infrastructure/zones', { name: 'House', range: '10.61.0.0/24', kept: 'open' });
+  for (const [name, address, kind] of [['Edge', '10.61.0.1', 'firewall'], ['Old server', '10.61.0.9', 'server'], ['Desk', '10.61.0.12', 'computer']]) {
+    await call('POST', '/api/infrastructure', { name, address, kind });
+  }
+  await ready(page, '#/network');
+  await page.waitForSelector('.infra-zone');
+  const zone = (name) => page.locator(`.infra-zone[data-zone="n:${name}"]`);
+  const box = (name) => page.locator('.infra-node', { has: page.locator(`xpath=./*[contains(@class, "infra-name")][text()="${name}"]`) }).locator('> .infra-card').boundingBox();
+  out.quiet = await page.isHidden('.net-drift');          // an ordinary network asks for nothing
+
+  // A box drawn round a thing, then a name: what the name suggests is ticked to see.
+  await page.click('.net-item[data-kind=zone]');
+  const old = await box('Old server');
+  await drag(page, { x: old.x - 6, y: old.y - 6 }, { x: old.x + old.width + 6, y: old.y + old.height + 6 });
+  await page.waitForSelector('.net-name-zone');
+  await page.keyboard.type('Public DMZ');
+  out.ticked = await page.locator('.net-name-zone fieldset').evaluateAll((all) => all.map((f) => [...f.querySelectorAll('label')].filter((l) => l.querySelector('input').checked).map((l) => l.textContent)));
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/zone-naming.png` });
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.infra-zone-not_yet');
+  await page.waitForTimeout(400);
+  const got = await net('Public DMZ');
+  const thing = (await map()).entries.find((e) => e.name === 'Old server');
+  out.drawn = { to: got.to, from: got.from, apart: got.apart, drawn: thing.drawn, still: thing.network.name };
+  out.says = await page.locator('.infra-zone-not_yet .infra-zone-kept').textContent();
+  out.drift = await page.locator('.net-drift summary').textContent();
+  out.counts = /Start now \(\d+\)/.test(await page.locator('.net-drift button >> nth=0').textContent());
+  await page.click('.net-drift button:has-text("Wait")');
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/zone-drawn.png` });
+
+  // An empty one, dropped, and a line pulled from one zone to the other.
+  const canvas = await page.locator('.net-canvas').boundingBox();
+  await drag(page, mid(await page.locator('.net-item[data-kind=zone]').boundingBox()), { x: canvas.x + canvas.width - 320, y: canvas.y + 90 });
+  await page.waitForSelector('.net-name-zone');
+  await page.keyboard.type('Bench');
+  await page.keyboard.press('Enter');
+  await zone('Bench').waitFor();
+  await page.click('.net-tools [data-net=fit]');
+  await page.waitForTimeout(300);
+  await drag(page, mid(await page.locator('[data-zone-handle="House"]').boundingBox()), mid(await zone('Bench').locator('> rect').boundingBox()));
+  await page.waitForTimeout(500);
+  out.line = [(await net('House')).to.includes('Bench'), await page.locator('.infra-zone-line').count()];
+
+  // A thing dropped in it, and the toast's Undo is the way out of a slip.
+  const desk = await box('Desk');
+  const bench = await zone('Bench').locator('> rect').boundingBox();
+  await drag(page, mid(desk), { x: bench.x + bench.width / 2, y: bench.y + bench.height - 14 });
+  await page.waitForTimeout(500);
+  out.dropped = (await map()).entries.find((e) => e.name === 'Desk').drawn;
+
+  // Without the pointer: the zone's details take a line off, and say it is so.
+  await zone('Bench').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.infra-zone-details');
+  await page.click('[aria-label="Take off the line with House"]');
+  await page.waitForTimeout(400);
+  out.off = (await net('House')).to.includes('Bench');
+  await page.click('.infra-zone-details button:has-text("Check it")');
+  await page.waitForSelector('.infra-zone-found p');
+  out.found = await page.locator('.infra-zone-found p >> nth=0').textContent();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/zone-details.png` });
+});
+"""
+
+
 def _drive(world, tmp_path, body):  # noqa: F811
     if SHOTS:
         Path(SHOTS).mkdir(parents=True, exist_ok=True)
@@ -461,3 +532,16 @@ def test_three_hundred_things_stay_light_to_drag_pan_zoom_and_hover(world, tmp_p
     # page for as long as a person notices.
     for what in ("hover", "drag", "pan", "zoom"):
         assert max(out[what]["long"], default=0) < 120, (what, out[what])
+
+
+def test_a_zone_is_drawn_round_things_and_never_looks_done_before_it_is(world, tmp_path):  # noqa: F811
+    """`B2801`, `B2802`. The owner, 2026-12-25: *"I draw a box around it and label it
+    "DMZ" - but it wasnt assigned as a DMZ device."*"""
+    out = _drive(world, tmp_path, _ZONES)
+    assert out["quiet"] is True
+    assert out["ticked"] == [["House", "The internet"], ["The internet"]], "what a name suggests is shown before it is used"
+    assert out["drawn"] == {"to": ["internet"], "from": ["internet"], "apart": True, "drawn": "Public DMZ", "still": "House"}
+    assert out["says"] == "not in place yet" and out["drift"] == "Drawn, and not in place yet: 3" and out["counts"]
+    assert out["line"][0] is True and out["line"][1] >= 1 and out["dropped"] == "Bench" and out["off"] is False
+    assert out["found"] == "Nothing could be told from here."
+    assert out["errors"] == []

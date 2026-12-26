@@ -501,8 +501,11 @@ def update(db, owner: Optional[str], ref: Any, data: Dict[str, Any], *, by: str 
     _unsee(rows, row, before)
     change = _record(db, acct, "update", row.name, before=[before], after=[after], by=by, via=via,
                      session_id=session_id)
-    ids = (row.id, change.id)
+    ids, now_at = (row.id, change.id), row.address if row.address != before.get("address") else ""
     _saved(db, owner)
+    if now_at:
+        from src import zones
+        zones.settle(owner, ids[0], now_at)         # `B2797`
     return ids
 
 
@@ -897,6 +900,7 @@ def entries(db, owner: Optional[str], *, admin: bool = False, agent: Optional[st
     from src import hosts as H
     from src import networks as N
     from src import vault as V
+    from src import zones
     acct = account(owner)
     rows = _rows(db, acct)
     by_id = {r.id: r for r in rows}
@@ -926,8 +930,11 @@ def entries(db, owner: Optional[str], *, admin: bool = False, agent: Optional[st
             "x": r.x, "y": r.y,
         }
         e["shown_kind"] = shown_kind(e, r.id in parents)
-        net = next((n for n in nets if at and n.contains(at)), None)
-        e["network"] = {"name": net.name, "trust": net.trust} if net else None
+        net = zones.of(at, nets, r.id)
+        e["network"] = {"name": net.name, "trust": net.trust, "apart": net.apart, "closed": net.closed} if net else None
+        # `B2802`. Drawn in a zone its address is not in yet.
+        want = next((n.name for n in nets if r.id in n.things), None)
+        e["drawn"] = want if want and at and not (net and net.name == want) else None
         host = host_at(hosts, at)
         e["host"] = host["name"] if host else None
         e["host_changes"] = bool(host) and may_change[host["name"]]
@@ -941,6 +948,9 @@ def entries(db, owner: Optional[str], *, admin: bool = False, agent: Optional[st
             e.pop("login_missing")
         e["url"] = url_of(e)
         out.append(e)
+    from src import consoles
+    for entry_id, console in consoles.listing(db, owner, out).items():       # `B2794`
+        next(e for e in out if e["id"] == entry_id)["console"] = console
     return out
 
 

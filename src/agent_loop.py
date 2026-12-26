@@ -1975,6 +1975,8 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "add and update (name, address, port, inside: what it runs in, kind, connects, scheme, path, "
         "notes — only what the person said about their machines, outermost first), undo (your last "
         "change in this chat), remove (name; asks them). Never a login or a password.\n"
+        "A thing with a console: read with “say”, one line that only looks. rehearse types a plan's “type” lines on a spare like it, "
+        "and only then can change type them on the thing.\n"
         "read asks a thing's own web API, signed in with its login: "
         '{"action": "read", "name": "FIREWALL NAME", "request": "GET /api/status"}.\n'
         "change makes a change on the things themselves: the whole plan in one call, which the person sees and "
@@ -1982,6 +1984,8 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "machine or the one it runs in) or “request” (to its web API), and “undo”, how to put it back. “add” is what "
         "will be new on the map, “check” what must be up after. Look first (show, read, host diagnose): never guess a "
         "command, a path or a port.\n"
+        "zones says what the person drew on the Network page (a DMZ, a lab, any zone), what of it is not in place yet and how to plan "
+        "it. The edge of a zone is changed only by a change plan they approve, never by host fix or a command.\n"
         '{"action": "change", "title": "Run a wiki, open to the office", "steps": ['
         '{"on": "MACHINE NAME", "do": "docker run -d --name wiki -p 8080:80 wiki", "undo": "docker rm -f wiki"}, '
         '{"on": "FIREWALL NAME", "request": "POST /api/rules", "body": {"to": "10.0.0.5:8080", "do": "allow"}, '

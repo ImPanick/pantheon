@@ -43,6 +43,13 @@ by the agents it is granted to and only at an address it names, and a locked
 vault is locked. Everything is asked for before the first step runs, so a plan
 that can't finish for one of those reasons changes nothing.
 
+ON A CONSOLE (`B2796`) a step holds `type`, lines for a device's own command line.
+Such a plan holds nothing else, always says how to undo it and what must be seen
+after, and runs only once Pantheon rehearsed exactly it on a spare
+(`src/console_trials.py`). What was typed is taken back when anything fails, the
+step that failed included, and also after Pantheon itself stopped partway
+(`recover`).
+
 ONE THING A PERSON CAN WIDEN (`B2731`): on a machine they pick, a plan they
 approve may run any command as root, not only the lines listed for it. The step
 says so on the card, runs from an account only such a step signs in to, and a
@@ -125,6 +132,14 @@ def _act(raw: Any, what: str) -> Dict[str, Any]:
         raw = {"request": raw} if _METHOD.match(raw.strip()) else {"do": raw}
     if not isinstance(raw, dict):
         raise PlanRefused(f"{what} is a command, or a request like “POST /api/rules”.")
+    if raw.get("type"):
+        from src import console_trials, console_words
+        if any(raw.get(k) for k in ("do", "command", "run", "request", "path")):
+            raise PlanRefused(f"{what} types on a console, runs a command or sends a request: one of them.")
+        try:
+            return {"type": console_trials.clean_lines(raw["type"], what)}
+        except console_words.LineRefused as e:
+            raise PlanRefused(str(e)) from None
     command = raw.get("do") or raw.get("command") or raw.get("run")
     if isinstance(command, str) and _METHOD.match(command.strip()) and not raw.get("request"):
         raw, command = {**raw, "request": command}, None
@@ -186,15 +201,27 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
             if req:
                 _known(req, known, f"Step {n}")
                 known |= set(req.get("save") or {})
+        if act.get("type") and not isinstance(step.get("undo"), dict):
+            # The way back on a console is lines too, however they are written.
+            step = {**step, "undo": {"type": step["undo"]} if step.get("undo") else None}
         if step.get("undo"):
             act["undo"] = _act(step["undo"], f"The undo of step {n}")
             if act["undo"].get("request"):
                 act["undo"]["request"].pop("save", None)
                 _known(act["undo"]["request"], known, f"The undo of step {n}")
+        if step.get("moves"):
+            act["moves"] = _move(step["moves"], on, n)
+            if not act.get("undo"):
+                raise PlanRefused(f"Step {n} gives “{act['moves']['on']}” another address, so it needs “undo”: exactly how it gets "
+                                  "the old one back.")
         if not act.get("undo") and _risky(act):
             raise PlanRefused(f"Step {n} touches the network or the way in, so it needs “undo”: exactly how to put it "
                               "back if Pantheon can't get in after it.")
         out["steps"].append(act)
+    typed = [s for s in out["steps"] if s.get("type") or (s.get("undo") or {}).get("type")]
+    if typed and not all(s.get("type") and (s.get("undo") or {}).get("type") for s in out["steps"]):
+        raise PlanRefused("A plan that types on a console holds only such steps, each with “undo”: the lines that put it back. "
+                          "Make anything else a plan of its own.")
     adds = raw.get("add") or raw.get("adds") or []
     if isinstance(adds, dict):
         adds = [adds]
@@ -207,6 +234,12 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
         except I.InfraRefused as e:
             raise PlanRefused(f"“{str(a['name'])[:60]}”: {e.sentence}") from None
         out["add"].append({k: a[k] for k in _ADD if a.get(k) not in (None, "", [])})
+    if raw.get("drawing"):
+        # `B2802`. It brings the network to what the person drew.
+        said = raw["drawing"]
+        out["drawing"] = [_said(z) for z in said][:STEPS_MAX] if isinstance(said, list) else [_said(said)] if isinstance(said, str) else []
+        by_hand = raw.get("by_hand") or []
+        out["by_hand"] = [_said(b)[:300] for b in (by_hand if isinstance(by_hand, list) else [by_hand])][:CHECKS_MAX]
     checks = raw.get("check") or raw.get("checks") or []
     if isinstance(checks, (str, dict)):
         checks = [checks]
@@ -222,9 +255,18 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
         if not on:
             raise PlanRefused(f"Check {n} is a name on the map, or an object with “on” and a command that ends well "
                               "only when it worked.")
+        if c.get("say"):
+            line, expect = _line(c["say"], f"Check {n}"), " ".join(str(c.get("expect") or "").split())[:200]
+            if not typed or not expect:
+                raise PlanRefused(f"Check {n} looks on a console, so it goes with steps that type there, and “expect” holds "
+                                  "the words that must be in the answer.")
+            out["check"].append({"on": on, "say": line, "expect": expect})
+            continue
         if not any(c.get(k) for k in ("do", "command", "run", "request", "path")):
             out["check"].append({"on": on})
             continue
+        if typed:
+            raise PlanRefused(f"Check {n}: after typing on a console, look on it (“say” and “expect”) or name what must be up.")
         act = {"on": on, **_act(c, f"Check {n}")}
         req = act.get("request")
         if req:
@@ -238,7 +280,32 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
         if c.get("expect"):
             act["expect"] = str(c["expect"])[:200]
         out["check"].append(act)
+    stray = next((c for c in out["check"] if c.get("say") and not any(I.key_of(c["on"]) == I.key_of(s["on"]) for s in typed)), None)
+    if stray:
+        raise PlanRefused(f"The check on “{stray['on']}” looks on a console no step types on, so there is no spare to rehearse it "
+                          "on. Use `infra read` there, or name it as something that must be up.")
+    for n, s in enumerate(typed, 1):
+        if not any(c.get("say") and I.key_of(c["on"]) == I.key_of(s["on"]) for c in out["check"]):
+            raise PlanRefused(f"Step {n} types on “{s['on']}”, so “check” needs a look there: {{\"on\": \"{s['on']}\", \"say\": "
+                              "\"show …\", \"expect\": \"what it must say\"}.")
     return out
+
+
+def _move(raw: Any, on: str, n: int) -> Dict[str, str]:
+    """`moves`: what answers at another address once the step has run."""
+    raw = {"on": on, "address": raw} if isinstance(raw, str) else raw if isinstance(raw, dict) else {}
+    try:
+        got = I.clean({"name": _said(raw.get("on") or raw.get("name") or on), "address": raw.get("address") or ""})
+        if not got.get("address") or got.get("port"):
+            raise I.InfraRefused("it needs the new address alone")
+    except I.InfraRefused as e:
+        raise PlanRefused(f"Step {n}: “moves” is {{\"on\": \"a name on the map\", \"address\": \"the address it has after this step\"}} "
+                          f"({e.sentence}).") from None
+    return {"on": got["name"], "address": got["address"]}
+
+
+def on_consoles(plan: Dict[str, Any]) -> bool:
+    return any(s.get("type") for s in plan["steps"])
 
 
 def _known(req: Dict[str, Any], known: set, what: str) -> None:
@@ -249,11 +316,15 @@ def _known(req: Dict[str, Any], known: set, what: str) -> None:
 
 
 def _risky(act: Dict[str, Any]) -> bool:
+    if act.get("type"):
+        return False        # its undo is asked of every one, and its way back is another way
     return touches_network(act["do"]) if act.get("do") else R.touches_network(act["request"])
 
 
 def tag(act: Dict[str, Any]) -> str:
     """`destructive` for what removes or overwrites, as a host fix's step is read."""
+    if act.get("type"):
+        return "destructive" if any(re.match(r"(no|clear|default|shutdown)\b", ln, re.I) for ln in act["type"]) else "reversible"
     if act.get("do"):
         from src.agent_tools.hosts_tools import step_tag
         return step_tag(act["do"])
@@ -261,7 +332,9 @@ def tag(act: Dict[str, Any]) -> str:
 
 
 def say(act: Dict[str, Any]) -> str:
-    return act["do"] if act.get("do") else R.words(act["request"])
+    if act.get("type"):
+        return "\n".join(act["type"])
+    return act.get("say") or act.get("do") or R.words(act["request"])
 
 
 # ── against the map ──────────────────────────────────────────────────────────
@@ -320,6 +393,13 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool =
     new = new_entries(plan, whole)
     everything = whole + new
     by_id = {e["id"]: e for e in everything}
+    moved: Dict[str, str] = {}      # what has another address by this step, `{old: new}`
+
+    def _now(e: Dict[str, Any]) -> Dict[str, Any]:
+        if not e or e["at"] not in moved:
+            return e
+        e = {**e, "at": moved[e["at"]], "address": moved.get(e["address"], e["address"])}
+        return {**e, "url": I.url_of(e)}
 
     def _on(act: Dict[str, Any], what: str) -> Dict[str, Any]:
         entry = I.pick(everything, act["on"])
@@ -332,12 +412,24 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool =
             raise PlanRefused(f"{what} is on “{act['on'][:60]}”, which is not the name of a thing on the map. Write one of "
                               f"these there instead: {names[:900]}.")
         ways = doors(entry, by_id)
+        entry = _now(entry)
+        ways["commands"] = _now(ways["commands"])
         out = {**act, "entry": entry}
         if act.get("do"):
             if ways["commands"] is None:
                 raise PlanRefused(_no_commands(entry, what))
             out["machine"] = ways["commands"]
             out["root"] = bool(ways["commands"].get("host_root") and _ROOT.search(act["do"]))
+        elif act.get("type") or act.get("say"):
+            from src import console_trials
+            from src.console_words import look
+            from src.consoles import LOOKS, ConsoleRefused
+            try:
+                c = console_trials.device(entry, what)
+            except ConsoleRefused as e:
+                raise PlanRefused(e.sentence) from None
+            if act.get("say") and not look(c["family"], act["say"]):
+                raise PlanRefused(f"{what}: “{act['say']}” is not a line that only looks. {LOOKS[c['family']]}")
         elif act.get("request"):
             if not entry.get("url"):
                 signs_in = [f"“{e['name']}”" for e in whole if e.get("url") and doors(e, by_id)["login"]][:6]
@@ -359,8 +451,27 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool =
         if s["timer"] and s["root"] != s["undo"]["root"] and not going_back:
             raise PlanRefused(f"Step {n} has a timer on “{s['machine']['name']}”, which runs it and its undo from one account. "
                               "Write `sudo -n` in both or in neither.")
+        if step.get("moves"):
+            s["moves"] = _moves(step["moves"], s, everything, n)
+            s["timer"] = s["timer"] or bool(s["moves"]["itself"])
+            moved[s["moves"]["from"]] = s["moves"]["to"]
         steps.append(s)
     return new, steps, [_on(c, f"Check {n}") for n, c in enumerate(plan["check"], 1)]
+
+
+def _moves(move: Dict[str, str], step: Dict[str, Any], whole: List[Dict[str, Any]], n: int) -> Dict[str, Any]:
+    """What a step moves, or `PlanRefused`: `itself` when the command runs on the
+    machine that moves, so the way back in is at the new address."""
+    e = I.pick(whole, move["on"])
+    if e is None or not e.get("address"):
+        raise PlanRefused(f"Step {n} moves “{move['on']}”, which is not a thing on the map with an address of its own.")
+    other = next((o for o in whole if o.get("address") == move["address"] and o["id"] != e["id"]), None)
+    if other:
+        raise PlanRefused(f"Step {n} gives “{e['name']}” the address {move['address']}, which “{other['name']}” has. Pick a free one.")
+    itself = bool(step.get("do") and step["machine"]["id"] == e["id"])
+    if itself and not (step.get("undo") or {}).get("do"):
+        raise PlanRefused(f"Step {n} moves the machine it runs on, so its undo is a command there too.")
+    return {"id": e["id"], "name": e["name"], "from": e["address"], "to": move["address"], "host": e.get("host"), "itself": itself}
 
 
 def _target(act: Dict[str, Any], new: bool) -> str:
@@ -370,11 +481,19 @@ def _target(act: Dict[str, Any], new: bool) -> str:
     spoken = e["url"] if login or e.get("scheme") else [e["at"], e["port"]]
     stands = [I.key_of(e["name"]) if new else e["id"], spoken, machine.get("host"), machine.get("at"),
               login.get("id") or login.get("label")]
+    if act.get("type") or act.get("say"):       # the device that answered there, and the way to it
+        c = e["console"]
+        stands.append([c["says"], c.get("via"), c.get("suffix"), c.get("first"), c["facts"]])
     return hashlib.sha256(json.dumps(stands).encode()).hexdigest()[:24]
 
 
 def _acts(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [a for s in steps for a in (s, s.get("undo")) if a] + checks
+
+
+def edges(card: Any) -> List[List[str]]:
+    """What a card said each step does to the zones, for `carry_out`."""
+    return [list(s.get("edges") or []) for s in (card or {}).get("steps") or []]
 
 
 def targets(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> List[List[Any]]:
@@ -410,6 +529,8 @@ def _no_commands(entry: Dict[str, Any], what: str) -> str:
 def _where(act: Dict[str, Any]) -> str:
     """Where one act goes, beside it on the card: the machine when it is not the
     thing itself, or the address and the login's name."""
+    if act.get("type") or act.get("say"):
+        return f"on its console, over {act['entry']['console']['says']}"
     if act.get("do"):
         machine = act["machine"]
         return ", ".join([f"on “{machine['name']}”"] * (machine["id"] != act["entry"]["id"])
@@ -419,13 +540,18 @@ def _where(act: Dict[str, Any]) -> str:
     return f"to {act['entry']['url']}" + (f", signed in with “{act['login']['label']}”" if act.get("login") else "")
 
 
-def card(plan: Dict[str, Any], whole: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """What the approval card and the drawing show: everything the yes is for."""
+def card(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, owner: Optional[str] = None,
+         rehearsing: bool = False) -> Dict[str, Any]:
+    """What the approval card and the drawing show: everything the yes is for.
+    `rehearsing`: the same plan on the spares (`B2796`)."""
     new, steps, checks = fit(plan, whole)
+    paths = _to_the_drawing(steps, checks, owner)
+    drawing = _drawing_card(plan, steps, whole, owner) if "drawing" in plan else {}
+    consoles = _console_card(steps, checks, whole, owner, rehearsing) if on_consoles(plan) else {}
     by_id = {e["id"]: e for e in whole + new}
     rows = []
     logins = list(dict.fromkeys(a["login"]["label"] for a in _acts(steps, checks) if a.get("login")))
-    for s in steps:
+    for n, s in enumerate(steps):
         risky = _risky(s)
         rows.append({
             "on": s["entry"]["name"], "id": s["entry"]["id"], "command": say(s), "why": s.get("why", ""), "tag": tag(s),
@@ -433,6 +559,10 @@ def card(plan: Dict[str, Any], whole: List[Dict[str, Any]]) -> Dict[str, Any]:
             "undo": say(s["undo"]) if s.get("undo") else "",
             "note": ("Puts itself back if Pantheon can't get in after it." if s["timer"] else
                      "If this cuts Pantheon off from it, it can't be put back from here." if risky else ""),
+            "edges": paths.get(n, []),
+            "paths": paths.get(n, []) + ([f"“{s['moves']['name']}” is at {s['moves']['to']} after this, and was at {s['moves']['from']}."]
+                                         if s.get("moves") else []),
+            **({"moves": s["moves"]} if s.get("moves") else {}),
         })
     root = list(dict.fromkeys(a["machine"]["name"] for a in _acts(steps, checks) if a.get("root")))
     no_way_back = [n for n, s in enumerate(steps, 1) if not s.get("undo")]
@@ -441,7 +571,9 @@ def card(plan: Dict[str, Any], whole: List[Dict[str, Any]]) -> Dict[str, Any]:
         "adds": [{"name": e["name"], "id": e["id"], "inside": e["inside"], "kind": e["shown_kind"], "port": e["port"],
                   "at": e["at"], "inside_name": by_id[e["inside"]]["name"] if e["inside"] else ""} for e in new],
         "checks": [c["entry"]["name"] + (f": {say(c)}" + (f" {_where(c)}" if _where(c) else "")
-                                         if c.get("do") or c.get("request") else " is up") for c in checks],
+                                         if c.get("do") or c.get("request") else
+                                         f": {c['say']}, which must say “{c['expect']}”" if c.get("say") else " is up")
+                   for c in checks],
         "targets": targets(steps, checks),
         "root": (f"On {' and '.join(f'“{n}”' for n in root)} you let a plan run any command as root, so what you see here is "
                  "the only check." if root else ""),
@@ -449,7 +581,73 @@ def card(plan: Dict[str, Any], whole: List[Dict[str, Any]]) -> Dict[str, Any]:
                  + (f" Step{'s' if len(no_way_back) > 1 else ''} {', '.join(map(str, no_way_back))} can't be: no way was "
                     "given." if no_way_back else "")),
         "approve_label": "Go",
+        **drawing,
+        **consoles,
     }
+
+
+def _drawing_card(plan, steps, whole: List[Dict[str, Any]], owner: Optional[str]) -> Dict[str, Any]:
+    """`B2802`. What a plan for the drawing is for: what is drawn and not so, what
+    is left to the person, and what hangs on the things it changes."""
+    from src import zones as Z
+    from src.agent_tools.hosts_tools import _admin
+    from src.console_trials import touches
+    admin = _admin(owner)
+
+    def read(db):
+        diff = Z.difference(db, owner, I.entries(db, owner, admin=admin), admin=admin)
+        return diff, Z.digest(diff, owner, admin=admin)
+    diff, digest = _db(read)
+    wanted = {z.casefold() for z in plan["drawing"]}
+    mine = [d for d in diff if not wanted or d["zone"].casefold() in wanted]
+    if not mine:
+        raise PlanRefused("Nothing of that is drawn and not in place, so there is nothing to bring to the drawing. `infra zones` says "
+                          "what is.")
+    changed = {s["entry"]["id"] for s in steps} | {s["moves"]["id"] for s in steps if s.get("moves")}
+    hang = sorted({t["name"] for e in whole if e["id"] in changed for t in touches({**e, "console": e.get("console") or {}}, whole)
+                   if t["id"] not in changed})
+    return {"drawing": {"zones": list(dict.fromkeys(d["zone"] for d in mine)), "says": [d["text"] for d in mine], "digest": digest,
+                        "by_hand": plan["by_hand"], "touches": hang[:40]}}
+
+
+def _to_the_drawing(steps, checks, owner: Optional[str]) -> Dict[int, List[str]]:
+    """`B2798`. The plan held to the zones the person drew: what each step opens
+    between them, for the card, or `PlanRefused`. A way back may open again what
+    its own step closes, and nothing else."""
+    from src import networks as N
+    from src import zones as Z
+    nets = N.declared_networks(owner=owner)
+    try:
+        out = Z.judge([(s, say(s)) for s in steps], nets, say)
+        Z.judge([(c, say(c)) for c in checks if c.get("do")], nets)
+    except Z.ZoneRefused as e:
+        raise PlanRefused(e.sentence) from None
+    return out
+
+
+def _console_card(steps, checks, whole, owner: Optional[str], rehearsing: bool) -> Dict[str, Any]:
+    """What a card says when the steps are typed on consoles, or `PlanRefused`:
+    what the map says can go down, and the rehearsal it stands on."""
+    from src import console_trials as T
+    from src.consoles import ConsoleRefused
+    try:
+        down = {e["id"]: e["name"] for s in steps for e in T.judge(s["entry"], whole)}
+        spares = {s["entry"]["name"]: T.spare_for(s["entry"], whole)["name"] for s in steps} if rehearsing else {}
+        proof = None if rehearsing else T.evidence(owner, T.digest(steps, checks, whole))
+    except ConsoleRefused as e:
+        raise PlanRefused(e.sentence) from None
+    down = sorted({n for i, n in down.items() if i not in {s["entry"]["id"] for s in steps}})
+    if rehearsing:
+        return {"rehearsal": True, "approve_label": "Rehearse",
+                "console": {"lead": "A rehearsal. These lines are typed on " + ", ".join(
+                    f"“{spare}”, the spare for “{real}”" for real, spare in spares.items()) + ". The real one is only looked at.",
+                            "touches": [], "proof": []},
+                "back": "At the end it is undone on the spare, and the whole configuration is compared with how it was."}
+    return {"console": {"lead": "Typed on a console of the out-of-band network, one of the highest-privilege networks you have.",
+                        "touches": down, "proof": proof["said"], "proof_at": proof["at"]},
+            "back": "If a line, a check or anything named here fails, every line is taken back over the same console and the "
+                    "configuration is compared with how it was, also if Pantheon stops partway. Nothing is saved on the "
+                    "device: until a person saves it there, a restart brings the old configuration back."}
 
 
 # ── what is kept ─────────────────────────────────────────────────────────────
@@ -468,9 +666,9 @@ def _map(db, owner: Optional[str], agent: Optional[str]) -> List[Dict[str, Any]]
     return I.entries(db, owner, admin=_admin(owner), agent=agent, for_agent=True, login_ids=True)
 
 
-def shown(plan: Dict[str, Any], owner: Optional[str]) -> Dict[str, Any]:
+def shown(plan: Dict[str, Any], owner: Optional[str], *, rehearsing: bool = False) -> Dict[str, Any]:
     """The card for `plan`, against `owner`'s map as it is now."""
-    return card(plan, _db(lambda db: _map(db, owner, None)))
+    return card(plan, _db(lambda db: _map(db, owner, None)), owner=owner, rehearsing=rehearsing)
 
 
 def _keep(plan_id: str, **fields: Any) -> None:
@@ -601,6 +799,13 @@ class _Run:
         self.jars: Dict[str, Dict[str, str]] = {}
         self.names: set = set()               # every name a step of the plan saves
         self.pins: Dict[str, Tuple[str, str]] = {}     # entry id -> (vault item id, pinned certificate)
+        self.consoles: Dict[str, Any] = {}    # entry id -> its console (`B2796`)
+        self.at: Dict[str, str] = {}          # host -> the address a step gave it (`B2802`)
+        self.plan_id = ""
+
+    def moved(self, move: Dict[str, Any], to: str) -> None:
+        if move.get("host"):
+            self.at[move["host"]] = to
 
     async def ready(self, steps: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> Optional[str]:
         """Everything that could stop it, asked before anything changes; the
@@ -615,7 +820,10 @@ class _Run:
             refused = _refusal(entry["at"])
             if refused:
                 return refused
-        if any(a.get("request") for a in acts) or any(not a.get("do") for a in checks):
+        problem = await self._consoles_problem(acts)
+        if problem:
+            return problem
+        if any(a.get("request") for a in acts) or any(not a.get("do") and not a.get("say") for a in checks):
             self.place = From(self.owner, self.station)
             problem = await self.place.open()
             if problem:
@@ -644,6 +852,43 @@ class _Run:
                 if problem:
                     return problem
         return None
+
+    async def _consoles_problem(self, acts: List[Dict[str, Any]]) -> Optional[str]:
+        """`B2796`. Whether the consoles these acts are typed on may be used now."""
+        from src import consoles as C
+        try:
+            for a in acts:
+                if not a.get("type") and not a.get("say"):
+                    continue
+                refused = await asyncio.to_thread(C.may, self.owner)
+                if refused:
+                    return refused
+                self.consoles[a["entry"]["id"]] = await asyncio.to_thread(
+                    C.load, self.owner, a["entry"]["id"], agent=self.agent, for_agent=True)
+        except C.ConsoleRefused as e:
+            return e.sentence
+        return None
+
+    async def _typed(self, act: Dict[str, Any]) -> Dict[str, Any]:
+        """A step's lines on its console, or the undo of one, held against how
+        the device was before it (`state:<n>`, a digest)."""
+        from src import console_trials as T
+        from src.consoles import _audit
+        c, key = self.consoles[act["entry"]["id"]], f"state:{act.get('n', 0)}"
+        who = {"owner": self.owner, "who": "Apollo", "agent": self.agent, "session_id": self.session_id}
+        if act.get("back"):
+            # How it was is kept before the first line is typed, so without it none was.
+            got = (await T.take_back(c, act["type"], self.saved[key], **who) if key in self.saved else
+                   {"ok": True, "said": "Nothing had been typed there."})
+        else:
+            async def first(before: str) -> None:
+                self.saved[key] = before
+                await asyncio.to_thread(_keep, self.plan_id, saved=_plain(self))
+            got = await T.apply(c, act["type"], first=first, **who)
+        await asyncio.to_thread(_audit, "console_change", self.owner, act["entry"],
+                                {"lines": act["type"], "undo": bool(act.get("back")), "outcome": got["said"][:300],
+                                 "approved_by": self.owner or ""}, self.agent)
+        return {"ok": got["ok"], "said": _short(got["said"]), "ran": bool(got.get("ran"))}
 
     def _login_problem(self, act: Dict[str, Any]) -> Optional[str]:
         """Finds the vault item behind a login once, by what the map links: the
@@ -680,9 +925,12 @@ class _Run:
         """Do one thing: `{ok, said, unknown?, ran?, put_back?}`. Never raises:
         what broke here may have run there, so it is said to be unknown."""
         try:
-            return await (self._command(act, timer_undo) if act.get("do") else self._request(act))
+            return await (self._typed(act) if act.get("type") else
+                          self._command(act, timer_undo) if act.get("do") else self._request(act))
         except Exception as e:  # noqa: BLE001 — a plan goes on to its way back, whatever this was
             logger.warning("an infrastructure step broke off", exc_info=True)
+            if act.get("type"):         # half a change on a console is taken back all the same
+                return {"ok": False, "ran": True, "said": f"It broke off here ({type(e).__name__})."}
             return {"ok": False, "unknown": True, "said": f"It broke off here ({type(e).__name__}), so what it did is not known."}
 
     async def _command(self, act: Dict[str, Any], timer_undo: str) -> Dict[str, Any]:
@@ -697,8 +945,12 @@ class _Run:
         except H.HostError as e:
             return {"ok": False, "said": str(e)}
         root = bool(act.get("root"))
-        result = await (H.change_guarded(host, command, timer_undo, root=root) if timer_undo else
-                        H.change(host, command, root=root))
+        if act["machine"]["host"] in self.at:
+            host = H.moved_to(host, self.at[act["machine"]["host"]])
+        planned = "back" if act.get("back") else "step"
+        result = await (H.change_guarded(host, command, timer_undo, root=root, planned=planned,
+                                         **({"then": act["lands"]} if act.get("lands") else {})) if timer_undo else
+                        H.change(host, command, root=root, planned=planned))
         await asyncio.to_thread(_audit, host, self.owner, self.agent, act.get("n", 0), command, result,
                                 **({"tier": "root"} if root else {}))
         code = result.get("exit_code")
@@ -763,6 +1015,10 @@ class _Run:
     async def check(self, c: Dict[str, Any]) -> Dict[str, Any]:
         """One proof: the thing is up, or the command or page says so."""
         from src.infra_check import _one
+        if c.get("say"):
+            from src import console_trials as T
+            return await T.saw(self.consoles[c["entry"]["id"]], c["say"], c["expect"], owner=self.owner, who="Apollo",
+                               agent=self.agent, session_id=self.session_id)
         if not c.get("do") and not c.get("request"):
             got = await _one(self.place, {**c["entry"], "address": c["entry"]["at"]})
             return {"ok": got["state"] == "up", "said": _short(got["said"])}
@@ -778,28 +1034,48 @@ def _short(text: str) -> str:
 
 
 async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, session_id: Optional[str] = None,
-                    agent: Optional[str] = None, station_workspace: Optional[str] = None) -> Dict[str, Any]:
+                    agent: Optional[str] = None, station_workspace: Optional[str] = None, drawing: str = "",
+                    paths: Any = None) -> Dict[str, Any]:
     """Run an approved plan. `{ok, text, plan}`; `text` is what the model reads.
-    `seen` is the card's `targets`: what the yes was for."""
+    `seen` is the card's `targets`: what the yes was for, `drawing` the drawing it
+    was for and `paths` what each step does to the zones (`edges`)."""
     whole = await asyncio.to_thread(_db, lambda db: _map(db, owner, agent))
     _, steps, checks = fit(plan, whole)
     run = _Run(owner, session_id, agent, station_workspace)
     run.names = _saves(plan)
-    problem = _moved(seen, _acts(steps, checks))
+    problem, zones = _moved(seen, _acts(steps, checks)), None
     if problem and agent:
         _, theirs, looks = fit(plan, await asyncio.to_thread(_db, lambda db: _map(db, owner, None)))
         if _moved(seen, _acts(theirs, looks)) is None:
             problem = ("The person let other agents use a login this plan signs in with, and not this one. They change that "
                        "on the login, in Settings → Vault.")
+    # The drawing may have changed since the card, and what a step opens with it.
+    opens = await asyncio.to_thread(_to_the_drawing, steps, checks, owner)
+    if not problem and [opens.get(n, []) for n in range(len(steps))] != paths:
+        problem = "What this opens or closes between your zones is not what you saw. Ask for the plan again and look at it."
+    if not problem and "drawing" in plan:
+        now = await asyncio.to_thread(_drawing_card, plan, steps, whole, owner)
+        zones = now["drawing"]["zones"]
+        if now["drawing"]["digest"] != drawing:
+            problem = "The drawing is another one than when you saw this plan. Ask for the plan again and look at it."
+    if not problem and on_consoles(plan):
+        shown_now = await asyncio.to_thread(card, plan, whole, owner=owner)       # rehearsed, and still what it was
+        problem = await _somebody_there(owner, session_id)
+        checks = checks + await _before(run, shown_now["console"]["touches"], whole, checks)
+    else:
+        shown_now = None
     problem = problem or await run.ready(steps, checks)
     if problem:
         return {"ok": False, "text": f"Nothing was changed. {problem}", "plan": None}
-    plan_id = await asyncio.to_thread(_begin, owner, session_id, plan, card(plan, whole))
-    _running[plan_id] = True
+    plan_id = await asyncio.to_thread(_begin, owner, session_id, plan, shown_now or card(plan, whole, owner=owner))
+    _running[plan_id], run.plan_id = True, plan_id
     results: List[Dict[str, Any]] = []
     try:
-        return await _carry(run, plan, steps, checks, plan_id, results)
+        return await _carry(run, plan, steps, checks, plan_id, results, zones)
     except asyncio.CancelledError:
+        if on_consoles(plan):
+            await asyncio.shield(asyncio.create_task(_called_off(run, steps, results, plan_id)))
+            raise
         # The person pressed Stop, or the chat went away. What ran stays as it
         # is, and is written down, so it can be put back by hand or by a press.
         await asyncio.shield(asyncio.to_thread(_keep, plan_id, state="stopped", results=results,
@@ -813,11 +1089,45 @@ async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, se
         _running.pop(plan_id, None)
 
 
+async def _called_off(run: _Run, steps, results, plan_id: str) -> None:
+    """A stop in the middle of typing on a console: what was typed is taken back
+    (`B2796`), since half of it is a state nobody rehearsed."""
+    for row in results:
+        if row.get("step") and row.get("state") == "running":
+            row.update(state="failed", ran=True, said="It was stopped here.")
+
+    async def note(**more):
+        await asyncio.to_thread(_keep, plan_id, results=results, saved=_plain(run), **more)
+    stuck, left = await _undo(run, steps, results, note)
+    await note(state="failed" if stuck else "put_back", said=f"Stopped partway. {left}")
+
+
+async def _somebody_there(owner: Optional[str], session_id: Optional[str]) -> Optional[str]:
+    from src.consoles import NOBODY, person_is_there
+    return None if await asyncio.to_thread(person_is_there, owner, session_id) else NOBODY
+
+
+async def _before(run: _Run, names: List[str], whole: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """`B2796`. Of what a console change can take down, what answers now: each is
+    one more thing that must answer after it."""
+    from src.infra_check import From, _one
+    there = [e for e in whole if e["name"] in names and e["port"] and e["at"] and not e.get("console")
+             and not (e.get("network") or {}).get("closed")
+             and not any(c["entry"]["id"] == e["id"] for c in checks)][:CHECKS_MAX * 2]
+    if not there:
+        return []
+    place = From(run.owner, run.station)
+    if await place.open():
+        return []       # nothing can be asked from here now; the plan's own checks still are
+    got = await asyncio.gather(*(_one(place, {**e, "address": e["at"]}) for e in there), return_exceptions=True)
+    return [{"on": e["name"], "entry": e} for e, g in zip(there, got) if isinstance(g, dict) and g.get("state") == "up"]
+
+
 def _saves(plan: Dict[str, Any]) -> set:
     return {name for s in plan["steps"] for name in ((s.get("request") or {}).get("save") or {})}
 
 
-async def _carry(run: _Run, plan, steps, checks, plan_id: str, results: List[Dict[str, Any]]) -> Dict[str, Any]:
+async def _carry(run: _Run, plan, steps, checks, plan_id: str, results: List[Dict[str, Any]], zones: Optional[List[str]] = None) -> Dict[str, Any]:
     async def note(**more):
         await asyncio.to_thread(_keep, plan_id, results=results, saved=_plain(run), **more)
 
@@ -826,7 +1136,10 @@ async def _carry(run: _Run, plan, steps, checks, plan_id: str, results: List[Dic
         row = {"step": n, "on": s["entry"]["name"], "what": say(s), "state": "running", "ok": False}
         results.append(row)
         await note()
-        got = await run.act({**s, "n": n}, timer_undo=s["undo"]["do"] if s["timer"] else "")
+        got = await run.act({**s, "n": n, **({"lands": s["moves"]["to"]} if (s.get("moves") or {}).get("itself") else {})},
+                            timer_undo=s["undo"]["do"] if s["timer"] else "")
+        if got["ok"] and s.get("moves"):
+            run.moved(s["moves"], s["moves"]["to"])
         row.update({k: v for k, v in got.items() if v not in (False, {}, None) or k == "ok"})
         row["state"] = "done" if got["ok"] else "put_back" if got.get("put_back") else "unknown" if got.get("unknown") else "failed"
         if _to_undo(row) and s.get("undo"):
@@ -837,7 +1150,7 @@ async def _carry(run: _Run, plan, steps, checks, plan_id: str, results: List[Dic
             break
     if not failed:
         for c in checks:
-            row = {"check": c["entry"]["name"], "what": say(c) if c.get("do") or c.get("request") else "is it up",
+            row = {"check": c["entry"]["name"], "what": say(c) if c.get("do") or c.get("request") or c.get("say") else "is it up",
                    "state": "running", "ok": False}
             results.append(row)
             await note()
@@ -854,7 +1167,12 @@ async def _carry(run: _Run, plan, steps, checks, plan_id: str, results: List[Dic
         await note(state=state, said=said)
         return {"ok": False, "text": _text(plan, results, said), "plan": plan_id}
     made = await asyncio.to_thread(_put_on_map, run, plan)
+    made += await asyncio.to_thread(_moved_on_map, run, steps)
     said = "Every step ran" + (" and every check passed." if checks else ". Nothing was checked, so look before saying it works.")
+    if on_consoles(plan):
+        said += " It is not saved on the device: tell the person to look, and to save it on its console when they are happy."
+    if "drawing" in plan:
+        said += await _in_place(run, plan, zones or [])
     await note(state="done", said=said, made=[m["change"] for m in made if m.get("change")])
     return {"ok": True, "text": _text(plan, results, said + "".join(f" {m['said']}" for m in made)), "plan": plan_id}
 
@@ -873,7 +1191,11 @@ async def _undo(run: _Run, steps, results, note) -> Tuple[bool, str]:
         if not s.get("undo"):
             without.append(str(row["step"]))
             continue
-        got = await run.act({**s["undo"], "n": row["step"]})
+        move = s.get("moves") or {}
+        got = await run.act({**s["undo"], "n": row["step"], "back": True, **({"lands": move["from"]} if move.get("itself") else {})},
+                            timer_undo=s["do"] if move.get("itself") else "")
+        if got["ok"] and move:
+            run.moved(move, move["from"])
         row["back"] = "done" if got["ok"] else "failed"
         row["back_said"] = got["said"]
         back += got["ok"]
@@ -912,6 +1234,54 @@ def _put_on_map(run: _Run, plan: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
+def _moved_on_map(run: _Run, steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """What the plan moved, at its new address: on the map, and where Apollo gets
+    in to it."""
+    out = []
+
+    def work(db):
+        for m in (s["moves"] for s in steps if s.get("moves")):
+            try:
+                _, change = I.update(db, run.owner, m["id"], {"address": m["to"]}, by="apollo", via="plan", session_id=run.session_id)
+                out.append({"change": change, "said": f"“{m['name']}” is at {m['to']} on the map."})
+            except I.InfraRefused as e:
+                db.rollback()
+                out.append({"said": f"“{m['name']}” still has its old address on the map: {e.sentence}"})
+    _db(work)
+    _hosts_at(run, {m["host"]: m["to"] for m in (s["moves"] for s in steps if s.get("moves")) if m.get("host")})
+    return out
+
+
+def _hosts_at(run: _Run, at: Dict[str, str]) -> None:
+    from src import hosts as H
+    for name, address in at.items():
+        try:
+            H.set_address(H.pick(name, run.owner, admin=run.admin)["id"], address)
+        except H.HostError as e:
+            logger.warning("“%s” was moved and its way in still has the old address: %s", name, e)
+
+
+async def _in_place(run: _Run, plan: Dict[str, Any], zones: List[str]) -> str:
+    """`B2802`. The network was brought to the drawing: try the lines, and keep that
+    it was, but for what is still the person's to do."""
+    from src import zones as Z
+    names = zones or None
+    await asyncio.to_thread(_db, lambda db: Z.accept(db, run.owner, names, admin=run.admin,
+                                                     by_hand={n: plan["by_hand"] for n in names or []} if plan["by_hand"] else None))
+    got = await Z.check(run.owner, admin=run.admin)
+    mine = [r for r in got["tried"] if not names or r["a"] in names or r["b"] in names]
+    through = [r for r in mine if r["state"] == "through"]
+    held = [r for r in mine if r["state"] == "held"]
+    said = "".join(f" STILL OPEN: “{r['from']}” in “{r['a']}” got through to “{r['to']}” in “{r['b']}”, port {r['port']}." for r in through[:6])
+    if not through:
+        said = (f" The zones were tried from inside: {len(held)} connection{'s' if len(held) != 1 else ''} the drawing says no to "
+                f"{'were' if len(held) != 1 else 'was'} held." if held else
+                " No machine here could try whether the zones hold, so that is not proven. Say so.")
+    if plan["by_hand"]:
+        said += " Still the person's to do: " + " ".join(plan["by_hand"])
+    return said
+
+
 def _text(plan: Dict[str, Any], results: List[Dict[str, Any]], said: str) -> str:
     lines = [f"{plan['title']}: {said}"]
     for r in results:
@@ -934,6 +1304,7 @@ async def put_back(owner: Optional[str], plan_id: str) -> str:
         row = db.query(InfraPlan).filter(InfraPlan.account == I.account(owner), InfraPlan.id == plan_id).first()
         if row is None:
             raise I.InfraRefused("That plan is not there any more.", 404)
+        _count_cut(db, row)
         if _live(row):
             raise I.InfraRefused("It is running now. Wait until it is done.", 409)
         if not _public(row)["can_put_back"]:
@@ -945,6 +1316,11 @@ async def put_back(owner: Optional[str], plan_id: str) -> str:
         return (json.loads(row.plan), json.loads(row.results or "[]"), json.loads(row.saved or "{}"),
                 json.loads(row.made or "[]"), row.session_id, _map(db, owner, None), json.loads(row.card or "{}"))
     plan, results, saved, made, session_id, whole, shown_card = await asyncio.to_thread(_db, read)
+    went = [s["moves"] for s in shown_card.get("steps") or [] if s.get("moves")]
+    for m in went:          # as it was when the yes was given; what answers where, `run.at` says
+        whole = [{**e, "address": m["from"] if e["address"] == m["to"] else e["address"], "at": m["from"]}
+                 if e["at"] == m["to"] else e for e in whole]
+        whole = [{**e, "url": I.url_of(e)} for e in whole]
     names = {I.key_of(e["name"]) for e in whole}
     try:
         _, steps, _ = fit({**plan, "add": [a for a in plan["add"] if I.key_of(a["name"]) not in names], "check": []}, whole, going_back=True)
@@ -952,10 +1328,12 @@ async def put_back(owner: Optional[str], plan_id: str) -> str:
         raise I.InfraRefused(f"It can't be put back from here any more. {e}", 409) from None
     run = _Run(owner, session_id, None, None)
     run.saved, run.names = saved, _saves(plan)
+    for m in went:
+        run.moved(m, m["to"])
     need = [steps[r["step"] - 1] for r in results if _to_undo(r) and steps[r["step"] - 1].get("undo")]
     for s in need:
         undo = s["undo"]
-        used = R.slots(undo["request"]) if undo.get("request") else [n for n in run.names if f"{{{n}}}" in undo["do"]]
+        used = R.slots(undo["request"]) if undo.get("request") else [n for n in run.names if f"{{{n}}}" in undo.get("do", "")]
         gone = [n for n in used if n not in saved and n not in R.LOGIN_SLOTS]
         if gone:
             raise I.InfraRefused(f"Undoing it on “{s['entry']['name']}” needs {{{gone[0]}}}, a one-time value that was "
@@ -989,10 +1367,22 @@ async def put_back(owner: Optional[str], plan_id: str) -> str:
             await asyncio.to_thread(_keep, plan_id, results=results, **more)
         stuck, said = await _undo(run, steps, results, note)
         off = await asyncio.to_thread(_off_map, owner, made)
+        back = {steps[r["step"] - 1]["moves"]["host"]: steps[r["step"] - 1]["moves"]["from"] for r in results
+                if r.get("back") == "done" and steps[r["step"] - 1].get("moves")}
+        await asyncio.to_thread(_hosts_at, run, {k: v for k, v in back.items() if k})
+        if "drawing" in plan:
+            off += await asyncio.to_thread(_not_in_place, run, shown_card)
         await note(state="failed" if stuck else "put_back", said=said, made=[])
         return f"{said}{off}"
     finally:
         _running.pop(plan_id, None)
+
+
+def _not_in_place(run: _Run, shown_card: Dict[str, Any]) -> str:
+    from src import zones as Z
+    names = (shown_card.get("drawing") or {}).get("zones") or []
+    _db(lambda db: Z.forget_done(db, run.owner, names, admin=run.admin))
+    return " The drawing still has it, so it shows as not in place."
 
 
 def _off_map(owner: Optional[str], made: List[str]) -> str:
@@ -1009,10 +1399,113 @@ def _off_map(owner: Optional[str], made: List[str]) -> str:
     return "".join(out)
 
 
+async def recover(owner_of: Callable[[Any], Optional[str]]) -> int:
+    """`B2796`. Plans that typed on a console and were cut off, by a crash or a
+    restart: taken back now, because half a change is a state nobody rehearsed
+    and the person may not be able to get in to do it. How many were."""
+    from core.database import InfraPlan
+
+    def left(db):
+        rows = db.query(InfraPlan).filter(InfraPlan.state.in_(("running", "undoing"))).all()
+        return [(r.id, owner_of(r)) for r in rows if r.id not in _running and r.updated_at < _now() - _QUIET
+                and on_consoles(json.loads(r.plan))]
+    done = 0
+    for plan_id, owner in await asyncio.to_thread(_db, left):
+        try:
+            said = await put_back(owner, plan_id)
+        except I.InfraRefused as e:
+            said = f"Pantheon stopped partway, and it could not be put back. {e}"
+            await asyncio.to_thread(_keep, plan_id, said=said)
+        logger.warning("a console plan was cut off: %s", said)
+        await asyncio.to_thread(_tell, owner, plan_id, said)
+        done += 1
+    return done
+
+
+def _count_cut(db, row: Any) -> None:
+    """A console plan that was cut off: the step it was on may have typed
+    something, so it is one to take back, by a press or by `recover`."""
+    if row is None or row.state not in ("running", "undoing") or _live(row) or not on_consoles(json.loads(row.plan)):
+        return
+    results, steps = json.loads(row.results or "[]"), json.loads(row.plan)["steps"]
+    for got in results:
+        if got.get("step") and got.get("state") == "running":
+            got.update(state="failed", ran=True, said="Pantheon stopped here.", undo=say(steps[got["step"] - 1]["undo"]))
+    row.results, row.state = json.dumps(results), "stopped"
+    db.commit()
+
+
+def _tell(owner: Optional[str], plan_id: str, said: str) -> None:
+    from src import notifications
+    from src.owner_ids import account_id_of
+    who = account_id_of(owner)
+    if who:
+        notifications.file([who], kind="infra", actor_id=None, title="A change on a console was cut off", body=said,
+                           link="#/infrastructure", subject=plan_id)
+
+
+def owner_of(row: Any) -> Optional[str]:
+    """Whose plan it is, as their sign-in name: the chat it was made in says so."""
+    from core.database import Session
+    found = _db(lambda db: db.query(Session.owner).filter(Session.id == row.session_id).first())
+    return found[0] if found and I.account(found[0]) == row.account else None
+
+
+async def recover_loop() -> None:
+    """Every few minutes, for as long as Pantheon runs (`app.py`)."""
+    from src.jitter import sleep_jittered
+    while True:
+        try:
+            await recover(owner_of)
+        except Exception:  # noqa: BLE001 — looked at again in a moment
+            logger.warning("cut-off console plans were not looked at", exc_info=True)
+        await sleep_jittered(60)
+
+
+async def rehearse(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, session_id: Optional[str] = None,
+                   agent: Optional[str] = None) -> Dict[str, Any]:
+    """`B2796`. An approved rehearsal of `plan` on the spares. `{ok, text}`."""
+    from src import console_trials as T
+    from src import consoles as C
+    if not on_consoles(plan):
+        raise PlanRefused("Only a plan that types on a console is rehearsed. This one runs with `change`.")
+    whole = await asyncio.to_thread(_db, lambda db: _map(db, owner, agent))
+    _, steps, checks = fit(plan, whole)
+    await asyncio.to_thread(card, plan, whole, owner=owner, rehearsing=True)
+    problem = (_moved(seen, _acts(steps, checks)) or await _somebody_there(owner, session_id)
+               or await asyncio.to_thread(C.may, owner))
+    if problem:
+        return {"ok": False, "text": f"Nothing was typed. {problem}"}
+    try:
+        return await T.rehearse(plan["title"], steps, checks, whole, owner=owner, agent=agent, session_id=session_id)
+    except C.ConsoleRefused as e:
+        raise PlanRefused(e.sentence) from None
+
+
+def early(content: Any, owner: Optional[str]) -> Optional[str]:
+    """`B2796`. Why a console plan can't run, before a card is shown for it: a yes
+    to something that would then be refused teaches a person to press yes."""
+    from src.agent_tools.infra_tools import card_summary, parse_args
+    args, problem = parse_args(content)
+    if problem or args["action"] not in ("change", "rehearse") or not (args["action"] == "rehearse" or on_consoles(args["plan"])):
+        return None
+    return (card_summary(content, owner) or {}).get("problem")
+
+
 async def read_one(owner: Optional[str], name: str, raw: Any, *, session_id: Optional[str] = None,
                    agent: Optional[str] = None, station_workspace: Optional[str] = None) -> str:
     """`infra read`: ask a thing's own web API something, signed in with the
     login linked to it. A GET, so it only looks; what it says, for the model."""
+    if raw.get("say"):
+        from src import consoles as C
+        entry = I.pick(await asyncio.to_thread(_db, lambda db: _map(db, owner, agent)), name)
+        if entry is None:
+            raise I.InfraRefused(f"“{str(name)[:60]}” is not the name of a thing on the map.")
+        try:
+            return f"“{entry['name']}” answered on its console:\n" + await C.ask(owner, entry, str(raw["say"]), agent=agent,
+                                                                                  session_id=session_id)
+        except C.ConsoleRefused as e:
+            raise I.InfraRefused(e.sentence) from None
     try:
         req = R.parse(raw)
         if req["method"] not in R.READS:
@@ -1033,5 +1526,6 @@ async def read_one(owner: Optional[str], name: str, raw: Any, *, session_id: Opt
     return f"“{name}” answered: {got['said']}"
 
 
-__all__ = ["PlanRefused", "carry_out", "card", "doors", "fit", "listing", "parse", "put_back", "read_one", "shown", "tag",
+__all__ = ["PlanRefused", "early", "on_consoles", "recover", "recover_loop", "rehearse",      # `B2796`
+           "carry_out", "card", "doors", "fit", "listing", "parse", "put_back", "read_one", "shown", "tag",
            "touches_network", "waiting"]

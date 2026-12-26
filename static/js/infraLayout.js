@@ -29,6 +29,10 @@ export const ZONE_GAP = 56;
 export const PER_ROW = 5;
 export const LINE_W = 1500;    // zones wrap to a new line past this
 
+/** What a zone nobody is in yet is drawn as (`B2801`). */
+export const EMPTY_W = 230;
+export const EMPTY_H = 120;
+
 const TIERS = [['internet', 'cloud'], ['firewall', 'router'], ['switch', 'wifi']];
 
 /** Which row of a zone a kind stands in: what faces out on top. */
@@ -100,6 +104,8 @@ export function guessedRange(address) {
 /** The zone an outermost thing stands in: a network by name, a guess by its
  *  address, or none. */
 export function zoneOf(e) {
+  // Drawn in one its address is not in yet: it stands where the person put it.
+  if (e.drawn) return { key: `n:${e.drawn}`, name: e.drawn, trust: '', declared: true };
   if (e.network && e.network.name) return { key: `n:${e.network.name}`, name: e.network.name, trust: e.network.trust, declared: true };
   const range = guessedRange(e.at);
   return range ? { key: `r:${range}`, name: range, trust: '', declared: false } : null;
@@ -109,8 +115,10 @@ const hits = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && 
 
 /** Everything where it stands: `{nodes, zones, links, bounds}`, in map pixels.
  *  `nodes` is outermost first, so a later one is drawn on what it is in; each is
- *  `{id, e, x, y, w, h, depth, box, root}`. */
-export function layoutMap(entries, { ignorePlaces = false } = {}) {
+ *  `{id, e, x, y, w, h, depth, box, root}`. `networks`, as the server lists them,
+ *  adds the zones that were drawn and hold nothing yet, what each is kept from,
+ *  and `zoneLines`, what may talk to what (`B2801`). */
+export function layoutMap(entries, { ignorePlaces = false, networks = [] } = {}) {
   const roots = treeOf(entries || []);
   const placed = [];
   const loose = [];
@@ -133,8 +141,8 @@ export function layoutMap(entries, { ignorePlaces = false } = {}) {
     for (const k of n.kids) walk(k, x + k.dx, y + k.dy, depth + 1, root);
   };
   for (const r of roots) walk(r, r.x, r.y, 0, r.e.id);
-  const zones = _zones(roots);
-  return { nodes, zones, links: linksOf(entries || []), bounds: boundsOfBoxes([...nodes, ...zones]) };
+  const zones = _zones(roots, networks, entries || []);
+  return { nodes, zones, zoneLines: zoneLines(zones, networks), links: linksOf(entries || []), bounds: boundsOfBoxes([...nodes, ...zones]) };
 }
 
 /** Put every root where the layout would: zone by zone, what faces out on top,
@@ -210,7 +218,7 @@ function _block(roots, near) {
   return { w: wide, h: y - TIER_GAP };
 }
 
-function _zones(roots) {
+function _zones(roots, networks, entries) {
   const by = new Map();
   for (const r of roots) {
     const z = zoneOf(r.e);
@@ -218,10 +226,76 @@ function _zones(roots) {
     if (!by.has(z.key)) by.set(z.key, { ...z, members: [] });
     by.get(z.key).members.push(r);
   }
-  return [...by.values()].map(({ members, ...z }) => {
+  const zones = [...by.values()].map(({ members, ...z }) => {
     const b = boundsOfBoxes(members);
-    return { ...z, x: b.x - ZONE_PAD, y: b.y - ZONE_PAD - ZONE_HEAD, w: b.w + ZONE_PAD * 2, h: b.h + ZONE_PAD * 2 + ZONE_HEAD };
+    return { ...z, x: b.x - ZONE_PAD, y: b.y - ZONE_PAD - ZONE_HEAD, w: b.w + ZONE_PAD * 2, h: b.h + ZONE_PAD * 2 + ZONE_HEAD,
+      roots: members.map((r) => r.e.id) };
   });
+  const top = new Map(roots.map((r) => [r.e.id, r.e]));
+  const out = new Map(entries.map((e) => [e.id, e]));
+  const outermost = (e) => { let at = e; for (let i = 0; i < 40 && !top.has(at.id); i += 1) at = out.get(at.inside) || at; return at; };
+  for (const n of networks) {
+    let z = zones.find((k) => k.declared && k.name === n.name);
+    // What is in it but drawn inside a machine that stands elsewhere.
+    const within = entries.filter((e) => !top.has(e.id) && (zoneOf(e) || {}).name === n.name
+      && (zoneOf(outermost(e)) || {}).name !== n.name).map((e) => e.name);
+    if (!z) {
+      if (!Array.isArray(n.at) || !(n.yours || within.length)) continue;
+      z = { key: `n:${n.name}`, name: n.name, trust: n.trust, declared: true, empty: true, x: n.at[0], y: n.at[1], w: EMPTY_W, h: EMPTY_H, roots: [] };
+      const others = [...zones, ...roots];
+      for (let hit = others.find((s) => hits(z, s)); hit; hit = others.find((s) => hits(z, s))) z.y = hit.y + hit.h + GAP;
+      zones.push(z);
+    }
+    Object.assign(z, { trust: n.trust, stand: n.stand || '', within, apart: n.apart === true, yours: n.yours === true, cidrs: n.cidrs || [] });
+  }
+  return zones;
+}
+
+/** What may start a connection to what, between zones that are drawn:
+ *  `{a, b, both}`, one line for a pair that may both ways. */
+export function zoneLines(zones, networks) {
+  const drawn = new Set(zones.filter((z) => z.declared).map((z) => z.name));
+  const to = new Map(networks.map((n) => [n.name, (n.to || []).filter((t) => drawn.has(t))]));
+  const out = [];
+  for (const [a, all] of to) {
+    if (!drawn.has(a)) continue;
+    for (const b of all) {
+      const both = (to.get(b) || []).includes(a);
+      if (!both || a < b) out.push({ a, b, both });
+    }
+  }
+  return out;
+}
+
+/** The zone under a point, the smallest where two overlap. */
+export function zoneAt(zones, p) {
+  return zones.filter((z) => p.x >= z.x && p.x <= z.x + z.w && p.y >= z.y && p.y <= z.y + z.h).sort((a, b) => a.w * a.h - b.w * b.h)[0] || null;
+}
+
+/** What is known of a zone on the real network (`B2802`), in a word or two. A
+ *  drawing is never said to be so until something says that it is. */
+export const STANDS = { not_yet: 'not in place yet', leaks: 'not holding', holds: 'holds', partly: 'checked in part', unchecked: 'not checked' };
+
+/** The words after a zone's name: how it is kept, and whether it is so. */
+export function keptWords(z, { long = false } = {}) {
+  if (z.trust === 'untrusted') return 'untrusted';
+  const kept = z.trust === 'out-of-band' ? 'out-of-band' : z.apart ? 'kept apart' : '';
+  const so = STANDS[z.stand] || '';
+  if (!kept) return so;
+  if (!long && (z.stand === 'not_yet' || z.stand === 'leaks')) return so;
+  return long || !so ? kept + (long && z.trust === 'out-of-band' ? ', highest privilege' : '') : `${kept}, ${so}`;
+}
+
+/** What a box drawn from one corner to another holds: the outermost of what has
+ *  its middle in it. */
+export function boxed(nodes, a, b) {
+  const [x0, x1] = [Math.min(a.x, b.x), Math.max(a.x, b.x)];
+  const [y0, y1] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
+  const hit = nodes.filter((n) => !n.e.ghost && n.x + n.w / 2 >= x0 && n.x + n.w / 2 <= x1 && n.y + n.h / 2 >= y0 && n.y + n.h / 2 <= y1);
+  const ids = new Set(hit.map((n) => n.id));
+  const by = new Map(nodes.map((n) => [n.id, n]));
+  const under = (n) => { for (let p = by.get(n.e.inside), i = 0; p && i < 40; p = by.get(p.e.inside), i += 1) if (ids.has(p.id)) return true; return false; };
+  return hit.filter((n) => !under(n)).map((n) => n.id);
 }
 
 /** Each line once: `{a, b, label}`, though both ends carry it. */
@@ -292,8 +366,11 @@ export function inside(nodes, id) {
 /** The start of an address for something added at a point: what the zone's
  *  addresses share, or "". */
 export function prefixAt(map, p) {
-  const z = map.zones.find((k) => p.x >= k.x && p.x <= k.x + k.w && p.y >= k.y && p.y <= k.y + k.h);
+  const z = zoneAt(map.zones, p);
   if (!z) return '';
+  // A range that ends on a dot says it itself, with nothing in it yet.
+  const said = /^((?:\d+\.){1,3})(?:0\.?)*\/(8|16|24)$/.exec((z.cidrs || []).length === 1 ? z.cidrs[0] : '');
+  if (said) return z.cidrs[0].split('.').slice(0, Number(said[2]) / 8).join('.') + '.';
   const ranges = new Set(map.nodes.filter((n) => !n.depth && (zoneOf(n.e) || {}).key === z.key).map((n) => guessedRange(n.e.at)));
   const only = ranges.size === 1 ? [...ranges][0] : '';
   return only.replace(/x$/, '');
@@ -313,4 +390,4 @@ export function fitText(text, width, px) {
   return out;
 }
 
-export default { layoutMap, linePath, nodeAt, inside, prefixAt, fitText, linksOf, guessedRange, zoneOf, tierOf };
+export default { layoutMap, linePath, nodeAt, inside, prefixAt, fitText, linksOf, guessedRange, zoneOf, tierOf, zoneAt, zoneLines, keptWords, boxed, STANDS };

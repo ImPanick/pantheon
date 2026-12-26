@@ -43,6 +43,8 @@ SETTING = "networks_per_person"
 NETWORKS_MAX = 50
 NOTES_MAX = 500
 _FIELDS = ("name", "hosts", "cidrs", "trust", "enabled", "notes", "login")
+#: `B2797`. What makes one a zone on the Network page (`src/zones.py`).
+_ZONE_FIELDS = ("apart", "apollo", "to", "from", "things", "at")
 
 OFF_SENTENCE = ("An admin hasn't turned on networks for each person (Settings → Networks → "
                 "“Each person may declare their own networks”), so only the install's networks apply.")
@@ -159,6 +161,9 @@ def validate(db, owner: Optional[str], value: Any) -> List[str]:
         if name and name.lower() in install:
             problems.append(f"{where} is the name of a network your admin declared for everyone. "
                             "Name yours something else, so a run scoped to it means one thing.")
+        if raw.get("trust") == "out-of-band":
+            problems.append(f"{where}: an out-of-band network closes every shell on this install, so only an admin "
+                            "declares one, in Settings → Networks.")
         login = raw.get("login")
         if login not in (None, "") and str(login) not in labels:
             problems.append(f"{where}: the login it links is not in your vault. Pick one from "
@@ -179,6 +184,7 @@ def _clean(raw: Dict[str, Any]) -> Dict[str, Any]:
     login = str(raw.get("login") or "").strip()
     if login:
         out["login"] = login
+    out.update({k: raw[k] for k in _ZONE_FIELDS if k in raw})
     return out
 
 
@@ -193,7 +199,8 @@ def save(db, owner: Optional[str], value: Any) -> Dict[str, Any]:
         raise NetworksRefused(" ".join(problems))
     if isinstance(value, str):
         value = json.loads(value)
-    nets = [_clean(r) for r in value]
+    from src.zones import tidy
+    nets = [_clean(r) for r in tidy(value, _install_names())]
     acct = account(owner)
     row = db.query(PersonNetworks).filter(PersonNetworks.account == acct).first()
     if row is None:
@@ -215,6 +222,7 @@ def mine(db, owner: Optional[str]) -> Dict[str, Any]:
     for n in _stored(db, acct):
         item = {k: n.get(k) for k in _FIELDS if k != "login"}
         login = str(n.get("login") or "")
+        item.update({k: n[k] for k in _ZONE_FIELDS if k in n})
         item["login"] = login if login in labels else ""
         item["login_label"] = labels.get(login, "")
         item["login_missing"] = bool(login) and login not in labels

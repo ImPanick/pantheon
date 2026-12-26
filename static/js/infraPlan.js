@@ -38,6 +38,34 @@ export function stepState(plan, n) {
 export function planCard(plan, { pick = null } = {}) {
   const card = plan.card || {};
   const box = _el('div', 'infra-plan');
+  // `B2802`. What the person drew, that this is for.
+  if (card.drawing) {
+    const { says, touches, by_hand: byHand } = card.drawing;
+    const part = (label, items, cls = '') => {
+      if (!_list(items).length) return;
+      const wrap = _el('div', `infra-plan-line${cls}`, label);
+      const all = _el('ul', 'infra-zone-differs');
+      items.forEach((words) => all.appendChild(_el('li', '', words)));
+      wrap.appendChild(all);
+      box.appendChild(wrap);
+    };
+    part('What you drew', says);
+    part('What hangs on what this changes', _list(touches).length ? [touches.join(', ')] : []);
+    part('Yours to do by hand, after it', byHand, ' infra-plan-note');
+  }
+  // `B2796`. Typed on a console: what can go down with it, and what was tested.
+  if (card.console) {
+    const c = card.console;
+    box.appendChild(_el('p', 'infra-plan-line infra-plan-note', c.lead));
+    if (_list(c.touches).length) box.appendChild(_el('p', 'infra-plan-line', `Can go down with it: ${c.touches.join(', ')}. Each is looked at before and after.`));
+    if (_list(c.proof).length) {
+      const wrap = _el('div', 'infra-plan-line', 'Rehearsed on the spare');
+      const all = _el('ul', 'infra-zone-differs');
+      c.proof.forEach((words) => all.appendChild(_el('li', '', words)));
+      wrap.appendChild(all);
+      box.appendChild(wrap);
+    }
+  }
   if (card.problem) box.appendChild(_el('p', 'infra-plan-problem', card.problem));
   if (card.root) box.appendChild(_el('p', 'infra-plan-line infra-plan-note', card.root));
   const steps = _el('ol', 'infra-plan-steps');
@@ -61,6 +89,8 @@ export function planCard(plan, { pick = null } = {}) {
       back.appendChild(_el('code', '', s.undo));
       li.appendChild(back);
     }
+    // `B2801`. What it opens between the zones the person drew.
+    _list(s.paths).forEach((words) => li.appendChild(_el('p', 'infra-plan-line infra-plan-path', words)));
     if (s.note) li.appendChild(_el('p', 'infra-plan-line infra-plan-note', s.note));
     const said = _list(plan.results).find((r) => r.step === i + 1);
     if (said && said.said && said.said !== 'done') {

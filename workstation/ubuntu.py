@@ -1498,6 +1498,7 @@ class UbuntuSystem(System):
         # force is what the kernel says after `_hold_network` (None: not held).
         self.network = self._persisted_network(self.network)
         self._network_in_force: Optional[str] = None
+        self._closed_held: Optional[List[str]] = None  # `B2791`
         if prepare:
             self.prepare()
 
@@ -1533,6 +1534,12 @@ class UbuntuSystem(System):
         os.umask(0o007)
         write_sudoers(self.sudo, self.sudoers_path)
         self._hold_network(self.network)  # `P20-06`
+        try:        # `B2791`: what was closed is closed again before the first request
+            self._hold_closed(json.loads(self._closed_path().read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            pass    # nothing was ever closed here
+        except (OSError, ValueError) as e:
+            logger.error("the closed ranges kept here could not be read: %s", e)
 
     def _settings_path(self) -> Path:
         return self.state_dir / "settings.json"
@@ -1937,6 +1944,38 @@ class UbuntuSystem(System):
         os.replace(tmp, path)
         self.network = mode
         self._hold_network(mode)
+
+    # -- `B2791` ----------------------------------------------------------------
+
+    def _closed_path(self) -> Path:
+        return self.state_dir / "closed.json"
+
+    def _hold_closed(self, closed: List[str]) -> None:
+        """Refuse `closed` for the workstation's accounts, where this machine
+        lets the daemon write rules; what the kernel then has is what is said."""
+        from workstation import netrules
+        self._closed_held = None
+        if not self.can_hold_network():
+            return
+        try:
+            netrules.apply(netrules.closed_ruleset(closed, uids=(UID_MIN, UID_MAX)))
+        except netrules.RulesError as e:
+            logger.error("out-of-band ranges not closed for accounts: %s", e)
+            return
+        self._closed_held = closed if netrules.closed_in_force(closed) else None
+
+    def set_closed(self, closed: List[str]) -> None:
+        self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = self._closed_path()
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(closed), encoding="utf-8")
+        os.replace(tmp, path)
+        self.closed = closed
+        self._hold_closed(closed)
+
+    def closed_report(self) -> Dict:
+        held = self._closed_held
+        return {"closed": held, "closed_by": "accounts" if held is not None else "none"}
 
     def network_report(self) -> Dict:
         out = super().network_report()

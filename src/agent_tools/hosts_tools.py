@@ -128,6 +128,8 @@ def _parse_fix(raw: Dict[str, Any], out: Dict[str, Any]) -> Tuple[Dict[str, Any]
         if not text or "\n" in text or "\r" in text or len(text) > MAX_STEP_CHARS:
             return {}, (f"Each step is one command on one line, at most {MAX_STEP_CHARS} characters; "
                         "split a script into steps.")
+        if text.startswith("@"):
+            return {}, "Each step is a command, and none starts with “@”."
         clean.append(text)
     if len(clean) > MAX_STEPS:
         return {}, f"A fix has at most {MAX_STEPS} steps; propose the first ones and the rest after."
@@ -253,7 +255,8 @@ def hosts_text(hosts) -> str:
 
 def verbs_text(name: str, listed) -> str:
     lines = [f"“{name}” answers these questions (diagnose with “verb”, and “arg” where it takes one):"]
-    for v in listed or []:
+    from netagent.diag import PERSONS
+    for v in (v for v in listed or [] if v.get("verb") not in PERSONS):
         arg = f" [{v.get('arg')}: {v.get('arg_words')}{'' if v.get('required') else ', optional'}]" \
             if v.get("arg") else ""
         lines.append(f"- {v.get('verb')}{arg}: {v.get('says')}")

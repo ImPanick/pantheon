@@ -1514,6 +1514,18 @@ async def execute_tool_block(
         return _refused(block, {"error": held_back, "exit_code": 1, "blocked": True,
                                 "policy": "labels"}, session_id=session_id, owner=owner)
 
+    # `B2790`. Nothing but a console goes to an out-of-band network: asked of
+    # every call, an approved one and a hire's included.
+    from src import oob
+    closed_off = await asyncio.to_thread(oob.call_refusal, getattr(block, "tool_type", None),
+                                         getattr(block, "content", None))
+    if not closed_off and not approval_claimed and getattr(block, "tool_type", None) == "infra":
+        from src.infra_plan import early        # `B2796`
+        closed_off = await asyncio.to_thread(early, getattr(block, "content", None), owner)
+    if closed_off:
+        return _refused(block, {"error": closed_off, "exit_code": 1, "blocked": True,
+                                "policy": "out_of_band"}, session_id=session_id, owner=owner)
+
     workstation_only = False
     # `B2681`. Inside an Autopilot window, a `play` of a playbook that removes
     # nothing runs without a card, within the window's limits; outside them

@@ -40,6 +40,7 @@ function render() {
   renderRows($('networks-list'), _rows, {
     emptyText: 'No networks declared. With none declared this changes nothing — '
       + 'every path runs exactly as it does today.',
+    oob: true,
   });
 }
 
@@ -91,6 +92,7 @@ async function save() {
   // including this panel on the next open — would get the pre-save value.
   invalidateSettings();
   flashSaved();
+  loadOob();
   return true;
 }
 
@@ -470,6 +472,72 @@ async function savePerPerson(on) {
   await loadPeople();
 }
 
+// ── the out-of-band network (`B2790`) ──────────────────────────────────────
+
+const _OLD_GEAR = {
+  '': 'Gear with no post-quantum key exchange is not signed in to. A serial cable always works.',
+  ssh: 'You may let one device at a time use today’s ordinary SSH. Someone who records that wire now could read the session, login included, once a large quantum computer exists.',
+  clear: 'You may also let one device at a time use Telnet. Anyone on that network reads the login and everything typed, and can type along. Apollo changes nothing over it.',
+};
+
+function _drawOob(settings) {
+  const level = _OLD_GEAR[settings.consoles_old_gear] ? settings.consoles_old_gear : '';
+  if ($('oob-enabled')) $('oob-enabled').checked = settings.consoles_enabled === true;
+  if ($('oob-stopped')) $('oob-stopped').checked = settings.consoles_stopped !== false;
+  if ($('oob-old-gear')) $('oob-old-gear').value = level;
+  if ($('oob-old-gear-why')) $('oob-old-gear-why').textContent = _OLD_GEAR[level];
+}
+
+async function saveOob(change) {
+  const out = $('oob-result');
+  const res = await fetch('/api/auth/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(change),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (out) {
+    out.textContent = res.ok ? '' : String(body.detail || `Not saved (${res.status}).`);
+    out.classList.remove('networks-probe-hit');
+    out.hidden = res.ok;
+  }
+  if (res.ok) invalidateSettings();
+  await loadOob();
+}
+
+/** The switches as they are stored, and what holds the network closed. */
+async function loadOob() {
+  const host = $('oob-walls');
+  if (!host) return;
+  try {
+    const [settings, state] = await Promise.all(['/api/auth/settings', '/api/networks/out-of-band'].map(async (url) => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+      return res.json();
+    }));
+    _drawOob(settings);
+    const rows = state.walls.map((w) => _wall(w.holds === true ? 'Held' : w.holds === null ? 'Yours' : 'Not held',
+      w.holds === true ? 'infra-state-up' : w.holds === null ? 'infra-state-none' : 'infra-state-down', `${w.what}. ${w.says}`));
+    if (state.on.length) rows.unshift(_wall('Open', 'infra-state-none', state.on.map((o) => `${o.who} is on the console of ${o.console}`).join('. ')));
+    host.replaceChildren(...rows);
+  } catch (e) {
+    uiModule.renderEmptyState(host, { kind: 'error', title: 'Could not read how this network is held', reason: String(e.message || e), onRetry: () => loadOob() });
+  }
+}
+
+function _wall(word, cls, text) {
+  const row = document.createElement('div');
+  row.className = 'infra-zone-try';
+  const state = document.createElement('span');
+  state.className = `infra-state ${cls}`;
+  state.textContent = word;
+  const says = document.createElement('span');
+  says.className = 'admin-toggle-sub';
+  says.textContent = text;
+  row.append(state, says);
+  return row;
+}
+
 export async function open() {
   if (!_loaded) {
     try {
@@ -495,6 +563,9 @@ export async function open() {
     $('devices-refresh')?.addEventListener('click', () => { loadDevices(); });
     $('host-exec-save')?.addEventListener('click', () => { saveHostLists(); });
     $('host-exec-show-guard')?.addEventListener('click', () => { showGuard(); });
+    $('oob-enabled')?.addEventListener('change', (e) => { saveOob({ consoles_enabled: e.target.checked }); });
+    $('oob-stopped')?.addEventListener('change', (e) => { saveOob({ consoles_stopped: e.target.checked }); });
+    $('oob-old-gear')?.addEventListener('change', (e) => { saveOob({ consoles_old_gear: e.target.value }); });
     $('networks-per-person')?.addEventListener('change', (e) => { savePerPerson(e.target.checked); });
 
     try {
@@ -508,6 +579,7 @@ export async function open() {
   render();
   loadDevices();
   loadPeople();
+  loadOob();
 }
 
 export const _test = { toValue, fromValue, setRows: (r) => { _rows = r; }, getRows: () => _rows };

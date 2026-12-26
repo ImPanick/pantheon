@@ -541,7 +541,11 @@ def setup_backup_routes(memory_manager, preset_manager, skills_manager) -> APIRo
             incoming = body["settings"]
             left_alone = sorted(k for k in incoming if k in WITHHELD_SETTING_KEYS)
             current = load_settings()
-            current.update(without_withheld_settings(incoming))
+            from src.auth_helpers import request_is_a_person
+            if not request_is_a_person(request):    # `B2790`: a script's restore can't open what a person closed
+                from src.oob import person_only
+                left_alone += sorted(k for k, v in incoming.items() if person_only(k, v))
+            current.update({k: v for k, v in without_withheld_settings(incoming).items() if k not in left_alone})
             save_settings(current)
             imported.append("settings")
 

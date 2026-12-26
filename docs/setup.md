@@ -1653,10 +1653,12 @@ second tailnet, the production network:
 ]
 ```
 
-**Trust is two levels.** `trusted`: the agent's own connections — a page fetch,
+**Trust.** `trusted`: the agent's own connections — a page fetch,
 a `network reach` check — may go there. `untrusted`: the network is listed, so
 the agent knows it exists, but Pantheon opens no connection there on its behalf.
-(An older third level, `limited`, never behaved differently from `trusted`; a
+`out-of-band`: consoles and
+management controllers, closed to everything but the consoles you set up ([Consoles](#consoles--serial-and-out-of-band)).
+(An older level, `limited`, never behaved differently from `trusted`; a
 saved one reads as `trusted` — the settings form shows it that way and saves it
 as `trusted` — and writing `limited` through the API is refused with a sentence.) Like scoping, this governs Pantheon's own connections, not a shell
 command — see below.
@@ -2349,6 +2351,49 @@ box before you press *Go*.
 so make one with no more rights than you want a plan to have. A setup script from
 before this page has no timer: press *Set up again* on that machine, or run the
 script under Host access again. Chats with a sensitivity label can't change anything.
+
+---
+
+### Zones — draw what is kept apart, and Apollo brings the network to it
+
+A **zone** is a network with an edge: a DMZ, a lab, guests, whatever you call it.
+
+1. On **Network**, press *Zone* and draw a box round the things that belong in it, or drag an empty one on. Name it.
+   What the name suggests is ticked for you to see and change.
+2. **Lines** say what may start connections to what. Drag from the dot on one zone to another. No line, no path.
+3. **Drop** things in and out of it. A thing drawn in a zone its address is not in reads *still in …* until it moved.
+4. Once the drawing rests, Apollo looks at the real network and puts one plan in front of you: firewall rules, VLANs,
+   the switch port, the new address, and what to do by hand where it has no way in. Press *Go*, or don't. *Wait* stops the
+   countdown and *It is like this already* says there is nothing to do.
+5. **Check it** tries your real network against the lines, one connection each, and changes nothing.
+
+An edge changes only through a plan you approve. A fix, a playbook, a schedule and Autopilot can't touch a firewall, a
+route or a VLAN while a zone is kept apart. The drawing holds Apollo; your firewall, router and switches hold everything else.
+
+### Consoles — serial and out-of-band
+
+A console is the way in when the network is down. Off until you turn it on.
+
+1. **Mark the network.** Settings → **Networks**: give the network with your console server and management controllers
+   the trust *out-of-band* and save. Everything of Apollo's stops reaching it except consoles. Commands then need a
+   workstation, whose kernel keeps that network closed.
+2. **Turn consoles on**, under *Out-of-band* on the same page. *Stop everything* there closes them all at once.
+3. **Set one up.** On **Network**, choose the device, link its login, and press *Set it up* beside Console. Pick the
+   console server it hangs off and the port, compare the key, and press *Save and try it*.
+   - A console server that picks the port by user name takes it under *More* → *After the user name*, such as `:port03`.
+   - One that wants a command first takes it under *Typed first*. A server's management controller often does.
+4. Press **Open** to type yourself, or ask Apollo about the device. It looks and does not change.
+
+**A serial cable** in the machine Pantheon runs on works too. In Docker on Linux, hand the container the port: see
+[`docker/serial.yml`](../docker/serial.yml). Docker Desktop on Windows and macOS can't pass a USB port on, so use a console server there.
+
+**Letting Apollo change something.** Give it a spare: the same model on the same version, set up the same way, with *This
+one is a spare* ticked. Say what Pantheon runs on and draw the lines, so what hangs on what is known. Apollo rehearses the
+exact lines there, undoes them, compares the whole configuration, and then asks you for a *Go* on the real one. It never
+erases, updates firmware, restarts, or touches accounts. Nothing is saved on the device until you save it there.
+
+**Old gear.** Many consoles have no post-quantum SSH, and some only Telnet. Both are refused as shipped. *Old gear* on the
+Networks page allows older SSH, or that and Telnet, one device at a time, and says what each lets others see.
 
 ---
 

@@ -192,6 +192,40 @@ changes something on a GET would be changed by it. A step that fails is not undo
 away what stood there before, and the outcome says which one it was, or that what it did is not known. What already runs
 under the person's own workstation account could watch the process that sends a login, as it could any of theirs.
 
+**The out-of-band network and its consoles (`B2790`–`B2796`, `D-2026-12-25-20`, `D-2026-12-25-21`).** An admin marks the
+network that holds consoles and management controllers. The adversary is whoever wrote something the model read, and what
+they want is the way in to everything. Three things hold them, in this order:
+
+- *The kernel.* In a workstation the marked ranges are refused to every process and nested guest, root included, before the
+  network mode opens anything (`src/workstation_gate.py`, `workstation/netrules.py`). Where a workstation can't hold it,
+  commands stop; on Pantheon's own machine none run while a network is marked.
+- *The call.* Every tool that could connect is read for an address there, in any spelling, JSON escapes included; so is
+  every change on a machine Apollo is let into, and a command under a rule may name one only to close it.
+- *The console.* The one way in: set up by an admin at a screen, off as shipped, stopped by one switch. Its login goes from the
+  vault to the wire and is taken out of what comes back. Lines that look are an allow-list; what can't be taken back is
+  never typed by Apollo; nothing is typed into someone else's session, a question or a boot loader. What a device prints
+  is text and causes nothing. A change needs a rehearsal on a spare that Pantheon saw pass, then a Go.
+
+*What is left.* A program beside Pantheon (an MCP server someone added) or a machine Apollo is let into can open a
+connection there that no text shows: a name only DNS knows, a script. The rule for the router that closes this is in
+Settings → Networks. A secret in a device's output is found by the words beside it, so one with no word beside it is
+shown. A spare shows what the lines do, not what they do to what is plugged into the real one. Over Telnet, where an
+admin and then a person allowed it, the login and the session are readable on that network and nobody is proven to be
+the device; over an older SSH key exchange a recording may be read one day. A person at the console can do anything the
+login can, and is warned and logged, never stopped.
+
+**Zones a person draws (`B2797`–`B2803`, `D-2026-12-25-22`).** A zone kept apart has lines for what may start connections
+into and out of it. Every step and way back of a plan is read against them, and with one drawn, a change to a filter, a
+route, a tunnel, a link or a VLAN, to a device those stand on, or by a command that hides what it runs, happens only in a plan
+the person said yes to on that card and for that drawing. Only a person draws, moves or removes one, puts another network
+over its range, or says that a firewall is not one.
+
+*What is left.* This reads commands, and a command can be written so that it can't be read: a script already on the
+machine, a program with its own way into the firewall (an MCP server), a connected browser on the firewall's page by
+another name, an automation on the firewall itself. In a plan, a shell on a host with *any command as root* does what its text
+says and what it hides. *Check it* tries from the machines Apollo is let into and says nothing of the rest. The wall
+is the person's own firewall, router and switches.
+
 **Let Apollo in (`B2729`, `D-2026-12-25-08`).** A person's own press signs in to a machine once with a login they choose
 and runs the Host Access setup script there. The machine's keys are read first and none is trusted until the person says
 yes to the one shown; that key is pinned. A password goes to `ssh` through its askpass door in that one process's
