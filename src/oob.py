@@ -195,7 +195,7 @@ def call_refusal(tool: Any, content: Any) -> Optional[str]:
     if name:
         return _refused(name)
     from src import zones
-    edge = zones.gear_refusal(tool, text) if tool != "host" else None        # `B2803`
+    edge = zones.gear_refusal(tool, text) if tool != "host" else None        # `B2789`
     if edge:
         return edge
     # A host change is held to the drawing where it runs (`zones.host_refusal`),

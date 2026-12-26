@@ -4855,7 +4855,7 @@ back, which is the last way out when everything else failed. Saving it is the pe
 
 ## D-2026-12-25-22 — A drawn zone is what is wanted, and its edge moves only on a person's Go
 
-*Rows `B2797`–`B2803`. The owner, 2026-12-25: "The moment that gets drawn, Apollo should verify the change, and
+*Rows `B2797`–`B2799`, `B2786`–`B2789`. The owner, 2026-12-25: "The moment that gets drawn, Apollo should verify the change, and
 then make the change where applicable"; asked whether it waits or runs by itself, "Wait for my Go"; "these
 are protected and rule based boundaries. They shouldnt be auto-piloted."*
 

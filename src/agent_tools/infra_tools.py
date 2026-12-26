@@ -254,7 +254,7 @@ def list_text(whole: List[Dict[str, Any]]) -> str:
 
 
 def zones_text(owner: Optional[str], whole: List[Dict[str, Any]]) -> str:
-    """`B2802`. What the person drew, what of it is not so, who can change what it
+    """`B2788`. What the person drew, what of it is not so, who can change what it
     takes, and how a plan for it is made. The rules are said once, here, where the
     work starts."""
     from core.database import SessionLocal

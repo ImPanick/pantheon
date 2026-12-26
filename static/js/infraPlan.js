@@ -38,7 +38,7 @@ export function stepState(plan, n) {
 export function planCard(plan, { pick = null } = {}) {
   const card = plan.card || {};
   const box = _el('div', 'infra-plan');
-  // `B2802`. What the person drew, that this is for.
+  // `B2788`. What the person drew, that this is for.
   if (card.drawing) {
     const { says, touches, by_hand: byHand } = card.drawing;
     const part = (label, items, cls = '') => {
@@ -89,7 +89,7 @@ export function planCard(plan, { pick = null } = {}) {
       back.appendChild(_el('code', '', s.undo));
       li.appendChild(back);
     }
-    // `B2801`. What it opens between the zones the person drew.
+    // `B2787`. What it opens between the zones the person drew.
     _list(s.paths).forEach((words) => li.appendChild(_el('p', 'infra-plan-line infra-plan-path', words)));
     if (s.note) li.appendChild(_el('p', 'infra-plan-line infra-plan-note', s.note));
     const said = _list(plan.results).find((r) => r.step === i + 1);

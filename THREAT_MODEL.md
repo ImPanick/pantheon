@@ -214,7 +214,7 @@ admin and then a person allowed it, the login and the session are readable on th
 the device; over an older SSH key exchange a recording may be read one day. A person at the console can do anything the
 login can, and is warned and logged, never stopped.
 
-**Zones a person draws (`B2797`–`B2803`, `D-2026-12-25-22`).** A zone kept apart has lines for what may start connections
+**Zones a person draws (`B2797`–`B2799`, `B2786`–`B2789`, `D-2026-12-25-22`).** A zone kept apart has lines for what may start connections
 into and out of it. Every step and way back of a plan is read against them, and with one drawn, a change to a filter, a
 route, a tunnel, a link or a VLAN, to a device those stand on, or by a command that hides what it runs, happens only in a plan
 the person said yes to on that card and for that drawing. Only a person draws, moves or removes one, puts another network

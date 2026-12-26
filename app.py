@@ -2310,7 +2310,7 @@ async def _startup_event():
     # runs it: two typing on one console would be neither's session.
     from src.infra_plan import recover_loop as _console_recover_loop
     _as_leader(_console_recover_loop)
-    # `B2802`. Zones the person checked once are tried again, and they are told
+    # `B2788`. Zones the person checked once are tried again, and they are told
     # when one stops being kept the way they drew it.
     from src.zones import watch_loop as _zone_watch_loop
     _as_leader(_zone_watch_loop)

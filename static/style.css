@@ -53132,7 +53132,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .infra-zone-guess rect { stroke-dasharray: 6 5; }
 .infra-zone text { font-size: 11.5px; font-weight: 600; fill: color-mix(in oklab, var(--fg) 72%, var(--fg-muted)); stroke: none; }
 .infra-zone-untrusted rect { stroke: var(--warn); }
-/* `B2801`. Zones: how one is kept, its lines, and the same in its details. */
+/* `B2787`. Zones: how one is kept, its lines, and the same in its details. */
 .infra-zone-apart > rect { stroke: color-mix(in srgb, var(--fg) 62%, var(--bg)); stroke-width: 1.8; }
 .infra-zone-oob > rect { stroke: var(--color-error); stroke-width: 2; }
 .infra-zone.infra-chosen > rect { stroke: var(--fg); stroke-width: 2.4; }
@@ -53143,7 +53143,7 @@ body.plan-mode-active .chat-input-top > .model-picker-wrap:has(> .model-picker-m
 .infra-zone:hover > .infra-handle, .infra-zone:focus > .infra-handle, .infra-zone.infra-chosen > .infra-handle { opacity: 1; }
 .infra-zone-line .infra-line { stroke: color-mix(in srgb, var(--fg) 70%, var(--bg)); stroke-width: 2.2; }
 .infra-arrow { fill: color-mix(in srgb, var(--fg) 70%, var(--bg)); }
-/* `B2802`. What is drawn and not known to be so is never drawn as if it were. */
+/* `B2788`. What is drawn and not known to be so is never drawn as if it were. */
 .infra-zone-not_yet > rect { stroke: var(--warn); stroke-dasharray: 9 5; }
 .infra-zone-leaks > rect { stroke: var(--color-error); stroke-dasharray: 3 4; }
 .infra-zone-not_yet .infra-zone-kept { fill: color-mix(in oklab, var(--warn) 70%, var(--fg)); }

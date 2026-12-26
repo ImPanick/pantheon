@@ -251,7 +251,7 @@ def _proxmox(system: str, arg: str):
     return ["pvesh", "get", "/cluster/resources", "--output-format", "text"]
 
 
-#: `B2800`. One connection, closed as it opens: nothing is sent, nothing read.
+#: `B2786`. One connection, closed as it opens: nothing is sent, nothing read.
 _TRY = ("import errno, socket, sys\n"
         "try:\n"
         "    socket.create_connection((sys.argv[1], int(sys.argv[2])), 4).close()\n"
@@ -270,7 +270,7 @@ def _open(system: str, arg: str):
     return [sys.executable, "-I", "-c", _TRY, at.strip("[]"), port]
 
 
-#: `B2800`. Verbs that open a connection somewhere else: a person's press asks
+#: `B2786`. Verbs that open a connection somewhere else: a person's press asks
 #: them (`zones.check`), never an agent, for whom one would be a way to look round
 #: a network from inside it (`hosts.diagnose`).
 PERSONS = ("open",)

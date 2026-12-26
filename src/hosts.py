@@ -932,7 +932,7 @@ def moved_to(host: Dict[str, Any], address: str) -> Dict[str, Any]:
 
 
 def set_address(host_id: str, address: str) -> None:
-    """The machine answers at another address now (`B2802`, a plan moved it)."""
+    """The machine answers at another address now (`B2788`, a plan moved it)."""
     from core.database import ManagedHost
     db = _session()
     try:
@@ -950,7 +950,7 @@ async def change_guarded(host: Dict[str, Any], command: str, undo: str, *, root:
     runs `command`, and puts it back by itself unless Pantheon reaches it again
     over a new connection and says to keep it (`netagent/change.py`). `change`'s
     answer, with `kept` when it stands, or `put_back` when the host undid it.
-    `then` (`B2802`): it moves the machine, so it is kept when Pantheon gets in at
+    `then` (`B2788`): it moves the machine, so it is kept when Pantheon gets in at
     that address, with the key it had."""
     problem = await guard_problem(host, root=root)
     if problem:

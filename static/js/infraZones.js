@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// `B2801`. A zone of the person's network, in words and controls: how it is
+// `B2787`. A zone of the person's network, in words and controls: how it is
 // kept, what it may start connections to, what may start one to it, and whether
 // the real network agrees. The drawing (`infraMap.js`) shows the same and takes
 // the same changes by hand; everything a drag does is here without one.
@@ -38,7 +38,7 @@ function _btn(label, fn, cls = '') {
 }
 
 /** What a zone called this usually asks for, ticked in the form for the person to
- *  see and change before it is drawn (`B2802`). Any other name starts closed.
+ *  see and change before it is drawn (`B2788`). Any other name starts closed.
  *  `from` and `to` hold *internet*, or *trusted* for the networks nothing keeps
  *  apart. */
 const STARTS = [

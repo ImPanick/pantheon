@@ -104,7 +104,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   let _view = seat === 'page' ? 'map' : 'list';
   let _open = null;          // the entry whose details are open
   let _line = null;          // or the line, `[a, b]`
-  let _zone = null;          // or the zone, as the drawing has it (`B2801`)
+  let _zone = null;          // or the zone, as the drawing has it (`B2787`)
   let _form = null;          // `{id | null, preset}` while one is being added or edited
   let _unwide = null;
   let _deaf = null;          // stops hearing the store
@@ -703,7 +703,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
 
   /** A change from somewhere else (the other seat, a chat, Apollo at work). What
    *  the person is typing here is never drawn over: it shows with the next one. */
-  /** Each network with how it stands (`B2802`), for the drawing to say. */
+  /** Each network with how it stands (`B2788`), for the drawing to say. */
   function _stand(map) {
     for (const n of map.networks || []) n.stand = (((map.drawing || {}).stands || {})[n.name] || {}).state || '';
   }

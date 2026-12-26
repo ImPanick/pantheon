@@ -535,7 +535,7 @@ def test_three_hundred_things_stay_light_to_drag_pan_zoom_and_hover(world, tmp_p
 
 
 def test_a_zone_is_drawn_round_things_and_never_looks_done_before_it_is(world, tmp_path):  # noqa: F811
-    """`B2801`, `B2802`. The owner, 2026-12-25: *"I draw a box around it and label it
+    """`B2787`, `B2788`. The owner, 2026-12-25: *"I draw a box around it and label it
     "DMZ" - but it wasnt assigned as a DMZ device."*"""
     out = _drive(world, tmp_path, _ZONES)
     assert out["quiet"] is True

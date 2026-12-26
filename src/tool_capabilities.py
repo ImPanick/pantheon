@@ -1346,7 +1346,7 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
     # `DESTRUCTIVE`), though it can be undone.
     "infra": MappingProxyType({
         "list": _capabilities(ToolEffect.READ_PRIVATE),
-        "zones": _capabilities(ToolEffect.READ_PRIVATE),        # `B2802`
+        "zones": _capabilities(ToolEffect.READ_PRIVATE),        # `B2788`
         "show": _capabilities(ToolEffect.READ_PRIVATE),
         "check": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),

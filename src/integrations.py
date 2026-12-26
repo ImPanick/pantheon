@@ -1084,7 +1084,7 @@ async def execute_api_call(
 
     url = _join_integration_url(base_url, path)
     from src.zones import integration_refusal
-    held = await asyncio.to_thread(integration_refusal, method, url)       # `B2803`
+    held = await asyncio.to_thread(integration_refusal, method, url)       # `B2789`
     if held:
         return {"error": held, "exit_code": 1}
 

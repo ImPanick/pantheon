@@ -17,8 +17,8 @@
     POST   /api/infrastructure/zones/remove     {zone} take one off
     PUT    /api/infrastructure/zones/line       {from, to, on} what may start connections to what
     PUT    /api/infrastructure/zones/thing      {id, zone} put a thing in one, "" for none
-    POST   /api/infrastructure/zones/so         {zone?} the network is what is drawn already (`B2802`)
-    POST   /api/infrastructure/zones/check      try the real network against the lines (`B2800`)
+    POST   /api/infrastructure/zones/so         {zone?} the network is what is drawn already (`B2788`)
+    POST   /api/infrastructure/zones/check      try the real network against the lines (`B2786`)
     POST   /api/infrastructure/changes/{id}/{undo|accept|dismiss}
     PUT    /api/infrastructure/{id}/console     {way, via?, port?, device?, …} how its console is reached
                                                 (`B2794`); DELETE forgets it. An admin's, as all below
@@ -92,7 +92,7 @@ def _whole(db, user: str, admin: bool) -> Dict[str, Any]:
         # `B2797`. Whose list a zone drawn here goes in, or "" for nobody's.
         "zones": Z.drawer(user, admin=admin),
         "walls": Z.WALLS,
-        # `B2802`. What is drawn and not so, and how each zone stands.
+        # `B2788`. What is drawn and not so, and how each zone stands.
         "drawing": {"differs": diff, "stands": Z.standing(db, user, diff, admin=admin), "digest": Z.digest(diff, user, admin=admin)},
         "learn": learns(user),
     }

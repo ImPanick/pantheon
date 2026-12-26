@@ -223,7 +223,7 @@ def put(owner: Optional[str], session_id: Optional[str], action: str, data: Dict
             row = I._must_find(I._rows(db, I.account(owner)), ref)
             ref = row.name
         own, kept, left = held(messages, action, ref, data)
-        # `B2803`: only the person says what their zones' gear is, or where; and, with
+        # `B2789`: only the person says what their zones' gear is, or where; and, with
         # a console set up, what the way back runs through (`console_trials`).
         if own and (action == "update" and guards_an_edge(row, kept) or (kept.get("connects") or kept.get("inside"))
                     and action == "update" and has_consoles(db, owner)):

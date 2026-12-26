@@ -235,7 +235,7 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
             raise PlanRefused(f"“{str(a['name'])[:60]}”: {e.sentence}") from None
         out["add"].append({k: a[k] for k in _ADD if a.get(k) not in (None, "", [])})
     if raw.get("drawing"):
-        # `B2802`. It brings the network to what the person drew.
+        # `B2788`. It brings the network to what the person drew.
         said = raw["drawing"]
         out["drawing"] = [_said(z) for z in said][:STEPS_MAX] if isinstance(said, list) else [_said(said)] if isinstance(said, str) else []
         by_hand = raw.get("by_hand") or []
@@ -587,7 +587,7 @@ def card(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, owner: Optional[s
 
 
 def _drawing_card(plan, steps, whole: List[Dict[str, Any]], owner: Optional[str]) -> Dict[str, Any]:
-    """`B2802`. What a plan for the drawing is for: what is drawn and not so, what
+    """`B2788`. What a plan for the drawing is for: what is drawn and not so, what
     is left to the person, and what hangs on the things it changes."""
     from src import zones as Z
     from src.agent_tools.hosts_tools import _admin
@@ -800,7 +800,7 @@ class _Run:
         self.names: set = set()               # every name a step of the plan saves
         self.pins: Dict[str, Tuple[str, str]] = {}     # entry id -> (vault item id, pinned certificate)
         self.consoles: Dict[str, Any] = {}    # entry id -> its console (`B2796`)
-        self.at: Dict[str, str] = {}          # host -> the address a step gave it (`B2802`)
+        self.at: Dict[str, str] = {}          # host -> the address a step gave it (`B2788`)
         self.plan_id = ""
 
     def moved(self, move: Dict[str, Any], to: str) -> None:
@@ -1262,7 +1262,7 @@ def _hosts_at(run: _Run, at: Dict[str, str]) -> None:
 
 
 async def _in_place(run: _Run, plan: Dict[str, Any], zones: List[str]) -> str:
-    """`B2802`. The network was brought to the drawing: try the lines, and keep that
+    """`B2788`. The network was brought to the drawing: try the lines, and keep that
     it was, but for what is still the person's to do."""
     from src import zones as Z
     names = zones or None
