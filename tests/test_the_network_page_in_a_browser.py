@@ -469,7 +469,7 @@ finish(async () => {
   await page.waitForTimeout(400);
   out.off = (await net('House')).to.includes('Bench');
   await page.click('.infra-zone-details button:has-text("Check it")');
-  await page.waitForSelector('.infra-zone-found p');
+  await page.waitForSelector('.infra-zone-details button:has-text("Check it"):enabled');
   out.found = await page.locator('.infra-zone-found p >> nth=0').textContent();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/zone-details.png` });
 });
