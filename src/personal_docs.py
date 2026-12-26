@@ -586,6 +586,7 @@ class PersonalDocsManager:
     _skipped: List[Dict[str, str]] = []
     _rag_manager = None  # `B1532`'s property reads it; same reason as above
     file_names: Dict[str, str] = {}  # `B1641`; read-only here, replaced, never changed in place
+    file_owners: Dict[str, str] = {}  # the same, for whose each upload is
 
     @property
     def rag_manager(self):
@@ -651,6 +652,11 @@ class PersonalDocsManager:
         # only other place the name was.
         self._names_file = os.path.join(personal_dir, ".indexed_file_names.json")
         self.file_names: Dict[str, str] = {}
+        # Whose each upload is, by stored path. Two account names can have
+        # one safe folder name (`ann lee`, `ann_lee`), so a folder of uploads
+        # from before each had its own can hold two people's files.
+        self._file_owners_file = os.path.join(personal_dir, ".indexed_file_owners.json")
+        self.file_owners: Dict[str, str] = {}
         self.load_directories()
         self._load_excluded()
         self._load_names()
@@ -801,27 +807,38 @@ class PersonalDocsManager:
             logger.error(f"Error saving excluded files: {e}")
 
     def _load_names(self):
-        """`B1641`. The names uploads were given, by stored path."""
-        self.file_names = {}
+        """`B1641`. The names uploads were given, by stored path, and whose
+        each one is."""
+        self.file_names = self._load_by_path(self._names_file, "uploaded file names")
+        self.file_owners = self._load_by_path(self._file_owners_file, "uploaded files' owners")
+
+    def _load_by_path(self, path: str, what: str) -> Dict[str, str]:
         try:
-            if os.path.exists(self._names_file):
-                with open(self._names_file, 'r', encoding="utf-8") as f:
-                    names = json.load(f)
-                if not isinstance(names, dict):
-                    raise ValueError("file names must be a mapping")
-                self.file_names = {p: n for p, n in names.items()
-                                   if isinstance(p, str) and isinstance(n, str) and n}
-                self._saw(self._names_file, self.file_names)
-            else:
-                self._saw(self._names_file, {})
+            if os.path.exists(path):
+                with open(path, 'r', encoding="utf-8") as f:
+                    rows = json.load(f)
+                if not isinstance(rows, dict):
+                    raise ValueError(f"{what} must be a mapping")
+                rows = {p: n for p, n in rows.items()
+                        if isinstance(p, str) and isinstance(n, str) and n}
+                self._saw(path, rows)
+                return rows
+            self._saw(path, {})
         except Exception as e:
-            logger.error(f"Error loading uploaded file names: {e}")
+            logger.error(f"Error loading {what}: {e}")
+        return {}
 
     def _save_names(self):
         try:
             self.file_names = self._keep(self._names_file, self.file_names)
         except Exception as e:
             logger.error(f"Error saving uploaded file names: {e}")
+
+    def _save_file_owners(self):
+        try:
+            self.file_owners = self._keep(self._file_owners_file, self.file_owners)
+        except Exception as e:
+            logger.error(f"Error saving uploaded files' owners: {e}")
 
     def name_files(self, names: Dict[str, str]) -> None:
         """`B1641`. Record the name each file was uploaded under, by the path
@@ -834,6 +851,22 @@ class PersonalDocsManager:
                 named[os.path.abspath(path)] = name
         self.file_names = {p: n for p, n in named.items() if os.path.isfile(p)}
         self._save_names()
+
+    def own_files(self, owners: Dict[str, str]) -> None:
+        """Record whose each uploaded file is, by the path it is stored at.
+        Kept as `name_files` keeps the names, and for as long as the file is
+        there: a folder taken off the list still holds its people's files."""
+        owned = dict(self.file_owners)
+        for path, owner in (owners or {}).items():
+            if isinstance(path, str) and isinstance(owner, str) and owner:
+                owned[os.path.abspath(path)] = owner
+        self.file_owners = {p: o for p, o in owned.items() if os.path.isfile(p)}
+        self._save_file_owners()
+
+    def owners_under(self, directory: str) -> Dict[str, str]:
+        """The recorded owners of the files under `directory`."""
+        directory = os.path.abspath(directory)
+        return {p: o for p, o in self.file_owners.items() if p.startswith(directory + os.sep)}
 
     def names_under(self, directory: str) -> Dict[str, str]:
         """`B1641`. The recorded upload names of the files under `directory`."""
@@ -974,6 +1007,10 @@ class PersonalDocsManager:
         if renamed != self.file_names:
             self.file_names = renamed
             self._save_names()
+        owned = {rewrite(p): o for p, o in self.file_owners.items()}
+        if owned != self.file_owners:
+            self.file_owners = owned
+            self._save_file_owners()
 
         if changed_dirs or changed_excluded:
             self.refresh_index()
@@ -991,7 +1028,17 @@ class PersonalDocsManager:
             self.directory_owners[d] = new_owner
         if moved:
             self.save_directories()
+        if old_owner in self.file_owners.values():
+            self.file_owners = {p: new_owner if o == old_owner else o for p, o in self.file_owners.items()}
+            self._save_file_owners()
         return len(moved)
+
+    def give_directory(self, directory: str, owner: str) -> None:
+        """A listed folder is recorded as *owner*'s from now on."""
+        directory = os.path.abspath(directory)
+        if directory in self.indexed_directories and self.directory_owners.get(directory) != owner:
+            self.directory_owners[directory] = owner
+            self.save_directories()
 
     def directory_owner(self, directory: str) -> Optional[str]:
         """`B1639`. The account a listed folder's chunks belong to: the one
@@ -1035,8 +1082,16 @@ class PersonalDocsManager:
                                + (rag_unavailable_reason(retry=False) or "the document index is not up."))
             logger.info(out["sentence"])
             return out
+        from routes.personal_routes import upload_folder_sharers
+        shared = {d for d in folders if len(upload_folder_sharers(d)) > 1}
         held = rag.document_count()
         if held:
+            # The rows say whose each file in a shared folder is; written down
+            # here, a lost index does not lose it.
+            told = {p: o for d in sorted(shared) for p, o in rag.owners_under(d).items()
+                    if p not in self.file_owners}
+            if told:
+                self.own_files(told)
             return out
         for directory in folders:
             if directory not in self.indexed_directories:
@@ -1046,9 +1101,21 @@ class PersonalDocsManager:
                 continue
             # `B1641`: an upload's chunks under the name it was uploaded under.
             named = self.names_under(directory)
+            owned = self.owners_under(directory)
+            excluded = set(self.excluded_files)
+            if directory in shared:
+                # Two people's uploads, and nothing says whose these are:
+                # neither is given the other's words.
+                untold = {os.path.join(root, f) for root, _d, files in os.walk(directory)
+                          for f in files} - set(owned)
+                if untold:
+                    logger.warning("%d file(s) in %s were not re-read: two accounts' uploads share the "
+                                   "folder and nothing says whose they are", len(untold), directory)
+                excluded |= untold
             result = rag.index_personal_documents(directory, owner=self.directory_owner(directory),
-                                                  excluded=set(self.excluded_files),
-                                                  **({"names": named} if named else {}))
+                                                  excluded=excluded,
+                                                  **({"names": named} if named else {}),
+                                                  **({"owners": owned} if owned else {}))
             out["refilled"].append(directory)
             out["chunks"] += int(result.get("indexed_count") or 0)
         out["sentence"] = (f"The Knowledge index came back empty; re-read {len(out['refilled'])} listed "

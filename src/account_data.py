@@ -270,19 +270,29 @@ def _upload_index_never_written(handler: Any) -> bool:
     return not os.path.exists(live) and not os.path.exists(live + ".bak")
 
 
-def _personal_dirs(keys: List[str]) -> List[str]:
-    try:
-        from routes.personal_routes import _personal_upload_dir_for_owner
-    except Exception:  # noqa: BLE001
-        return []
+def _personal_folders(app_state: Any, keys: List[str]) -> list:
+    """Each folder these owners' knowledge uploads are in, with which files
+    in it are theirs (`routes.personal_routes.personal_upload_folders`)."""
+    from routes.personal_routes import personal_upload_folders
+    pdm, rag = _knowledge(app_state)
+    return [f for key in keys
+            for f in personal_upload_folders(key, personal_docs_manager=pdm, rag_manager=rag)]
+
+
+def _knowledge(app_state: Any) -> tuple:
+    pdm = getattr(app_state, "personal_docs_manager", None)
+    return pdm, getattr(pdm, "rag_manager", None)
+
+
+def _untold_uploads(app_state: Any, keys: List[str]) -> List[str]:
+    """What an erase left of the knowledge uploads because it may be somebody
+    else's, in words an admin can act on."""
     out = []
-    for key in keys:
-        try:
-            d = _personal_upload_dir_for_owner(key, create=False)
-        except ValueError:
-            continue
-        if os.path.isdir(d):
-            out.append(d)
+    for f in _personal_folders(app_state, keys):
+        if f.untold:
+            n = len(f.untold)
+            out.append(f"{n} personal knowledge upload{'' if n == 1 else 's'} "
+                       f"that may be {' or '.join(f.sharers)}'s")
     return out
 
 
@@ -311,8 +321,11 @@ def _file_stores_holding(keys: List[str], app_state: Any) -> List[str]:
             found.append("uploads")
     except RuntimeError:
         found.append("uploads (could not be checked)")
-    if _personal_dirs(keys):
+    folders = _personal_folders(app_state, keys)
+    if any(f.files for f in folders):
         found.append("personal knowledge uploads")
+    elif any(f.untold for f in folders) and not getattr(_knowledge(app_state)[1], "healthy", False):
+        found.append("personal knowledge uploads (could not be checked)")
     if _prefs_keys(keys):
         found.append("preferences")
     from src.named_stores import holding
@@ -419,6 +432,7 @@ def erase_owner(app_state: Any, owner_keys: Iterable[str], *,
         for store in name_has_data(key, app_state=app_state):
             if store not in left:
                 left.append(store)
+    left.extend(_untold_uploads(app_state, keys))
     return {"erased": {k: v for k, v in erased.items() if v}, "left": left}
 
 
@@ -513,18 +527,13 @@ def _erase_files(app_state: Any, keys: List[str]) -> Dict[str, int]:
         out["uploads"] = n
 
     n = 0
-    pdm = getattr(app_state, "personal_docs_manager", None)
-    rag = getattr(pdm, "rag_manager", None) if pdm is not None else None
-    for d in _personal_dirs(keys):
+    pdm, rag = _knowledge(app_state)
+    from routes.personal_routes import erase_personal_uploads
+    for key in keys:
         try:
-            if rag is not None and callable(getattr(rag, "remove_directory", None)):
-                rag.remove_directory(d)
-            if pdm is not None and d in getattr(pdm, "indexed_directories", []):
-                pdm.remove_directory(d)
-            n += sum(len(files) for _r, _d, files in os.walk(d))
-            shutil.rmtree(d)
+            n += erase_personal_uploads(key, personal_docs_manager=pdm, rag_manager=rag)
         except Exception as e:  # noqa: BLE001
-            logger.warning("Could not remove personal uploads in %s: %s", d, e)
+            logger.warning("Could not remove the personal uploads of %s: %s", key, e)
     if pdm is not None:
         owners = getattr(pdm, "directory_owners", None)
         if isinstance(owners, dict):
@@ -958,12 +967,16 @@ def _export_files(zf, app_state, keys, manifest):
     if n:
         manifest["counts"]["uploads"] = n
     n = 0
-    for d in _personal_dirs(keys):
-        for root, _dirs, files in os.walk(d):
-            for f in files:
-                full = os.path.join(root, f)
-                zf.write(full, f"files/knowledge/{os.path.relpath(full, d)}")
-                n += 1
+    packed = set()
+    for folder in _personal_folders(app_state, keys):
+        for full in folder.files:
+            name = os.path.relpath(full, folder.path)
+            if name in packed:
+                name = os.path.join(os.path.basename(folder.path), name)
+            packed.add(name)
+            zf.write(full, f"files/knowledge/{name}")
+            n += 1
+    manifest["left_out"].extend(_untold_uploads(app_state, keys))
     if n:
         manifest["counts"]["personal knowledge uploads"] = n
     for k in _prefs_keys(keys):
