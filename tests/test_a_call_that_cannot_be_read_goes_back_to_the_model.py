@@ -115,6 +115,9 @@ def test_after_reasoning_alone_the_reply_is_never_blank(monkeypatch):
     assert not ran
     assert len(requests) == 1 + agent_loop._MAX_UNKNOWN_TOOL_NUDGES
     assert "could not be read" in _reply(events) and "'bash'" in _reply(events)
+    # And a goal's lead that ended so did not deliver a report.
+    from src.apollo.runs import model_gave_nothing
+    assert model_gave_nothing(_reply(events)).startswith("Its model kept making a tool call that could not be read ('bash'")
 
 
 def test_after_an_earlier_call_the_turn_goes_on(monkeypatch):

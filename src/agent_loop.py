@@ -151,6 +151,7 @@ from src.agent_tools import (
     ToolBlock,
     MAX_AGENT_ROUNDS,
 )
+from src import empty_replies   # `B2940`, `B2941`
 from src.tool_parsing import unread_call_in_text   # `B2940`
 from src.active_plan import ActivePlan, bind_active_plan   # `B1415`
 from src.failure_explain import FAILURE_KEY   # `B2340`
@@ -7626,16 +7627,6 @@ async def _run_verifier_subagent(
     return VerifierVerdict("fail", issues=issues)
 
 
-# `B2941`. Two ways a provider answers 200 with no words in it, each with
-# something different to do about it; "empty response" said neither.
-_EMPTY_REPLY_REASONS = {
-    "content_filter": "The model declined to answer this. Try wording it differently, "
-                      "or switch to a different model.",
-    "length": "The model used its whole reply length on reasoning and never reached an answer. "
-              "Raise the reply length in the preset, lower the reasoning effort, or switch to a "
-              "different model.",
-}
-
 
 def _empty_response_fallback(
     full_response: str,
@@ -7658,8 +7649,7 @@ def _empty_response_fallback(
         return full_response, None
     if round_reasoning.strip():
         return round_reasoning, None
-    _error_msg = _EMPTY_REPLY_REASONS.get(
-        finish_reason, "The model returned an empty response. Please try again or switch to a different model.")
+    _error_msg = empty_replies.BY_REASON.get(finish_reason, empty_replies.EMPTY)
     return _error_msg, f'data: {json.dumps({"delta": _error_msg})}\n\n'
 
 
@@ -12456,18 +12446,13 @@ async def stream_agent_loop(
                 # "the model returned an empty response".
                 if _unknown_tool_names:
                     _listed = ", ".join(f"'{n}'" for n in _unknown_tool_names)
-                    _unknown_close = (
-                        f"The model kept asking for a tool that does not exist "
-                        f"({_listed}), so nothing ran and it gave no answer."
-                    )
+                    _unknown_close = empty_replies.no_usable_call(
+                        f"asking for a tool that does not exist ({_listed})")
                 else:
                     _listed = ", ".join(dict.fromkeys(
                         f"'{n}': {why}" for n, why in _unread_calls))
-                    _unknown_close = (
-                        "The model kept making a tool call that could not be read"
-                        + (f" ({_listed})" if _listed else "")
-                        + ", so nothing ran and it gave no answer."
-                    )
+                    _unknown_close = empty_replies.no_usable_call(
+                        "making a tool call that could not be read" + (f" ({_listed})" if _listed else ""))
                 full_response += _unknown_close
                 yield f'data: {json.dumps({"delta": _unknown_close})}\n\n'
 
