@@ -540,9 +540,10 @@ finish(async () => {
 
 
 def test_a_switch_is_given_its_command_line_in_three_presses(world, tmp_path):  # noqa: F811
-    """`B2912`. A port that has an answer already, and a key to compare; nothing else is asked."""
+    """`B2912`. A port, what Apollo may do and the nightly copy have an answer already, and there is a key to
+    compare; nothing else is asked."""
     out = _drive(world, tmp_path, _LINE)
-    assert out["desk"] == 0 and out["asks"] == 2 and out["older"] is False
+    assert out["desk"] == 0 and out["asks"] == 3 and out["older"] is False
     assert out["sent"] == ["POST/keys", "PUT", "POST/try"]
     assert out["kept"] == {"port": 22, "apollo": "change", "host_key": "ssh-ed25519 AAAA", "classical": False, "copies": True}
     assert out["copies"] == 2 and out["file"].startswith("Quarry core") and out["onPage"] is False

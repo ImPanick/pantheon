@@ -113,8 +113,9 @@ class SwitchWire(Wire):
         if how.startswith("beg"):
             return "\n".join(lines[first:])
         out: List[str] = []
+        keep = False
         for ln, h in zip(lines, hit):       # `section`: a line that says it, with what is under it
-            if h or (out and ln.startswith(" ") and keep):
+            if h or (keep and ln.startswith(" ")):
                 out.append(ln)
                 keep = True
             else:

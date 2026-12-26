@@ -120,7 +120,7 @@ export function lineFact(e, data, api) {
   const attempt = _btn('Try it', async () => {
     attempt.disabled = true;
     say.textContent = 'Signing in, asking what it is, and signing out…';
-    const r = await Store.ask('POST', `${url}/try`);
+    const r = await Store.ask('POST', `/api/infrastructure/${encodeURIComponent(e.id)}/line/try`);
     attempt.disabled = false;
     if (r.ok) api.took(r);
     else say.textContent = r.sentence;
@@ -128,13 +128,13 @@ export function lineFact(e, data, api) {
   const copies = _el('ul', 'infra-copies');
   const shown = async (body) => {
     say.textContent = body.now ? 'Signing in and reading its configuration…' : '';
-    const r = await Store.ask('POST', `${url}/copies`, body);
+    const r = await Store.ask('POST', `/api/infrastructure/${encodeURIComponent(e.id)}/line/copies`, body);
     say.textContent = r.ok ? '' : r.sentence;
     if (!r.ok) return;
     copies.replaceChildren(...r.data.copies.slice(0, COPIES_SHOWN).map((k) => {
       const row = _el('li', '');
       row.append(_el('span', 'infra-grow', `${api.when(k.at)}, ${k.why}`), _btn('Save as a file', async () => {
-        const got = await Store.ask('POST', `${url}/copies`, { id: k.id });
+        const got = await Store.ask('POST', `/api/infrastructure/${encodeURIComponent(e.id)}/line/copies`, { id: k.id });
         if (got.ok) _download(got.data);
         else say.textContent = got.sentence;
       }));
@@ -186,7 +186,7 @@ function _lineForm(e, data, { took, cancel }, url) {
     go.disabled = true;
     if (!key && !kept()) {
       say.textContent = 'Asking it for its SSH key…';
-      const r = await Store.ask('POST', `${url}/keys`, { port: Number(port.value) || 22 });
+      const r = await Store.ask('POST', `/api/infrastructure/${encodeURIComponent(e.id)}/line/keys`, { port: Number(port.value) || 22 });
       go.disabled = false;
       if (!r.ok) { say.textContent = r.sentence; return; }
       say.textContent = '';
@@ -201,7 +201,7 @@ function _lineForm(e, data, { took, cancel }, url) {
     const saved = await Store.ask('PUT', url, { port: Number(port.value) || 22, apollo: apollo.value, host_key: key, classical: classical.box.checked && !!old, copies: copies.box.checked });
     if (!saved.ok) { go.disabled = false; say.textContent = saved.sentence; return; }
     say.textContent = 'Kept. Signing in, asking what it is, and signing out…';
-    const r = await Store.ask('POST', `${url}/try`);
+    const r = await Store.ask('POST', `/api/infrastructure/${encodeURIComponent(e.id)}/line/try`);
     took(r.ok ? r : saved);
     if (!r.ok) took(r);
   });
