@@ -25,14 +25,23 @@ command or a fetch waits for the person's yes, and a read runs.
 
 Its network is the workstation's, behind the workstation's gate, because the
 process runs there. What Pantheon cannot hold is a step an agent takes with its
-own file or shell calls without asking: each agent is started in the mode that
-asks where it has one (`Agent.env`), and the Code window takes a checkpoint
-before each message, so a change can be undone.
+own file or shell calls without asking: each agent is put in the mode that asks
+where it has one (`Agent.env`, `Agent.asks`), and a checkpoint is taken before
+each message, so a change can be undone.
+
+**What it writes is reviewed however it wrote it** (`B2943`). Claude Agent and
+Codex write files with their own tools and tell the client only that a step
+finished, so a list kept from `fs/write_text_file` alone stayed empty for them.
+The project itself is asked instead: whatever differs from the checkpoint once
+a step or a message is over is the agent's, and waits for Accept or Deny like a
+change by Pantheon's own agent (`Session.review`). What the person saves
+meanwhile is kept out of it (`person_write`).
 """
 from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import posixpath
@@ -95,6 +104,9 @@ class Agent:
     login: str = ""
     #: Set so the agent asks before it acts, where it has such a mode.
     env: Tuple[Tuple[str, str], ...] = ()
+    #: Its session mode that asks before every change, by id, best first; set
+    #: once the session opens where the agent offers it (`session/set_mode`).
+    asks: Tuple[str, ...] = ("default",)
 
 
 #: The agents, as the ACP registry (cdn.agentclientprotocol.com) starts them.
@@ -106,7 +118,10 @@ AGENTS: Tuple[Agent, ...] = (
     Agent("claude", "Claude Agent", (("claude-agent-acp",), ("claude-code-acp",)),
           "npm install -g @agentclientprotocol/claude-agent-acp", "claude /login"),
     Agent("codex", "Codex", (("codex-acp",),),
-          "npm install -g @agentclientprotocol/codex-acp", "codex login"),
+          "npm install -g @agentclientprotocol/codex-acp", "codex login",
+          # Left alone it starts in "Auto review", which writes in the project
+          # without asking anyone; this one asks before each edit.
+          asks=("read-only",)),
     Agent("goose", "Goose", (("goose", "acp"),),
           "see github.com/block/goose for its installer", "goose configure",
           (("GOOSE_MODE", "approve"),)),
@@ -328,6 +343,11 @@ class Session:
         self._prompt: Optional[asyncio.Task] = None
         self._changed = asyncio.Condition()
         self._write_lock = asyncio.Lock()
+        self._review_lock = asyncio.Lock()
+        self._review_task: Optional[asyncio.Task] = None
+        self._review_again = False
+        self._moved = False                     # the last checkpoint found something changed
+        self._to_review = False                 # a message has begun since the last full review
         self.loop: Optional[asyncio.AbstractEventLoop] = None
 
     # -- events ---------------------------------------------------------------
@@ -387,6 +407,8 @@ class Session:
                     t.cancel()
         self._fail_pending(f"{self.agent.name} stopped.")
         self._close_asks()
+        if live:
+            await self._review_last()   # stopped in the middle of its work
         await self._ended("")
 
     def _fail_pending(self, why: str) -> None:
@@ -442,6 +464,7 @@ class Session:
         self.alive = False
         self._fail_pending(self.ended_sentence())
         self._close_asks()
+        await self._review_last()
         await self._ended(self.why_ended)
 
     def _lines(self) -> List[Dict[str, Any]]:
@@ -577,6 +600,10 @@ class Session:
             if locs:
                 ev["paths"] = [self.rel(p) for p in locs]
             await self._emit(ev)
+            # A step that only looked changed nothing; any other, a kind this
+            # agent does not name included, may have.
+            if ev.get("status") in ("completed", "failed") and ev.get("kind") not in _LOOKS_ONLY:
+                self._review_soon()
         elif kind == "plan":
             entries = [{"content": str(e.get("content") or ""), "status": str(e.get("status") or "")}
                        for e in (u.get("entries") or []) if isinstance(e, dict)]
@@ -717,16 +744,20 @@ class Session:
             if answer not in _YES:
                 raise AcpError(403, f"You said no to writing {rel}.")
         from src.workstation_client import WorkstationError
-        marked = await self._checkpoint("before")
-        try:
-            await self.client.write(self.account, path, content)
-        except WorkstationError as e:
-            raise AcpError(502, str(e))
-        finally:
+        async with self._review_lock:
+            # What it wrote by itself just before is noted first: the mark
+            # below would take it in as if it had always been there.
+            await self._note_pending()
+            marked = await self._checkpoint("before")
+            try:
+                await self.client.write(self.account, path, content)
+            except WorkstationError as e:
+                raise AcpError(502, str(e))
+            finally:
+                if marked:
+                    await self._note_pending(path)
             if marked:
-                await self._note_pending(path)
-        if marked:
-            await self._checkpoint("after")
+                await self._checkpoint("after")
         await self._emit({"type": "wrote", "path": rel})
         return None
 
@@ -740,23 +771,67 @@ class Session:
         from src.agent_tools.workstation_tools import _home_path
         try:
             home = await _home_path(self.client, self.account)
-            await C.checkpoint(self.client, self.account, home, self.root, when=when,
-                               session=f"acp-{self.id}", tool="write_file", agent=f"acp:{self.agent.id}")
+            row = await C.checkpoint(self.client, self.account, home, self.root, when=when,
+                                     session=f"acp-{self.id}", tool="write_file", agent=f"acp:{self.agent.id}")
+            self._moved = row is not None
         except Exception as e:  # noqa: BLE001 — the write goes ahead; only its undo point is missing
             logger.info("outside agent's checkpoint %s skipped: %s", when, getattr(e, "message", type(e).__name__))
             return False
         return True
 
-    async def _note_pending(self, path: str) -> None:
+    async def _note_pending(self, *paths: str) -> List[str]:
         from src import code_pending
         from src.agent_tools.workstation_tools import _home_path
         try:
             home = await _home_path(self.client, self.account)
-            await code_pending.note_agent_writes(self.client, self.account, home, self.root,
-                                                 agent=f"acp:{self.agent.id}", session=f"acp-{self.id}",
-                                                 written=[path])
+            return await code_pending.note_agent_writes(
+                self.client, self.account, home, self.root, agent=f"acp:{self.agent.id}",
+                session=f"acp-{self.id}", written=list(paths))
         except Exception as e:  # noqa: BLE001 — the write stands; only its review is missing
             logger.info("outside agent's write not noted: %s", type(e).__name__)
+            return []
+
+    # `B2943`: the files it changed with its own tools, read from the project.
+
+    async def review(self) -> None:
+        """Put what the agent changed since the last checkpoint on the pending
+        list, and record it. Nothing changed, nothing happens."""
+        async with self._review_lock:
+            added = await self._note_pending()
+            moved = await self._checkpoint("after") and self._moved
+        for rel in added:
+            await self._emit({"type": "wrote", "path": rel})
+        if moved and not added:   # more of a file already on the list, or one gone
+            await self._emit({"type": "changed"})
+
+    def _review_soon(self) -> None:
+        """Review once this step is over, without holding up what the agent
+        says next: one at a time, and once more if a step ended meanwhile."""
+        if not self._to_review:
+            return
+        if self._review_task is not None and not self._review_task.done():
+            self._review_again = True
+            return
+
+        async def go():
+            while True:
+                self._review_again = False
+                await self.review()
+                if not self._review_again:
+                    return
+        self._review_task = spawn_tracked(go())
+
+    async def _review_last(self) -> None:
+        """The review a message ends with, however it ended."""
+        if not self._to_review:
+            return
+        try:
+            await self.review()
+        except Exception as e:  # noqa: BLE001 — the turn has ended either way
+            logger.info("outside agent's last review skipped: %s", type(e).__name__)
+        # Only once it is through: cancelled halfway (the person pressed Stop as
+        # the process went), it is still owed, and `close` does it.
+        self._to_review = False
 
     # -- what the person sends ---------------------------------------------------
 
@@ -784,8 +859,24 @@ class Session:
         if not isinstance(sid, str) or not sid:
             raise AcpError(502, f"{self.agent.name} started no session.")
         self.acp_session = sid
+        await self._ask_first(new.get("modes"))
         self.status = "idle"
         await self._emit({"type": "ready", "name": self.agent.name})
+
+    async def _ask_first(self, modes: Any) -> None:
+        """Put the agent in its own mode that asks before each change, where it
+        offers one. The gate can only answer what it is asked: Codex starts in a
+        mode that reviews its own edits, Claude Agent in the one its settings
+        name. An agent that refuses is left as it is; its changes are reviewed."""
+        modes = modes if isinstance(modes, dict) else {}
+        offered = {str(m.get("id")) for m in (modes.get("availableModes") or []) if isinstance(m, dict)}
+        want = next((m for m in self.agent.asks if m in offered), None)
+        if want is None or want == modes.get("currentModeId"):
+            return
+        try:
+            await self.request("session/set_mode", {"sessionId": self.acp_session, "modeId": want})
+        except AcpError as e:
+            logger.info("%s kept its own mode: %s", self.agent.name, e.message)
 
     async def prompt(self, text: str) -> None:
         text = str(text or "").strip()
@@ -804,6 +895,10 @@ class Session:
     async def _run_prompt(self, text: str) -> None:
         reason = ""
         try:
+            # What the project holds now is where this message starts from, the
+            # person's own edits since the last one included.
+            async with self._review_lock:
+                self._to_review = await self._checkpoint("before")
             got = await self.request("session/prompt", {
                 "sessionId": self.acp_session, "prompt": [{"type": "text", "text": text}]},
                 timeout=None)
@@ -812,6 +907,8 @@ class Session:
             await self._emit({"type": "error", "text": e.message})
             reason = "error"
         finally:
+            if self.alive:
+                await self._review_last()
             if self.status == "working":
                 self.status = "idle"
             if self._turn_lift and self.security is not None:
@@ -832,6 +929,10 @@ class Session:
                 "by": self.by, "started": self.started,
                 "version": str(self.agent_info.get("version") or ""),
                 "why_ended": self.why_ended if self.status == "ended" else ""}
+
+
+#: Kinds of step that change nothing (`ToolKind`).
+_LOOKS_ONLY = frozenset({"read", "search", "think", "fetch", "switch_mode"})
 
 
 def _outcome(options: List[Dict[str, Any]], answer: str) -> Dict[str, Any]:
@@ -870,6 +971,35 @@ async def _sweep(account: str) -> None:
         elif not _live(s) and s.status != "ended":
             _SESSIONS.pop(key, None)
             await s.close()
+
+
+def _at_work(account: str, path: str) -> List[Session]:
+    """The person's outside agents in the middle of a message, in the project
+    `path` is or is in."""
+    p = posixpath.normpath(str(path or "/"))
+    return [s for (a, _), s in list(_SESSIONS.items())
+            if a == account and s._to_review and _live(s)
+            and (p == s.root or p.startswith(s.root + "/"))]
+
+
+async def settle(account: str, path: str) -> None:
+    """Before anyone else records the project (`code_checkpoints.checkpoint`):
+    what an outside agent at work there has changed so far is noted as its own,
+    or that record would take it in unreviewed."""
+    for s in _at_work(account, path):
+        await s.review()
+
+
+@contextlib.asynccontextmanager
+async def person_write(account: str, path: str):
+    """Around the person's own save of `path`: with an outside agent at work in
+    that project, its changes are noted before and the save is recorded after,
+    so what the person typed is never shown to them as the agent's."""
+    await settle(account, path)
+    yield
+    for s in _at_work(account, path):
+        async with s._review_lock:
+            await s._checkpoint("person")
 
 
 def session(account: str, sid: Any) -> Session:

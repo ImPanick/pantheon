@@ -1133,6 +1133,7 @@ def setup_code_routes() -> APIRouter:
         place = await _place(request, body.get("project"))
         full = place.path(rel)
         await place.real(rel, full)   # `B2433`: never through a link into Pantheon's own
+        from src import code_acp
         async with _save_turn(place.account, full):
             now = None
             if base is not None:
@@ -1146,7 +1147,8 @@ def setup_code_routes() -> APIRouter:
                         "gone": now is None,
                     })
             try:
-                await place.client.write(place.account, full, data, make_dirs=True)
+                async with code_acp.person_write(place.account, full):   # `B2943`
+                    await place.client.write(place.account, full, data, make_dirs=True)
             except WorkstationError as e:
                 raise _http(e)
         await _into_timeline(place, full, data, before=now, who=require_user(request))
