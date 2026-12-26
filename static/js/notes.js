@@ -366,7 +366,18 @@ const _CUSTOM_GRADIENT = 'conic-gradient(from 0deg, #e06c75, #d19a66, #e5c07b, #
 // A note's color is one of: '' (none), a preset name (red/orange/…), or a
 // sentinel "bg:<image-url>" for a custom background image uploaded by the user.
 function _isBgImage(c) { return typeof c === 'string' && c.startsWith('bg:'); }
-function _bgImageUrl(c) { return _isBgImage(c) ? c.slice(3) : ''; }
+// A note's colour is a word this file knows or `bg:` and a picture's address,
+// and what is stored can be anything the assistant or an import wrote. The
+// address goes into `url('…')` inside a `style`, so the characters that end
+// either are written as the URL writes them.
+function _bgImageUrl(c) {
+  if (!_isBgImage(c)) return '';
+  return _safeImgSrc(c.slice(3)).replace(/['"()<>\\\s]/g,
+    (ch) => '%' + ch.charCodeAt(0).toString(16).padStart(2, '0'));
+}
+function _colorClass(c) {
+  return typeof c === 'string' && /^[\w-]+$/.test(c) ? 'note-color-' + c : '';
+}
 
 function _dotBg(value, noteColor) {
   if (value === 'custom') {
@@ -2239,7 +2250,7 @@ function _renderNotes() {
     }
 
     const isBg = _isBgImage(note.color);
-    const cc = (note.color && !isBg) ? ' note-color-' + note.color : '';
+    const cc = isBg ? '' : ' ' + _colorClass(note.color);
     const cardStyle = isBg ? ` style="${_customColorStyle(note.color)}"` : '';
     const sel = _selectedIds.has(note.id) ? ' note-card-selected' : '';
     const reminderTagHtml = note.due_date && _hasTimeComponent(note.due_date)
@@ -3338,7 +3349,7 @@ function _buildForm(note = null) {
   const form = document.createElement('div');
   form.className = 'note-form';
   form.dataset.noteColor = color || '';
-  if (color && !_isBgImage(color)) form.classList.add('note-color-' + color);
+  if (_colorClass(color)) form.classList.add(_colorClass(color));
   if (_isBgImage(color)) form.setAttribute('style', _customColorStyle(color));
   let currentImageUrl = _safeImgSrc(note?.image_url || '');
   // `B2003`: the reminder's two hidden inputs go through `_attrEscRaw`. A
@@ -4620,7 +4631,7 @@ function _buildChecklistHtml(items) {
   let html = '<div class="note-checklist-inputs">';
   for (const item of items) {
     const indent = Math.min(item.indent || 0, 3);
-    html += `<div class="note-cl-row${item.done ? ' done' : ''}" draggable="true" data-item-id="${item.id || _uid()}" data-indent="${indent}" style="padding-left:${indent * 16}px">
+    html += `<div class="note-cl-row${item.done ? ' done' : ''}" draggable="true" data-item-id="${_attrEscRaw(item.id || _uid())}" data-indent="${indent}" style="padding-left:${indent * 16}px">
       <span class="note-cl-grip" title="Drag to reorder">⋮⋮</span>
       <span class="note-cl-dot"></span>
       <input type="text" class="note-cl-text" value="${_esc(item.text)}" placeholder="Item..." />

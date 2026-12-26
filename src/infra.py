@@ -294,6 +294,21 @@ def _find(rows: Iterable[Any], ref: Any) -> Optional[Any]:
     return by_name
 
 
+def pick(whole: List[Dict[str, Any]], ref: Any) -> Optional[Dict[str, Any]]:
+    """The one thing of `entries` a model or a person means: by its id or name;
+    else the only one whose name has every word they used, or the only one that is
+    that kind of thing ("the gateway", "the firewall"). Two that fit are none, and
+    nothing is changed by this: it only says which thing is meant."""
+    key = key_of(ref)
+    exact = next((e for e in whole if e["id"] == str(ref) or key_of(e["name"]) == key), None)
+    if exact is not None or not key:
+        return exact
+    words = set(re.findall(r"\w+", key)) - {"the", "my", "our"}
+    fits = [e for e in whole if words and words <= set(re.findall(r"\w+", key_of(e["name"])))] \
+        or [e for e in whole if len(words) == 1 and e["shown_kind"] in words]
+    return fits[0] if len(fits) == 1 else None
+
+
 def _must_find(rows: List[Any], ref: Any) -> Any:
     row = _find(rows, ref)
     if row is None:
@@ -481,12 +496,30 @@ def update(db, owner: Optional[str], ref: Any, data: Dict[str, Any], *, by: str 
     after = _snapshot(row)
     if after == before:
         return row.id, None
+    if by == "apollo" and any(after.get(k) != before.get(k) for k in ("address", "port", "scheme", "inside_id")):
+        _keeps_its_keys(db, acct, [row, *_within(rows, row)], row.name)
     _unsee(rows, row, before)
     change = _record(db, acct, "update", row.name, before=[before], after=[after], by=by, via=via,
                      session_id=session_id)
-    ids = (row.id, change.id)
+    ids, now_at = (row.id, change.id), row.address if row.address != before.get("address") else ""
     _saved(db, owner)
+    if now_at:
+        from src import zones
+        zones.settle(owner, ids[0], now_at)         # `B2797`
     return ids
+
+
+def _keeps_its_keys(db, acct: str, moved: List[Any], name: str) -> None:
+    """A login names the addresses it is for, and stays behind when a thing
+    moves. A key may name none, so where it goes is the person's to say."""
+    from core.database import VaultItem
+    linked = [r.login for r in moved if r.login]
+    items = db.query(VaultItem).filter(VaultItem.account == acct, VaultItem.id.in_(linked)).all() if linked else []
+    key = next((i for i in items if i.kind != "login" and not _origins(i)), None)
+    if key is not None:
+        db.rollback()
+        raise InfraRefused(f"“{name}” is signed in to with the key “{key.label}”, which would go to the new address. The "
+                           "person changes it themselves on the Network page.", 409)
 
 
 def remove(db, owner: Optional[str], ref: Any, *, by: str = "you", via: str = "settings",
@@ -738,15 +771,26 @@ def dismiss(db, owner: Optional[str], change_id: Any) -> str:
 
 # ── reading ──────────────────────────────────────────────────────────────────
 
-def _origins(item: Any) -> List[Tuple[str, int]]:
+def _origins(item: Any) -> List[Tuple[str, int, str]]:
     out = []
     for raw in _json_list(item.addresses):
         try:
             parts = urlsplit(raw)
-            out.append(((parts.hostname or "").lower(), parts.port or (443 if parts.scheme == "https" else 80)))
+            out.append(((parts.hostname or "").lower(), parts.port or (443 if parts.scheme == "https" else 80),
+                        parts.scheme))
         except ValueError:
             continue
     return out
+
+
+def _named_as(entry: Dict[str, Any], item: Any) -> str:
+    """How `item` says this entry's address is spoken to (`https` before `http`),
+    or "" when it does not name it so. A login kept for an https address is never
+    one for the same port in the clear, whatever answered there last."""
+    schemes = {s for host, port, s in _origins(item) if (host, port) == (entry["at"], entry["port"])}
+    if entry.get("scheme") in ("http", "https"):
+        schemes &= {entry["scheme"]}
+    return "https" if "https" in schemes else "http" if "http" in schemes else ""
 
 
 def _json_list(raw: Any) -> List[str]:
@@ -830,7 +874,7 @@ def web_scheme(entry: Dict[str, Any]) -> str:
     """How its page opens: what the person set, else what the last check
     found, else a guess until the first check: ports that end in 443 are
     https's by custom."""
-    said = entry.get("scheme") or ((entry.get("seen") or {}).get("scheme") or "")
+    said = entry.get("scheme") or (entry.get("login") or {}).get("scheme") or ((entry.get("seen") or {}).get("scheme") or "")
     if said:
         return said
     return "https" if str(entry.get("port") or "").endswith("443") else "http"
@@ -847,14 +891,16 @@ def url_of(entry: Dict[str, Any]) -> str:
 
 
 def entries(db, owner: Optional[str], *, admin: bool = False, agent: Optional[str] = None,
-            for_agent: bool = False) -> List[Dict[str, Any]]:
+            for_agent: bool = False, login_ids: bool = False) -> List[Dict[str, Any]]:
     """The whole map as the person (or, `for_agent`, their agent) reads it,
     each entry with what the other three say about its address: the network it
     is in, the host that is that machine, the login for it. An agent is told a
     login's name only when the login is granted to it, and is never given its
-    id."""
+    id (`login_ids` is for the code that signs in with it, `src/infra_plan.py`)."""
+    from src import hosts as H
     from src import networks as N
     from src import vault as V
+    from src import zones
     acct = account(owner)
     rows = _rows(db, acct)
     by_id = {r.id: r for r in rows}
@@ -863,6 +909,7 @@ def entries(db, owner: Optional[str], *, admin: bool = False, agent: Optional[st
     items = V._rows(db, acct)
     usable = {i.id: i for i in items if not for_agent or V.may_use(i, agent)}
     hosts = hosts_for(owner, admin=admin)
+    may_change = {h["name"]: H.may_change(h, owner, admin=admin) for h in hosts}
     parents = {r.inside_id for r in rows if r.inside_id}
     joined: Dict[str, List[Dict[str, str]]] = {}
     for r in rows:
@@ -883,19 +930,27 @@ def entries(db, owner: Optional[str], *, admin: bool = False, agent: Optional[st
             "x": r.x, "y": r.y,
         }
         e["shown_kind"] = shown_kind(e, r.id in parents)
-        net = next((n for n in nets if at and n.contains(at)), None)
-        e["network"] = {"name": net.name, "trust": net.trust} if net else None
+        net = zones.of(at, nets, r.id)
+        e["network"] = {"name": net.name, "trust": net.trust, "apart": net.apart, "closed": net.closed} if net else None
+        # `B2788`. Drawn in a zone its address is not in yet.
+        want = next((n.name for n in nets if r.id in n.things), None)
+        e["drawn"] = want if want and at and not (net and net.name == want) else None
         host = host_at(hosts, at)
         e["host"] = host["name"] if host else None
+        e["host_changes"] = bool(host) and may_change[host["name"]]
+        e["host_root"] = bool(host) and (host.get("options") or {}).get("any_root") is True
         e["login"], e["login_missing"] = _login_for(e, r, items, usable, net, net_logins), False
         if r.login and r.login not in {i.id for i in items}:
             e["login_missing"] = True
         if for_agent:
-            if e["login"]:
+            if e["login"] and not login_ids:
                 e["login"].pop("id", None)
             e.pop("login_missing")
         e["url"] = url_of(e)
         out.append(e)
+    from src import consoles
+    for entry_id, console in consoles.listing(db, owner, out).items():       # `B2794`
+        next(e for e in out if e["id"] == entry_id)["console"] = console
     return out
 
 
@@ -913,15 +968,19 @@ def _login_for(entry: Dict[str, Any], row: Any, items: List[Any], usable: Dict[s
         item = usable.get(row.login)
         if not item:
             return None
-        here = item.kind != "login" or (entry["at"], entry["port"]) in _origins(item)
-        return {"id": item.id, "label": item.label, "how": "linked", "here": here}
+        named = _named_as(entry, item)
+        return {"id": item.id, "label": item.label, "how": "linked", "here": bool(named) or not _origins(item) and item.kind != "login",
+                **({"scheme": named} if named else {})}
     if entry["at"] and entry["port"]:
         for item in items:
-            if item.id in usable and (entry["at"], entry["port"]) in _origins(item):
-                return {"id": item.id, "label": item.label, "how": "address", "here": True}
+            named = _named_as(entry, item) if item.id in usable else ""
+            if named:
+                return {"id": item.id, "label": item.label, "how": "address", "here": True, "scheme": named}
     item = usable.get(net_logins.get(net.name, "")) if net is not None and net.person else None
-    return {"id": item.id, "label": item.label, "how": "network",
-            "here": (entry["at"], entry["port"]) in _origins(item)} if item else None
+    if item is None:
+        return None
+    named = _named_as(entry, item)
+    return {"id": item.id, "label": item.label, "how": "network", "here": bool(named), **({"scheme": named} if named else {})}
 
 
 def _seen(raw: Any) -> Optional[Dict[str, Any]]:

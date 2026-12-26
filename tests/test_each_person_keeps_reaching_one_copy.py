@@ -84,6 +84,7 @@ def test_the_cookie_is_set_only_when_missing_or_someone_elses(key, copies):
 class _Accounts:
     """The parts of `AuthManager` sign-in reads."""
     load_error = None
+    users = {}
     signup_enabled = False
     require_2fa = False   # `B2455`: off by default, as on a fresh install
 
@@ -93,7 +94,7 @@ class _Accounts:
     def totp_enabled(self, username):
         return False
 
-    def create_session_trusted(self, username):
+    def create_session_trusted(self, username, password_hash=None):
         return f"session-of-{username}"
 
 

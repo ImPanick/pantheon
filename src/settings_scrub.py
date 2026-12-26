@@ -5,9 +5,9 @@ Deliberately dependency-light (stdlib only) and separate from
 ``routes/auth_routes.py`` so it can be imported and unit-tested without dragging
 in the FastAPI app / auth / database import chain.
 
-``/api/auth/settings`` is auth-exempt — the frontend (and the pre-login page)
-read it for keybinds + TTS prefs, so non-admin and unauthenticated callers get a
-*scrubbed* copy. Secrets (provider API keys, IMAP/SMTP passwords, OAuth tokens)
+Every signed-in page reads ``/api/auth/settings`` (keybinds, TTS prefs, which
+model is the default), so a non-admin gets a *scrubbed* copy; a caller with no
+session gets nothing (``routes/auth_routes.py``). Secrets (provider API keys, IMAP/SMTP passwords, OAuth tokens)
 must NOT leak to them — load-bearing when the app is reachable over a Cloudflare
 tunnel / reverse proxy. Scrubbing is deep (recurses nested dicts/lists) and keyed
 on secret-shaped names.
@@ -26,7 +26,17 @@ _SENSITIVE_KEY_EXACT = (
     # trigger outbound webhook sends; do not expose it to non-admin settings
     # callers even though it is not secret-shaped.
     "reminder_webhook_integration_id",
+    # An ntfy topic is all anybody needs to read what is posted to it.
+    "reminder_ntfy_topic",
+    # What whoever runs the instance wrote about themselves: where their
+    # reminders go, and their own way of writing.
+    "reminder_email_to",
+    "email_writing_style",
+    "email_auto_reply_subject",
+    "email_auto_reply_message",
 )
+#: A map of headers is a credential whatever its names are (`Authorization`).
+_SECRET_MAP_SUFFIX = "_headers"
 
 
 def _canonical_key_name(name: str) -> str:
@@ -52,8 +62,9 @@ def _scrub_value(key, value):
     ``{"email_account": {"smtp_password": "..."}}``) is still blanked. Only
     non-empty *string* values are blanked; presence is preserved."""
     if isinstance(value, dict):
+        whole = _canonical_key_name(str(key)).endswith(_SECRET_MAP_SUFFIX)
         return {
-            k: ("" if (is_secret_key(k) and isinstance(v, str) and v)
+            k: ("" if ((whole or is_secret_key(k)) and isinstance(v, str) and v)
                 else _scrub_value(k, v))
             for k, v in value.items()
         }

@@ -26,6 +26,7 @@ import { scrollBehavior } from './motion.js';
 import { forkIcon } from './icons.js';
 import replyQuotes from './replyQuotes.js';   // `B2262` reply-to quotes
 import reactionsModule from './reactions.js';   // `B1736`
+import { isPlan, planCard } from './infraPlan.js';   // `B2727`
 import { buildReplyError } from './chatStreamErrors.js';   // `B1200`
 import { memoryConfidencePill } from './memoryFacts.js';
 import { applyAgentThreadNode, verifierCardOptions, approvalOutcome,
@@ -75,6 +76,17 @@ export function compactMarkerIn(root) {
   return root && typeof root.querySelector === 'function'
     ? root.querySelector('.msg[data-compacted]')
     : null;
+}
+
+/**
+ * One saved version of a reply, drawn from its `raw` markdown. The `html` kept
+ * beside it comes back out of the chat's stored metadata, which whoever wrote
+ * the row chose, so it is never set as it is: a version with no `raw` shows
+ * what of its `html` a message may hold.
+ */
+export function variantHtml(v) {
+  if (v && v.raw) return markdownModule.processWithThinking(markdownModule.squashOutsideCode(String(v.raw)));
+  return v && v.html ? markdownModule.sanitizeAllowedHtml(v.html) : '';
 }
 
 export function safeToolScreenshotSrc(raw) {
@@ -3110,12 +3122,12 @@ export function displayMetrics(messageElement, metrics) {
   metricsContainer.dataset.a11yActivatable = '1';
 
   const responseTime = metrics.response_time;
-  const inputTokens = metrics.input_tokens || 0;
-  const outputTokens = metrics.output_tokens || 0;
+  const inputTokens = Number(metrics.input_tokens) || 0;
+  const outputTokens = Number(metrics.output_tokens) || 0;
   const tps = metrics.tokens_per_second;
   const isReal = metrics.usage_source === 'real';
-  const ctxPct = metrics.context_percent;
-  const model = metrics.model || 'Unknown';
+  const ctxPct = Number.isFinite(Number(metrics.context_percent ?? NaN)) ? Number(metrics.context_percent) : undefined;
+  const model = String(metrics.model || 'Unknown');
   // `P4-06`. The turn stopped rather than finished. Written at three sites —
   // `src/agent_loop.py`'s direct and agent terminals and `chat_terminal` in
   // `routes/chat_routes.py` — onto the same envelope `save_assistant_response`
@@ -3221,7 +3233,7 @@ export function displayMetrics(messageElement, metrics) {
     rows.className = 'ctx-popup-rows';
     popup.appendChild(rows);
     rows.innerHTML = `
-      <div><span class="ctx-label">Model</span> ${model.split('/').pop()}</div>
+      <div><span class="ctx-label">Model</span> ${uiModule.esc(model.split('/').pop())}</div>
       <div><span class="ctx-label">Input</span> ${inputTokens.toLocaleString()} tokens${isReal ? '' : '~'}</div>
       <div><span class="ctx-label">Output</span> ${outputTokens.toLocaleString()} tokens${isReal ? '' : '~'}</div>
       <div><span class="ctx-label">Total</span> ${totalTok.toLocaleString()} tokens</div>
@@ -3286,7 +3298,7 @@ export function displayMetrics(messageElement, metrics) {
 
   // Context usage ring
   let ctxRing = null;
-  const ctxLen = metrics.context_length || 0;
+  const ctxLen = Number(metrics.context_length) || 0;
   // `P23-04` (CHAT-U-17): no grey "0%" wheel under every short reply — the
   // composer's wheel is the window; this one shows only when it says something.
   if (ctxPct !== undefined && Math.round(ctxPct) >= 1) {
@@ -3312,7 +3324,7 @@ export function displayMetrics(messageElement, metrics) {
 
       const usedTokens = inputTokens || 0;
       const totalCtx = ctxLen || 0;
-      const modelShort = model.split('/').pop();
+      const modelShort = uiModule.esc(model.split('/').pop());
       const fmtNum = n => n ? n.toLocaleString() : '?';
 
       const popup = document.createElement('div');
@@ -3395,7 +3407,7 @@ export function displayMetrics(messageElement, metrics) {
           } catch (err) {
             clearInterval(waveInterval);
             console.warn('compact failed:', err);
-            compactBody.innerHTML = '<span style="color:var(--red);">Compaction failed: ' + err.message + '</span>';
+            compactBody.innerHTML = '<span style="color:var(--red);">Compaction failed: ' + uiModule.esc(String(err.message)) + '</span>';
           }
         });
       }
@@ -3973,6 +3985,9 @@ export function renderAskUserCard(payload, options) {
   // destructive, and the check that proves it worked, above the sealed call.
   const fix = isToolApproval && aq.summary && aq.summary.kind === 'host_fix' ? aq.summary : null;
   if (fix) card.appendChild(buildHostFix(fix));
+  // `B2727`. A plan for the infrastructure: its steps, each with its way back.
+  const plan = isToolApproval && isPlan(aq.summary) ? aq.summary : null;
+  if (plan) card.appendChild(planCard({ card: plan }));
 
   if (isToolApproval && aq.action) {
     // Above the technical block, because it is the part that decides the
@@ -4007,8 +4022,8 @@ export function renderAskUserCard(payload, options) {
   // what the button beside it will mean and a person has to have read it before
   // they press one. `null` on every build that has no rule store — see
   // `buildAllowRuleChooser`.
-  // A host fix offers no standing rule: every fix is its own card (`B2672`).
-  const allowRule = isToolApproval && aq.action && !fix ? buildAllowRuleChooser(aq) : null;
+  // A host fix and a plan offer no standing rule: each is its own card (`B2672`).
+  const allowRule = isToolApproval && aq.action && !fix && !plan ? buildAllowRuleChooser(aq) : null;
   if (allowRule) card.appendChild(allowRule);
 
   const list = document.createElement('div');
@@ -5153,8 +5168,8 @@ export function addMessage(role, content, modelName, metadata) {
     if (role === 'user') {
       // Match compact format: [Doc edit: line X] instruction
       b.innerHTML = b.innerHTML.replace(
-        /\[Doc edit: (lines? [\d–\-]+)\]\s*/,
-        '<span class="doc-edit-tag">Doc edit: $1</span> '
+        /^(\s*(?:<p>)?\s*)\[Doc edit: (lines? [\d–\-]+)\]\s*/,
+        '$1<span class="doc-edit-tag">Doc edit: $2</span> '
       );
       // Match raw format: "In the document, edit this specific text (line X):\n```\n...\n```\n\nInstruction: ..."
       // After markdown processing this becomes a <p> + <pre><code> block + <p>Instruction: text</p>
@@ -5200,17 +5215,10 @@ export function addMessage(role, content, modelName, metadata) {
       const idx = metadata.variantIndex ?? metadata.variants.length - 1;
       wrap.dataset.variantIndex = String(idx);
 
-      // Re-render from `raw` markdown rather than trusting cached `v.html`.
-      // Variants ride through localStorage / chat export-import; cached HTML
-      // would let an attacker-controlled session JSON inject markup.
-      const _renderVariant = (v) => (v && v.raw)
-        ? markdownModule.processWithThinking(markdownModule.squashOutsideCode(v.raw))
-        : (v && v.html) || '';
-
       // Show the selected variant's content
       const v = metadata.variants[idx];
       if (v) {
-        b.innerHTML = _renderVariant(v);
+        b.innerHTML = variantHtml(v);
         wrap.dataset.raw = v.raw;
       }
 
@@ -5264,7 +5272,7 @@ export function addMessage(role, content, modelName, metadata) {
         const vars = metadata.variants;
         if (newIdx < 0 || newIdx >= vars.length) return;
         const sv = vars[newIdx];
-        b.innerHTML = _renderVariant(sv);
+        b.innerHTML = variantHtml(sv);
         wrap.dataset.raw = sv.raw;
         wrap.dataset.variantIndex = String(newIdx);
         if (window.hljs) wrap.querySelectorAll('pre code').forEach(bl => window.hljs.highlightElement(bl));
@@ -5354,6 +5362,7 @@ const chatRenderer = {
   copyMessageText,
   safeToolScreenshotSrc,
   safeDisplayImageSrc,
+  variantHtml,
   removeAskUserCards,
   renderAskUserCard,
   approvalExpiryLine,

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # src/chat_processor.py
+import copy
 import logging
 
 from src.feature_gate import feature_enabled   # H05
@@ -203,6 +204,12 @@ class ChatProcessor:
         self.personal_docs_manager = personal_docs_manager
         self.memory_vector = memory_vector
         self.skills_manager = skills_manager
+
+    def for_turn(self) -> "ChatProcessor":
+        """This processor for one build, over the same stores: what a build
+        keeps for its caller (`_last_used_memories` and the like) is then that
+        turn's alone, whatever another chat builds beside it."""
+        return copy.copy(self)
 
     # Minimum similarity score for RAG results to be injected
     RAG_SIMILARITY_THRESHOLD = 0.35

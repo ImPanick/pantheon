@@ -306,8 +306,9 @@ async function loadLeftBehind() {
           <div class="admin-user-name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(title)}</div>
           <div class="admin-toggle-sub">${esc(sub)}</div>
         </div>
-        <button type="button" class="admin-btn-sm admin-btn-danger" style="font-size:11px;flex-shrink:0;">${esc(label)}</button>
+        ${onPress ? `<button type="button" class="admin-btn-sm admin-btn-danger" style="font-size:11px;flex-shrink:0;">${esc(label)}</button>` : ''}
       </div>`;
+    if (!onPress) return div;
     const btn = div.querySelector('button');
     btn.setAttribute('aria-label', `${label} ${title}`);
     btn.addEventListener('click', async () => {
@@ -323,6 +324,10 @@ async function loadLeftBehind() {
   }
   names.forEach(([name, info]) => {
     const left = Array.isArray(info && info.left) ? info.left.join(', ') : '';
+    if (info && info.account) {
+      held.appendChild(row(name, `Belongs to ${info.account}, who had this name before${left ? ` · ${left}` : ''}. It goes when ${info.account} is removed.`));
+      return;
+    }
     held.appendChild(row(name, left ? `Still holds: ${left}` : 'Held by a removed account', 'Erase', async () => {
       if (!await uiModule.styledConfirm(`Erase everything still filed under ${name}? This can't be undone, and the name is free again once nothing is left.`, { confirmText: 'Erase', danger: true })) return;
       const res = await fetch(`/api/auth/held-names/${encodeURIComponent(name)}/erase`, { method: 'POST', credentials: 'same-origin' });
@@ -2645,7 +2650,7 @@ function initEndpointForm() {
           }
           const totalModels = items.reduce((n, i) => n + (i.models ? i.models.length : 0), 0);
           const serverNames = items.map(i =>
-            (_PROVIDER_DISPLAY[i.provider] || i.url.replace(/^https?:\/\//, '').split('/')[0])
+            esc(_PROVIDER_DISPLAY[i.provider] || i.url.replace(/^https?:\/\//, '').split('/')[0])
           );
           const parts = [
             `Found ${items.length} server${items.length !== 1 ? 's' : ''} (${serverNames.join(', ')}) with ${totalModels} model${totalModels !== 1 ? 's' : ''}`,

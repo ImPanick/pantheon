@@ -32,6 +32,10 @@ How each one is controlled, and by whom, is in the [capabilities reference](capa
 - The agent's own live Firefox on a separate screen, with its own tabs and address bar
 - Screen grounding with numbered marks; *Computer Use* mode, accepted once behind a warning, so steps
   inside your own workstation run without a card — a command that deletes or overwrites still asks
+- *Use the VM*: a job asked for in the VM, in a chat, a goal, a hand-off or a schedule, is done on its screen and
+  not in a shell, and the screen comes up beside the chat so you can watch
+- A power switch for your own VM: agents turn it on when a job needs it, restart it and turn it off, and you are
+  told each time; the VM window has the same switch
 - Devices: Android phones, foldables and tablets on Google's emulator, or a mobile view without hardware acceleration
 
 ## Workspace

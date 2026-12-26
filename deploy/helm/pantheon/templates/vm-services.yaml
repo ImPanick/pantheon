@@ -61,10 +61,15 @@ spec:
             - name: {{ $k }}
               value: {{ $v | toString | quote }}
             {{- end }}
-          {{- if eq .Values.kvm.mode "privileged" }}
           securityContext:
+            {{- if eq .Values.kvm.mode "privileged" }}
             privileged: true
-          {{- end }}
+            {{- else }}
+            # NET_ADMIN in this pod's own network, to close a network marked
+            # out-of-band to every machine (B2791).
+            capabilities:
+              add: [NET_ADMIN]
+            {{- end }}
           {{- include "pantheon.kvmResources" (dict "ctx" . "resources" .Values.workstationVm.resources) | nindent 10 }}
           readinessProbe:
             exec:

@@ -108,6 +108,9 @@ Whatever the target, run **exactly one** `pantheon` container. It's not a statel
   `PANTHEON_REPLICA_ADDRESS`, or this host's IP and `PANTHEON_REPLICA_PORT` (7000). If the holder
   doesn't answer, the person gets a 503 asking them to retry, and a new holder takes over within
   thirty seconds.
+- A background job and a step of an agent's turn belong to the copy that runs them: only that copy
+  says how they ended. When a copy stops, the one holding the lease ends what it left and tells its
+  chats. Each copy keeps a row of its own beside the lease (`copy:<its name>`) for this.
 - Approvals in a chat, live agent runs and the workstation sessions they drive stay in the copy that
   started them, so a person's requests have to keep reaching the same copy. With more than one
   copy, each signed-in person gets a `pantheon_route` cookie, the same value on every copy and

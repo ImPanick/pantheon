@@ -654,6 +654,10 @@ WITHHELD_BY_WORKSTATION = "workstation"
 WITHHELD_BY_PLAN_MODE = "plan_mode"
 WITHHELD_BY_STEP_TOOLS = "step_tools"
 WITHHELD_BY_TURN = "turn"
+#: `B2760`. The person asked for the job on the VM's screen, so the tools that
+#: would do it unwatched are off (`src.vm_request.DOING_TOOLS`). Not liftable by
+#: a clamp; `TurnToolAccess.end` takes it off when the person ends the ask.
+WITHHELD_BY_VM_ASK = "vm_asked"
 #: A name added through the plain `set` API with no reason given. Liftable,
 #: because every `.update()` that predates this type behaved that way and
 #: `Law 1` says a working path survives.
@@ -662,7 +666,7 @@ WITHHELD_UNATTRIBUTED = "unattributed"
 WITHHELD_REASONS = frozenset({
     WITHHELD_BY_CALLER, WITHHELD_BY_POLICY, WITHHELD_BY_PRIVILEGE,
     WITHHELD_BY_FEATURE, WITHHELD_BY_WORKSTATION, WITHHELD_BY_PLAN_MODE,
-    WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_TURN, WITHHELD_UNATTRIBUTED,
+    WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_TURN, WITHHELD_BY_VM_ASK, WITHHELD_UNATTRIBUTED,
 })
 
 #: The reasons a later clamp may lift. Everything outside this set is a
@@ -819,6 +823,22 @@ class TurnToolAccess(set):
                 ", ".join(f"{n} ({'+'.join(r)})" for n, r in sorted(refused.items())),
             )
         return lifted
+
+    def end(self, because) -> set:
+        """Take one reason away, from every name that has it. `B2760`: a person
+        who asked for the VM says "use bash after all" mid-run. A name withheld
+        for another reason as well stays withheld for that one, so this widens
+        nothing. Returns the names that can be called again."""
+        freed = set()
+        for name, why in list(self._why.items()):
+            if because not in why:
+                continue
+            why.discard(because)
+            if not why:
+                super().discard(name)
+                self._why.pop(name, None)
+                freed.add(name)
+        return freed
 
     # ── the plain `set` API, so nothing in the loop has to change ─────────
     def add(self, name) -> None:

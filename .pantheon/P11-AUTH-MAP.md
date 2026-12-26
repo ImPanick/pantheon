@@ -78,18 +78,18 @@ The four tiers are `P11-02b`'s own question. A site is exactly one of them:
   ownership check or a privilege key that does not exist. The fix is a data model, not
   an auth change.
 
-derived: direct 140 · Depends 14 · total 154
+derived: direct 143 · Depends 14 · total 157
 
 ### tier summary
 
 | tier | sites |
 |---|---|
-| `superuser` | 133 |
+| `superuser` | 136 |
 | `operator` | 0 |
 | `power-user` | 0 |
 | `only-because-nothing-finer-existed` | 21 |
 
-### `superuser` — **133 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
+### `superuser` — **136 superuser sites.** A credential, an execution surface, or the whole instance's data. These stay `is_admin` under any role model — `P11-02` says so in its own words: *"keep `is_admin` as the superuser role rather than replacing it"*.
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -175,6 +175,7 @@ derived: direct 140 · Depends 14 · total 154
 | `routes/auth_routes.py` | `write_profile_policy` | `PUT /api/auth/profile-policy` | changes those rules for every account at once. `B2552` |
 | `routes/auth_routes.py` | `read_avatar` | `GET /api/auth/avatar/{username}` | lets an admin see a picture its person hid from them; anyone else signed in sees it as far as its person chose. The gate decides which, it does not refuse (`B1130`'s shape). `B2552` |
 | `routes/people_routes.py` | `list_people` | `GET /api/people` | lets an admin search the directory when it is off and see every field; anyone else gets what each person chose to show. The gate decides which, it does not refuse. `B2552` |
+| `routes/webhook/webhook_routes.py` | `_hears_only` | `—` | whether a webhook hears every person's chats or only its maker's. Adding one is the operator's (§ G); reading everybody's chats is not, so an admin's hears them all and anyone else's hears their own. It decides which, it does not refuse. |
 | `routes/group_routes.py` | `_as_admin` | `—` | not a route: the helper every `/api/groups` route asks whether the caller may act on a group as an admin — see every group, open one they are not in, run its people. A refusal only means "not as an admin"; a member is still answered as their place in the group allows. `B2553` |
 | `routes/host_routes.py` | `_as_admin` | `—` | not a route: the helper every `/api/hosts` route asks whether the caller acts as an admin — see and change every host, give one to a person or a group, reach the machine Pantheon's own network agent runs on. A refusal only means "not as an admin": a person holding `can_use_hosts` still sets up and changes their own. `B2660` |
 | `routes/infra_routes.py` | `_as_admin` | `—` | not a route: what the `/api/infrastructure` routes ask to say which hosts a person's own map may point at (`hosts.list_hosts` shows an admin every one). The map itself is the caller's alone, an admin's included. `B2721` |
@@ -197,6 +198,8 @@ derived: direct 140 · Depends 14 · total 154
 | `routes/workstation_routes.py` | `_looking` | `—` | not a route: `GET /api/workstation/screen`, `GET /api/workstation/control`, the desktop, its activity and its stream ask it when a `person` is named — a pair guest the owner let in watches without it (`B2570`, `src/workstation_pairs.py`), and otherwise an admin may watch another person's workstation screen and who holds it, and only watch (the input and take-over routes take a `person` only for a pair guest the owner handed control, and reset takes none); each admin watch is an access-audit row and a banner on that person's page (`B2570`). Without `person` the caller's own screen, open to anyone the workstation answers. Another person's screen is their data, so this stays the owner's. `B1424`, `B2570` |
 | `routes/workstation_routes.py` | `_own_image_admin` | `—` | not a route: `GET /api/workstation/own-images`, `PUT /api/workstation/own-images/upload`, `POST /api/workstation/own-images/link` and `DELETE /api/workstation/own-images/{image}` ask it — the VM workstation's library of operating-system images an admin gives it, and so which system each person's machine boots (the owner, 2026-12-10: *"For admin controls, admin only."*). The three that change it also ask `request_is_a_person`. The owner's decision, like who may use the workstation at all. Images of your own |
 | `routes/person_network_routes.py` | `everyones_networks` | `GET /api/networks/people` | every person's own networks — names, hosts, ranges, trust — and of a linked vault login only that one is linked, never which item or anything in it. Other people's data: the owner's omni-sight (`D-2026-10-25-04` §5). `B1475` |
+| `routes/person_network_routes.py` | `out_of_band` | `GET /api/networks/out-of-band` | what keeps the out-of-band network closed, and who is on which console now. `B2790` |
+| `routes/infra_routes.py` | `_console` | `—` | not a route: `PUT /api/infrastructure/{entry_id}/console`, `DELETE /api/infrastructure/{entry_id}/console` and `POST /api/infrastructure/{entry_id}/console/{act}` go through it — how a device's console is reached, its SSH keys, and a person signed in and typing on it. The way in to everything else, so an admin at a screen and nobody's token. `B2795` |
 | `routes/telemetry_routes.py` | `list_telemetry_sources` | `GET /api/telemetry/sources` | every linked Prometheus and Grafana source, its address and sign-in kind; of a secret only that one is set. `B2595` |
 | `routes/telemetry_routes.py` | `add_telemetry_source` | `POST /api/telemetry/sources` | links a source with its token or password, which the agent's `telemetry` tool then reads for everyone granted `can_query_telemetry`. A credential. `B2595` |
 | `routes/telemetry_routes.py` | `edit_telemetry_source` | `PATCH /api/telemetry/sources/{source_id}` | changes a source's address or credential. `B2595` |
@@ -650,11 +653,11 @@ this file's hand-rolled pattern, so the population that this map covers grew by 
 the number of admin decisions added — which is the behaviour the map was built to give.
 The paragraph above is about the 107 that predate roles; the counts below are live.
 
-- **133 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
+- **136 superuser sites do not move.** They are already right. (`B1573` took five off the tier: the
   API-integration routes answer each person's own, so they ask `require_user`, § B.)
 - **An `operator` overlay on `DEFAULT_PRIVILEGES` was the phase's return, and since
   `B683` it is there:** 0 operator sites are left on `require_admin`, and none of the
-  133 superuser sites moved. The only way to let someone keep the instance up was to make
+  136 superuser sites moved. The only way to let someone keep the instance up was to make
   them the owner; now `can_run_instance` is declared, and every site of the tier asks
   `require_operator` (§ G). (Both counts in the one spelling `check-auth-map.py` checks
   wherever it appears: this sentence said *"48 gates … the 37"* through every gate

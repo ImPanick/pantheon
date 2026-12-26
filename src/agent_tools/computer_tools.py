@@ -57,7 +57,9 @@ SCREENSHOT = "screenshot"
 #: so the agent works the phone exactly as a person does, through the same
 #: route and the same holder, not a side channel. Each one is on the phone.
 PHONE_CONTROLS: Tuple[str, ...] = ("press", "rotate", "fold", "unfold", "open_url", "use_device", "usb_status", "usb_connect", "usb_eject")
-ACTIONS: Tuple[str, ...] = (SCREENSHOT,) + tuple(P.INPUT_ACTIONS) + PHONE_CONTROLS
+#: `B2762`. The VM's own power switch, and what each asks `workstation_power` for.
+POWER: Dict[str, str] = {"power_status": "status", "power_on": "on", "power_off": "off", "restart": "restart"}
+ACTIONS: Tuple[str, ...] = (SCREENSHOT,) + tuple(P.INPUT_ACTIONS) + tuple(POWER) + PHONE_CONTROLS
 
 # Spellings a model trained on another computer-use tool reaches for. Accepted
 # rather than refused because a refusal of a synonym is a wasted round that the
@@ -69,6 +71,7 @@ _ACTION_ALIASES = {
     "left_mouse_down": "mouse_down",
     "left_mouse_up": "mouse_up",
     "take_screenshot": SCREENSHOT,
+    "reboot": "restart", "power_cycle": "restart",
 }
 # The fields an input action may carry, as the protocol's `input` route names
 # them. Anything else in the arguments is not sent.
@@ -139,6 +142,8 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
     args["action"] = action
     if action in PHONE_CONTROLS:
         args["screen"] = "phone"   # `B1756`: the phone's own controls
+    if action in POWER:
+        args["screen"] = "desktop"   # the computer's switch, not the phone's side key
     screen = str(args.get("screen") or "desktop").strip().lower()
     if screen in ("android", "mobile", "device"):
         screen = "phone"
@@ -191,6 +196,11 @@ def describe_action(args: Dict[str, Any]) -> str:
         return "phone: " + describe_action({k: v for k, v in args.items() if k != "screen"})
     if action == SCREENSHOT:
         return "screenshot"
+    if action in POWER:
+        said = {"power_status": "check whether the VM is on", "power_on": "turn the VM on",
+                "power_off": "turn the VM off", "restart": "restart the VM"}[action]
+        closes = args.get("anyway") is True and action in ("power_off", "restart")
+        return said + (", closing whatever is open in it" if closes else "")
     if args.get("mark") is not None:
         named = f" “{args['mark_name']}”" if args.get("mark_name") else ""
         at = f" at {_point(args)}" if args.get("x") is not None else ""
@@ -422,6 +432,20 @@ async def _phone_on(client, account: str, *, observe_boot: bool = False) -> Opti
             "exit_code": 1, "workstation_error": "unavailable"}
 
 
+def _power_line(now: Dict[str, Any]) -> str:
+    if now["state"] == "off":
+        return ("The VM is off" + (", turned off on purpose" if now["held"] else "")
+                + ". `power_on` turns it on.")
+    n = len(now["windows"])
+    busy = [f"{n} window{'' if n == 1 else 's'} open: " + "; ".join(now["windows"])] if n else []
+    if now["working"]:
+        busy.append("a command is running in it")
+    if now["holder"] == "person":
+        busy.append("the person has taken over its screen")
+    return "The VM is on" + (" (" + ", ".join(busy) + ")" if busy
+                            else "" if now.get("blind") else ", with nothing open") + "."
+
+
 class ComputerTool:
     """One action on the person's workstation display."""
 
@@ -470,6 +494,68 @@ class ComputerTool:
                 "images": [{"data": shot["data_b64"], "mimeType": shot.get("mime") or "image/png"}],
                 "screenshot_caption": f"Phone after {what}"}
 
+    async def _wake(self, owner: Optional[str], session_id: Optional[str]) -> str:
+        """The VM on before a step on its screen, and the sentence that says it
+        was turned on (`workstation_power.wake`)."""
+        from src import workstation_power
+        from src.workstation_access import workstation_for
+        client, account = workstation_for(owner)
+        return await workstation_power.wake(client, account, owner, session_id=session_id)
+
+    async def _look_again(self, client, account: str, owner: Optional[str], said: str) -> Dict[str, Any]:
+        """The VM came up, or came back: the step that found it so was not
+        done, and the model is shown the screen as it is now."""
+        from src.workstation_client import WorkstationError
+        try:
+            shot = await client.screenshot(account)
+        except WorkstationError as e:
+            return {"error": f"{said} Its screen did not answer yet: {e.message}", "exit_code": 1,
+                    "workstation_error": e.code}
+        return await self._shown(client, account, owner, shot,
+                                 f"{said} Nothing else was done. This is the screen now; carry on with the "
+                                 "job from here.", "The VM's screen now")
+
+    async def _shown(self, client, account: str, owner: Optional[str], shot: Dict[str, Any],
+                     said: str, caption: str) -> Dict[str, Any]:
+        from src import screen_marks
+        listed = ""
+        if screen_marks.ENABLED:
+            shot, listed = await _marked(client, account, shot, owner)
+        out: Dict[str, Any] = {"output": f"{said} {_shot_line(shot)}" + (f"\n{listed}" if listed else ""),
+                               "exit_code": 0}
+        if shot.get("data_b64"):
+            out.update(images=[{"data": shot["data_b64"], "mimeType": shot.get("mime") or "image/png"}],
+                       screenshot_caption=caption)
+        return out
+
+    async def _power(self, owner: Optional[str], args: Dict[str, Any],
+                     session_id: Optional[str]) -> Dict[str, Any]:
+        """`B2762`. The VM's switch. A restart answers once the VM is back, with
+        its screen, so the job goes on from there."""
+        from src import screen_marks, workstation_power
+        from src.workstation_access import workstation_for
+        from src.workstation_client import WorkstationError
+        verb = POWER[args["action"]]
+        try:
+            if verb == "status":
+                now = await workstation_power.look(owner)
+                return {"output": _power_line(now), "exit_code": 0, "vm": now}
+            done = await workstation_power.switch(owner, verb, session_id=session_id,
+                                                  anyway=args.get("anyway") is True)
+            if not done["done"]:
+                return {"error": done["sentence"], "exit_code": 1, "vm": done}
+            screen_marks.forget(owner, SURFACE)
+            if verb == "off":
+                return {"output": f"{done['sentence']} The person has been told.", "exit_code": 0, "vm": done}
+            client, account = workstation_for(owner)
+            shot = await client.screenshot(account)
+        except WorkstationError as e:
+            return e.as_result()
+        told = " The person has been told." if done["acted"] else ""
+        shown = await self._shown(client, account, owner, shot, f"{done['sentence']}{told} Carry on with the job "
+                                  "from the screen as it is now.", "The VM's screen, back on")
+        return {**shown, "vm": done}
+
     async def execute(self, content: str, ctx: Optional[dict] = None) -> Dict[str, Any]:
         from src.workstation_access import ensure_ready
         from src.workstation_client import WorkstationError
@@ -479,9 +565,13 @@ class ComputerTool:
         if problem:
             return {"error": problem, "exit_code": 1}
         action = args["action"]
+        session_id = (ctx or {}).get("session_id")
+        if action in POWER:
+            return await self._power(owner, args, session_id)
         problem = _place_marks(args, owner)
         if problem:
             return {"error": problem, "exit_code": 1}
+        turned_on = ""
         try:
             # The admin's `sudo` in force and the person's display started
             # before the first action needs it (`P20-02`'s `ensure_ready`).
@@ -494,11 +584,19 @@ class ComputerTool:
                 else:
                     ready = SimpleNamespace(client=client, account=account)
             else:
+                turned_on = await self._wake(owner, session_id)
                 ready = await ensure_ready(owner)
         except WorkstationError as e:
             return e.as_result()
         client, account = ready.client, ready.account
+        from src import workstation_power
+        workstation_power.note_use(account, session_id)
 
+        if turned_on and action != SCREENSHOT:
+            # The screen it was aimed at is not this one: a click meant for a
+            # window that closed with the machine is not sent to whatever is
+            # there now.
+            return await self._look_again(client, account, owner, turned_on)
         what = describe_action(args)
         on_phone = args.get("screen") == "phone"
         if action in ("usb_status", "usb_connect", "usb_eject"):
@@ -557,18 +655,30 @@ class ComputerTool:
                     fields = {k: v for k, v in fields.items() if k not in ("x", "y")}
                 answer = await client.input(account, action, screenshot_after=True, **fields)
                 shot = answer.get("screenshot")
+                if action in ("type", "key"):
+                    from src.run_files import note_typed
+                    note_typed(action, fields.get("text" if action == "type" else "keys"))
         except WorkstationError as e:
             desktop_activity.finish(account, drawn, False)
             if e.code == "busy":
                 return {"error": f"{e.message} {BUSY_ADVICE}", "exit_code": 1,
                         "workstation_error": e.code}
+            if e.code in ("restarted", "powered_off") and not on_phone:
+                # `B2763`. It went down under this step — `sudo reboot` in its
+                # terminal, or a switch. The job carries on from the screen as
+                # it is now, with the machine up.
+                try:
+                    woke = await self._wake(owner, session_id)
+                except WorkstationError as again:
+                    return again.as_result()
+                return await self._look_again(client, account, owner, woke or e.message)
             return e.as_result()
         except BaseException:
             desktop_activity.finish(account, drawn, False)
             raise
 
         desktop_activity.finish(account, drawn, True)
-        did = "Took a screenshot." if action == SCREENSHOT else f"Did: {what}."
+        did = f"{turned_on} Took a screenshot." if turned_on else "Took a screenshot." if action == SCREENSHOT else f"Did: {what}."
         if not isinstance(shot, dict) or not shot.get("data_b64"):
             # The action happened; only the picture after it is missing. Said,
             # so the model takes another screenshot rather than assuming.

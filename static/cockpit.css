@@ -241,14 +241,19 @@ html.cockpit .ck-led.bad { background: var(--ck-danger); box-shadow: 0 0 0 3px c
 @keyframes ck-pulse { 50% { opacity: .55; } }
 @keyframes ck-in { from { opacity: .2; transform: translateY(10px) scale(.985); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
 @keyframes ck-out { to { opacity: 0; transform: translateY(-6px); filter: blur(3px); } }
-@keyframes ck-bar { 0% { transform: scaleY(.7); transform-origin: bottom; } 100% { transform: scaleY(1); transform-origin: bottom; } }
+/* transform alone, with the origin on the bar: a keyframe that also moves
+   transform-origin runs on the main thread and repaints every frame */
+@keyframes ck-bar { 0% { transform: scaleY(.7); } 100% { transform: scaleY(1); } }
 @keyframes ck-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes ck-breathe { 50% { box-shadow: inset 0 1px 0 color-mix(in oklab, #fff 35%, transparent), 0 0 0 7px var(--ck-accent-wash), 0 8px 20px -6px var(--ck-accent-glow); } }
 @keyframes ck-shim { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
 /* the wave mark, redrawn as three lit bars */
 html.cockpit .ck-wave { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
-html.cockpit .ck-wave i { display: block; width: 3px; border-radius: 3px; background: linear-gradient(to top, var(--ck-accent), var(--ck-accent-2)); animation: ck-bar calc(var(--ck-beat) / 2) var(--ck-ease) infinite alternate; }
+html.cockpit .ck-wave i { display: block; width: 3px; border-radius: 3px; background: linear-gradient(to top, var(--ck-accent), var(--ck-accent-2)); transform-origin: bottom; animation: ck-bar calc(var(--ck-beat) / 2) var(--ck-ease) infinite alternate; }
+/* it rests where it is until Pantheon is working (cockpit.js `watchWorking`) */
+html.cockpit .ck-wave i { animation-play-state: paused; }
+html.cockpit.ck-working .ck-wave i { animation-play-state: running; }
 html.cockpit .ck-wave i:nth-child(1) { height: 40%; animation-delay: -.4s; }
 html.cockpit .ck-wave i:nth-child(2) { height: 70%; animation-delay: -.8s; }
 html.cockpit .ck-wave i:nth-child(3) { height: 100%; animation-delay: -1.2s; }
@@ -1626,7 +1631,16 @@ html.cockpit .context-menu-item:hover, html.cockpit .dropdown-menu-item:hover { 
 html.cockpit #styled-confirm-overlay { background: color-mix(in srgb, #000 30%, transparent) !important; -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 
 /* the guided tour: a hairline that breathes, glass cards */
-html.cockpit .tour-halo { border: 1.5px solid var(--ck-accent-line) !important; border-radius: 14px !important; animation: ck-halo var(--ck-beat) var(--ck-ease) infinite !important; }
+/* The halo breathes by fading its outer glow in and out (opacity, which the
+   compositor runs) over a steady inner ring, not by moving box-shadow, which
+   repaints it, and the blurred window under it, every frame. */
+html.cockpit .tour-halo { border: 1.5px solid var(--ck-accent-line) !important; border-radius: 14px !important; animation: none !important; box-shadow: 0 0 0 3px var(--ck-accent-wash) !important; }
+html.cockpit .tour-halo::after {
+  content: ""; position: absolute; inset: -1.5px; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 0 6px color-mix(in oklab, var(--ck-accent) 8%, transparent), 0 0 24px -4px var(--ck-accent-glow);
+  opacity: 0; will-change: opacity; animation: ck-halo-glow var(--ck-beat) var(--ck-ease) infinite;
+}
+@keyframes ck-halo-glow { 50% { opacity: 1; } }
 @keyframes ck-halo { 0%, 100% { box-shadow: 0 0 0 3px var(--ck-accent-wash); } 50% { box-shadow: 0 0 0 6px color-mix(in oklab, var(--ck-accent) 8%, transparent), 0 0 24px -4px var(--ck-accent-glow); } }
 html.cockpit .pantheon-highlight { outline: 1.5px solid var(--ck-accent-line) !important; animation: none !important; box-shadow: 0 0 0 4px var(--ck-accent-wash) !important; }
 html.cockpit :is(.tour-hint, #tour-tooltip) {
@@ -3917,6 +3931,147 @@ html.boards-paged #boards-page {
 html.boards-paged #chat-container, html.boards-paged #ck-resizer, html.boards-paged #ck-workspace,
 html.boards-paged #code-page { display: none !important; }
 
+/* ── `B2724` · the Network page (`#/network`, `networkPage.js`) ─────────────────
+   What can be dragged on, the drawing, and the chosen thing with Apollo under
+   it. The drawing's own rules are `style.css`'s `.infra-*`. Nothing here blurs or
+   moves by itself: a drag repaints the boxes it moves and nothing else. */
+#network-page { display: none; }
+html.network-paged #network-page {
+  display: block; flex: 1 1 0; order: 2; min-width: 0; min-height: 0;
+  height: 100%; height: 100dvh; position: relative; overflow: hidden; padding: 14px 16px;
+}
+html.network-paged #chat-container, html.network-paged #ck-resizer, html.network-paged #ck-workspace,
+html.network-paged #code-page, html.network-paged #boards-page { display: none !important; }
+.net-room {
+  display: grid; height: 100%; gap: 12px; grid-template: auto minmax(0, 1fr) / 196px minmax(0, 1fr) 340px;
+  font-family: var(--ck-font-ui); color: var(--ck-text);
+}
+.net-bar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }
+.net-title { flex: 0 0 auto; }
+.net-count { font-size: 12px; color: var(--ck-text-2); font-variant-numeric: tabular-nums; }
+.net-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+html.cockpit .net-tools [data-part="talk"] { display: none; }
+.net-shelf, .net-side, .net-canvas { min-height: 0; min-width: 0; border: 1px solid var(--ck-edge); border-radius: var(--ck-r-m); }
+.net-shelf, .net-side { background: var(--ck-glass-solid); box-shadow: inset 0 1px 0 var(--ck-sheen-hi); }
+/* What the vault holds stays in reach however long the palette is. */
+.net-shelf { display: flex; flex-direction: column; overflow: hidden; }
+.net-kinds { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px; scrollbar-width: thin; }
+.net-vault { flex: 0 0 auto; max-height: 40%; overflow-y: auto; padding: 10px; border-top: 1px solid var(--ck-edge); scrollbar-width: thin; }
+.net-group + .net-group { margin-top: 12px; }
+.net-group-t { padding: 0 4px 5px; font-size: 11px; font-weight: 600; color: var(--ck-text-2); }
+.net-item {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; margin-top: 3px; padding: 4px 9px; text-align: left;
+  border: 1px solid var(--ck-edge); border-radius: 9px; background: var(--ck-glass-strong); color: var(--ck-text);
+  font: inherit; font-size: 12.5px; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none;
+  box-shadow: inset 0 1px 0 var(--ck-edge-hi), 0 1px 2px var(--ck-shade);
+}
+.net-item:hover { border-color: var(--ck-accent-line); }
+.net-item:active { cursor: grabbing; }
+.net-item:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: 2px; }
+.net-item-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-item-login { border-style: dashed; }
+.net-carry {
+  position: fixed; left: 0; top: 0; z-index: var(--ck-z-ghost); margin: 10px 0 0 10px; padding: 6px 11px; pointer-events: none;
+  border: 1px solid var(--ck-accent-line); border-radius: 9px; background: var(--panel); color: var(--fg);
+  font: 600 12.5px var(--ck-font-ui); white-space: nowrap; will-change: transform;
+}
+.net-canvas { position: relative; overflow: hidden; }
+.net-map { height: 100%; border: 0; border-radius: inherit; }
+.net-hello, .net-result { position: absolute; left: 50%; transform: translateX(-50%); max-width: min(420px, 86%); }
+.net-hello {
+  top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; gap: 6px; padding: 26px 30px; text-align: center;
+  border: 1.5px dashed var(--ck-edge); border-radius: var(--ck-r-l); font-size: 13px; line-height: 1.5; color: var(--ck-text-2); pointer-events: none;
+}
+.net-hello[hidden] { display: none; }
+.net-hello strong { font-size: 16px; color: var(--ck-text); }
+.net-result { bottom: 12px; margin: 0; padding: 8px 12px; border: 1px solid var(--ck-edge); border-radius: 10px; background: var(--panel); }
+.net-name {
+  position: absolute; z-index: var(--ck-z-composer); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: min(300px, calc(100% - 16px)); padding: 10px;
+  border: 1px solid var(--ck-accent-line); border-radius: 12px; background: var(--panel); box-shadow: var(--ck-lift-2);
+}
+.net-name .bd-input { flex: 1 1 100%; }
+/* `B2788`. What is drawn and not in place yet, over the drawing. */
+.net-drift {
+  position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: var(--ck-z-composer); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding: 9px 12px; border: 1px solid var(--warn); border-radius: 12px; background: var(--panel); box-shadow: var(--ck-lift-2); font-size: 12.5px;
+}
+.net-drift[hidden] { display: none; }
+.net-drift .infra-acts { margin: 0 0 0 auto; }
+.net-drift-all, .net-drift-all[open] { flex: 1 1 240px; margin: 0; padding: 0; border: 0; background: none; }
+.net-drift-all > summary { padding: 2px 0; border: 0; background: none; font-weight: 600; cursor: pointer; }
+.net-drift-all .infra-zone-differs { max-height: 26vh; overflow-y: auto; margin-top: 6px; }
+.net-canvas:has(.net-drift:not([hidden])) .net-result { bottom: 84px; }
+.net-item[aria-pressed="true"] { border-color: var(--ck-accent); box-shadow: inset 0 0 0 1px var(--ck-accent); }
+.net-name-zone .infra-form { flex: 1 1 100%; }
+.net-name-zone .infra-form .infra-hint { flex: none; order: 0; }
+.net-name-pic { display: inline-flex; color: var(--ck-accent-2); }
+.net-name-pic + .bd-input { flex: 1 1 200px; }
+.net-name .infra-hint { flex: 1 1 120px; margin: 0; order: 1; }
+.net-name .bd-btn { order: 2; margin-left: auto; }
+.net-name-why { order: 3; flex: 1 1 100%; margin: 0; font-size: 12px; line-height: 1.45; color: var(--ck-danger-text); }
+.net-name-why[hidden] { display: none; }
+.net-side { display: flex; flex-direction: column; overflow: hidden; }
+.net-side-top { flex: 0 1 auto; max-height: 58%; overflow-y: auto; padding: 10px 12px 0; scrollbar-width: thin; }
+.net-side-top:not(:empty) { display: block; }
+.net-side .infra-suggestions { margin-top: 0; margin-bottom: 10px; }
+.net-side .infra-details { margin: 0 0 10px; }
+.net-side .infra-login-pick, .net-side .infra-link-pick { flex: 0 1 auto; min-width: 104px; }
+.net-side .infra-fact { grid-template-columns: 84px minmax(0, 1fr); }
+.net-changes { margin-bottom: 8px; }
+.net-plan { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; }
+.net-plan[hidden], .net-changes[hidden] { display: none; }
+/* The plan on the drawing, in the one accent: what it adds, touches, and in what order. */
+html.cockpit .infra-ghost > .infra-card { fill: color-mix(in srgb, var(--ck-accent) 8%, var(--panel)); stroke: var(--ck-accent); }
+html.cockpit .infra-touched > .infra-card { stroke: var(--ck-accent); }
+html.cockpit .infra-touched-done > .infra-card { stroke: var(--green); }
+html.cockpit .infra-touched-failed > .infra-card { stroke: var(--color-error); }
+html.cockpit .infra-step rect { fill: var(--ck-accent); }
+html.cockpit .infra-touched-done .infra-step rect { fill: var(--green); }
+html.cockpit .infra-touched-failed .infra-step rect { fill: var(--color-error); }
+html.cockpit .infra-plan-n { background: var(--ck-accent); }
+html.cockpit .infra-plan-done .infra-plan-n { background: var(--green); }
+html.cockpit .infra-plan-failed .infra-plan-n { background: var(--color-error); }
+html.cockpit .infra-plan-back .infra-plan-n { background: var(--fg-muted); }
+.net-plan-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; }
+.net-plan-t { flex: 1 1 160px; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; }
+.net-plan-said { margin: 0; font-size: 12.5px; line-height: 1.5; }
+.net-plan-waiting, .net-plan-running { border-color: var(--ck-accent-line); color: var(--ck-accent-2); }
+.net-plan-failed, .net-plan-stopped { border-color: var(--ck-danger-text); color: var(--ck-danger-text); }
+.net-plan .infra-acts { position: sticky; bottom: 0; padding: 8px 0; background: var(--panel); }
+.net-side .apo-chat { flex: 1 1 200px; min-height: 0; padding: 10px 12px 12px; border-top: 1px solid var(--ck-edge); }
+.net-side .apo-chat-log { flex: 1 1 auto; min-height: 0; max-height: none; }
+.net-about:empty { display: none; }
+
+@media (max-width: 1180px) {
+  .net-room { grid-template-columns: 172px minmax(0, 1fr) 300px; }
+}
+/* A phone: the drawing over everything, what can be added in a row under it, and
+   the side as a sheet that opens for a chosen thing or for Apollo. */
+@media (max-width: 860px) {
+  html.network-paged #network-page { padding: 10px; }
+  .net-room { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); gap: 8px; }
+  .net-title { font-size: 22px; }
+  .net-tools { margin-left: 0; flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  html.cockpit .net-tools .bd-btn { flex: 0 0 auto; min-height: 38px; }
+  html.cockpit .net-tools [data-part="talk"] { display: inline-flex; order: -1; }
+  .net-canvas { grid-row: 2; }
+  .net-shelf { grid-row: 3; flex-direction: row; gap: 12px; overflow: auto hidden; padding: 8px; }
+  .net-kinds { display: flex; gap: 12px; }
+  .net-kinds, .net-vault { flex: 0 0 auto; max-height: none; overflow: visible; padding: 0; border: 0; }
+  .net-vault { order: -1; }
+  .net-group { display: flex; flex: 0 0 auto; gap: 6px; align-items: center; }
+  .net-group + .net-group { margin-top: 0; }
+  .net-group-t, .net-vault .infra-hint { display: none; }
+  .net-item { width: auto; min-height: 42px; margin-top: 0; touch-action: pan-x; }
+  .net-side {
+    position: absolute; inset: auto 10px 10px; z-index: var(--ck-z-sidebar); max-height: 72%; display: none; box-shadow: var(--ck-lift-2);
+  }
+  .net-side[data-sheet="details"], .net-side[data-sheet="apollo"] { display: flex; }
+  .net-side[data-sheet="details"] .apo-chat, .net-side[data-sheet="apollo"] .net-side-top { display: none; }
+  .net-side[data-sheet="details"] .net-side-top { max-height: none; }
+  .net-side[data-sheet="apollo"] { height: 62%; }
+}
+
 html.cockpit .bd-view {
   --bd-lane-w: 288px;
   display: flex; flex-direction: column; gap: 14px; min-height: 0; min-width: 0; flex: 1 1 auto;
@@ -4629,3 +4784,13 @@ html.cockpit .apo-board-nav.is-open .apo-board-key { border-color: var(--ck-acce
   html.cockpit .bd-ring.is-busy svg { animation: none; }
   html.cockpit .bd-ring-fill, html.cockpit .bd-row { transition: none; }
 }
+
+/* ───────────────────────── hover lands with the pointer ─────────────────────────
+   A row's highlight shows the frame the pointer reaches it and still fades as
+   the pointer leaves, so the lit row is never behind the cursor. Entering
+   used to ease in over 160–260ms, which reads as lag on a menu swept top to
+   bottom. The rail keeps its spring lift; only its colour snaps in. */
+html.cockpit :is(.overflow-menu-item, .export-dropdown-item, .dropdown-item, .model-switch-item,
+  .composer-submenu [role="menuitem"], .composer-submenu button, .context-menu-item, .dropdown-menu-item,
+  .settings-nav-item, .wb-menu-item, .ck-stab, .sidebar .session-item):is(:hover, :focus-visible) { transition-duration: 0s !important; }
+html.cockpit .icon-rail-btn:hover { transition: background 0s, color 0s, transform var(--ck-t) var(--ck-spring) !important; }

@@ -37,12 +37,15 @@ in, so this module adds no way of its own to ask the question
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import logging
 import re
+import secrets
+import time
 import uuid
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -359,6 +362,14 @@ def _audit(action: str, actor: Optional[str], host: Dict[str, Any], *,
         logger.exception("access audit for host %s not recorded", host.get("name"))
 
 
+def audit_root(actor: Optional[str], host: Dict[str, Any], before: Optional[Dict[str, Any]]) -> None:
+    """`B2731`. A row of its own when a host starts or stops letting approved
+    plans run anything as root."""
+    from src.host_ssh import any_root
+    if any_root(host) != bool(before and any_root(before)):
+        _audit("host_root_on" if any_root(host) else "host_root_off", actor, host)
+
+
 # ── which ways in ────────────────────────────────────────────────────────────
 
 BACKENDS_SETTING = "hosts_backends"
@@ -480,9 +491,11 @@ def load_by_name(name: Optional[str]) -> Optional[Dict[str, Any]]:
         db.close()
 
 
-def pick(name: Optional[str], user: Optional[str], *, admin: bool) -> Dict[str, Any]:
+def pick(name: Optional[str], user: Optional[str], *, admin: bool, look: bool = False) -> Dict[str, Any]:
     """The enabled host called `name` that `user` may reach, with its
-    credential, or `HostError` naming the ones they may."""
+    credential, or `HostError` naming the ones they may. `look`: for a question,
+    the name it has on the person's map does too; a change names the host itself,
+    as its card did."""
     hosts = list_hosts(user, admin=admin, include_disabled=False)
     if not hosts:
         raise HostError("No host is set up for you. An admin, or a host's owner, adds one in "
@@ -495,8 +508,31 @@ def pick(name: Optional[str], user: Optional[str], *, admin: bool) -> Dict[str, 
     for h in hosts:
         if h["name"].lower() == wanted:
             return load(h["id"])
-    raise HostError(f"No host you may reach is called “{name}”. Yours are "
-                    + ", ".join(f"“{h['name']}”" for h in hosts) + ".")
+    on_map = _by_map_name(name, user, hosts, admin=admin)
+    if on_map is not None and look:
+        return load(on_map["id"])
+    raise HostError(f"No host you may reach is called “{name}”. "
+                    + (f"On the map that is the machine whose host name is “{on_map['name']}”: use that name." if on_map is not None
+                       else "Yours are " + ", ".join(f"“{h['name']}”" for h in hosts) + "."))
+
+
+def _by_map_name(name: Any, user: Optional[str], hosts: List[Dict[str, Any]], *, admin: bool) -> Optional[Dict[str, Any]]:
+    """`B2902`. The host a name on the person's map stands for: the machine it is,
+    or the one it runs in. A person has one name for a machine, whichever tool asks."""
+    from src import infra as I
+    if not user:
+        return None
+    try:
+        from core.database import SessionLocal
+        db = SessionLocal()
+        try:
+            entry = I.pick(I.entries(db, user, admin=admin), name)
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001 — no map to read is no name found on it
+        logger.debug("the map was not read for a host's name", exc_info=True)
+        return None
+    return next((h for h in hosts if entry and h["name"] == entry.get("host")), None)
 
 
 def fix_host(summary: Optional[Dict[str, Any]], owner: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -525,7 +561,8 @@ def may_answer_fix(summary: Optional[Dict[str, Any]], owner: Optional[str], user
 
 HISTORY_ACTIONS = {
     "host_change": "ran", "host_fix_answered": "answered a fix", "host_registered": "set it up",
-    "host_changed": "edited it", "host_removed": "removed it", "host_right_set": "set who may fix it",
+    "host_changed": "edited it", "host_root_on": "let approved plans run any command as root",
+    "host_root_off": "took back any command as root", "host_removed": "removed it", "host_right_set": "set who may fix it",
     "autopilot_on": "turned Autopilot on", "autopilot_off": "turned Autopilot off",
     "autopilot_host_on": "turned Autopilot back on here", "autopilot_host_off": "stopped Autopilot here",
 }
@@ -650,13 +687,13 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
             from src import host_ssh as S
             who = str(data.get("login") if "login" in data else options.get("login") or "").strip()
             who = who or S.DIAG_USER
-            if not S._ACCOUNT.match(who) or who == "root":
+            if not S._ACCOUNT.match(who) or who in ("root", S.ROOT_USER):
                 raise HostError("The login is the unprivileged account the tailnet policy lets Pantheon "
                                 "in as, like pantheon-diag; never root.")
             fields["login"] = who
             change_who = str(data.get("change_login") if "change_login" in data
                              else options.get("change_login") or "").strip() or S.CHANGE_USER
-            if not S._ACCOUNT.match(change_who) or change_who == "root":
+            if not S._ACCOUNT.match(change_who) or change_who in ("root", S.ROOT_USER):
                 raise HostError("The change login is an unprivileged account too, like pantheon-change; "
                                 "never root.")
             fields["change_login"] = change_who
@@ -669,6 +706,12 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
             raise HostError(str(no))
         if elevate:
             fields["elevate"] = elevate
+        # `B2731`. Whether a plan a person approved may run anything as root.
+        if (data["any_root"] if "any_root" in data else options.get("any_root")) is True:
+            fields["any_root"] = True
+        # `B2902`. Whether its questions may read what only root can.
+        if (data["root_reads"] if "root_reads" in data else options.get("root_reads")) is True:
+            fields["root_reads"] = True
         options = fields
     else:
         # `B2666`. A runner dials in, so there is no address to keep and no
@@ -708,6 +751,10 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
         raise HostError(str(no))
     # `B2675`. A group's per-member rights stay with the host while it stays
     # that group's, whatever else the edit changes.
+    if (owner.lower(), group_id) != ((ex.get("owner") or "").lower(), ex.get("group_id") or ""):
+        # `B2731`. Whoever it belongs to now has not said that plans may be root on
+        # it, nor that its questions may be.
+        options = {k: v for k, v in options.items() if k not in ("any_root", "root_reads") or k in data}
     rights = (ex.get("options") or {}).get("rights")
     if rights and group_id and group_id == (ex.get("group_id") or ""):
         options = dict(options, rights=rights)
@@ -827,11 +874,127 @@ def delete_host(host_id: str) -> bool:
 
 # ── asking ───────────────────────────────────────────────────────────────────
 
-async def diagnose(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, Any]:
-    """Ask `host` one diagnose question through its backend. Never raises."""
-    refused = None if host.get("local") else backend_refusal(host.get("backend"), host.get("group_id"))
+async def diagnose(host: Dict[str, Any], verb: str, arg: str = "", *, person: bool = False) -> Dict[str, Any]:
+    """Ask `host` one diagnose question through its backend. Never raises.
+    `person`: their own press asked, which the verbs that connect onward need."""
+    from netagent.diag import PERSONS, Refusal, question
+    try:
+        # Held to the table here too: what follows judges the question by its name,
+        # and only a name and an argument the table takes are ever sent.
+        verb, arg = question(verb, arg) if verb or arg else ("", "")      # no question: which ones it answers
+    except Refusal as no:
+        return {"error": str(no), "refused": True, "exit_code": 1}
+    if verb in PERSONS and not person:
+        return {"error": f"“{verb}” is asked by a person, with “Check it” on the Network page.", "exit_code": 1}
+    from src import oob
+    refused = None if host.get("local") else (backend_refusal(host.get("backend"), host.get("group_id"))
+                                              or await asyncio.to_thread(oob.look_refusal, host))        # `B2790`
     if refused:
         return {"error": refused, "exit_code": 1}
+    refused, arg = await _elsewhere(host, verb, arg) if verb else (None, "")
+    if refused:
+        return {"error": refused, "exit_code": 1}
+    return _said_plainly(host, verb, await _asked(host, verb, arg))
+
+
+async def _elsewhere(host: Dict[str, Any], verb: str, arg: str) -> Tuple[Optional[str], str]:
+    """`B2902`. Some questions have a machine look somewhere else (`ping`,
+    `connects`, `certificate`, `trace`, `lookup`). Where it looks is held to what
+    holds for Pantheon itself: never into a network marked untrusted, and never out
+    of the networks this run may reach. A name is resolved there first, so that a
+    name for such an address is refused as the address is, and it is asked by the
+    address that was judged, so the name can't come to mean another in between.
+    `(a sentence or None, what to ask)`."""
+    from netagent import diag as D
+    asked = D.VERBS[verb]
+    if asked.arg not in ("target", "address:port"):
+        return None, arg
+    at = D._place_of(arg)[0] if asked.arg == "address:port" else arg
+    places, ask = [at], arg
+    try:
+        ipaddress.ip_address(at)
+    except ValueError:
+        if asked.name != "lookup":
+            found = await _asked(host, "lookup", at)
+            places += _addresses(found.get("output"))[:16]
+            if len(places) == 1:
+                return (f"“{host.get('name')}” finds no address for {at}: " + " ".join(str(found.get("error") or found.get("output") or found.get("stderr")
+                                                                                          or "nothing answered").split())[:200]), arg
+            to = f"[{places[1]}]" if ":" in places[1] else places[1]
+            ask = places[1] if asked.arg == "target" else (f"{at}@" if asked.name == "certificate" else "") + f"{to}:{arg.rsplit(':', 1)[1]}"
+    return await asyncio.to_thread(_no_look_there, host, places), ask
+
+
+def _no_look_there(host: Dict[str, Any], places: List[str]) -> Optional[str]:
+    from src import networks as N
+    for place in places:
+        if not N.host_allowed(place):
+            return f"{place} is not in the networks this run may reach, so “{host.get('name')}” was not asked to look there."
+        no = N.untrusted_refusal(place)
+        if no:
+            return no
+    return None
+
+
+def _addresses(said: Any) -> List[str]:
+    """The addresses that begin the lines of a lookup's answer, each once."""
+    out: Dict[str, None] = {}
+    for line in str(said or "").splitlines():
+        word = line.split(None, 1)[:1]
+        try:
+            if word and "%" not in word[0] and len(line.split(None, 1)) > 1:
+                ipaddress.ip_address(word[0])
+                out[word[0]] = None
+        except ValueError:
+            continue
+    return list(out)
+
+
+#: As much of an answer as is read on: the table there cuts its own at 12,000.
+ANSWER_CHARS = 13_000
+VERBS_MOST = 200
+
+
+def _shaped(got: Any) -> Dict[str, Any]:
+    """What a machine answered, held to what an answer is: a machine somebody else
+    got into sends what it likes, of any size and shape. A log or a service's own
+    command line may hold a password, which goes no further than here."""
+    from src.device_secrets import said
+    if not isinstance(got, dict):
+        return {"error": "it answered with something that is not an answer", "exit_code": 1}
+    out: Dict[str, Any] = {k: got[k] for k in ("allowed", "refused", "timed_out", "needs_root") if isinstance(got.get(k), bool)}
+    for k in ("verb", "output", "stderr", "error"):
+        if got.get(k) is not None:
+            text = got[k] if isinstance(got[k], str) else json.dumps(got[k])[:ANSWER_CHARS]
+            out[k] = said(text if len(text) <= ANSWER_CHARS else text[:ANSWER_CHARS] + "\n… [cut here]")
+    if "exit_code" in got:
+        out["exit_code"] = got["exit_code"] if isinstance(got["exit_code"], int) else 1
+    if isinstance(got.get("verbs"), list):
+        out["verbs"] = [{k: v[:300] if isinstance(v, str) else bool(v) if v is not None else None for k, v in row.items() if k in ("verb", "says", "arg", "arg_words", "required", "area")}
+                        for row in got["verbs"][:VERBS_MOST] if isinstance(row, dict)]
+    return out
+
+
+def _said_plainly(host: Dict[str, Any], verb: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    """An answer a person can do something about: a table from before this
+    question, and a question only root can answer there (`B2902`)."""
+    from netagent import diag as D
+    error = str(result.get("error") or "")
+    if D.named(verb) in D.VERBS and "is not a diagnose verb" in error:
+        return {**result, "error": f"“{host.get('name')}” was set up before Pantheon had this question. Its setup script, run "
+                                   "there once more, brings the new ones (Settings → Host access)."}
+    if result.get("needs_root"):
+        said = "Only root can answer this in full there. Its owner can allow that in Settings → Host access (“Questions may read what only root can”)."
+        return {**result, "stderr": "\n".join(t for t in (str(result.get("stderr") or "").rstrip(), said) if t)}
+    return result
+
+
+async def _asked(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, Any]:
+    """The question, put to the host the way it is reached, and its answer."""
+    return _shaped(await _put(host, verb, arg))
+
+
+async def _put(host: Dict[str, Any], verb: str, arg: str) -> Dict[str, Any]:
     if host.get("backend") == "netagent":
         from src import netagent_client as N
         return await N.diag(host, verb, arg)
@@ -856,9 +1019,12 @@ def warnings(host: Dict[str, Any]) -> List[str]:
     return out
 
 
-async def change(host: Dict[str, Any], command: str) -> Dict[str, Any]:
+async def change(host: Dict[str, Any], command: str, *, root: bool = False, planned: str = "") -> Dict[str, Any]:
     """`B2672`. One change a person approved, run on `host` through its
-    backend's change gate. Never raises."""
+    backend's change gate. `root` (`B2731`): a step of an approved plan, on a
+    host that lets those run anything as root. `planned` (`B2798`): a plan's own
+    step, or its way back, which its card held to the drawing already. Never
+    raises."""
     command = str(command or "").strip()
     if not command:
         return {"error": "An empty command is not a change.", "exit_code": 1}
@@ -866,9 +1032,15 @@ async def change(host: Dict[str, Any], command: str) -> Dict[str, Any]:
     refused = None if host.get("local") else backend_refusal(backend, host.get("group_id"))
     if refused:
         return {"error": refused, "exit_code": 1}
+    from src import oob, zones
+    refused = await asyncio.to_thread(oob.host_refusal, host, command, planned=planned)      # `B2790`
+    if not refused and not planned:
+        refused = await asyncio.to_thread(zones.host_refusal, host, command)        # `B2798`
+    if refused:
+        return {"error": refused, "exit_code": 1, "refused": True}
     if backend in ("ssh", "tailscale"):
         from src import host_ssh as S
-        return await S.run(host, "change", command, timeout=S.CHANGE_SECONDS)
+        return await S.run(host, "root" if root else "change", command, timeout=S.CHANGE_SECONDS)
     if backend == "runner":
         from src import host_runner as R
         return await R.run_change(host, command)
@@ -879,6 +1051,134 @@ async def change(host: Dict[str, Any], command: str) -> Dict[str, Any]:
         return await N.exec_on(host, command)
     return {"error": f"“{host.get('name')}” is reached by {backend}, which cannot make changes.",
             "exit_code": 1}
+
+
+#: `B2728`. How long a change with a timer waits on its host to be kept, and how
+#: often Pantheon tries to get back in meanwhile.
+GUARD_SECONDS = 120
+MOVE_SECONDS = 15
+GUARD_RETRY_SECONDS = 3.0
+GUARD_RETRY_MOST = 15.0
+GUARD_GRACE_SECONDS = 45.0
+
+
+def moved_to(host: Dict[str, Any], address: str) -> Dict[str, Any]:
+    """`host` as it is reached once the machine has another address: the way in,
+    its port and its pinned key are the same."""
+    was = str(host.get("address") or "")
+    from src.infra import _host_address
+    old = _host_address(host)
+    now = f"[{address}]" if ":" in address and "://" in was else address
+    return {**host, "address": was.replace(f"[{old}]", now).replace(old, now, 1) if old else address}
+
+
+def set_address(host_id: str, address: str) -> None:
+    """The machine answers at another address now (`B2788`, a plan moved it)."""
+    from core.database import ManagedHost
+    db = _session()
+    try:
+        row = db.query(ManagedHost).filter(ManagedHost.id == host_id).first()
+        if row is not None:
+            row.address = moved_to(_row_dict(row), address)["address"]
+            db.commit()
+    finally:
+        db.close()
+
+
+async def change_guarded(host: Dict[str, Any], command: str, undo: str, *, root: bool = False,
+                         seconds: Optional[int] = None, planned: str = "", then: str = "") -> Dict[str, Any]:
+    """`B2728`. A change that could cut the way in: the host arms `undo` first,
+    runs `command`, and puts it back by itself unless Pantheon reaches it again
+    over a new connection and says to keep it (`netagent/change.py`). `change`'s
+    answer, with `kept` when it stands, or `put_back` when the host undid it.
+    `then` (`B2788`): it moves the machine, so it is kept when Pantheon gets in at
+    that address, with the key it had."""
+    problem = await guard_problem(host, root=root)
+    if problem:
+        return {"error": f"{problem} Nothing was changed.", "exit_code": 1, "refused": True}
+    key = secrets.token_hex(16)
+    seconds = seconds or GUARD_SECONDS
+    ends = time.monotonic() + seconds
+    line = "@guarded " + json.dumps({"id": key, "do": command, "undo": undo, "seconds": int(seconds)})
+    going = asyncio.ensure_future(change(host, line, root=root, planned=planned))
+    if then:
+        # The connection it was sent over goes with the old address, and may only hang.
+        await asyncio.wait({going}, timeout=min(MOVE_SECONDS, seconds / 3))
+        if not going.done():
+            going.cancel()
+            await asyncio.gather(going, return_exceptions=True)
+    else:
+        await going
+    result = going.result() if going.done() and not going.cancelled() else {"error": "The connection was lost.", "exit_code": 1, "lost": True}
+    there = moved_to(host, then) if then else host
+    waiting = result.pop("guard", None) == key
+    if not waiting and not result.pop("lost", False) and not _lost(result):
+        return result           # refused: it never ran
+    if then:
+        result = {k: v for k, v in result.items() if k != "error"} | {"exit_code": 0}
+    for pause in _pauses() if waiting or then else ():
+        if time.monotonic() >= ends - GUARD_RETRY_SECONDS:
+            break
+        kept = await change(there, f"@keep {key}", root=root)
+        if kept.get("guard") == "kept":
+            return {**result, "kept": True}     # and as it ended: a failed one failed, with the way in still open
+        if kept.get("guard"):
+            break
+        await asyncio.sleep(max(0.0, min(pause, ends - time.monotonic())))
+    # Pantheon could not get back in, or never heard how it ended: the host puts
+    # it back, and is asked what it did once it answers.
+    await asyncio.sleep(max(0.0, ends - time.monotonic()))
+    give_up = time.monotonic() + GUARD_GRACE_SECONDS
+    state: Dict[str, Any] = {}
+    for pause in _pauses():
+        if time.monotonic() >= give_up:
+            break
+        state = await change(host, f"@state {key}", root=root)
+        if state.get("guard") not in (None, "armed", "undoing"):
+            break
+        await asyncio.sleep(pause)
+    if waiting and state.get("guard") == "kept":
+        return {**result, "kept": True}         # it was kept, and only the word that it was got lost
+    said = {"undone": "After it, Pantheon could not reach the host, so the host put it back by itself.",
+            "undo_failed": "After it, Pantheon could not reach the host. The host tried to put it back and that "
+                           "failed, so look at it there.",
+            "failed": "The host refused it, so nothing was changed.",
+            }.get(str(state.get("guard")))
+    return {**{k: v for k, v in result.items() if k in ("output", "stderr")},
+            "error": said or f"After it, Pantheon could not reach “{host.get('name')}”. The host puts it back by "
+                             "itself, and has not answered yet.",
+            "exit_code": 1, "put_back": state.get("guard") == "undone", "unknown": said is None}
+
+
+def _pauses() -> Iterator[float]:
+    """How long to wait between tries to get back in, longer each time: `sshd`
+    since 9.8 stops answering an address that keeps failing to sign in
+    (`PerSourcePenalties`: 5 seconds a failure, refused from 15), and that would
+    shut Pantheon out after the host had put the way in back."""
+    pause = GUARD_RETRY_SECONDS
+    while True:
+        yield pause
+        pause = min(pause * 2, GUARD_RETRY_MOST)
+
+
+async def guard_problem(host: Dict[str, Any], *, root: bool = False) -> Optional[str]:
+    """Why `host` can't keep a timer now, or None: it does not answer, or its
+    change gate is from before it had one. Changes nothing."""
+    answer = await change(host, f"@state {'0' * 32}", root=root)
+    if answer.get("guard"):
+        return None
+    if answer.get("error") and answer.get("exit_code") != 127 and not str(answer.get("rule") or ""):
+        return str(answer["error"])
+    return (f"“{host.get('name')}” has an older change gate, which can't put a change back by itself. Run its "
+            "setup script there again (Settings → Host access).")
+
+
+def _lost(result: Dict[str, Any]) -> bool:
+    """Whether an answer says the way there broke rather than that the change
+    did: it may have run, and its timer may be going."""
+    return bool(result.get("error")) and not (result.get("refused") or result.get("held")
+                                              or result.get("allowed") is False
+                                              or result.get("refused_by") or result.get("rule"))
 
 
 async def verbs(host: Dict[str, Any]) -> Dict[str, Any]:

@@ -190,7 +190,8 @@ def test_the_vm_is_in_the_stack_and_the_old_overlays_add_no_second_host():
                                "workstation-vm-pairing:/workstation-pairing",
                                "${APP_DATA_DIR:-./data}/projects:/projects:z"]
     assert side["device_cgroup_rules"] == ["c 10:232 rwm"]
-    assert not side.get("privileged") and not side.get("cap_add") and not side.get("ports")
+    # `NET_ADMIN` in its own namespace, to close an out-of-band network (`B2791`).
+    assert not side.get("privileged") and side.get("cap_add") == ["NET_ADMIN"] and not side.get("ports")
     # Nothing is made until the workstation is switched on.
     assert "PANTHEON_WORKSTATION_VM_IMAGE=${PANTHEON_WORKSTATION_VM_IMAGE:-on_first_use}" in side["environment"]
     env = stack["services"]["pantheon"]["environment"]

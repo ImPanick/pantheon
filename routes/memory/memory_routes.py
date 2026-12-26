@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # routes/memory_routes.py
 from fastapi import APIRouter, Form, HTTPException, Request, UploadFile, File
+from starlette.concurrency import run_in_threadpool
 from typing import Dict, Any, Optional, List
 import asyncio
 import json
@@ -398,6 +399,10 @@ def setup_memory_routes(memory_manager: MemoryManager, session_manager: SessionM
                 session_id=form.get("session_id")
             )
 
+        # On a worker thread: it reads, compares and writes everybody's memories.
+        return await run_in_threadpool(_add_memory, request, memory_data)
+
+    def _add_memory(request: Request, memory_data: MemoryAddRequest) -> Dict[str, Any]:
         user = _owner(request)
         text = (memory_data.text or "").strip()
         if not text:
@@ -423,9 +428,8 @@ def setup_memory_routes(memory_manager: MemoryManager, session_manager: SessionM
             proposal = next((m for m in existing
                              if not memory_edges.is_committed(m)), None)
             if proposal is not None:
-                # `B1580`: it writes the store and its verdict row (`record_event`).
-                verdict = await asyncio.to_thread(commit_memory, memory_manager, proposal["id"],
-                                                  by=user, owner=user, memory_vector=memory_vector)
+                verdict = commit_memory(memory_manager, proposal["id"],
+                                        by=user, owner=user, memory_vector=memory_vector)
                 return {"ok": verdict["verdict"] == COMMIT_COMMITTED,
                         "count": len(user_mem),
                         "memory_id": proposal["id"],
@@ -1096,7 +1100,7 @@ def setup_memory_routes(memory_manager: MemoryManager, session_manager: SessionM
             # than re-deriving the same sentences from history the person just
             # asked us to forget. That is what makes the delete meaningful.
             _record_style_edit(memory_id, "deleted", user)
-        all_mem = [m for m in all_mem if m["id"] != memory_id]
+        all_mem[:] = [m for m in all_mem if m["id"] != memory_id]
         memory_manager.save(all_mem)
         # Sync vector index
         if memory_vector and memory_vector.healthy:

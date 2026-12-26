@@ -5,10 +5,11 @@
 import os
 import secrets
 from collections.abc import Mapping
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from starlette.routing import get_route_path
 
 from src import audit_context
@@ -92,6 +93,88 @@ def is_cors_preflight(method: str, headers) -> bool:
     401s the preflight and breaks every cross-origin browser/WebView client.
     Pure so it can be unit-tested without standing up the app."""
     return method == "OPTIONS" and "access-control-request-method" in headers
+
+
+#: Said to a page of another origin that sends a change with a person's cookie.
+ANOTHER_ORIGIN = ("This request came from a page that isn't Pantheon's, so nothing was changed. "
+                  "If you run that page, add its address to ALLOWED_ORIGINS.")
+
+_READS = frozenset({"GET", "HEAD", "OPTIONS"})
+_FORWARDING = ("x-forwarded-for", "x-forwarded-host", "x-real-ip", "forwarded")
+
+
+def sent_from_another_origin(method: str, headers: Mapping[str, str], allowed) -> bool:
+    """Whether a browser sent this change from a page that is not Pantheon's.
+
+    `SameSite=Lax` keeps the session cookie off a request from another *site*,
+    and a site is wider than an origin: another port of the same host, or a
+    neighbour under the same domain, is the same site, and a plain form there
+    needs no preflight. The browser says where a request came from in
+    `Sec-Fetch-Site`, which no proxy has a reason to touch, so that is the
+    answer wherever it is sent (https, and localhost).
+
+    Over plain HTTP it is not sent, and `Origin` against `Host` is all there
+    is. A proxy may have rewritten `Host`, so only the one mismatch a proxy
+    does not make is refused: the same host name on another port, with no sign
+    of a proxy. A request with neither header is a program, not a page.
+    `allowed` is `ALLOWED_ORIGINS`.
+    """
+    if method in _READS:
+        return False
+    origin = headers.get("origin") or ""
+    if origin and ("*" in allowed or origin in allowed):
+        return False
+    site = headers.get("sec-fetch-site")
+    if site:
+        return site in ("same-site", "cross-site")
+    if any(headers.get(h) for h in _FORWARDING):
+        return False
+    try:
+        page, here = urlsplit(origin), urlsplit("//" + (headers.get("host") or ""))
+        page_port = page.port or {"http": 80, "https": 443}.get(page.scheme)
+        return bool(page.hostname and here.port and page.hostname == here.hostname
+                    and page_port != here.port)
+    except ValueError:
+        return False
+
+
+#: The most a request may send before anyone is signed in. A sign-in is a few
+#: hundred bytes; an identity provider's SAML answer, with every group a person
+#: is in, some hundreds of kilobytes.
+SIGN_IN_BODY_MAX = 1024 * 1024
+TOO_LONG_TO_SIGN_IN = "That is longer than a sign-in can be."
+
+
+class SignInBodyLimit:
+    """Hold what the sign-in doors read to `SIGN_IN_BODY_MAX`.
+
+    `is_door(method, path)` names them. Every other route is behind the sign-in
+    check, which answers before a body is read; these answer anyone, and a route
+    that reads its body reads all of it into memory. Refused by the length it
+    says, or once it has sent more than that."""
+
+    def __init__(self, app, is_door):
+        self.app, self.is_door = app, is_door
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not self.is_door(scope["method"], get_application_route_path(scope)):
+            return await self.app(scope, receive, send)
+        taken = 0
+
+        async def held():
+            nonlocal taken
+            message = await receive()
+            taken += len(message.get("body") or b"")
+            if taken > SIGN_IN_BODY_MAX:
+                raise HTTPException(413, TOO_LONG_TO_SIGN_IN)
+            return message
+
+        said = next((v for k, v in scope.get("headers") or [] if k == b"content-length"), b"")
+        if said.isdigit() and int(said) > SIGN_IN_BODY_MAX:
+            answer = JSONResponse({"detail": TOO_LONG_TO_SIGN_IN}, status_code=413,
+                                  headers={"Connection": "close"})
+            return await answer(scope, receive, send)
+        await self.app(scope, held, send)
 
 
 def _internal_request_person(request: Request):
@@ -298,6 +381,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
+
+        # What the API answers is the caller's. A cache in front of the app (a
+        # tunnel's edge keeps a `.png` or `.pdf` it is told nothing about) may
+        # not keep it for whoever asks next; the browser still may. A response
+        # that says something itself keeps its own word.
+        if path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "private")
 
         is_https = (
             request.url.scheme == "https"

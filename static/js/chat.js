@@ -2376,8 +2376,21 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   // `B1741`. The two edges a steered row waits on. Both on `window`, as the
   // events are, and outside any function the harnesses slice out of this file.
   try {
-    window.addEventListener('pantheon:steer-applied', () => {
-      const landed = _queuedAgentRequests.filter(it => it && it.steering);
+    window.addEventListener('pantheon:steer-applied', (ev) => {
+      let landed = _queuedAgentRequests.filter(it => it && it.steering);
+      const steers = ev && ev.detail && ev.detail.steers;
+      if (Array.isArray(steers)) {
+        // Only the rows whose words this step picked up. One steered since is
+        // still on its way; taken off here, a run that ends without another
+        // step would leave its words nowhere.
+        const words = steers.map(t => String(t).trim());
+        landed = landed.filter(it => {
+          const at = words.indexOf(String(it.message || '').trim());
+          if (at < 0) return false;
+          words.splice(at, 1);
+          return true;
+        });
+      }
       if (!landed.length) return;
       for (const it of landed) _removeQueuedRequest(it.id);
       try { queuePanel.refresh(); } catch (_) {}
@@ -5627,6 +5640,20 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                 if (_rcNote && holder && holder.parentNode === _rcBox) _rcBox.insertBefore(_rcNote, holder);
                 uiModule.scrollHistory();
 
+              } else if (json.type === 'vm_work') {
+                if (_isBg) continue;
+                // `B2760`. The person asked for this job in the VM: said above
+                // the step that starts it there, where a reload draws it, and
+                // its screen comes up beside the chat so they can watch.
+                const _vmBox = document.getElementById('chat-history');
+                const _vmNote = renderAgentNote(_vmBox, json);
+                const _vmStep = [roundHolder, holder].find((h) => h && h.parentNode === _vmBox);
+                if (_vmNote && _vmStep) _vmBox.insertBefore(_vmNote, _vmStep);
+                uiModule.scrollHistory();
+                if (json.fresh && (json.state === 'watch' || json.state === 'asks')) {
+                  import('./workstationScreen.js').then((m) => m.showWork()).catch(() => {});
+                }
+
               } else if (json.type === 'mcp_unavailable') {
                 if (_isBg) continue;
                 // `B1326`. A registered MCP server is down: said before the
@@ -7392,6 +7419,14 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
             // `B917`: the skill notes, by the live stream's builder.
             rich = true;
             if (renderAgentNote(box, json)) uiModule.scrollHistory();
+          } else if (json.type === 'vm_work') {
+            // `B2760`: as the live arm draws it, above its step. The window is
+            // not opened again: a person who came back may have closed it.
+            rich = true;
+            const vmNote = renderAgentNote(box, json);
+            const vmStep = [roundHolder, holder].find((h) => h && h.parentNode === box);
+            if (vmNote && vmStep) box.insertBefore(vmNote, vmStep);
+            uiModule.scrollHistory();
           } else if (json.type === 'mcp_unavailable') {
             // `B1326`: as the live arm draws it, above the reply.
             rich = true;
@@ -8411,6 +8446,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     try { variants = JSON.parse(aiMsgElement.dataset.variants || '[]'); } catch(_) {}
     if (variants.length === 0) {
       // First regen — save the original as variant 0
+      _drawnHere.add(oldHtml);
       variants.push({ raw: oldRaw, html: oldHtml, label: 'original' });
     }
 
@@ -8471,6 +8507,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     const newHtml = msgElement.querySelector('.body')?.innerHTML || '';
     const varLabel = _pendingVariantLabel || 'regen';
     _pendingVariantLabel = null;
+    _drawnHere.add(newHtml);
     variants.push({ raw: newRaw, html: newHtml, label: varLabel });
 
     msgElement.dataset.variants = JSON.stringify(variants);
@@ -8564,11 +8601,15 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     }
   }
 
+  // The markup of versions this page drew itself: shown again as they stood,
+  // sources box and all. Any other version is drawn from its text.
+  const _drawnHere = new Set();
+
   function _switchVariant(msgElement, variants, newIdx) {
     if (newIdx < 0 || newIdx >= variants.length) return;
     const v = variants[newIdx];
     const body = msgElement.querySelector('.body');
-    if (body) body.innerHTML = v.html;
+    if (body) body.innerHTML = _drawnHere.has(v.html) ? v.html : chatRenderer.variantHtml(v);
     msgElement.dataset.raw = v.raw;
     msgElement.dataset.variantIndex = String(newIdx);
     if (window.hljs) {
@@ -9138,6 +9179,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     let variants = [];
     try { variants = JSON.parse(aiMsgElement.dataset.variants || '[]'); } catch(_) {}
     if (variants.length === 0) {
+      _drawnHere.add(oldHtml);
       variants.push({ raw: oldRaw, html: oldHtml, label: 'original' });
     }
 
@@ -9248,6 +9290,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         }
 
         // Save the new response as a variant
+        if (bodyEl) _drawnHere.add(bodyEl.innerHTML);
         variants.push({ raw: newText, html: bodyEl ? bodyEl.innerHTML : '', label: varLabel });
         aiMsgElement.dataset.variants = JSON.stringify(variants);
         aiMsgElement.dataset.variantIndex = String(variants.length - 1);

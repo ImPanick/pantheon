@@ -29,7 +29,7 @@ from src.tool_security import (
     non_admin_refusal,
     owner_is_admin,
 )
-from src.tool_capabilities import ToolRunSecurityContext, blocked_tool_result
+from src.tool_capabilities import ToolRunSecurityContext, asks_every_time, blocked_tool_result
 from src.tool_approvals import ExactToolApproval
 from src.tool_policy import ToolPolicy
 from src.constants import MAX_OUTPUT_CHARS, MAX_READ_CHARS, MAX_DIFF_LINES, DATA_DIR
@@ -184,9 +184,12 @@ def _is_install_record(resolved: str) -> bool:
     # `ssh/` holds the install's keys; `mcp_oauth/` holds the Gmail OAuth
     # client secret and refresh token (`MCP_OAUTH_DIR`); `labels/` and
     # `label-backups/` hold the label compartments and their backups
-    # (`B2427`). None is the agent's to read, list or search.
+    # (`B2427`); `retired/` holds the account and session files a migration
+    # replaced (`B2453`). None is the agent's to read, list or search.
+    from src.retired_stores import RETIRED_DIRNAME
     for private in (os.path.join(data, "ssh"), os.path.join(data, "mcp_oauth"),
-                    os.path.join(data, "labels"), os.path.join(data, "label-backups")):
+                    os.path.join(data, "labels"), os.path.join(data, "label-backups"),
+                    os.path.join(data, RETIRED_DIRNAME)):
         try:
             if target == private or os.path.commonpath([target, private]) == private:
                 return True
@@ -1359,6 +1362,20 @@ def _plan_mode_turn(disabled_tools) -> bool:
     return bool(ask and ask(WITHHELD_BY_PLAN_MODE))
 
 
+def cannot_run(block: Any, owner: Optional[str]) -> Optional[str]:
+    """`B2907`. Why a change to the person's machines could not run even with their yes,
+    or None. Anything that breaks here is left to the tool to say."""
+    try:
+        if block.tool_type == "infra":
+            from src.infra_plan import early
+        else:
+            from src.agent_tools.hosts_tools import early
+        return early(block.content, owner)
+    except Exception:  # noqa: BLE001
+        logger.debug("whether a change can run was not asked", exc_info=True)
+        return None
+
+
 def _host_play_call(content) -> bool:
     from src.agent_tools.hosts_tools import parse_args as _host_args
     args, _err = _host_args(content)
@@ -1546,6 +1563,27 @@ async def execute_tool_block(
         return _refused(block, {"error": held_back, "exit_code": 1, "blocked": True,
                                 "policy": "labels"}, session_id=session_id, owner=owner)
 
+    # `B2790`. Nothing but a console goes to an out-of-band network: asked of
+    # every call, an approved one and a hire's included.
+    # As the person it is for, whose own zones hold for it too (`B2797`).
+    from src import oob
+    asks_as = _tool_person.set(normalize_owner(owner))
+    try:
+        closed_off = await asyncio.to_thread(oob.call_refusal, getattr(block, "tool_type", None),
+                                             getattr(block, "content", None))
+    finally:
+        _tool_person.reset(asks_as)
+    if closed_off:
+        return _refused(block, {"error": closed_off, "exit_code": 1, "blocked": True,
+                                "policy": "out_of_band"}, session_id=session_id, owner=owner)
+    # `B2907`. What could not run whatever the person says is told to the model now,
+    # and never put in front of them as a thing to allow.
+    if not approval_claimed and getattr(block, "tool_type", None) in ("infra", "host"):
+        cannot = await asyncio.to_thread(cannot_run, block, owner)
+        if cannot:
+            return _refused(block, {"error": cannot, "exit_code": 1, "blocked": True, "policy": "cannot_run"},
+                            session_id=session_id, owner=owner)
+
     workstation_only = False
     # `B2681`. Inside an Autopilot window, a `play` of a playbook that removes
     # nothing runs without a card, within the window's limits; outside them
@@ -1637,6 +1675,7 @@ async def execute_tool_block(
                 if approval_claimed
                 else None
             ),
+            approved_card=exact_approval.pending.shown if approval_claimed else None,
             station_workspace=station_workspace,
             workstation_only=workstation_only,
         )
@@ -1721,6 +1760,7 @@ async def _execute_tool_block_impl(
     approved_document_id: Optional[str] = None,
     approved_document_version: Optional[int] = None,
     approved_document_digest: Optional[str] = None,
+    approved_card: Optional[Dict[str, Any]] = None,
     station_workspace: Optional[str] = None,
     workstation_only: bool = False,
 ) -> Tuple[str, Dict]:
@@ -1728,6 +1768,9 @@ async def _execute_tool_block_impl(
 
     `workstation_only`: Computer Use let this step run without a card because
     it runs inside the workstation (`B1725`), so it runs there or not at all.
+
+    `approved_card` is the card the person said yes to, as it was made, for a
+    tool held to what it showed (`B2727`).
 
     `station_workspace` is the workspace when it is a folder in the person's
     workstation (`B968`); a workspace on this machine is bound by the caller.
@@ -1991,9 +2034,15 @@ async def _execute_tool_block_impl(
         # map, whose words, and where a check runs.
         from src.agent_tools.infra_tools import command_line as _infra_line, run_infra
         desc = f"infra: {_infra_line(content)}"
-        result = await run_infra(content, owner=owner, session_id=session_id,
-                                 agent_id=getattr(tool_policy, "agent_id", None),
-                                 station_workspace=station_workspace)
+        if _plan_mode_turn(disabled_tools) and asks_every_time("infra", content):
+            # `B2727`, as a host fix (`B2673`): plan mode looks and does not change.
+            result = {"error": "infra: plan mode only reads. Put the change in the plan; "
+                               "it runs once the plan is approved.", "exit_code": 1}
+        else:
+            result = await run_infra(content, owner=owner, session_id=session_id,
+                                     agent_id=getattr(tool_policy, "agent_id", None),
+                                     station_workspace=station_workspace,
+                                     shown=approved_card)
     elif tool == "telemetry":
         # `B2595`. By name, with the owner: whether they may read telemetry.
         from src.agent_tools.telemetry_tools import command_line as _tel_line, run_telemetry

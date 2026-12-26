@@ -835,39 +835,80 @@ FUNCTION_TOOL_SCHEMAS = [
             # `B2722` (`src/agent_tools/infra_tools.py`).
             "name": "infra",
             "description": (
-                "The person's own map of their infrastructure, by the names they use: machines, what "
-                "runs inside them, services by port. list; show one (where it is, what is in it, the way "
-                "in); check that one is up, with what it runs in (no name: everything); add or update "
-                "from what the person says about their machines, outermost first; undo your last change; "
-                "remove (asks them). Give only what they said: anything else waits for their yes. A "
-                "login never goes here: they link one in Settings, My infrastructure."
+                "The person's own map of their infrastructure, by the names they use. list; show one; check that one is up (no name: "
+                "everything); add or update from what the person says, outermost first; undo your last "
+                "change; remove (asks them). addresses: split a network, size networks, or find a free address, "
+                "worked out exactly: use it, never do it in your head. Give only what they said: anything else waits for their yes. "
+                "Never a login: they link one on the Network page. read: a GET to a thing's web API, "
+                "signed in with its login. change: one plan across machines, which the person sees and "
+                "approves before it runs. zones: what the person drew and what of it is not in place, with how to "
+                "plan it; only a plan they approve changes a zone's edge. "
+                "Look first; never guess a command, a path or a port."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string",
-                               "enum": ["list", "show", "check", "add", "update", "undo", "remove"],
-                               "description": "What to do."},
+                               "enum": ["list", "show", "zones", "check", "read", "addresses", "rehearse", "change", "add",
+                                        "update",
+                                        "undo", "remove"]},
                     "name": {"type": "string", "description": "What the person calls it."},
                     "address": {"type": "string",
-                                "description": "add, update: its IP or host name. Leave out for a service at "
-                                               "the address of what it is inside."},
-                    "port": {"type": "integer", "description": "add, update: the port it answers on."},
-                    "inside": {"type": "string",
-                               "description": "add, update: the name of the machine it runs in."},
+                                "description": "Leave out for a service at the address of what it is inside."},
+                    "port": {"type": "integer"},
+                    "inside": {"type": "string", "description": "The name of what it runs in."},
                     "kind": {"type": "string",
-                             "description": "add, update: what it is: internet, cloud, site, firewall, "
-                                            "router, switch, wifi, server, hypervisor, storage, vm, "
-                                            "container, database, service, computer, phone, camera, "
-                                            "printer, power, device, or the person's own word."},
-                    "connects": {"type": "array", "items": {"type": "string"},
-                                 "description": "add, update: names of what it is cabled or linked to."},
-                    "scheme": {"type": "string", "enum": ["https", "http", "tcp", "udp"],
-                               "description": "add, update: how it is spoken to; tcp and udp are not web pages."},
-                    "path": {"type": "string",
-                             "description": "add, update: the page a check reads, like /api/health."},
-                    "notes": {"type": "string", "description": "add, update: a note, in the person's words."},
-                    "new_name": {"type": "string", "description": "update: rename it."},
+                             "description": "firewall, router, switch, server, hypervisor, vm, container, storage, "
+                                            "service or such, or the person's own word."},
+                    "connects": {"type": "array", "items": {"type": "string"}},
+                    "scheme": {"type": "string", "enum": ["https", "http", "tcp", "udp"]},
+                    "path": {"type": "string"},
+                    "notes": {"type": "string"},
+                    "new_name": {"type": "string", "description": "To rename it."},
+                    "request": {"type": "string", "description": "read: like GET /api/status."},
+                    "find": {"type": "string", "description": "read: keep only the rows of a long answer that hold this word."},
+                    "network": {"type": "string", "description": "addresses: like 10.0.0.0/24. Alone: who uses it and what is free."},
+                    "parts": {"type": "integer", "description": "addresses: how many equal networks to split it into."},
+                    "sizes": {"type": "array", "items": {"type": "string"},
+                              "description": "addresses: machines each network must hold, like [\"office 100\", \"50\"]."},
+                    "title": {"type": "string", "description": "change: what it gets the person."},
+                    "say": {"type": "string",
+                            "description": "read: one line that only looks, on the thing's console."},
+                    "drawing": {"type": "array", "items": {"type": "string"},
+                                "description": "change: the zones it puts in place."},
+                    "by_hand": {"type": "array", "items": {"type": "string"},
+                                "description": "change: what is left for the person, where there is no way in."},
+                    "steps": {
+                        "type": "array",
+                        "items": {"type": "object", "properties": {
+                            "on": {"type": "string", "description": "The thing's name on the map."},
+                            "do": {"type": "string",
+                                   "description": "One command, run on that machine or the one it runs in."},
+                            "request": {"type": "string",
+                                        "description": "Or a request to its web API, like POST /api/rules, signed "
+                                                       "in as it is sent; {user}, {secret} and {otp} in headers or "
+                                                       "body say where."},
+                            "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+                            "body": {},
+                            "form": {"type": "boolean"},
+                            "save": {"type": "object", "additionalProperties": {"type": "string"},
+                                     "description": "{\"rule\": \"data.id\"} keeps that value as {rule} for later steps."},
+                            "undo": {"description": "The command or request that puts it back. A firewall, route, "
+                                                    "interface or SSH needs one."},
+                            "type": {"type": "array", "items": {"type": "string"},
+                                     "description": "Lines typed on its console, rehearsed on a spare first (rehearse)."},
+                            "moves": {"type": "object", "properties": {"on": {"type": "string"}, "address": {"type": "string"}},
+                                      "description": "What has another address after this step."},
+                            "why": {"type": "string"},
+                        }, "required": ["on"]},
+                    },
+                    "add": {"type": "array", "description": "change: what will be new on the map.",
+                            "items": {"type": "object", "properties": {
+                                "name": {"type": "string"}, "inside": {"type": "string"},
+                                "address": {"type": "string"}, "port": {"type": "integer"},
+                                "kind": {"type": "string"}}, "required": ["name"]}},
+                    "check": {"type": "array", "items": {"type": "string"},
+                              "description": "change: names that must be up after, or it is put back."},
                 },
                 "required": ["action"]
             }
@@ -881,10 +922,12 @@ FUNCTION_TOOL_SCHEMAS = [
             "description": (
                 "Ask one of the person's own machines how it is, and propose a fix. hosts lists "
                 "the hosts you may reach; verbs lists the questions a host answers; diagnose asks "
-                "one: a verb (disk, memory, processes, failed, service, journal, errors, kernel, "
-                "listening, containers, container_logs, zfs, smart, proxmox and more) and at most "
-                "one argument (a service, a container, a disk, or a time back like 6h); it only "
-                "reads. fix proposes a change: found (one line, with the evidence), steps (the "
+                "one: a verb and at most one arg; it only reads. Verbs: disk, biggest, memory, load, "
+                "failed, service, journal, errors, log_search, updates, certificates, backups, time, "
+                "timers, config, sign_ins, containers, container_logs, guests, cluster, proxmox, pods, "
+                "pools, raid, smart, mounts, interfaces, links, nic, routes, neighbours, lldp, firewall, "
+                "leases, connects (arg 10.0.0.5:443: can this machine reach it), ping, trace, lookup, "
+                "certificate, sensors, hardware, ups and more. fix proposes a change: found (one line, with the evidence), steps (the "
                 "exact commands, in order) and check (a diagnose verb that proves it worked); the "
                 "person approves it before anything runs, every time. playbooks lists a host's "
                 "named fixes; play proposes one: playbook, params (each from its listed choices) "
@@ -909,7 +952,7 @@ FUNCTION_TOOL_SCHEMAS = [
                              "description": "A host's name, when there is more than one."},
                     "verb": {"type": "string", "description": "diagnose: the question, like disk."},
                     "arg": {"type": "string",
-                            "description": "diagnose: a service, container, disk or time back, when the verb takes one."},
+                            "description": "diagnose: a service, container, disk, address, address:port or time back, when the verb takes one."},
                 },
                 "required": ["action"]
             }
@@ -1255,7 +1298,11 @@ FUNCTION_TOOL_SCHEMAS = [
                 "left to right and y from 0 to {max_y} top to bottom. Use it for anything a person "
                 "does at a computer with a mouse and keyboard — web pages in its Firefox, "
                 "apps, forms, settings, dialogs. Running commands and reading or writing "
-                "files is quicker with bash, python and the file tools. If a person has "
+                "files is quicker with bash, python and the file tools, unless the person asked "
+                "for the work to be done in the VM, where they can watch it. `power_status`, "
+                "`power_on`, `power_off` and `restart` are the VM's own switch: an off VM turns "
+                "on by itself when you act on it, and `restart` answers with the screen once it "
+                "is back. They need no approval; the person is told. If a person has "
                 "taken over the screen the action is refused; ask them or wait. "
                 "The phone also has its controls, as on its window: `press` a key, "
                 "`rotate`, `fold` or `unfold` a foldable, `open_url`, and `use_device` "
@@ -1315,6 +1362,9 @@ FUNCTION_TOOL_SCHEMAS = [
                                               "which takes a while; the result says so."},
                     "url": {"type": "string",
                             "description": "open_url: the web address to open on the phone."},
+                    "anyway": {"type": "boolean",
+                               "description": "power_off, restart: go ahead although windows or jobs of "
+                                              "yours are open. Save what matters first."},
                 },
                 "required": ["action"]
             }
@@ -2288,6 +2338,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "body": {"type": "string", "description": "Email body text"},
                     "cc": {"type": "string", "description": "CC recipients, comma-separated"},
                     "bcc": {"type": "string", "description": "BCC recipients, comma-separated"},
+                    "send_at": {"type": "string", "description": "Send later, at this time: ISO 8601 with UTC offset"},
                     "account": {"type": "string", "description": "Optional account name/email/id from list_email_accounts, e.g. Gmail or user@example.com"},
                 },
                 "required": ["to", "subject", "body"]
@@ -2367,7 +2418,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "reply_to_email",
-            "description": "SEND a reply email immediately by UID. Do not use this when the user asks to write/draft/open/start a reply; use ui_control action=open_email_reply with body instead so the user can review. Only use when the user explicitly says to send now. Use the exact UID from the latest read_email/list_emails result; never invent UID 1. Threads automatically with In-Reply-To/References headers, prefixes Re: on the subject, and replies to the original sender — set reply_all=true to also CC the original To/Cc recipients.",
+            "description": "SEND a reply email immediately by UID. Do not use this when the user asks to write/draft/open/start a reply; use ui_control action=open_email_reply with body instead so the user can review. Only use when the user explicitly says to send, now or at a time they name (send_at). Use the exact UID from the latest read_email/list_emails result; never invent UID 1. Threads automatically with In-Reply-To/References headers, prefixes Re: on the subject, and replies to the original sender — set reply_all=true to also CC the original To/Cc recipients.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2375,6 +2426,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "body": {"type": "string", "description": "Reply body text"},
                     "reply_all": {"type": "boolean", "description": "Reply to all recipients rather than only the sender (default: false)", "default": False},
                     "folder": {"type": "string", "description": "IMAP folder (default: INBOX)", "default": "INBOX"},
+                    "send_at": {"type": "string", "description": "Send later, at this time: ISO 8601 with UTC offset"},
                     "account": {"type": "string", "description": "Optional account name/email/id from list_email_accounts, especially when the UID came from a non-default mailbox"},
                 },
                 "required": ["uid", "body"]

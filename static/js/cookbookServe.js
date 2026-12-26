@@ -1138,8 +1138,8 @@ function _rerenderCachedModels() {
     const shortName = m.repo_id.split('/').pop() || m.repo_id;
     const hfLink = m.repo_id.includes('/') ? `https://huggingface.co/${m.repo_id}` : '';
     const metaParts = [];
-    if (m.repo_id.includes('/')) metaParts.push(m.repo_id.split('/')[0]);
-    metaParts.push(m.size);
+    if (m.repo_id.includes('/')) metaParts.push(esc(m.repo_id.split('/')[0]));
+    metaParts.push(esc(String(m.size ?? '')));
     if (m.path) {
       metaParts.push(`<span style="opacity:0.7;">${esc(m.path)}</span>`);
     }
@@ -1152,7 +1152,7 @@ function _rerenderCachedModels() {
     const _isDlActive = _isDownloading ? _isActivelyDownloading(m.repo_id) : false;
     const _isFavorite = favorites.has(String(m.repo_id || ''));
     const isSelectMode = document.getElementById('hwfit-cache-select')?.classList.contains('active');
-    html += `<div class="doclib-card memory-item${_isFavorite ? ' memory-pinned cookbook-serve-favorite-model' : ''}" data-repo="${esc(m.repo_id)}" data-tag="${m._tag || ''}" data-family="${m._family || ''}" style="cursor:pointer;">`;
+    html += `<div class="doclib-card memory-item${_isFavorite ? ' memory-pinned cookbook-serve-favorite-model' : ''}" data-repo="${esc(m.repo_id)}" data-tag="${esc(m._tag || '')}" data-family="${esc(m._family || '')}" style="cursor:pointer;">`;
     html += `<span class="serve-select-cb memory-select-dot" style="display:${isSelectMode ? 'inline-block' : 'none'};cursor:pointer;"></span>`;
     html += `<div style="flex:1;min-width:0;">`;
     const _mc = modelColor(m.repo_id) || '';
@@ -4133,7 +4133,7 @@ function _renderCachedModelsData(list, data, host) {
       for (const [fam, count] of sortedFamilies) {
         const logo = providerLogo(fam);
         const logoHtml = logo ? `<span style="width:12px;height:12px;display:inline-flex;align-items:center;vertical-align:-2px;margin-right:2px;opacity:0.6;">${logo}</span>` : '';
-        tagHtml += `<button class="memory-cat-chip" data-serve-tag="fam:${fam}">${logoHtml}${fam} (${count})</button>`;
+        tagHtml += `<button class="memory-cat-chip" data-serve-tag="fam:${esc(fam)}">${logoHtml}${esc(fam)} (${count})</button>`;
       }
     }
     tagContainer.innerHTML = tagHtml;

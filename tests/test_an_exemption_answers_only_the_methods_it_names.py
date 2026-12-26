@@ -126,7 +126,8 @@ def test_the_two_writes_need_a_session_and_the_reads_do_not(answered):
     anon = answered["anonymous"]
     assert anon["POST /api/auth/settings"] == 401
     assert anon["POST /api/auth/features"] == 401
-    # The pre-login page still reads both.
+    # The sign-in page may ask both; the settings answer tells a stranger nothing
+    # (`test_the_settings_answer_holds_nothing_that_is_somebody_elses.py`).
     assert anon["GET /api/auth/settings"] == 200
     assert anon["GET /api/auth/features"] == 200
 

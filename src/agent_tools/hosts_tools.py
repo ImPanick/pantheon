@@ -102,7 +102,12 @@ def parse_args(content: Any) -> Tuple[Dict[str, Any], Optional[str]]:
         if arg not in (None, ""):
             arg = str(arg).strip()
             if any(c.isspace() for c in arg) or len(arg) > 128:
-                return {}, "“arg” is one word: a service, a container, a disk or a time back like 6h."
+                return {}, ("“arg” is one word: a service, a container, a disk, an address, an address and port, "
+                            "or a time back like 6h.")
+            # `B2902`. `connects 10.0.0.5` with the port beside it is one place said in two.
+            port = str(raw.get("port") or "").strip()
+            if port.isdigit() and not arg.endswith(f":{port}"):
+                arg = f"[{arg}]:{port}" if ":" in arg else f"{arg}:{port}"
             out["arg"] = arg
     return out, None
 
@@ -128,6 +133,8 @@ def _parse_fix(raw: Dict[str, Any], out: Dict[str, Any]) -> Tuple[Dict[str, Any]
         if not text or "\n" in text or "\r" in text or len(text) > MAX_STEP_CHARS:
             return {}, (f"Each step is one command on one line, at most {MAX_STEP_CHARS} characters; "
                         "split a script into steps.")
+        if text.startswith("@"):
+            return {}, "Each step is a command, and none starts with “@”."
         clean.append(text)
     if len(clean) > MAX_STEPS:
         return {}, f"A fix has at most {MAX_STEPS} steps; propose the first ones and the rest after."
@@ -190,6 +197,9 @@ def step_tag(command: str) -> str:
     return "destructive" if _command_reading("bash", command)[0] is not None else "reversible"
 
 
+NOT_THEIRS = "This account may not change “{name}”. Its owner, holding “Fix hosts”, or an admin approves fixes."
+
+
 def card_summary(content: Any) -> Optional[Dict[str, Any]]:
     """What the approval card shows for a fix (`B2672`): the header, the
     finding, each step with its tag, and the check. None for anything else."""
@@ -209,6 +219,31 @@ def card_summary(content: Any) -> Optional[Dict[str, Any]]:
             "steps": [{"command": c, "tag": t} for c, t in zip(args["steps"], tags)],
             "check": f"{check['verb']} {check['arg']}".strip() if check else "",
             "approve_label": "Resolve all" if len(args["steps"]) > 1 else "Approve"}
+
+
+def early(content: Any, owner: Optional[str]) -> Optional[str]:
+    """`B2907`. Why a fix can't run, before a card is shown for it, or None: it is not
+    one, no such host is theirs, or this account may not change it."""
+    from src import hosts as H
+    args, problem = parse_args(content)
+    if problem:
+        return problem
+    if args["action"] not in CHANGES or not H.may_use(owner):
+        return None                     # said by the tool itself, which asks nobody first
+    admin = _admin(owner)
+    try:
+        host = H.pick(args.get("host"), owner, admin=admin, look=False)
+    except H.HostError as exc:
+        return str(exc)
+    if host is None:
+        return "That host is not here any more."
+    if args["action"] == "play":
+        problem = rendered(args, host)[1]
+        if problem:
+            return problem
+    if not H.may_change(host, owner, admin=admin):
+        return NOT_THEIRS.format(name=host["name"])
+    return None
 
 
 def describe(args: Dict[str, Any]) -> str:
@@ -253,7 +288,12 @@ def hosts_text(hosts) -> str:
 
 def verbs_text(name: str, listed) -> str:
     lines = [f"“{name}” answers these questions (diagnose with “verb”, and “arg” where it takes one):"]
-    for v in listed or []:
+    from netagent.diag import PERSONS
+    area = None
+    for v in (v for v in listed or [] if v.get("verb") not in PERSONS):
+        if v.get("area") and v["area"] != area:       # a table from before `B2902` names no area
+            area = v["area"]
+            lines.append(f"{area}:")
         arg = f" [{v.get('arg')}: {v.get('arg_words')}{'' if v.get('required') else ', optional'}]" \
             if v.get("arg") else ""
         lines.append(f"- {v.get('verb')}{arg}: {v.get('says')}")
@@ -297,7 +337,8 @@ async def run_host(content: Any, *, owner: Optional[str],
         listed = await asyncio.to_thread(H.list_hosts, owner, admin=admin, include_disabled=False)
         return {"output": hosts_text(listed), "exit_code": 0}
     try:
-        host = await asyncio.to_thread(H.pick, args.get("host"), owner, admin=admin)
+        host = await asyncio.to_thread(H.pick, args.get("host"), owner, admin=admin,
+                                       look=action not in CHANGES)
     except H.HostError as exc:
         return {"error": str(exc), "exit_code": 1}
     if host is None:
@@ -325,13 +366,13 @@ async def run_host(content: Any, *, owner: Optional[str],
 
 def _audit(host: Dict[str, Any], owner: Optional[str], agent_id: Optional[str], step: int,
            command: str, result: Dict[str, Any], playbook: Optional[str] = None,
-           autopilot: Optional[Dict[str, Any]] = None) -> None:
+           autopilot: Optional[Dict[str, Any]] = None, tier: str = "change") -> None:
     """One step of a fix, in the hash-chained audit: the host, the exact
     command, who approved it (the person whose turn ran it), its exit code."""
     from src.events import record_access_audit
     record_access_audit("host_change", actor=owner or "", actor_id=str(agent_id or ""),
                         subject="host", subject_id=str(host.get("id") or ""),
-                        detail={"host": host.get("name"), "tier": "change", "step": step,
+                        detail={"host": host.get("name"), "tier": tier, "step": step,
                                 "command": command[:MAX_STEP_CHARS],
                                 "approved_by": (f"autopilot (window {autopilot['window_id']}, "
                                                 f"turned on by {autopilot['created_by']})"
@@ -349,9 +390,9 @@ async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optiona
     stopping at the first that fails; then the check."""
     from src import hosts as H
     if not await asyncio.to_thread(H.may_change, host, owner, admin=admin):
-        return {"error": f"This account may not change “{host['name']}”. Its owner, holding “Fix hosts”, "
-                         "or an admin approves fixes.", "exit_code": 1}
+        return {"error": NOT_THEIRS.format(name=host["name"]), "exit_code": 1}
     from src import host_autopilot as AP
+    from src.device_secrets import said
     held = AP.current_claim.get()
     if held is not None and (held.get("host_id") != host.get("id") or args.get("action") != "play"):
         held = None     # a claim is for its own play on its own host
@@ -366,6 +407,8 @@ async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optiona
         result = await H.change(host, command)
         await asyncio.to_thread(_audit, host, owner, agent_id, n, command, result,
                                 args.get("playbook_id"), held)
+        # What a command prints may hold a password, as a log may (`hosts._shaped`).
+        result = {**result, **{k: said(result[k]) for k in ("output", "stderr", "error") if isinstance(result.get(k), str)}}
         code = result.get("exit_code")
         if result.get("error") or code not in (0,):
             refused = bool(result.get("refused") or result.get("held") or result.get("allowed") is False)

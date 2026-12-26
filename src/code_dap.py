@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from src.background_tasks import spawn_tracked
 from src.code_lsp import parse_frames
 
 logger = logging.getLogger(__name__)
@@ -1009,7 +1010,7 @@ class Session:
             return
         if command == "startDebugging":
             await self._respond(req, {})
-            asyncio.ensure_future(self._child(args))
+            spawn_tracked(self._child(args))
             return
         await self._respond(req, message=f"Pantheon does not answer {command}.")
 
@@ -1394,7 +1395,7 @@ async def run_to(account: str, sid: str, rel: str, line: int) -> None:
                         await s.send_breakpoints(rel)
                     except DapError as e:
                         logger.debug("breakpoints not put back: %s", e.message)
-        asyncio.ensure_future(restore())
+        spawn_tracked(restore())
 
 
 # ── what a stop looks like, in words (the agent's view) ────────────────────

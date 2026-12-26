@@ -15,6 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Body, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from core.middleware import require_operator
 from src.auth_helpers import require_authenticated_request, require_user
@@ -68,10 +69,12 @@ async def _as_owner(request: Request, owner: str, fn, *args, **kwargs):
     request.state.current_user = owner
     request.state.api_token = False
     try:
-        result = fn(*args, **kwargs)
-        if asyncio.iscoroutine(result):
-            result = await result
-        return result
+        if asyncio.iscoroutinefunction(fn):
+            return await fn(*args, **kwargs)
+        # A plain `def` handler is one its own route runs on a worker thread
+        # (`B1609`): it reads files or the database, so not on the event loop.
+        result = await run_in_threadpool(fn, *args, **kwargs)
+        return await result if asyncio.iscoroutine(result) else result
     finally:
         request.state.current_user = orig
         if orig_api_token is None:
@@ -881,29 +884,31 @@ def setup_codex_routes(
         # Write into cookbook_state.json.
         import time as _t, json as _json
         from core.atomic_io import atomic_write_json
+        from core.shared_store import holding
         from pathlib import Path as _Path
         cookbook_state_path = _Path(COOKBOOK_STATE_FILE)
-        try:
-            state = _json.loads(cookbook_state_path.read_text(encoding="utf-8"))
-        except Exception:
-            state = {}
-        tasks = state.setdefault("tasks", [])
-        if any(isinstance(t, dict) and t.get("sessionId") == sess for t in tasks):
-            return {"ok": True, "already_tracked": True, "session_id": sess}
-        tasks.append({
-            "id": sess, "sessionId": sess,
-            "name": model.split("/")[-1] if "/" in model else model,
-            "type": "serve", "status": "running",
-            "output": f"Adopted externally-launched session {sess!r} on {host or 'local'}.",
-            "ts": int(_t.time() * 1000),
-            "payload": {"repo_id": model, "remote_host": host, "_cmd": "(adopted — launched outside cookbook)", "port": int(port)},
-            "remoteHost": host, "sshPort": "", "platform": "linux",
-            "_serveReady": False, "_endpointAdded": False, "_adoptedExternally": True,
-        })
-        try:
-            atomic_write_json(cookbook_state_path, state)
-        except Exception as exc:
-            raise HTTPException(500, f"state write failed: {exc}")
+        with holding(cookbook_state_path):
+            try:
+                state = _json.loads(cookbook_state_path.read_text(encoding="utf-8"))
+            except Exception:
+                state = {}
+            tasks = state.setdefault("tasks", [])
+            if any(isinstance(t, dict) and t.get("sessionId") == sess for t in tasks):
+                return {"ok": True, "already_tracked": True, "session_id": sess}
+            tasks.append({
+                "id": sess, "sessionId": sess,
+                "name": model.split("/")[-1] if "/" in model else model,
+                "type": "serve", "status": "running",
+                "output": f"Adopted externally-launched session {sess!r} on {host or 'local'}.",
+                "ts": int(_t.time() * 1000),
+                "payload": {"repo_id": model, "remote_host": host, "_cmd": "(adopted — launched outside cookbook)", "port": int(port)},
+                "remoteHost": host, "sshPort": "", "platform": "linux",
+                "_serveReady": False, "_endpointAdded": False, "_adoptedExternally": True,
+            })
+            try:
+                atomic_write_json(cookbook_state_path, state)
+            except Exception as exc:
+                raise HTTPException(500, f"state write failed: {exc}")
         return {"ok": True, "session_id": sess, "host": host or "local"}
 
     return router

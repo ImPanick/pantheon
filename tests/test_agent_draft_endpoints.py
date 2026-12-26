@@ -31,14 +31,14 @@ def db(tmp_path, monkeypatch):
 
 
 def _stage(db, sid, owner, *, created_at="2025-01-01T00:00:00", status="agent_draft",
-           to="a@example.test", cc=None, bcc=None, subject="Subject", body="Body"):
+           to="a@example.test", cc=None, bcc=None, subject="Subject", body="Body", send_at="9999-12-31T00:00:00"):
     conn = sqlite3.connect(db)
     conn.execute(
         """INSERT INTO scheduled_emails
            (id, to_addr, cc, bcc, subject, body, attachments, send_at, created_at,
             status, account_id, owner)
-           VALUES (?, ?, ?, ?, ?, ?, '[]', '2999-01-01T00:00:00', ?, ?, 'gmail', ?)""",
-        (sid, to, cc, bcc, subject, body, created_at, status, owner),
+           VALUES (?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, 'gmail', ?)""",
+        (sid, to, cc, bcc, subject, body, send_at, created_at, status, owner),
     )
     conn.commit()
     conn.close()
@@ -195,12 +195,12 @@ async def test_approve_makes_the_poller_pick_it_up(db, handlers):
     """The staged row has a far-future `send_at` the poller never reaches, so
     flipping the status alone would leave it exactly as stuck as before."""
     _stage(db, "d1", "alice")
-    assert _status(db, "d1")[1].startswith("2999")
+    assert _status(db, "d1")[1].startswith("9999")
     out = await _call(handlers["approve"], sid="d1", owner="alice")
     assert out["success"] is True
     status, send_at = _status(db, "d1")
     assert status == "pending"
-    assert not send_at.startswith("2999")
+    assert not send_at.startswith("9999")
     assert send_at <= utcnow_naive().isoformat()
 
 

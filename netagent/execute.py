@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from netagent import guard
+from netagent.change import finish
 
 logger = logging.getLogger("netagent.execute")
 
@@ -207,19 +208,14 @@ def run(command: str, *, policy: ExecPolicy, elevated: bool = False,
         else:
             argv = _argv(command)
 
-        completed = subprocess.run(
-            argv, cwd=workdir, timeout=limit, capture_output=True, text=True,
-            errors="replace",
-            # The agent's own environment, not Pantheon's. A command on the host
-            # has no business seeing the server's API keys.
-            env={**os.environ},
-        )
-        stdout, stderr = completed.stdout or "", completed.stderr or ""
+        # The agent's own environment, not Pantheon's. A command on the host
+        # has no business seeing the server's API keys.
+        code, stdout, stderr = finish(argv, limit, env={**os.environ}, cwd=workdir)
         if elevated and out_file:
             stdout = _read_beside(out_file, ".out") or stdout
             stderr = _read_beside(out_file, ".err") or stderr
         return {
-            "allowed": True, "exit_code": completed.returncode,
+            "allowed": True, "exit_code": code,
             "stdout": _truncate(stdout), "stderr": _truncate(stderr),
             "elevated": bool(elevated),
             "elapsed_ms": int((time.monotonic() - started) * 1000),

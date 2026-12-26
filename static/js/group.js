@@ -98,7 +98,7 @@ function _initGroupTab() {
     charSel.dataset.selectionType = "character"
     charSel.style.cssText = 'font-size:11px;flex:1;height:26px;';
     charSel.innerHTML = '<option value="">Empty...</option>' +
-      characters.map(c => '<option value="' + c.id + '">' + uiModule.esc(c.name) + '</option>').join('');
+      characters.map(c => '<option value="' + uiModule.esc(String(c.id)) + '">' + uiModule.esc(c.name) + '</option>').join('');
 
     const modelSel = document.createElement('select');
     modelSel.className = 'preset-input';
@@ -106,7 +106,7 @@ function _initGroupTab() {
     modelSel.dataset.selectionType = "model"
     modelSel.style.cssText = 'font-size:11px;flex:1;height:26px;';
     modelSel.innerHTML = '<option value="">Model…</option>' +
-      models.map(m => '<option value="' + m.mid + '">' + uiModule.esc(m.display) + '</option>').join('');
+      models.map(m => '<option value="' + uiModule.esc(String(m.mid)) + '">' + uiModule.esc(m.display) + '</option>').join('');
 
     // Auto-add when model is selected
     modelSel.addEventListener('change', () => {
@@ -242,7 +242,7 @@ function _initGroupTab() {
           && characters.findIndex((char) => char.id === chosenCharacter) !== -1;
 
         characterSelection.innerHTML = '<option value="">Empty...</option>' +
-          characters.map(c => '<option value="' + c.id + '">' + uiModule.esc(c.name) + '</option>').join('');
+          characters.map(c => '<option value="' + uiModule.esc(String(c.id)) + '">' + uiModule.esc(c.name) + '</option>').join('');
         if (isChosenCharacterExisting) {
           characterSelection.value = chosenCharacter;
         }
@@ -258,7 +258,7 @@ function _initGroupTab() {
           && models.findIndex((model) => model.mid === chosenModel) !== -1;
 
         modelSelection.innerHTML = '<option value="">Model…</option>' +
-          models.map(m => '<option value="' + m.mid + '">' + uiModule.esc(m.display) + '</option>').join('');
+          models.map(m => '<option value="' + uiModule.esc(String(m.mid)) + '">' + uiModule.esc(m.display) + '</option>').join('');
         if (isChosenModelExisting) {
           modelSelection.value = chosenModel;
         }

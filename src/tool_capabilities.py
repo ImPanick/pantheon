@@ -247,7 +247,9 @@ _register(
     # the services on it whether they are up (at the map's addresses, never
     # the model's: a brokered read, as `host` is), and changing it. Each call
     # is classified by its action (`_ACTION_CAPABILITIES`); what a service
-    # answers is outside content.
+    # answers is outside content. A `change` is a plan on the machines
+    # themselves (`B2727`), which its own card asks for every time
+    # (`asks_every_time`, `_infra_change_capabilities`).
     {"infra"},
     ToolEffect.READ_PRIVATE,
     ToolEffect.BROKERED_NETWORK_READ,
@@ -1110,9 +1112,13 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                                     "use_template": "fill", "fill_template": "fill"}),
         # `B2722`. `infra`'s spellings; the tool reads them from here.
         "infra": MappingProxyType({"status": "check", "ping": "check", "health": "check", "map": "list",
-                                   "get": "show", "view": "show", "create": "add", "new": "add",
-                                   "edit": "update", "change": "update", "delete": "remove",
-                                   "revert": "undo"}),
+                                   "zone": "zones", "drawing": "zones", "get": "show", "view": "show", "create": "add", "new": "add",
+                                   "edit": "update", "delete": "remove", "revert": "undo",
+                                   "plan": "change", "apply": "change", "deploy": "change", "fix": "change",
+                                   "request": "read", "fetch": "read", "ask": "read",
+                                   "subnet": "addresses", "subnets": "addresses", "split": "addresses",
+                                   "free_address": "addresses", "address": "addresses",
+                                   "trial": "rehearse", "dry_run": "rehearse"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
         "ledger_table": MappingProxyType(
             {"create": "add", "new": "add", "post": "add", "record": "add",
@@ -1256,10 +1262,20 @@ def _action_from_content(tool_name: str, content: Any) -> str | None:
 # after untrusted content (the tool's own classification above). The result
 # stays `EXTERNAL_UNTRUSTED`: what the screen shows is still a stranger's page.
 _OBSERVE_ONLY_ACTIONS: Mapping[str, frozenset[str]] = MappingProxyType({
-    "computer": frozenset({"screenshot", "wait", "usb_status"}),
+    "computer": frozenset({"screenshot", "wait", "usb_status", "power_status"}),
 })
+#: `B2762`. The power switch of the person's own VM. It changes what is on their
+#: screen and nothing else of theirs: the disk is kept, no one else's machine is
+#: reached, and the run's own open work is asked about before it is closed.
+POWER_ACTIONS = frozenset({"power_on", "power_off", "restart", "reboot", "power_cycle"})
+#: How a reading of a command nobody can follow opens (`src/shell_reading.py`).
+UNREADABLE = "it cannot be read"
 _OBSERVE_ONLY_CAPABILITIES = _capabilities(
     ToolEffect.READ_WORKSPACE,
+    result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
+)
+_POWER_CAPABILITIES = _capabilities(
+    ToolEffect.UI_SIDE_EFFECT,
     result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
 )
 
@@ -1342,13 +1358,25 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
     # `DESTRUCTIVE`), though it can be undone.
     "infra": MappingProxyType({
         "list": _capabilities(ToolEffect.READ_PRIVATE),
+        "zones": _capabilities(ToolEffect.READ_PRIVATE),        # `B2788`
         "show": _capabilities(ToolEffect.READ_PRIVATE),
         "check": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        # `B2903`. It asks machines who they have spoken to, and only the
+        # addresses in their answers reach the model, never their words.
+        "addresses": _capabilities(ToolEffect.READ_PRIVATE, ToolEffect.BROKERED_NETWORK_READ),
         "add": _capabilities(ToolEffect.WRITE_PRIVATE),
         "update": _capabilities(ToolEffect.WRITE_PRIVATE),
         "undo": _capabilities(ToolEffect.WRITE_PRIVATE),
         "remove": _capabilities(ToolEffect.WRITE_PRIVATE, ToolEffect.DESTRUCTIVE),
+        # `B2727`. A GET of a mapped thing's own web API, and a plan that
+        # changes things (its widest: `_infra_change_capabilities` narrows it).
+        "read": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
+                              result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        "change": _capabilities(ToolEffect.EXTERNAL_SIDE_EFFECT, ToolEffect.DESTRUCTIVE,
+                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        "rehearse": _capabilities(ToolEffect.EXTERNAL_SIDE_EFFECT, ToolEffect.DESTRUCTIVE,     # `B2796`
+                                  result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
     }),
     "telemetry": MappingProxyType({
         "sources": _capabilities(ToolEffect.READ_PRIVATE),
@@ -1983,15 +2011,19 @@ def asks_every_time(tool_name: Any, content: Any) -> bool:
     """`B2672`. A call no standing yes covers: a host fix. Auto, Computer
     Use, a task's or chat's earlier yes and Apollo's earned trust all leave
     it to its own card, so every fix shows its exact commands before it runs
-    (Autopilot, phase H8, is the one way past, through playbooks)."""
-    if tool_name != "host":
+    (Autopilot, phase H8, is the one way past, through playbooks). `B2727`: and
+    a change to a person's infrastructure (`infra change`), which has none."""
+    if tool_name not in ("host", "infra"):
         return False
     try:
-        from src.agent_tools.hosts_tools import parse_args
+        if tool_name == "infra":
+            from src.agent_tools.infra_tools import parse_args
+        else:
+            from src.agent_tools.hosts_tools import parse_args
         args, problem = parse_args(content)
     except Exception:  # noqa: BLE001 — unreadable: ask
         return True
-    return problem is None and args.get("action") in ("fix", "play")
+    return problem is None and args.get("action") in ("fix", "play", "change", "rehearse")
 
 
 def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
@@ -2010,6 +2042,50 @@ def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
         if book is None or book["destructive"]:
             effects.add(ToolEffect.DESTRUCTIVE)
     elif any(_command_reading("bash", step)[0] is not None for step in args.get("steps") or []):
+        effects.add(ToolEffect.DESTRUCTIVE)
+    return ToolCapabilities(frozenset(effects), ResultIntegrity.EXTERNAL_UNTRUSTED)
+
+
+def _types_a_command_that_destroys(content: Any, files: Any = None) -> bool:
+    """`B2762`. Whether what `computer` types is a shell command that deletes or
+    overwrites. A job done on the VM's screen runs its commands in a terminal
+    window, and "only a command that deletes or overwrites still asks" has to
+    hold there as it does in `bash`. Only a reading that names the command that
+    does it counts: prose, a file's text and a web address typed into a page
+    read as commands nobody can follow, and are not one. What the run typed
+    before it and has not sent (`RunFiles.typed`) is read with it, so a command
+    typed in parts, or key by key, is read whole; Enter on a line that was
+    asked about when it was typed is not asked again."""
+    from src.run_files import typed_lines
+    args = _call_object(content)
+    if not args or args.get("screen") == "phone":
+        return False
+    action = _action_from_content("computer", content)
+    text = args.get("text" if action == "type" else "keys")
+    if not isinstance(text, str) or not text.strip():
+        return False
+    before = getattr(files, "typed", "")
+    lines = [line for line in typed_lines(before, action, text) if not before.startswith(line)]
+    for line in [text, *lines] if action == "type" else lines:
+        try:
+            why = _command_reading("bash", line)[0]
+        except Exception:  # noqa: BLE001 — not a command that could be read
+            continue
+        if why and not why.startswith(UNREADABLE):
+            return True
+    return False
+
+
+def _infra_change_capabilities(content: Any) -> "ToolCapabilities | None":
+    """`B2727`. An `infra change`'s effects, read from its steps; None for any
+    other action. One that can't be read keeps the widest."""
+    from src import infra_plan as P
+    from src.agent_tools.infra_tools import parse_args
+    args, problem = parse_args(content)
+    if problem or args.get("action") != "change":
+        return None
+    effects = {ToolEffect.EXTERNAL_SIDE_EFFECT}
+    if P.on_consoles(args["plan"]) or any(P.tag(step) == "destructive" for step in args["plan"]["steps"]):
         effects.add(ToolEffect.DESTRUCTIVE)
     return ToolCapabilities(frozenset(effects), ResultIntegrity.EXTERNAL_UNTRUSTED)
 
@@ -2050,6 +2126,10 @@ def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) 
         fix = _host_fix_capabilities(content)
         if fix is not None:
             return fix
+    if tool_name == "infra":
+        change = _infra_change_capabilities(content)
+        if change is not None:
+            return change
 
     # `B1622`. A shell's or Python's call: destructive when its command says
     # so, or cannot be read; `B1652`, reaching the network the same way —
@@ -2108,6 +2188,12 @@ def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) 
         return _UNKNOWN_CAPABILITIES
     if action in _OBSERVE_ONLY_ACTIONS.get(tool_name, ()):
         return _OBSERVE_ONLY_CAPABILITIES
+    if tool_name == "computer":
+        if action in POWER_ACTIONS:
+            return _POWER_CAPABILITIES
+        if action in ("type", "key") and _types_a_command_that_destroys(content, files):
+            return ToolCapabilities(frozenset(base.effects | {ToolEffect.DESTRUCTIVE}),
+                                    base.result_integrity, known=base.known)
     if tool_name in _ACTION_CAPABILITIES:
         return _ACTION_CAPABILITIES[tool_name].get(action, base)
     destructive = action in _ACTION_DESTRUCTIVE.get(tool_name, ())
@@ -3208,6 +3294,13 @@ class ToolRunSecurityContext:
             # and before the ladder and Auto: a step inside the workstation
             # with Computer Use on runs, and says so.
             return inside
+        if self._is_own_power_switch(tool_name, content):
+            # `B2762` / `D-2026-12-25-10`. The owner: Apollo "should notify the
+            # User, but ultimately it should be able to power on/off and reboot
+            # the VM as it needs to". Told, not asked — after the person's
+            # rules and a hire's table, and never on a rung they set to ask.
+            return ToolGateDecision(True, None, tripped_effects=(ToolEffect.UI_SIDE_EFFECT.value,),
+                                    classification=TOOL_CLASSIFICATION_RECOGNISED)
         decision = self._ladder_decision_for(tool_name, content)
         if decision.allowed or not self.auto_approved:
             return decision
@@ -3275,6 +3368,16 @@ class ToolRunSecurityContext:
             classification=decision.classification,
             auto_approved=True,
         )
+
+    def _is_own_power_switch(self, tool_name: Any, content: Any = None) -> bool:
+        """The VM's power, asked for by a run whose person left the ladder where
+        it asks only about what outside content could have caused."""
+        if tool_name != "computer" or self.rung is not DEFAULT_TRUST_RUNG:
+            return False
+        try:
+            return _action_from_content(tool_name, content) in POWER_ACTIONS
+        except Exception:  # noqa: BLE001 — unreadable is not this
+            return False
 
     def _runs_in_workstation(self, tool_name: Any, content: Any = None) -> bool:
         """`B1725`. The caller's answer to *does this call run inside the
@@ -3367,7 +3470,7 @@ class ToolRunSecurityContext:
 
     def _vault_use_decision_for(self, tool_name: Any, content: Any = None):
         """`P27-08`. A card for a vault login set to ask, or `None`."""
-        if self.vault_use_lookup is None or tool_name not in ("agent_browser", "shell_with_login"):
+        if self.vault_use_lookup is None or tool_name not in ("agent_browser", "shell_with_login", "infra"):
             return None
         try:
             sentence = self.vault_use_lookup(tool_name, content)

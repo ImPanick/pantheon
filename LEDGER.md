@@ -39,11 +39,11 @@ are the numbers most likely to be quoted and least able to carry the weight.
 | The first scored run found three defects, which is what it was built for. | `0 measured` | **`3 defects on the first run`** | `measured` |
 | Ten thousand memories, under a millisecond a query, no service running. | `a service, or nothing` | **`0.82ms at 10,000 memories (15MB of index)`** | `measured` |
 | Thirty-one checkers in CI, each one built from a defect that actually shipped. | `0` | **`31`** | `counted` |
-| Test files 792 -> 2650, and a suite of 20,309 passing with nothing red. | `792 test files` | **`2650 test files · 20,309`** | `diffed` |
+| Test files 792 -> 2777, and a suite of 20,309 passing with nothing red. | `792 test files` | **`2777 test files · 20,309`** | `diffed` |
 | One tracker, checked by a script, after it was silently wrong by nineteen. | `untracked` | **`every phase row recounted against its own ticks`** | `measured` |
-| Agents can run commands on the host. 52 rules they cannot reach say what never runs. | `no host reach` | **`52 compiled-in rules · 0 bypasses`** | `counted` |
-| Five of the 52 rules aren't about danger. They keep the other 47 enforceable. | `—` | **`5 opaque · 47 nuclear`** | `counted` |
-| Four of the 52 rules were dead on arrival. A test now proves all 52 fire. | `4 rules matched nothing` | **`52 of 52 proven to fire`** | `measured` |
+| Agents can run commands on the host. 55 rules they cannot reach say what never runs. | `no host reach` | **`55 compiled-in rules · 0 bypasses`** | `counted` |
+| Five of the 55 rules aren't about danger. They keep the other 50 enforceable. | `—` | **`5 opaque · 50 nuclear`** | `counted` |
+| Four of the 55 rules were dead on arrival. A test now proves all 55 fire. | `4 rules matched nothing` | **`55 of 55 proven to fire`** | `measured` |
 | No shipped default addresses an external service. A checker keeps it that way. | `external by default` | **`0 external destinations in defaults`** | `measured` |
 | The front end fetches nothing at runtime. Fonts, emoji, Pyodide, skills — all local. | `fetched at runtime` | **`vendored, 286 skills, all parsing`** | `counted` |
 | One mail provider, hand-rolled, and Microsoft refused in three places -> a provider is a record, and Microsoft works. | `1 mail provider · 2 hand-written routes · 8 presets · Microsoft refused in 3 places` | **`7 records · 2 linkable mailboxes · 1 route pair · 12 presets · Microsoft supported`** | `diffed` |
@@ -202,13 +202,13 @@ python3 .pantheon/release-gate.py --fast
 
 Argued in: `P1-10`, `P3-13`, `P3-14`, `P3-17`, `P3-23`, `P10-04`, `P11-02b`, `B74`, `B111`, `B161`, `B320`, `B330`, `B2360`, `D-2026-09-08-01`, `D-2026-09-10-03`.
 
-### Test files 792 -> 2650, and a suite of 20,309 passing with nothing red.
+### Test files 792 -> 2777, and a suite of 20,309 passing with nothing red.
 
-**`792 test files` → `2650 test files · 20,309`**  ·  provenance **`diffed`**
+**`792 test files` → `2777 test files · 20,309`**  ·  provenance **`diffed`**
 
 **Odysseus:** 792 test files.
 
-**Pantheon:** 2650 test files, and 20,309 tests passing, 0 failing, 113 skipped, 0 xfailed when the suite was last run whole — 2026-10-18, at `c66fe54`.
+**Pantheon:** 2777 test files, and 20,309 tests passing, 0 failing, 113 skipped, 0 xfailed when the suite was last run whole — 2026-10-18, at `c66fe54`.
 
 **How we got there.** Every row in this fork's tracker lands with tests **and** mutations: the change is made, then the code is deliberately broken in a dozen ways to check the new tests actually notice. Mutation runs have repeatedly found that a passing test was proving nothing — a window that matched the next block's code, a scan satisfied by a name inside `if False:`. **Proximity is not reachability**, and only a mutation run says so. **Re-measured 2026-10-17 and both figures were badly stale**: the claim said *1,2603 test files and 14,154 passing*, last set when that was true, while the tree held **1,541** and the suite answered **20,092 passing, 113 skipped, 2 xfailed, nothing red** in 1h16m. 353 of those files had landed without the headline moving — `B44`'s defect one level up, in the one line whose whole job is to summarise the rest. The file count is a `git ls-files` away, so `check-ledger.py` now derives it and fails on drift. The passing count cannot be checked without running the suite (1h16m), so it is a **dated** measurement that names the commit it was taken at, and the checker holds it to carrying both. That is a weaker claim than the file count and deliberately so: adding one test file is a one-line edit and does not pretend to re-measure 20,092 tests, while a figure five waves old is visibly five waves old instead of silently wrong — which is the whole defect this row is about. **The suite carried 14 standing failures for the fork's whole life and now carries none** — and the accounting is worth more than the number: eight were this container missing dependencies the project already declares, so they were never defects; three were test stubs left behind by a `headers=` argument, each raising `TypeError` into a broad `except` so the probe returned `None` and the assertion read as a logic bug; one was a rule written as an allowlist of one name instead of the property it meant; and two were pinning upstream's README and wordmark against a decision this fork had already recorded.
 
@@ -238,9 +238,9 @@ Argued in: `B44`, `B411`.
 
 *What a container cannot do, and the one honest way to do it anyway.*
 
-### Agents can run commands on the host. 52 rules they cannot reach say what never runs.
+### Agents can run commands on the host. 55 rules they cannot reach say what never runs.
 
-**`no host reach` → `52 compiled-in rules · 0 bypasses`**  ·  provenance **`counted`**
+**`no host reach` → `55 compiled-in rules · 0 bypasses`**  ·  provenance **`counted`**
 
 **Odysseus:** The shell runs in the container and cannot reach the host. There is no host agent.
 
@@ -254,9 +254,9 @@ python3 -c "from netagent import guard; print(len(guard.rules()))"
 
 Argued in: `P17-01`, `P17-11`, `D-2026-09-11-01`.
 
-### Five of the 52 rules aren't about danger. They keep the other 47 enforceable.
+### Five of the 55 rules aren't about danger. They keep the other 50 enforceable.
 
-**`—` → `5 opaque · 47 nuclear`**  ·  provenance **`counted`**
+**`—` → `5 opaque · 50 nuclear`**  ·  provenance **`counted`**
 
 **Odysseus:** —
 
@@ -270,13 +270,13 @@ python3 -c "from netagent import guard; print(len(guard._OPAQUE), len(guard._NUC
 
 Argued in: `P17-11`, `D-2026-09-11-01`.
 
-### Four of the 52 rules were dead on arrival. A test now proves all 52 fire.
+### Four of the 55 rules were dead on arrival. A test now proves all 55 fire.
 
-**`4 rules matched nothing` → `52 of 52 proven to fire`**  ·  provenance **`measured`**
+**`4 rules matched nothing` → `55 of 55 proven to fire`**  ·  provenance **`measured`**
 
 **Odysseus:** —
 
-**Pantheon:** Every rule carries a real example and a test walks all 52.
+**Pantheon:** Every rule carries a real example and a test walks all 55.
 
 **How we got there.** `\b` asserts a word boundary, and neither `-` nor `/` is a word character — so `\bformat\b` after a space never matched `format C: /fs:ntfs`. Four rules that read correctly fired on nothing. **A rule that cannot fire is worse than an absent one, because it is counted.** The fix was structural rather than a patch: every rule became a 4-tuple carrying an example, and `test_every_rule_can_actually_fire` asserts each example trips its own rule.
 

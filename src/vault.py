@@ -247,6 +247,9 @@ def set_idle(db, owner: Optional[str], minutes: Any) -> None:
     if isinstance(minutes, bool) or not isinstance(minutes, int) or not 0 <= minutes <= IDLE_MAX_MINUTES:
         raise VaultRefused(f"“idle_minutes” is a whole number from 0 (never lock) to {IDLE_MAX_MINUTES}.")
     acct = account(owner)
+    if is_locked(db, owner):
+        # Setting this ends in `unlock`, so it is for a vault that is open.
+        raise VaultRefused("Your vault is locked. Unlock it with your password first, then change when it locks.", 423)
     _vault_ring(db, acct, create=True)
     row = db.query(VaultKey).filter(VaultKey.account == acct).first()
     row.idle_minutes = minutes
@@ -717,6 +720,13 @@ async def resolve(db, owner: Optional[str], ref: Any, *, by: str = "agent",
         got = await _bw_for_use(owner, text[len(BW_PREFIX):].strip())
     else:
         got = for_use(db, owner, text, by=by if not agent else f"{agent} ({by})", agent=agent)
+    record_use(owner, got, by=by, session=session, agent=agent)
+    return got
+
+
+def record_use(owner: Optional[str], got: Dict[str, Any], *, by: str, session: Optional[str] = None,
+               agent: Optional[str] = None) -> None:
+    """What every use of a login leaves behind, whoever read it (`for_use`)."""
     note_chat_use(owner, session, got["id"])
     # `P27-08`. Every use is a row in the events table (`P14`, where the audit
     # trail lives): who, which item, by what, for which addresses — never a value.
@@ -724,7 +734,6 @@ async def resolve(db, owner: Optional[str], ref: Any, *, by: str = "agent",
     record_event("vault_use", name=got["label"], session_id=session, owner=owner,
                  detail={"item": got["id"], "by": by, "agent": agent or CHAT_AGENT,
                          "origins": got["origins"][:4]})
-    return got
 
 
 async def _bw_for_use(owner: Optional[str], item_id: str) -> Dict[str, Any]:
@@ -785,7 +794,8 @@ def used_in_chat(owner: Optional[str], session: Optional[str], item_id: str) -> 
 
 
 def refs_in_call(tool_name: Any, content: Any) -> List[str]:
-    """The vault items a tool call names, or [] — the two tools that sign in."""
+    """The vault items a tool call names, or [] — the two tools that sign in by
+    naming one. An `infra read` names a thing on the map: `_infra_login`."""
     if tool_name not in ("agent_browser", "shell_with_login"):
         return []
     try:
@@ -805,6 +815,25 @@ def refs_in_call(tool_name: Any, content: Any) -> List[str]:
     return [str(x).strip() for x in logins if isinstance(x, str) and x.strip()] if isinstance(logins, list) else []
 
 
+def _infra_login(owner: Optional[str], content: Any, agent: Optional[str]) -> List[str]:
+    """The login an `infra read` signs in with (`B2727`): the one linked to the
+    thing it names. A `change` needs no answer here; its card names every login
+    it uses, and asks each time whatever the login says."""
+    from core.database import SessionLocal
+    from src import infra as I
+    from src.agent_tools.infra_tools import parse_args
+    args, problem = parse_args(content)
+    if problem or args["action"] != "read":
+        return []
+    db = SessionLocal()
+    try:
+        entry = I.pick(I.entries(db, owner, agent=agent, for_agent=True, login_ids=True), args["name"])
+    finally:
+        db.close()
+    login = entry and entry["url"] and entry["login"]
+    return [login["id"]] if login and login["here"] else []
+
+
 def asks_before(owner: Optional[str], session: Optional[str], tool_name: Any, content: Any,
                 agent: Optional[str] = None) -> Optional[str]:
     """The sentence a card shows when an item this call names is set to ask —
@@ -812,7 +841,7 @@ def asks_before(owner: Optional[str], session: Optional[str], tool_name: Any, co
     Its caller is the run's gate (`ToolRunSecurityContext.vault_use_lookup`),
     before Auto and before a hire's table: how a login may be used is the
     person's standing answer about that login."""
-    refs = refs_in_call(tool_name, content)
+    refs = _infra_login(owner, content, agent) if tool_name == "infra" else refs_in_call(tool_name, content)
     if not refs:
         return None
     from core.database import SessionLocal

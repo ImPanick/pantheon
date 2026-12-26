@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import asyncio
+import functools
 import os
 import re
 import logging
@@ -1852,6 +1853,13 @@ class Webhook(TimestampMixin, Base):
     last_triggered_at = Column(DateTime, nullable=True)
     last_status_code = Column(Integer, nullable=True)
     last_error = Column(String, nullable=True)
+    # Whose events it hears. NULL is every chat here: a webhook an admin added,
+    # and every one from before this column. An account's id is that person's
+    # own chats: one added by somebody who runs the instance and is no admin.
+    only_for_id = Column(String(36), nullable=True)
+    # Added by the agent, whose address was checked as a public one: delivery
+    # holds it to that, where a person's own may be on the LAN (`B692`).
+    public_only = Column(Boolean, nullable=True)
 
 
 # `B1467`. `UserTool` / `UserToolData` ("user-created sandboxed mini-apps")
@@ -2540,6 +2548,19 @@ class InfraEntry(TimestampMixin, Base):
     y = Column(Float, nullable=True)
 
 
+class InfraZones(TimestampMixin, Base):
+    """`B2788`. What is known of the network under a person's zones (`src/zones.py`),
+    as JSON: `done`, the drawing it was last brought to; `found`, what the last
+    check got through; `by_hand`, what a plan left for them, by zone. `account` is ""
+    for the install's own zones. New table: `create_all` is its migration."""
+    __tablename__ = "infra_zones"
+
+    account = Column(String, primary_key=True)
+    done = Column(Text, nullable=False, default="{}")
+    found = Column(Text, nullable=False, default="{}")
+    by_hand = Column(Text, nullable=False, default="{}")
+
+
 class InfraChange(TimestampMixin, Base):
     """`B2720`. One change to a person's map, or one that waits for their yes
     (`state` `proposed`): who made it, by which door and in which
@@ -2557,6 +2578,61 @@ class InfraChange(TimestampMixin, Base):
     via = Column(String, nullable=False, default="settings")
     state = Column(String, nullable=False, default="applied")
     session_id = Column(String, nullable=True)
+
+
+class InfraPlan(TimestampMixin, Base):
+    """`B2727`. One plan a person approved for their infrastructure: the plan
+    as approved, the card they said yes to, what each step answered, and what
+    it put on their map (`src/infra_plan.py`). Never a login's value: a plan
+    says `{secret}`, and what came back is scrubbed. New table: `create_all`
+    is its migration."""
+    __tablename__ = "infra_plans"
+
+    id = Column(String, primary_key=True, index=True)
+    account = Column(String, nullable=False, index=True)
+    session_id = Column(String, nullable=True)
+    title = Column(String, nullable=False)
+    plan = Column(Text, nullable=False)
+    card = Column(Text, nullable=False, default="{}")
+    results = Column(Text, nullable=False, default="[]")
+    saved = Column(Text, nullable=False, default="{}")     # plain ids a later undo needs
+    made = Column(Text, nullable=False, default="[]")      # infra_changes ids
+    state = Column(String, nullable=False, default="running")   # infra_plan.STATES
+    said = Column(Text, nullable=False, default="")
+
+
+class InfraConsole(TimestampMixin, Base):
+    """`B2794`. The console of one thing on a person's map (`src/consoles.py`):
+    how it is reached, the key kept for the way there, what answered when a
+    person set it up, and what Apollo may do on it. No secret: the logins are
+    the ones linked to the things. New table: `create_all` is its migration."""
+    __tablename__ = "infra_consoles"
+
+    entry_id = Column(String, primary_key=True)            # infra_entries.id: the thing it is the console of
+    account = Column(String, nullable=False, index=True)
+    way = Column(Text, nullable=False)                     # JSON: {way: ssh, via, port, suffix, first, host_key, classical}
+    #                                                        or {way: serial, device, baud}
+    family = Column(String, nullable=False)                # console_words.FAMILIES
+    apollo = Column(String, nullable=False, default="look")    # consoles.APOLLO: nothing | look | change
+    open_prompt = Column(Boolean, nullable=False, default=False)   # a person said it never asks for a login
+    twin = Column(Boolean, nullable=False, default=False)  # a spare to rehearse on
+    facts = Column(Text, nullable=False, default="{}")     # name, serial, model, version, as it answered
+    tested_at = Column(DateTime, nullable=True)
+
+
+class InfraRehearsal(TimestampMixin, Base):
+    """`B2796`. One rehearsal Pantheon ran on a spare (`src/console_trials.py`):
+    the exact lines, on which device, and how each part ended. A change to the
+    real one stands on it, and only on it. New table: `create_all` is its
+    migration."""
+    __tablename__ = "infra_rehearsals"
+
+    id = Column(String, primary_key=True, index=True)
+    account = Column(String, nullable=False, index=True)
+    digest = Column(String, nullable=False, index=True)    # of the lines, the undo, the checks and what they ran on
+    title = Column(String, nullable=False)
+    passed = Column(Boolean, nullable=False, default=False)
+    said = Column(Text, nullable=False, default="[]")      # JSON: {said: what each part answered, did: what each step changed}
 
 
 class GitIdentity(TimestampMixin, Base):
@@ -5008,8 +5084,8 @@ def _migrate_assign_legacy_owner():
                     m["owner"] = admin_user
                     changed = True
             if changed:
-                with open(mem_path, "w", encoding="utf-8") as f:
-                    _json.dump(memories, f, ensure_ascii=False, indent=2)
+                from core.atomic_io import atomic_write_text
+                atomic_write_text(mem_path, _json.dumps(memories, ensure_ascii=False, indent=2))
                 logger.info(f"Assigned {sum(1 for _ in memories)} legacy memories in memory.json to '{admin_user}'")
     except Exception as e:
         logger.warning(f"memory.json legacy migration failed: {e}")
@@ -5855,6 +5931,39 @@ def _column_default_sql(column, bind):
     return None
 
 
+#: The Postgres advisory lock `init_db` holds: any number no one else uses.
+_INIT_LOCK = 0x50414E5448454F4E       # "PANTHEON"
+
+
+def _one_copy_at_a_time(work):
+    """Copies of Pantheon that start together on one Postgres database make and
+    upgrade it one after another. Side by side, each saw a table missing and
+    made it, and all but the first stopped with an error. The lock is the
+    database's own and goes with the connection, so a copy that dies in the
+    middle leaves none. Nothing on SQLite, which is one copy's file."""
+    @functools.wraps(work)
+    def run(*args, **kwargs):
+        if engine.dialect.name != "postgresql":
+            return work(*args, **kwargs)
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            held = False
+            try:
+                conn.exec_driver_sql("SET lock_timeout = '300s'")
+                conn.exec_driver_sql(f"SELECT pg_advisory_lock({_INIT_LOCK})")
+                held = True
+            except Exception as exc:  # noqa: BLE001 — go on as one copy alone would
+                logger.warning("Could not wait for another copy to set the database up: %s", exc)
+            finally:
+                conn.exec_driver_sql("RESET lock_timeout")
+            try:
+                return work(*args, **kwargs)
+            finally:
+                if held:
+                    conn.exec_driver_sql(f"SELECT pg_advisory_unlock({_INIT_LOCK})")
+    return run
+
+
+@_one_copy_at_a_time
 def init_db():
     """
     Initialize the database by creating all tables.
@@ -5875,6 +5984,7 @@ def init_db():
     _migrate_add_template_scope_columns()        # `B2559`
     _migrate_add_chat_author_column()            # `B2562`
     _migrate_add_goal_handoff_column()           # `B2567`
+    _migrate_add_webhook_scope_columns()
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -6256,6 +6366,23 @@ def _migrate_add_chat_author_column(bind=None):
                 conn.execute(text("ALTER TABLE chat_messages ADD COLUMN author_id VARCHAR(36)"))
     except Exception as e:
         logging.getLogger(__name__).warning("chat author column migration failed: %s", e)
+
+
+def _migrate_add_webhook_scope_columns(bind=None):
+    """Whose events a webhook hears and where it may be delivered
+    (`webhooks.only_for_id`, `webhooks.public_only`). NULL in both is what every
+    webhook did before: every chat, and an address on the LAN allowed."""
+    bind = bind or engine
+    try:
+        if "webhooks" not in set(inspect(bind).get_table_names()):
+            return
+        with bind.begin() as conn:
+            have = {c["name"] for c in inspect(conn).get_columns("webhooks")}
+            for name, kind in (("only_for_id", "VARCHAR(36)"), ("public_only", "BOOLEAN")):
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE webhooks ADD COLUMN {name} {kind}"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("webhook scope column migration failed: %s", e)
 
 
 def _migrate_add_goal_handoff_column(bind=None):

@@ -58,6 +58,8 @@ class FakeMoveConn:
             return "NO", []
         if command == "STORE" and args[1:] == ("+FLAGS", "\\Deleted"):
             self.flagged.add("123")
+        if command == "EXPUNGE":
+            self.present -= self.flagged
         return "OK", []
 
     def expunge(self):

@@ -23,6 +23,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Dict, List, Optional
 
+from src import vm_request
 from src.apollo import budget as B
 from src.apollo.errors import ApolloRefused
 from src.utc_clock import utcnow_naive  # `B2173`: the one clock
@@ -414,6 +415,8 @@ def _to_dict(task, *, budget_cap, iso) -> Dict[str, Any]:
         # The project a goal that writes code works in, which the Apollo page
         # opens in the Code window (`code_project`).
         "code_project": _code_project_of(task),
+        # `B2761`. Asked for in the VM: its page has the way to watch it there.
+        "in_vm": vm_request.brief_asks(task.title, task.brief),
     }
 
 

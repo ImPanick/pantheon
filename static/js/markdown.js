@@ -17,6 +17,7 @@ import { _loadScript, ensureKatex, renderMath, KATEX_CSS, MATH_PENDING_CLASS } f
 import { replaceEmojiShortcodes, hasEmojiShortcode } from './emojiShortcodes.js';
 import { playIcon } from './icons.js';
 import { langIcon } from './langIcons.js';
+import { quietOutsideElement } from './util/outsideHtml.js';
 
 var escapeHtml = uiModule.esc;
 
@@ -356,8 +357,27 @@ function _isSameOrigin(href) {
   catch (_) { return false; }
 }
 
+/**
+ * The remote address inside one of this app's own `/api/img?u=…` links, or
+ * `null` when `href` is not one. The proxy is what a press on *Load image*
+ * uses; a text that names it directly asks for the same remote picture, so it
+ * is treated as that picture and waits for the same press.
+ */
+function _proxiedImageUrl(href) {
+  try {
+    const parsed = new URL(href, window.location.origin);
+    if (parsed.origin !== new URL(window.location.origin).origin) return null;
+    if (!/\/api\/img\/*$/.test(decodeURIComponent(parsed.pathname))) return null;
+    return parsed.searchParams.get('u') || '';
+  } catch (_) {
+    return null;
+  }
+}
+
 function imageHtml(alt, url, title) {
-  const safeUrl = safeLinkUrl(url);
+  const named = safeLinkUrl(url);
+  const proxiedUrl = named ? _proxiedImageUrl(named) : null;
+  const safeUrl = proxiedUrl === null ? named : safeLinkUrl(proxiedUrl);
   if (!safeUrl || safeUrl.startsWith('#')) return escapeHtml(alt || '');
   const safeAlt = escapeHtml(alt || '');
   const safeTitle = title ? ` title="${escapeHtml(title)}"` : '';
@@ -416,7 +436,7 @@ function _isModelEndpointUrl(rawUrl) {
  */
 const _ALLOWED_HTML_BAD_TAGS = new Set([
   'SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'LINK', 'META',
-  'STYLE', 'BASE', 'FORM', 'NOSCRIPT', 'TEMPLATE',
+  'STYLE', 'BASE', 'FORM', 'NOSCRIPT', 'TEMPLATE', 'DIALOG',
   // Foreign-content roots. SVG/MathML have their own parser rules and are a
   // classic mutation-XSS vehicle — e.g. an SVG-namespaced <script>, whose
   // `tagName` is the lower-case 'script' and would slip a name check that
@@ -440,30 +460,84 @@ function _isDangerousSrcset(value) {
   return String(value || '').split(',').some(candidate => _isDangerousUrl(candidate));
 }
 
-function _cleanAllowedHtmlOnce(htmlString) {
+// What of a fragment's own names stays (`util/outsideHtml.js`). A class, an id
+// or a `data-*` is how this page finds its own parts, and a fragment is written
+// by a model, another person or a mail: it keeps the names this file and the
+// mail composer write into one, no others.
+const _FRAGMENT_KEEPS = Object.freeze({
+  classes: (c) => /^(?:chat-link|remote-img-ask|remote-img-blocked|email-quoted-history|nohighlight|language-[\w+#.-]+|gmail_[\w-]+|task-(?:item|done|check|text)|emoji(?:-sys)?|hljs(?:-[\w-]+)?|md-(?:callout[\w-]*|chart[\w-]*|fnref|footnotes)|has-gutter|code-gutter|code-block-(?:header|lang|file|note))$/.test(c),
+  attrs: Object.freeze({
+    'data-remote-src': (v) => v.startsWith('/api/img?u='),
+    'data-remote-alt': () => true,
+    contenteditable: (v) => v === 'false',
+    name: () => true,                       // an `<a>`'s, by the time it is asked
+  }),
+  media: new Set(['IMG', 'VIDEO', 'AUDIO', 'SOURCE']),
+});
+
+// Where a fragment stands is the page's to say, so of a style only what draws
+// its own words stays: a list, as with the names above.
+const _KEPT_CSS_RE = /^(?:color|background(?:-color)?|font(?:-[a-z]+)*|text-[a-z-]+|line-height|letter-spacing|word-(?:break|spacing|wrap)|overflow-wrap|white-space|vertical-align|direction|display|(?:row-|column-)?gap|justify-content|align-items|table-layout|float|box-shadow|list-style(?:-[a-z]+)*|(?:margin|padding|border)(?:-[a-z]+)*|(?:min-|max-)?(?:width|height)|--em)$/;
+
+const _SHADOW_REACH = 64;   // px
+function _keptShadow(value) {
+  const lengths = value.replace(/\b(?:rgba?|hsla?|var)\([^)]*\)|#[0-9a-f]+/gi, ' ').match(/[\d.]+(?:e[+-]?\d+)?[a-z%]*/gi) || [];
+  return lengths.every((n) => /^[\d.]+(?:px)?$/i.test(n) && parseFloat(n) <= _SHADOW_REACH);
+}
+
+/** The declarations of a `style` value that only change how its own text looks. */
+function _keptCss(css) {
+  return String(css || '').split(';').map((decl) => {
+    const at = decl.indexOf(':');
+    const prop = decl.slice(0, Math.max(at, 0)).trim().toLowerCase();
+    const value = decl.slice(at + 1).trim();
+    if (!value || !_KEPT_CSS_RE.test(prop)) return '';
+    // The one `url()`: this app's own drawing of an emoji (`_emojiImg`).
+    if (prop === '--em') return /^url\((['"]?)\/api\/emoji\/[0-9a-f-]+\.svg\1\)$/i.test(value) ? `${prop}:${value}` : '';
+    if (/[\\{}]|\/\*/.test(value) || /\(/.test(value.replace(/\b(?:rgba?|hsla?|var)\(/gi, ''))) return '';
+    // A shadow is its element's edge. One thrown further is a cover over the page.
+    if (prop.endsWith('-shadow') && !_keptShadow(value)) return '';
+    if (prop.startsWith('margin') && value.includes('-') && !/var\(/i.test(value)) return '';
+    return `${prop}:${value}`;
+  }).filter(Boolean).join(';');
+}
+
+function _cleanAllowedHtmlOnce(htmlString, attrText) {
   const tpl = document.createElement('template');
   tpl.innerHTML = htmlString;
   for (const el of Array.from(tpl.content.querySelectorAll('*'))) {
     // Upper-case the tag for comparison: HTML tagNames are upper-case, but
     // SVG/MathML elements preserve their original (lower/camel) case, so a
     // raw `Set.has(el.tagName)` would miss e.g. a namespaced <script>.
-    if (_ALLOWED_HTML_BAD_TAGS.has(el.tagName.toUpperCase())) {
+    const tag = el.tagName.toUpperCase();
+    if (_ALLOWED_HTML_BAD_TAGS.has(tag)) {
       el.remove();
       continue;
     }
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase();
+      // `<a id="part">` is where a `[link](#part)` goes. As a `name` it still
+      // is, and `getElementById` no longer answers it for a part of the app.
+      if (tag === 'A' && name === 'id') {
+        el.removeAttribute(attr.name);
+        if (attr.value) el.setAttribute('name', attr.value);
+        continue;
+      }
+      if (attrText) {
+        const text = attrText(attr.value);
+        if (text !== attr.value) el.setAttribute(attr.name, text);
+      }
       // Drop every inline event handler (onerror, onclick, onmouseover, ...)
       // and srcdoc (a frame-less script vector).
-      if (name.startsWith('on') || name === 'srcdoc') {
+      if (name.startsWith('on') || name === 'srcdoc' || (name === 'name' && tag !== 'A')) {
         el.removeAttribute(attr.name);
         continue;
       }
       if (name === 'style') {
         const value = _compactUrlSchemeValue(attr.value);
-        if (/javascript:|vbscript:|data:|expression\(/.test(value)) {
-          el.removeAttribute(attr.name);
-        }
+        const kept = /javascript:|vbscript:|data:|expression\(/.test(value) ? '' : _keptCss(attr.value);
+        if (!kept) el.removeAttribute(attr.name);
+        else if (kept !== attr.value) el.setAttribute(attr.name, kept);
         continue;
       }
       // Neutralize javascript:/vbscript:/data: in URL-bearing attributes.
@@ -474,11 +548,21 @@ function _cleanAllowedHtmlOnce(htmlString) {
         }
       }
     }
+    quietOutsideElement(el, _FRAGMENT_KEEPS);
+    const src = el.getAttribute('src');
+    const proxiedUrl = src === null ? null : _proxiedImageUrl(src);
+    if (proxiedUrl !== null) {
+      if (el.tagName === 'IMG' && _remoteImageMode !== 'proxy') {
+        el.outerHTML = imageHtml(el.getAttribute('alt') || '', proxiedUrl, el.getAttribute('title') || '');
+      } else if (el.tagName !== 'IMG') {
+        el.removeAttribute('src');
+      }
+    }
   }
   return tpl.innerHTML;
 }
 
-export function sanitizeAllowedHtml(html) {
+export function sanitizeAllowedHtml(html, attrText) {
   const raw = String(html == null ? '' : html);
   // Non-browser context (e.g. a future SSR/Node import): fail closed by
   // escaping rather than trusting the markup.
@@ -488,7 +572,7 @@ export function sanitizeAllowedHtml(html) {
   // tree (the basis of mutation-XSS), so re-clean until it stops changing.
   let out = raw;
   for (let i = 0; i < 4; i++) {
-    const next = _cleanAllowedHtmlOnce(out);
+    const next = _cleanAllowedHtmlOnce(out, attrText);
     if (next === out) break;
     out = next;
   }
@@ -826,7 +910,8 @@ export function svgifyEmoji(html, opts) {
   const hasUnicode = _EMOJI_RE.test(html) || _KEYCAP_RE.test(html);
   const hasShortcode = allowShortcodes && hasEmojiShortcode(html);
   if (!hasUnicode && !hasShortcode) return html;
-  const parts = html.split(/(<[^>]*>)/);   // odd indices = tags
+  // Odd indices = tags. A `>` inside a quoted value is part of its tag.
+  const parts = html.split(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)/);
   let codeDepth = 0;
   for (let i = 0; i < parts.length; i++) {
     if (i % 2 === 1) {
@@ -910,6 +995,12 @@ export function processWithThinking(text) {
   return _useSvgEmoji() ? svgifyEmoji(html) : html;
 }
 
+/** Eight letters nothing written before this call can hold. */
+function _holdTag() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (b) => String.fromCharCode(65 + (b % 26))).join('');
+}
+
 /**
  * Convert markdown to HTML
  */
@@ -918,6 +1009,21 @@ export function mdToHtml(src, opts) {
   const codeBlocks = [];
   const inlineCodeBlocks = [];
   const mermaidBlocks = [];
+  // A finished block waits as a placeholder until the end. Its name carries
+  // letters drawn for this call, so text that spells a placeholder out is
+  // text. `heldText` is for a real placeholder inside what becomes an
+  // attribute (code in a link's address): there it is the code's words, or
+  // nothing.
+  const tag = _holdTag();
+  const held = (kind, index) => `___${kind}_${tag}_${index}___`;
+  const heldRe = new RegExp(`___(ALLOWED_HTML|CODE_BLOCK|MERMAID_BLOCK|INLINE_CODE)_${tag}_(\\d+)___`, 'g');
+  const inlineCodeWords = [];
+  const heldText = (text) => String(text || '').replace(heldRe,
+    (_m, kind, index) => (kind === 'INLINE_CODE' ? inlineCodeWords[index] : ''));
+  const holdHtml = (html) => {
+    allowedHtmlBlocks.push(html);
+    return held('ALLOWED_HTML', allowedHtmlBlocks.length - 1);
+  };
   let s = (src ?? '');
 
   // Extract fenced code blocks before any markdown/HTML preservation passes.
@@ -944,7 +1050,7 @@ export function mdToHtml(src, opts) {
     if (lang && lang.toLowerCase() === 'mermaid') {
       const mermaidId = 'mermaid-' + Date.now() + '-' + mermaidBlocks.length;
       const raw = cleaned.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-      const placeholder = `___MERMAID_BLOCK_${mermaidBlocks.length}___`;
+      const placeholder = held('MERMAID_BLOCK', mermaidBlocks.length);
       mermaidBlocks.push(`<div class="mermaid-container">${mermaidTools(raw)}<pre class="mermaid" id="${mermaidId}">${escapeHtml(raw)}</pre>`
         + `<pre class="mermaid-source" hidden><code class="nohighlight" data-lang="mermaid">${escapeHtml(raw)}</code></pre></div>`);
       return placeholder;
@@ -959,7 +1065,7 @@ export function mdToHtml(src, opts) {
       const source = cleaned.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
       const parsed = parseChartSpec(source);
       if (parsed.spec) {
-        const placeholder = `___CODE_BLOCK_${codeBlocks.length}___`;
+        const placeholder = held('CODE_BLOCK', codeBlocks.length);
         codeBlocks.push(chartHtml(parsed.spec));
         return placeholder;
       }
@@ -967,7 +1073,7 @@ export function mdToHtml(src, opts) {
     }
 
     const escaped = cleaned.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-    const placeholder = `___CODE_BLOCK_${codeBlocks.length}___`;
+    const placeholder = held('CODE_BLOCK', codeBlocks.length);
 
     const langClass = lang ? ` class="language-${lang}"` : '';
     const runnableLangs = ['python','py','javascript','js','html','bash','sh','shell','zsh'];
@@ -1036,9 +1142,10 @@ export function mdToHtml(src, opts) {
   // ___ALLOWED_HTML_ placeholder — corrupting the command. The old inline-code
   // pass ran after those passes, too late to protect it.
   s = s.replace(/`([^`]+?)`/g, (match, code) => {
-    if (code.startsWith('___CODE_BLOCK_') || code.startsWith('___MERMAID_BLOCK_')) return match;
-    const placeholder = `___INLINE_CODE_${inlineCodeBlocks.length}___`;
+    if (code.startsWith(`___CODE_BLOCK_${tag}_`) || code.startsWith(`___MERMAID_BLOCK_${tag}_`)) return match;
+    const placeholder = held('INLINE_CODE', inlineCodeBlocks.length);
     inlineCodeBlocks.push(`<code>${escapeHtml(code)}</code>`);
+    inlineCodeWords.push(code);
     return placeholder;
   });
 
@@ -1077,20 +1184,20 @@ export function mdToHtml(src, opts) {
   // Convert markdown images before links so ![alt](url) does not become
   // literal "!" plus a normal link.
   s = s.replace(/!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (match, alt, url, title) => {
-    return imageHtml(alt, url, title);
+    return holdHtml(imageHtml(heldText(alt), heldText(url), heldText(title)));
   });
 
   // Convert markdown links [text](url) to clickable links
   // Internal #hash links navigate in-page; external links open in new tab
   s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, text, url) => {
-    return linkHtml(text, url);
+    return linkHtml(text, heldText(url));
   });
 
   // Autolink bare URLs (http/https). Skips URLs already inside <a> tags
   // (placed by markdown link replacement above) and URLs in backticks.
   s = s.replace(
     /(^|[\s(<])(https?:\/\/[^\s<>"'`\]]+[^\s<>"'`\].,;:!?])/g,
-    (match, prefix, url) => `${prefix}${linkHtml(url, url)}`
+    (match, prefix, url) => `${prefix}${linkHtml(url, heldText(url))}`
   );
 
   // Autolink scheme-less domains the model often emits as plain text
@@ -1106,24 +1213,20 @@ export function mdToHtml(src, opts) {
     (match, prefix, domain) => {
       const trail = (domain.match(/[.,;:!?)]+$/) || [''])[0];
       const core = trail ? domain.slice(0, -trail.length) : domain;
-      return `${prefix}${linkHtml(core, 'https://' + core)}${trail}`;
+      return `${prefix}${linkHtml(core, 'https://' + heldText(core))}${trail}`;
     }
   );
 
   // Extract <details>...</details> blocks and replace with placeholders
   // Default to open so agent output is visible
   s = s.replace(/<details>([\s\S]*?)<\/details>/gi, (match) => {
-    const placeholder = `___ALLOWED_HTML_${allowedHtmlBlocks.length}___`;
-    allowedHtmlBlocks.push(sanitizeAllowedHtml(match.replace(/<details>/i, '<details open>')));
-    return placeholder;
+    return holdHtml(sanitizeAllowedHtml(match.replace(/<details>/i, '<details open>'), heldText));
   });
 
   // ALSO preserve <a>/<img> tags the same way (they're now in the HTML from
   // markdown conversion)
   s = s.replace(/<(?:a\s+[^>]*>.*?<\/a|img\s+[^>]*?)>/gi, (match) => {
-    const placeholder = `___ALLOWED_HTML_${allowedHtmlBlocks.length}___`;
-    allowedHtmlBlocks.push(sanitizeAllowedHtml(match));
-    return placeholder;
+    return holdHtml(sanitizeAllowedHtml(match, heldText));
   });
 
   // Now escape everything else
@@ -1139,7 +1242,7 @@ export function mdToHtml(src, opts) {
   // an inert placeholder for renderMath() to swap once the library lands.
   const pushMath = (math, displayMode) => {
     const raw = decodeMathSource(math).trim();
-    const placeholder = `___MATH_BLOCK_${mathBlocks.length}___`;
+    const placeholder = held('MATH_BLOCK', mathBlocks.length);
     if (window.katex) {
       mathBlocks.push(katex.renderToString(raw, { displayMode, throwOnError: false }));
     } else {
@@ -1280,30 +1383,31 @@ export function mdToHtml(src, opts) {
   // sequences are ordinary content in fenced code (`perl -pe 's/x/$& y/'`,
   // `echo "$$USD"`). A function replacer inserts its return value verbatim.
 
-  // CRITICAL: Restore allowed HTML blocks first
-  allowedHtmlBlocks.forEach((block, index) => {
-    s = s.replace(`___ALLOWED_HTML_${index}___`, () => block);
-  });
+  // CRITICAL: Restore allowed HTML blocks first, the last one held first: a
+  // later one may wrap an earlier one (a picture inside a link).
+  for (let index = allowedHtmlBlocks.length - 1; index >= 0; index -= 1) {
+    s = s.replace(held('ALLOWED_HTML', index), () => allowedHtmlBlocks[index]);
+  }
 
   // Restore math blocks
   mathBlocks.forEach((block, index) => {
-    s = s.replace(`___MATH_BLOCK_${index}___`, () => block);
+    s = s.replace(held('MATH_BLOCK', index), () => block);
   });
 
   // Restore mermaid diagram blocks
   mermaidBlocks.forEach((block, index) => {
-    s = s.replace(`___MERMAID_BLOCK_${index}___`, () => block);
+    s = s.replace(held('MERMAID_BLOCK', index), () => block);
   });
 
   // CRITICAL: Restore code blocks at the end
   codeBlocks.forEach((block, index) => {
-    s = s.replace(`___CODE_BLOCK_${index}___`, () => block);
+    s = s.replace(held('CODE_BLOCK', index), () => block);
   });
 
   // Restore inline code spans last, so placeholders carried inside restored
   // <a>/allowed-HTML blocks are resolved too.
   inlineCodeBlocks.forEach((block, index) => {
-    s = s.replace(`___INLINE_CODE_${index}___`, () => block);
+    s = s.replace(held('INLINE_CODE', index), () => block);
   });
 
   return _useSvgEmoji() ? svgifyEmoji(s, opts) : s;
@@ -1395,7 +1499,8 @@ export function renderMermaid(container) {
       // is a diagram on the page, watch for that switch.
       _stashDiagramSource(nodes, _mermaidScheme);
       _watchScheme();
-      return Promise.resolve(mermaid.run({ nodes })).then(() => _keepDiagramWidth(nodes));
+      return Promise.resolve(mermaid.run({ nodes })).then(() => _keepDiagramWidth(nodes))
+        .then(() => _linkDiagram(nodes));
     })
     .catch((e) => { console.warn('Mermaid render error:', e); });
 }
@@ -1416,6 +1521,18 @@ function _keepDiagramWidth(nodes) {
     const box = svg && svg.viewBox && svg.viewBox.baseVal;
     if (!box || !(box.width > 0)) return;
     svg.style.minWidth = Math.round(Math.min(box.width, _DIAGRAM_MAX_FLOOR)) + 'px';
+  });
+}
+
+/** A diagram's own links open like every other link in a reply, in a new tab:
+ *  `securityLevel: 'strict'` takes the `target` its writer gave them. */
+function _linkDiagram(nodes) {
+  nodes.forEach((node) => {
+    if (!node || typeof node.querySelectorAll !== 'function') return;
+    node.querySelectorAll('svg a').forEach((a) => {
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+    });
   });
 }
 
@@ -1505,6 +1622,7 @@ function _setThinkingExpanded(content, toggle, header, expanded) {
 document.addEventListener('click', function (e) {
   const btn = e.target.closest('.remote-img-ask[data-remote-src]');
   if (!btn) return;
+  e.preventDefault();                       // a picture that is itself a link
   const img = document.createElement('img');
   img.src = btn.dataset.remoteSrc;          // already /api/img?u=… — same origin
   img.alt = btn.dataset.remoteAlt || '';

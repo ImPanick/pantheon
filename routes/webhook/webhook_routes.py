@@ -26,7 +26,21 @@ MAX_SECRET_LEN = 256
 MAX_MESSAGE_LEN = 32_000
 
 
-from core.middleware import require_operator
+from core.middleware import require_admin, require_operator
+
+
+def _hears_only(request: Request) -> Optional[str]:
+    """Whose chats a webhook added by this caller hears: everybody's (None) for
+    an admin, their own for a person an admin lets run the instance. Running it
+    does not include reading other people's chats."""
+    try:
+        require_admin(request)
+        return None
+    except HTTPException:
+        from src.auth_helpers import get_current_user
+        from src.owner_ids import account_id_of
+        # An account with no id yet hears nothing rather than everybody.
+        return account_id_of(get_current_user(request)) or "-"
 
 
 def _select_api_chat_fallback_endpoint(db, token_owner: Optional[str]):
@@ -97,6 +111,7 @@ def setup_webhook_routes(
                     "last_status_code": w.last_status_code,
                     "last_error": w.last_error,
                     "created_at": w.created_at.isoformat() if w.created_at else None,
+                    "every_chat": not w.only_for_id,
                 }
                 for w in hooks
             ]
@@ -150,6 +165,7 @@ def setup_webhook_routes(
                 secret=encrypted_secret,
                 events=events,
                 is_active=True,
+                only_for_id=_hears_only(request),
             ))
             db.commit()
         finally:
@@ -167,14 +183,13 @@ def setup_webhook_routes(
                 wh = db.query(Webhook).filter(Webhook.id == webhook_id).first()
                 if not wh:
                     raise HTTPException(404, "Webhook not found")
-                url, secret = wh.url, wh.secret
+                return wh.secret, wh.url, not wh.public_only
             finally:
                 db.close()
-            return secret, url
         # `B1223`: the webhook is read off the event loop; its delivery is the loop's.
-        secret, url = await asyncio.to_thread(_read)
+        secret, url, allow_lan = await asyncio.to_thread(_read)
 
-        await webhook_manager.deliver_test(webhook_id, url, secret)
+        await webhook_manager.deliver_test(webhook_id, url, secret, allow_lan=allow_lan)
         return {"status": "sent"}
 
     @router.patch("/webhooks/{webhook_id}")
@@ -323,7 +338,7 @@ def setup_webhook_routes(
             direct_base_url = body.base_url.strip().rstrip("/") if body.base_url else None
             if direct_base_url:
                 try:
-                    base_url = validate_public_http_url(direct_base_url)
+                    base_url = await asyncio.to_thread(validate_public_http_url, direct_base_url)
                 except ValueError as e:
                     detail = str(e).replace("URL", "base_url", 1)
                     raise HTTPException(400, detail)
@@ -422,7 +437,7 @@ def setup_webhook_routes(
         webhook_manager.fire_and_forget("chat.completed", {
             "session_id": session_id, "model": sess.model,
             "user_message": message[:2000], "response": reply[:2000],
-        })
+        }, owner=getattr(sess, "owner", None))
 
         return {"response": reply, "session_id": session_id, "model": sess.model}
 

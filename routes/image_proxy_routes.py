@@ -29,6 +29,7 @@ the same reason), and cached on disk by URL hash.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -42,6 +43,8 @@ from fastapi.responses import Response
 logger = logging.getLogger(__name__)
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+#: How long one picture may take in all, under the request ceiling.
+FETCH_SECONDS = 30.0
 
 # What a browser may be told to render. SVG is absent on purpose: it executes.
 ALLOWED_TYPES = {
@@ -155,16 +158,20 @@ def setup_image_proxy_routes() -> APIRouter:
         from src.rate_limiter import OutboundRateLimited, host_of, outbound
 
         try:
-            outbound.acquire(host_of(u))
+            await outbound.acquire_async(host_of(u))
         except OutboundRateLimited as e:
             raise HTTPException(429, str(e)) from e
 
         try:
-            fetched = _get_public_url(
+            # Off the event loop: the host is a stranger's, and how long it
+            # takes is its choice. The whole fetch ends at `FETCH_SECONDS`.
+            fetched = await asyncio.to_thread(
+                _get_public_url,
                 u,
                 {"Accept": "image/*", "User-Agent": "Pantheon/1.0 (+image-proxy)"},
                 timeout=15,
                 max_bytes=MAX_IMAGE_BYTES,
+                total_timeout=FETCH_SECONDS,
             )
         except HTTPException:
             raise

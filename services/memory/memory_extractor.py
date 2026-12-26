@@ -20,6 +20,7 @@ import re
 import time
 from typing import Optional
 
+from core.shared_store import ReadList
 from src.memory import (
     ARCHIVE_AFTER_DAYS,
     MemoryManager,
@@ -1339,6 +1340,7 @@ async def audit_memories(
         faded = await asyncio.to_thread(_sweep_faded, memory_manager, owner, memory_vector)
 
         owned = memory_manager.load(owner=owner)
+        read_as = json.dumps(owned)
         # `P13-09`. The audit reads the LIVE set only. What a previous pass
         # merged away is kept on the record (see below) and must not be sent
         # back to the model — re-auditing an archive would resurrect it as a
@@ -1570,31 +1572,30 @@ async def audit_memories(
                 "Memory audit: %d entries superseded rather than deleted, "
                 "%d contradictions recorded", len(superseded), conflicts)
 
-        # Merge audited entries back with other users' entries
-        if owner:
-            # Strict load: the merge below reconstructs the whole file. If this
-            # degraded to [] we would save only this owner's audited slice and
-            # destroy every other tenant's memories.
-            try:
-                all_entries = memory_manager.load_all_for_update()
-            except MemoryStoreUnreadable as e:
-                logger.error("Aborting memory audit save, store unreadable: %s", e)
-                return {
-                    "before": before_count,
-                    "after": before_count,
-                    "archived": len(faded),
-                    "error": "store_unreadable",
-                }
-            audited_ids = {e["id"] for e in final_entries}
-            other_entries = [e for e in all_entries if e.get("owner") != owner and (e.get("owner") is not None)]
-            # Also keep legacy entries that weren't part of this audit
-            for e in all_entries:
-                if e.get("owner") is None and e["id"] not in audited_ids and e["id"] not in {o["id"] for o in other_entries}:
-                    other_entries.append(e)
-            saved_entries = final_entries + superseded + archived + other_entries
-        else:
-            saved_entries = final_entries + superseded + archived
-        memory_manager.save(saved_entries)
+        # What this pass decided goes onto the store as it is now: the model
+        # took up to two minutes, and memories were added, edited and removed
+        # meanwhile, this person's and everyone else's. `save` puts only the
+        # change from what was read (`read_as`) there; a line the person
+        # reworded while the model was reading the old one keeps their words.
+        try:
+            now = {e["id"]: e for e in memory_manager.load_all_for_update()}
+        except MemoryStoreUnreadable as e:
+            logger.error("Aborting memory audit save, store unreadable: %s", e)
+            return {
+                "before": before_count,
+                "after": before_count,
+                "archived": len(faded),
+                "error": "store_unreadable",
+            }
+        as_read = json.loads(read_as)
+        was_said = {e["id"]: e.get("text") for e in as_read}
+        for entry in final_entries:
+            said = now.get(entry["id"], {}).get("text")
+            if said and said != was_said.get(entry["id"]):
+                entry["text"] = said
+        saved_entries = ReadList(final_entries + superseded + archived)
+        saved_entries.as_read = as_read
+        saved_entries = memory_manager.save(saved_entries)
         logger.info(
             "Memory audit complete: %d -> %d entries (%d superseded and kept, "
             "%d removed)",

@@ -290,6 +290,27 @@ Settings → Workstation then says *KVM* instead of *emulated*, and *Automatic*
 moves to the VM. On Windows 10 and on macOS, Docker has no KVM to give, so the
 container is the fast workstation there.
 
+**Asking for the VM.** Say *use the VM* (or *do it on the desktop so I can
+watch*) and the agent does the job on the workstation's screen with the mouse
+and keyboard, instead of in a shell. The screen opens beside the chat, and
+*Take over* gives you the mouse. It holds until the job is done or you say
+otherwise (*use bash after all*); *always use the VM* holds for the chat. With
+Computer Use off the agent still goes there and asks before each step. If the
+VM can't be used, the agent says why and does nothing another way. A password
+is yours to type: the agent stops and asks you to take over.
+
+**Turning a VM on, off and round.** With a VM for each person, the agent turns
+yours on when a job needs it, and restarts it or turns it off when the job calls
+for that. It is your VM only, there is no approval card, and each switch leaves a
+notice in your inbox (the inbox's *Settings* can switch those off). It waits
+for a running command, does nothing while you hold the screen or another job of
+yours is in the VM, and names open windows before it closes them. It stops after
+six switches in an hour. The VM window's **⋯** menu has *Restart…* and *Turn
+off…*, and a VM that is off shows *Turn it on*. Where people share one VM or a
+container, an agent can restart your desktop and never the machine. After
+updating, rebuild the workstation too (`docker compose up -d --build`); an older
+one restarts and can't be turned off.
+
 **Keep the projects folder on a Linux drive (Windows and macOS).** The agents
 work in `data/projects`, which Docker shares from the host. On a Windows drive
 (`C:\...`) or a macOS folder it may not keep Linux owners: then every file an agent
@@ -1377,7 +1398,7 @@ Pantheon serves plain HTTP on its app port. Docker Compose binds Pantheon and th
 4. Keep raw service and model ports internal-only.
 
 Cloudflare Access, Tailscale, Caddy, nginx, and Traefik can all fit this pattern; none are required by Pantheon. If your access layer reaches Pantheon on the same host, proxy to `http://127.0.0.1:7000`; a request the proxy forwards from loopback signs in like any other. Any proxy that forwards `X-Forwarded-Proto: https` gets `Secure` session cookies without configuration, so `SECURE_COOKIES` only needs setting when you want to override that — force it on for a proxy that forwards no scheme at all, or off while you still serve plain HTTP.
-`ALLOWED_ORIGINS` lists exact permitted origins for cross-origin browser/API clients; ordinary same-origin reverse-proxy access usually does not need a special CORS entry.
+`ALLOWED_ORIGINS` lists exact permitted origins for cross-origin browser/API clients; ordinary same-origin reverse-proxy access usually does not need a special CORS entry. A change sent with your sign-in from a page of any other origin, another port of the same host included, is refused; list that origin here if the page is yours.
 
 #### Serving under a path prefix
 
@@ -1683,10 +1704,12 @@ second tailnet, the production network:
 ]
 ```
 
-**Trust is two levels.** `trusted`: the agent's own connections — a page fetch,
+**Trust.** `trusted`: the agent's own connections — a page fetch,
 a `network reach` check — may go there. `untrusted`: the network is listed, so
 the agent knows it exists, but Pantheon opens no connection there on its behalf.
-(An older third level, `limited`, never behaved differently from `trusted`; a
+`out-of-band`: consoles and
+management controllers, closed to everything but the consoles you set up ([Consoles](#consoles--serial-and-out-of-band)).
+(An older level, `limited`, never behaved differently from `trusted`; a
 saved one reads as `trusted` — the settings form shows it that way and saves it
 as `trusted` — and writing `limited` through the API is refused with a sentence.) Like scoping, this governs Pantheon's own connections, not a shell
 command — see below.
@@ -2323,25 +2346,163 @@ one there. Apollo uses it by name and never sees it, and no chat can link one.
 and the vault decide that, as before. Your admin sees names, addresses and ports
 (Settings → Networks), and of a login only that one is linked.
 
+### Network — build it by dragging, then ask Apollo to run it
+
+**Network**, in the bar on the left, is the same map with a page to itself. What
+you draw here is in *My infrastructure*, and the other way round.
+
+1. **Drag** a thing from the left onto the canvas, then type its name. Type the
+   address too if it has one: `10.1.4.9:8443` or a pasted link fills in the port.
+   Drop it on another thing to say it runs there.
+2. **Connect** two things by dragging from the dot on the edge of one to the
+   other.
+3. **Link a login.** Your vault is at the bottom left. Drag an entry onto what it
+   signs in to. Only its name is here; the login stays sealed in your vault.
+4. **Say what you want** in the chat on the right.
+
+Without a pointer, press a kind to add one in the middle; the panel on the right
+sets what it runs in, what it is connected to and its login. On a phone the kinds
+and your vault are a strip under the map, and *Apollo* opens over it.
+
+**Letting Apollo in.** To run commands on a machine Apollo needs an account
+there. Select it and press *Let Apollo in*: Pantheon shows the machine's key, you
+say it is the right one and choose a login that is root or may use sudo, and it
+signs in once and makes its own accounts. It uses a certificate from then on and
+not that login. The commands Apollo may run as root are the lines you list there;
+nothing else runs as root unless you tick the box below. For something with no shell and a web page or API
+instead, linking a login is enough. If its certificate is self-signed, press
+*Look at it* beside the certificate and trust the one you see.
+
+**Any command as root, on the machines you pick.** Under *What it may run as
+root* (and in Settings → Host access) is *Any command, in a plan I approve*. It is
+off until you tick it, machine by machine. With it on, a plan can do any setup
+there, and reading it before you press *Go* is the only check, so the card marks
+each step that runs as root and says so at the top. Only plans get this: a single
+fix, a playbook and Autopilot keep to the list. Some commands are refused on every
+machine whoever asks, such as formatting a disk, a restart or adding a user
+account. Do those yourself. Try it on a spare machine first.
+A machine set up earlier needs *Set up again* once. Untick the box and Pantheon
+stops using it at once; *Set up again* then removes it from the machine too.
+Giving the machine to another person or a group unticks it as well.
+
+**What happens when you ask for a change.** Apollo reads first, then puts one
+plan in front of you: each step on the thing it changes, numbered on the map,
+with how it is undone and what proves it worked, and anything new drawn dashed.
+Nothing runs until you press *Go*, in any mode. If a step or a check fails, the
+steps before it are undone. When it worked, what was made is on your map, and
+*Put it back* undoes it later.
+
+**Apollo knows your gear.** Write what a thing is in its notes ("OPNsense 26", "Cisco
+Catalyst, IOS XE") and Apollo works it by its maker's own documents: how it signs in,
+where to look, how a change is saved, and how it is taken back. There are 41 sheets,
+from firewalls (OPNsense, pfSense, FortiGate, Palo Alto, VyOS, MikroTik) and switches
+with a web API (Arista, Cisco IOS XE and NX-OS, Aruba CX, Juniper, UniFi, Omada) to
+hypervisors, storage, backup, DNS and DHCP, monitoring and server controllers. Each says
+which version of the documents it was read in and the day. Gear with no sheet works too:
+Apollo looks before it plans, as with anything. A login is used the way the maker wants:
+a key in its own header, or a session that is opened, used and closed.
+
+**A look can't change anything.** On some gear even a plain web request can delete or
+restart something. Apollo's looking is held to what each maker documents as a look, and
+to harmless words on gear without a sheet. Anything else has to be in a plan. A server's
+own controller (iDRAC, iLO and others) is only ever looked at from here.
+
+**Addresses.** Ask *"split 10.0.0.0/22 into four"*, *"I need room for 100, 50 and 10
+machines"* or *"which address is free?"*. The sums are worked out, not guessed, and a free
+address is one that nothing on your map, and no machine Apollo may ask there, has seen.
+
+**So a bad rule can't lock Apollo out.** A command that touches a firewall, a
+route, an interface or SSH runs with a timer on the machine itself. If Pantheon
+can't sign in again within two minutes, the machine undoes it alone. A web API has
+no such timer. The card says when a step has none, so have another way in to that
+box before you press *Go*.
+
+**What it does not do.** A login for a web API can do whatever that API lets it,
+so make one with no more rights than you want a plan to have. A setup script from
+before this page has no timer: press *Set up again* on that machine, or run the
+script under Host access again. Chats with a sensitivity label can't change anything.
+
+---
+
+### Zones — draw what is kept apart, and Apollo brings the network to it
+
+A **zone** is a network with an edge: a DMZ, a lab, guests, whatever you call it.
+
+1. On **Network**, press *Zone* and draw a box round the things that belong in it, or drag an empty one on. Name it.
+   What the name suggests is ticked for you to see and change.
+2. **Lines** say what may start connections to what. Drag from the dot on one zone to another. No line, no path.
+3. **Drop** things in and out of it. A thing drawn in a zone its address is not in reads *still in …* until it moved.
+4. Once the drawing rests, Apollo looks at the real network and puts one plan in front of you: firewall rules, VLANs,
+   the switch port, the new address, and what to do by hand where it has no way in. Press *Go*, or don't. *Wait* stops the
+   countdown and *It is like this already* says there is nothing to do.
+5. **Check it** tries your real network against the lines, one connection each, and changes nothing.
+
+An edge changes only through a plan you approve. A fix, a playbook, a schedule and Autopilot can't touch a firewall, a
+route or a VLAN while a zone is kept apart. The drawing holds Apollo; your firewall, router and switches hold everything else.
+
+### Consoles — serial and out-of-band
+
+A console is the way in when the network is down. Off until you turn it on.
+
+1. **Mark the network.** Settings → **Networks**: give the network with your console server and management controllers
+   the trust *out-of-band* and save. Everything of Apollo's stops reaching it except consoles. Commands then need a
+   workstation, whose kernel keeps that network closed.
+2. **Turn consoles on**, under *Out-of-band* on the same page. *Stop everything* there closes them all at once.
+3. **Set one up.** On **Network**, choose the device, link its login, and press *Set it up* beside Console. Pick the
+   console server it hangs off and the port, compare the key, and press *Save and try it*.
+   - A console server that picks the port by user name takes it under *More* → *After the user name*, such as `:port03`.
+   - One that wants a command first takes it under *Typed first*. A server's management controller often does.
+4. Press **Open** to type yourself, or ask Apollo about the device. It looks and does not change.
+
+**A serial cable** in the machine Pantheon runs on works too. In Docker on Linux, hand the container the port: see
+[`docker/serial.yml`](../docker/serial.yml). Docker Desktop on Windows and macOS can't pass a USB port on, so use a console server there.
+
+**Letting Apollo change something.** Give it a spare: the same model on the same version, set up the same way, with *This
+one is a spare* ticked. Say what Pantheon runs on and draw the lines, so what hangs on what is known. Apollo rehearses the
+exact lines there, undoes them, compares the whole configuration, and then asks you for a *Go* on the real one. It never
+erases, updates firmware, restarts, or touches accounts. Nothing is saved on the device until you save it there.
+
+**Old gear.** Many consoles have no post-quantum SSH, and some only Telnet. Both are refused as shipped. *Old gear* on the
+Networks page allows older SSH, or that and Telnet, one device at a time, and says what each lets others see.
+
 ---
 
 ### Host access — Apollo asks your machines how they are
 
 Telemetry says *what* is wrong; a host says *why*. Settings → **Host access**
-lists the machines Apollo may ask, and the agent's `host` tool asks them:
-disk and inode use, memory, the busiest processes, failed services, one
-service's status or last log lines, errors logged since a time back, kernel
-warnings, listening ports, interfaces and routes, the clock, Docker
-containers and one container's logs, ZFS pools, a disk's SMART health, and a
-Proxmox cluster's resources.
+lists the machines Apollo may ask, and the agent's `host` tool asks them. There
+are 78 questions, on Linux, macOS, FreeBSD and Windows where each has an answer:
+
+- **The machine:** memory, load, processes, failed services, one service's status
+  or log, errors since a time back, kernel warnings, restarts, timers.
+- **Storage:** disks, what fills them, pools, RAID, SMART health, snapshots, mounts,
+  exports, Ceph.
+- **Network:** interfaces, links, errors, routes, neighbors, the switch port it is on
+  (LLDP), firewall rules, DHCP leases, VPN peers, BGP and OSPF, and from that machine:
+  a lookup, a ping, a trace, whether a port opens, what certificate is served.
+- **Upkeep:** updates waiting and whether a restart is due, certificates and when they
+  run out, backups and how old they are, whether a config file is valid, sign-ins.
+- **Guests:** Docker, Podman, libvirt, Proxmox, Hyper-V and Kubernetes.
+- **Hardware:** temperatures, fans, memory errors, GPUs, the UPS.
+
+Use the machine's name on your map or its name here, either works for a question. A
+machine set up before a question existed says so: run its setup script again.
 
 **It only reads, and the host is what holds it to that.** The questions are a
 table compiled into the agent on the machine (`netagent/diag.py`): Apollo
 names a question and at most one plain word (a service, a container, a disk,
 a time back like `6h`), and the host runs a fixed program with fixed flags and
-no shell. There is no command to send and no address to aim, so a diagnose
-question runs without an approval card. Changing a host is a later phase,
-behind an approval for each action.
+no shell. There is no command to send, so a question runs without an approval
+card. A few have the machine look somewhere else (`ping`, `connects`,
+`certificate`, `trace`): one address, one try, and never into a network you marked
+untrusted. Changing a host is under *Fixes* below, behind an approval for each.
+
+**What only root can read.** Firewall rules, disk health, memory slots and some
+backup logs answer only root. *Questions may read what only root can* lets the same
+fixed questions be asked as root, and nothing else: the machine's own sudoers file
+names that one program, and the program refuses a question that is not marked for it.
+It is ticked when you let Apollo into a new machine, where you can untick it, and off
+on machines set up before. Run the setup script again after changing it.
 
 **SSH certificates (the default).** Nothing to install but what the host's
 setup script installs, and no secret stored for the host. An admin first sets
@@ -2411,6 +2572,10 @@ which account, so Pantheon holds no key for them.
             "dst": ["tag:server"], "users": ["pantheon-diag"]}]
    ```
 
+   Add `pantheon-change` to `users` for changes you approve, and
+   `pantheon-root` only for a host where *Plans I approve may run any command
+   as root* is on.
+
 4. Add the host with *Reached by* Tailscale SSH, its tailnet name and that
    login, press **Fetch** for its key (read through the tailnet), compare it
    on the machine, save, then press **Setup script** and run it there as root
@@ -2419,7 +2584,10 @@ which account, so Pantheon holds no key for them.
 
 Tailscale SSH does not go through `sshd`, so no command is forced on the
 host: Pantheon sends only `pantheon-diag` and its question, and the account
-being unprivileged is what limits it. The SSH key exchange is still hybrid
+being unprivileged is what limits it. `pantheon-root` is not unprivileged, so
+on the hosts where you allow it, anything that carries `tag:pantheon` on your
+tailnet is root there. Prefer an SSH host for that, where a certificate forces
+the gate. The SSH key exchange is still hybrid
 or nothing, on top of WireGuard's own hybrid ML-KEM handshake, which needs
 Tailscale 1.106 or newer on the host (`tailscale version` there; Pantheon
 cannot read a peer's version).
@@ -2488,7 +2656,9 @@ and proposes the next fix if it is not fixed.
   guard, and may run as root only what you list under *Fixes may run as
   root*, one command per line, written into
   `/etc/sudoers.d/pantheon-change` (re-run the setup script after changing
-  the list). A runner makes changes only when started with
+  the list). *Plans I approve may run any command as root* adds a third
+  account, `pantheon-root`, for plans from the Network page only
+  ([above](#network--build-it-by-dragging-then-ask-apollo-to-run-it)). A runner makes changes only when started with
   `--allow-change`.
 - **Playbooks:** under the host, *Playbooks* ticks named fixes (restart a
   service, trim the journal, start a Proxmox VM or container, restart a

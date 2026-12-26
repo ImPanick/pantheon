@@ -1314,6 +1314,8 @@
     <button class="icon-rail-btn" id="rail-gallery" title="Gallery"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg></button>
     <button class="icon-rail-btn" id="rail-archive" title="Library"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h6M9 11h4"/></svg></button>
     <button class="icon-rail-btn" id="rail-memory" title="Brain"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/></svg></button>
+    <!-- `B2724`. Network: a person draws their machines and Apollo works from it (`#/network`, `networkPage.js`). -->
+    <button class="icon-rail-btn" id="rail-network" title="Network"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9.5" y="3" width="5" height="5" rx="1.2"/><rect x="3" y="16" width="5" height="5" rx="1.2"/><rect x="16" y="16" width="5" height="5" rx="1.2"/><path d="M12 8v4M5.5 16v-2a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2"/></svg></button>
     <button class="icon-rail-btn" id="rail-notes" title="Notes"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v5h5"/><path d="M8 17.5 15.5 10l2.5 2.5L10.5 20H8z"/></svg></button>
     <button class="icon-rail-btn" id="rail-tasks" title="Tasks"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg></button>
     <button class="icon-rail-btn" id="rail-theme" title="Theme"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 0 0 20 5 5 0 0 0 5-5 3 3 0 0 0-3-3h-2a3 3 0 0 1-3-3 5 5 0 0 1 5-5"/></svg></button>
@@ -1552,6 +1554,12 @@
             <span class="list-item-plus-label">document</span>
           </button>
         </div>
+        <!-- `B2724`. Network, a page of its own (`#/network`). `#rail-network`
+             presses it (`app.js:_railToolMap`). -->
+        <button type="button" class="list-item" id="tool-network-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;opacity:0.5;"><rect x="9.5" y="3" width="5" height="5" rx="1.2"/><rect x="3" y="16" width="5" height="5" rx="1.2"/><rect x="16" y="16" width="5" height="5" rx="1.2"/><path d="M12 8v4M5.5 16v-2a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2"/></svg>
+          <span class="grow">Network</span>
+        </button>
         <button type="button" class="list-item" id="tool-notes-btn">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
@@ -3401,6 +3409,11 @@
                 <input type="checkbox" checked data-ui-key="tool-library"><span class="vis-switch"></span>
               </label>
               <label class="vis-row">
+                <span class="vis-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9.5" y="3" width="5" height="5" rx="1.2"/><rect x="3" y="16" width="5" height="5" rx="1.2"/><rect x="16" y="16" width="5" height="5" rx="1.2"/><path d="M12 8v4M5.5 16v-2a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2"/></svg></span>
+                <span class="vis-label">Network <span class="vis-hint">Draw your machines for Apollo</span></span>
+                <input type="checkbox" checked data-ui-key="tool-network"><span class="vis-switch"></span>
+              </label>
+              <label class="vis-row">
                 <span class="vis-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 7h6M9 11h6M9 15h4"/></svg></span>
                 <span class="vis-label">Notes</span>
                 <input type="checkbox" checked data-ui-key="tool-notes"><span class="vis-switch"></span>
@@ -4714,6 +4727,41 @@
             <div id="networks-saved" class="networks-saved" hidden>Saved.</div>
           </div>
 
+          <!-- `B2790`. The out-of-band network: consoles and management
+               controllers. Drawn by `static/js/networks.js` from
+               `GET /api/networks/out-of-band`. -->
+          <div class="admin-card" id="oob-card" style="margin-top:12px;">
+            <h2>Out-of-band</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">Mark a network above as “out-of-band” to close it to everything but the consoles you set up. It is the way back in when everything else is down.</div>
+            <div class="admin-toggle-row">
+              <div>
+                <label class="admin-toggle-label" for="oob-enabled">Consoles on</label>
+                <div class="admin-toggle-sub" id="oob-enabled-why">Set one up on the Network page, over SSH or a serial cable. Apollo only looks there. A change is rehearsed on a spare first, then waits for your Go.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="oob-enabled" aria-describedby="oob-enabled-why"><span class="admin-slider"></span></label>
+            </div>
+            <div class="admin-toggle-row">
+              <div>
+                <label class="admin-toggle-label" for="oob-stopped">Stop everything</label>
+                <div class="admin-toggle-sub" id="oob-stopped-why">Closes every console now and lets none open until you switch this off.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="oob-stopped" aria-describedby="oob-stopped-why"><span class="admin-slider"></span></label>
+            </div>
+            <div class="admin-toggle-row">
+              <div>
+                <label class="admin-toggle-label" for="oob-old-gear">Old gear</label>
+                <div class="admin-toggle-sub" id="oob-old-gear-why"></div>
+              </div>
+              <select id="oob-old-gear" class="settings-select" aria-describedby="oob-old-gear-why">
+                <option value="">Refuse it</option>
+                <option value="ssh">Allow older SSH</option>
+                <option value="clear">Allow older SSH and Telnet</option>
+              </select>
+            </div>
+            <div id="oob-walls" class="settings-col"></div>
+            <div id="oob-result" class="networks-probe-result" role="status" hidden></div>
+          </div>
+
           <!-- `B1475` (`D-2026-10-25-04` §5). Each person's own networks: the
                switch, and every one of them, read-only. Of a linked vault
                login the server sends only that one is linked. Drawn by
@@ -4938,6 +4986,7 @@
                   <button type="button" id="infra-view-map" aria-pressed="false">Map</button>
                 </div>
                 <button type="button" id="infra-check-all" class="memory-toolbar-btn" data-infra-check>Check everything</button>
+                <button type="button" id="infra-page" class="memory-toolbar-btn">Open Network</button>
                 <button type="button" id="infra-add" class="memory-toolbar-btn active">Add</button>
               </div>
             </div>
@@ -5058,6 +5107,16 @@
                 <input id="hosts-change-login" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="pantheon-change"></label>
               <label class="git-settings-field"><span>Fixes may run as root (one per line)</span>
                 <textarea id="hosts-elevate" rows="3" spellcheck="false" autocomplete="off" placeholder="/usr/bin/systemctl restart nginx&#10;/usr/bin/journalctl --vacuum-time=7d"></textarea></label>
+            </div>
+            <!-- `B2902`. Per host: the questions only root can answer. -->
+            <div id="hosts-root-reads-row">
+              <label class="hosts-check"><input type="checkbox" id="hosts-root-reads" aria-describedby="hosts-root-reads-why"> <span>Questions may read what only root can</span></label>
+              <div class="admin-toggle-sub" id="hosts-root-reads-why">Firewall rules, disk health, memory slots, backup runs. Only the fixed questions, which never change anything. Run the setup script again after changing this.</div>
+            </div>
+            <!-- `B2731`. Per host: an approved plan may run anything as root. -->
+            <div id="hosts-any-root-row">
+              <label class="hosts-check"><input type="checkbox" id="hosts-any-root" aria-describedby="hosts-any-root-why"> <span>Plans I approve may run any command as root</span></label>
+              <div class="admin-toggle-sub" id="hosts-any-root-why">For changes Apollo plans on the Network page. Once you press Go such a plan can do anything to this machine, so read it first. Fixes and Autopilot keep to the list above. Run the setup script again after changing this.</div>
             </div>
             <div class="git-settings-row">
               <label class="git-settings-field" id="hosts-secret-field"><span>Token</span>
@@ -5688,7 +5747,7 @@
           <div class="admin-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>Webhooks</h2>
             <div class="admin-toggle-sub" style="margin-bottom:8px">
-              POSTs a small JSON body to your URL when one of these happens. It may be on your LAN or tailnet — n8n, Home Assistant — or anywhere public; loopback and cloud-metadata addresses are refused. A secret signs each delivery.
+              POSTs a small JSON body to your URL when one of these happens. It may be on your LAN or tailnet — n8n, Home Assistant — or anywhere public; loopback and cloud-metadata addresses are refused. A secret signs each delivery. One an admin adds hears every chat here; one added by someone an admin lets run Pantheon hears only their own.
             </div>
             <div id="adm-whList"><div class="lib-loading-row" role="status">Loading…</div></div>
             <div class="admin-rag-section-label">Add a webhook</div>

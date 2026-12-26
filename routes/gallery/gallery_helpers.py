@@ -32,21 +32,13 @@ def _extract_exif(content: bytes) -> dict:
     try:
         from PIL import Image
         from io import BytesIO
+        from src.upload_handler import shown_size
         img = Image.open(BytesIO(content))
-        # Read the raw EXIF before any transpose: exif_transpose strips the
-        # orientation tag and with it the parsed EXIF view.
-        exif = img._getexif() if hasattr(img, '_getexif') else None
+        # As `shown_size`: Pillow's own reading of a PNG's tags opens every pixel.
+        exif = Image.Image.getexif(img)._get_merged_dict() if hasattr(img, '_getexif') else None
 
-        # Record DISPLAY dimensions (EXIF-rotated), matching upload_handler.
-        # A phone photo with Orientation 6/8 is stored landscape but shown
-        # portrait, so the raw width/height swap the aspect ratio.
-        try:
-            from PIL import ImageOps
-            img = ImageOps.exif_transpose(img) or img
-        except Exception:
-            pass
-        result["width"] = img.width
-        result["height"] = img.height
+        # DISPLAY dimensions (EXIF-rotated), as upload_handler records them.
+        result["width"], result["height"] = shown_size(img)
 
         if not exif:
             return result

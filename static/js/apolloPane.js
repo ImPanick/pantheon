@@ -32,6 +32,7 @@ import { createTaskChat, popOutTaskChat, isTaskChatFloating } from './apolloTask
 import uiModule from './ui.js';
 import * as M from './apolloPaneModel.js';
 import { approvalWords, fixWords, planTicks, pressOnce, runWords, runningNow, tokensUsed } from './apolloDeckModel.js';
+import { isPlan, planCard } from './infraPlan.js';   // `B2727`
 import * as Sp from './apolloSpaces.js';
 import * as Orb from './apolloOrb.js';
 import { labelBadges } from './chatLabels.js';   // `B2429`
@@ -298,7 +299,9 @@ function _approvalRow(a) {
   // Who asks, to do what, and the exact thing: nobody answers a card blind.
   const w = approvalWords(a);
   row.appendChild(_el('p', 'apo-q', w.ask));
-  if (w.detail) row.appendChild(_el('pre', 'apo-need-what', w.detail));
+  const plan = isPlan(a.summary);
+  if (plan) row.appendChild(planCard({ card: a.summary }));
+  else if (w.detail) row.appendChild(_el('pre', 'apo-need-what', w.detail));
   if (w.why) row.appendChild(_el('p', 'apo-card-line', w.why));
   const acts = _el('div', 'apo-acts');
   // One answer per card: Allow and Deny both wait while either is on its way.
@@ -312,7 +315,7 @@ function _approvalRow(a) {
     } catch (err) { _say(err.message); }
     await _refresh();
   });
-  pair.push(_btn('apo-primary', 'Allow once', answer('approve_task', 'Allowed. The lead carries on.'), `Allow once: ${a.tool}`));
+  pair.push(_btn('apo-primary', plan ? a.summary.approve_label : 'Allow once', answer('approve_task', 'Allowed. The lead carries on.'), `Allow once: ${plan ? a.summary.title : a.tool}`));
   pair.push(_btn('', 'Deny', answer('deny', 'Denied. It was not done.'), `Deny: ${a.tool}`));
   for (const b of pair) acts.appendChild(b);
   row.appendChild(acts);
@@ -1001,6 +1004,13 @@ async function _drawTask(gen) {
         await _refresh();
       } catch (err) { _say(err.message); }
     }));
+  }
+  if (task.in_vm && busy) {   // `B2761`: the person asked for it there, to watch
+    const watch = _btn('', 'Watch in the VM', () => {
+      import('./workstationScreen.js').then((m) => m.openWorkstationScreen({ focus: true })).catch(() => {});
+    });
+    watch.setAttribute('aria-label', `Watch in the VM: ${task.title}`);
+    acts.appendChild(watch);
   }
   const started = !!(task.session_id || task.hire_id);
   const floating = started && isTaskChatFloating(task.id);

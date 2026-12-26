@@ -10,6 +10,7 @@ import re
 from typing import List, Dict, Optional, Tuple
 from datetime import datetime
 
+from core.shared_store import ReadList, holding, holds, merged_records
 from src import memory_edges, memory_retrieval, memory_style
 # `P13-02`'s edge vocabulary is imported for ONE name — `status_of`, which
 # `P13-05` put beside `live()` because `live()` is the predicate it feeds — and
@@ -33,6 +34,18 @@ class MemoryStoreUnreadable(RuntimeError):
     are atomic, so the loss is durable. Raised by
     :meth:`MemoryManager.load_all_for_update` so those callers fail closed.
     """
+
+
+#: Its counters and marks, one at a time from read to save: a use bumped twice
+#: at once counts twice.
+_held = holds(lambda self, *args, **kwargs: self.memory_file)
+
+
+def _as_read(entries: List[Dict], raw: str) -> ReadList:
+    """*entries* with the text of the file they were read from."""
+    out = ReadList(entries)
+    out.as_read = raw
+    return out
 
 
 def tokenize(text: str) -> List[str]:
@@ -484,9 +497,11 @@ class MemoryManager:
     
     def ensure_file_exists(self):
         """Create memory file if it doesn't exist."""
-        if not os.path.exists(self.memory_file):
-            with open(self.memory_file, 'w', encoding='utf-8') as f:
-                json.dump([], f, ensure_ascii=False, indent=2)
+        try:
+            with open(self.memory_file, 'x', encoding='utf-8') as f:
+                f.write("[]")
+        except FileExistsError:
+            pass  # made already, here or by another process: that one is kept
     
     def _read_entries(self) -> List[Dict]:
         """Parse the store, or raise :class:`MemoryStoreUnreadable`.
@@ -496,11 +511,12 @@ class MemoryManager:
         "couldn't read the memories".
         """
         if not os.path.exists(self.memory_file):
-            return []
+            return _as_read([], "[]")
 
         try:
             with open(self.memory_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
+                raw = f.read()
+            data = json.loads(raw)
         except OSError as e:
             # PermissionError is an OSError (a scanner holding the file, a
             # permissions problem, bad media).
@@ -518,7 +534,7 @@ class MemoryManager:
             # so we never report "empty" for a store we simply failed to parse.
             legacy = self._migrate_from_legacy()
             if legacy:
-                return legacy
+                return _as_read(legacy, json.dumps(legacy))
             raise MemoryStoreUnreadable(
                 f"{self.memory_file} is not valid JSON: {e}"
             ) from e
@@ -527,7 +543,7 @@ class MemoryManager:
             raise MemoryStoreUnreadable(
                 f"{self.memory_file} is not a JSON array (got {type(data).__name__})"
             )
-        return self._validate_entries(data)
+        return _as_read(self._validate_entries(data), raw)
 
     def load_all(self) -> List[Dict]:
         """Load all memory entries from JSON file (unfiltered).
@@ -549,6 +565,11 @@ class MemoryManager:
         Propagates :class:`MemoryStoreUnreadable` instead of degrading to ``[]``
         so a caller can never append to an empty view and persist it over a
         store that was only temporarily unreadable (issue #5673).
+
+        Change the list that comes back in place (append, assign into a record,
+        ``entries[:] = kept``) and pass it to :meth:`save`: it knows what the
+        file held when it was read, so the save writes the change and leaves
+        whatever anybody else wrote since.
         """
         return self._read_entries()
 
@@ -581,11 +602,14 @@ class MemoryManager:
     def _validate_entries(self, entries: List[Dict]) -> List[Dict]:
         """Ensure all entries have required fields."""
         validated = []
-        for entry in entries:
+        for position, entry in enumerate(entries):
             if not isinstance(entry, dict):
                 continue
             if "id" not in entry:
-                entry["id"] = str(uuid.uuid4())
+                # The same id however often the same file is read, until a save
+                # writes it down: `save` compares two reads by id.
+                entry["id"] = str(uuid.uuid5(uuid.NAMESPACE_OID, json.dumps(
+                    [position, entry], sort_keys=True)))
             if "timestamp" not in entry:
                 entry["timestamp"] = int(time.time())
             if "source" not in entry:
@@ -681,8 +705,15 @@ class MemoryManager:
             logger.error("Failed to convert legacy memory: %s", e)
             return []
     
-    def save(self, entries: List[Dict]):
-        """Save memory entries to JSON file."""
+    def save(self, entries: List[Dict]) -> List[Dict]:
+        """Save memory entries to JSON file, and return what it now holds.
+
+        Everyone's memories are this one file, written on every turn (uses, the
+        style profile), by worker threads, by the Brain's MCP server in a
+        process of its own, and by passes that read it, wait minutes for a
+        model and save. So a list that came from :meth:`load_all_for_update` is
+        not written over the file: what the caller changed is put onto what the
+        file holds now. A list made any other way replaces the file."""
         # Validate entries before saving
         for entry in entries:
             if "id" not in entry:
@@ -694,11 +725,17 @@ class MemoryManager:
             if "category" not in entry:
                 entry["category"] = "fact"
         
-        # Use atomic write
-        tmp_file = self.memory_file + ".tmp"
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(entries, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_file, self.memory_file)
+        from core.atomic_io import atomic_write_text
+        as_read = getattr(entries, "as_read", None)
+        with holding(self.memory_file):
+            if as_read is not None:
+                now = self._read_entries()
+                if now.as_read != as_read:
+                    if isinstance(as_read, str):
+                        as_read = self._validate_entries(json.loads(as_read))
+                    entries = merged_records(as_read, entries, now)
+            atomic_write_text(self.memory_file, json.dumps(entries, ensure_ascii=False, indent=2))
+        return entries
     
     def add_entry(self, text: str, source: str = "user", category: str = "fact",
                   owner: str = None, confidence=None, provenance: Dict = None,
@@ -788,6 +825,7 @@ class MemoryManager:
             entry["owner"] = owner
         return entry
 
+    @_held
     def increment_uses(self, ids: List[str]) -> None:
         """Bump the uses counter for each memory id. Called after a memory has
         actually been injected into a chat's context (not just retrieved).
@@ -826,6 +864,7 @@ class MemoryManager:
         if changed:
             self.save(entries)
 
+    @_held
     def archive(self, ids: List[str], reason: str = None) -> List[Dict]:
         """Move memories to `archived`. `P13-04`. Returns the entries changed.
 
@@ -875,6 +914,7 @@ class MemoryManager:
     # forgotten, because the oldest session id has already done its work.
     MENTION_SESSION_MEMORY = 32
 
+    @_held
     def record_mention(self, memory_id: str, session_id: str | None = None) -> dict | None:
         """The person said this again. `P13-15`.
 
@@ -943,6 +983,7 @@ class MemoryManager:
                 return entry
         return None
 
+    @_held
     def record_style_observation(self, text: str, owner: str = None,
                                  reading: Optional[Dict] = None) -> Optional[Dict]:
         """Fold one user message into the style profile. `P13-17`, `P13-20`.

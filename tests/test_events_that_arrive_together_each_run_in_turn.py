@@ -38,6 +38,10 @@ from tests.test_an_event_from_another_process_reaches_its_task_with_its_payload 
     _loop_once, _row, world,
 )
 
+# How long a wait for something that does come may take. It guards against a hang and
+# measures nothing: a runner short of processor took over five seconds to the first step.
+LONG = 60
+
 ONE = {"document_id": "doc-1", "title": "One"}
 TWO = {"document_id": "doc-2", "title": "Two"}
 THREE = {"document_id": "doc-3", "title": "Three"}
@@ -152,7 +156,7 @@ def _held_first():
     async def hold(task, run_id):
         if first.pop("yes", False):
             inside.set()
-            await asyncio.wait_for(release.wait(), timeout=5)
+            await asyncio.wait_for(release.wait(), timeout=LONG)
         return "held"
     return inside, release, hold
 
@@ -175,7 +179,7 @@ async def test_documents_created_while_a_workflow_runs_each_run_after_it_in_turn
     s = recording_scheduler({"Morning digest · Hold": hold})
     monkeypatch.setattr(bus, "_task_scheduler", s)
     await bus._handle_event("document_created", OWNER, {"title": "burst doc 1"})
-    await asyncio.wait_for(inside.wait(), timeout=5)
+    await asyncio.wait_for(inside.wait(), timeout=LONG)
     await bus._handle_event("document_created", OWNER, {"title": "burst doc 2"})
     await bus._handle_event("document_created", OWNER, {"title": "burst doc 3"})
     release.set()
@@ -210,7 +214,7 @@ async def test_the_log_says_which_event_started_and_which_waits(factory, monkeyp
     monkeypatch.setattr(bus, "_task_scheduler", s)
     caplog.set_level(logging.INFO, logger=bus.logger.name)
     await bus._handle_event("document_created", OWNER, {"title": "first"})
-    await asyncio.wait_for(inside.wait(), timeout=5)
+    await asyncio.wait_for(inside.wait(), timeout=LONG)
     await bus._handle_event("document_created", OWNER, {"title": "second"})
     release.set()
     await settle(s)

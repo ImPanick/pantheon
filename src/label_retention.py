@@ -40,6 +40,29 @@ def _conflict_already_flagged(label_set: str) -> bool:
     return any(r["labels"] == want for r in label_audit_rows(limit=5000, action="retention_conflict"))
 
 
+def _is_due(row, pol, now: datetime) -> bool:
+    """Past its set's purge window with nothing said since, and past its hold."""
+    seen = _activity(row)
+    return (bool(pol.retention_days) and seen is not None and row.created_at is not None
+            and seen <= now - timedelta(days=int(pol.retention_days))
+            and row.created_at <= now - timedelta(days=int(pol.hold_min_days or 0)))
+
+
+def _still_due(session_id: str, label_set: str, now: datetime) -> bool:
+    """Asked again right before a chat is purged: a run takes a while, and a
+    purge cannot be undone. One written in, relabeled or put on a longer hold
+    since the list was made is kept."""
+    from core.database import Session as DbSession, SessionLocal
+    from src.label_policy import policy_for_set
+    db = SessionLocal()
+    try:
+        row = db.query(DbSession).filter(DbSession.id == session_id).first()
+        return (row is not None and row.label_set == label_set
+                and _is_due(row, policy_for_set(db, label_set), now))
+    finally:
+        db.close()
+
+
 def preview(db, *, now: Optional[datetime] = None) -> Dict[str, Any]:
     """What a run would do now, changing nothing: per label set its window,
     hold, whether it is paused or in conflict, and the chats due (ids and how
@@ -68,15 +91,10 @@ def preview(db, *, now: Optional[datetime] = None) -> Dict[str, Any]:
             # A label the catalog lost: keep everything rather than guess.
             entry["paused"] = entry["paused"] or "A label of this set is no longer in the catalog."
         if pol.retention_days and not entry["paused"]:
-            idle_before = now - timedelta(days=int(pol.retention_days))
-            born_before = now - timedelta(days=int(pol.hold_min_days or 0))
             for row in (db.query(DbSession.id, DbSession.created_at, DbSession.updated_at,
                                  DbSession.last_message_at)
                         .filter(DbSession.label_set == label_set).all()):
-                seen = _activity(row)
-                if seen is None or row.created_at is None:
-                    continue
-                if seen <= idle_before and row.created_at <= born_before:
+                if _is_due(row, pol, now):
                     entry["due"].append(row.id)
         entry["due_count"] = len(entry["due"])
         out.append(entry)
@@ -87,9 +105,10 @@ def preview(db, *, now: Optional[datetime] = None) -> Dict[str, Any]:
 def run(session_manager, *, now: Optional[datetime] = None, actor: str = "system") -> Dict[str, Any]:
     """Purge every chat `preview` finds due, audit each set once, flag each
     conflict once. Returns the preview with ``purged`` counts. Never raises."""
-    from core.database import SessionLocal
+    from core.database import SessionLocal, utcnow_naive
     from src.events import record_label_audit
     from src.label_policy import parse_set
+    now = now or utcnow_naive()
     db = SessionLocal()
     try:
         plan = preview(db, now=now)
@@ -104,7 +123,8 @@ def run(session_manager, *, now: Optional[datetime] = None, actor: str = "system
         purged = 0
         for sid in entry["due"]:
             try:
-                if session_manager is not None and session_manager.delete_session(sid):
+                if session_manager is not None and _still_due(sid, entry["label_set"], now) \
+                        and session_manager.delete_session(sid):
                     purged += 1
             except Exception as e:  # noqa: BLE001 — the next run tries again
                 logger.warning("retention purge of a labeled chat failed: %s", type(e).__name__)

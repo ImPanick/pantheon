@@ -38,6 +38,7 @@ from services.memory.skill_lint import (
 from services.memory.skill_improve import pinned_of as _pinned_of
 from services.memory.skill_publish import AGENT_CANNOT_PUBLISH, pin_lifecycle
 from src.auth_helpers import ONLY_A_PERSON_ANSWERS, get_current_user, request_is_a_person
+from src.background_tasks import spawn_tracked
 from src.prompt_security import untrusted_context_message
 from src.text_helpers import strip_closed_think_blocks
 from core.middleware import require_admin, require_operator
@@ -855,7 +856,7 @@ def _advance_skill_test_chain(key, job, skills_manager) -> None:
         return
     run = queued.get("_run") or {}
     queued["status"] = "running"
-    _asyncio.create_task(_run_skill_test_job(
+    spawn_tracked(_run_skill_test_job(
         key,
         queued.get("skill"),
         run.get("md", ""),
@@ -1162,7 +1163,7 @@ def _apply_skill_md(skills_manager, name: str, md: str, owner, keep: Optional[di
             "name": sk.name, "description": sk.description, "version": sk.version,
             "category": sk.category, "tags": sk.tags, "platforms": sk.platforms,
             "requires_toolsets": sk.requires_toolsets, "fallback_for_toolsets": sk.fallback_for_toolsets,
-            "status": sk.status, "confidence": sk.confidence, "source": sk.source,
+            "fits": sk.fits, "status": sk.status, "confidence": sk.confidence, "source": sk.source,
             "teacher_model": sk.teacher_model, "owner": sk.owner or owner,
             "when_to_use": sk.when_to_use, "procedure": sk.procedure,
             "pitfalls": sk.pitfalls, "verification": sk.verification, "body_extra": sk.body_extra,
@@ -2618,7 +2619,7 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
             md=md, url=url, headers=headers,
             source="current", source_label="current version",
         ))
-        _asyncio.create_task(_run_skill_test_job(
+        spawn_tracked(_run_skill_test_job(
             key, name, md, task, url, model, headers, user, skills_manager,
             run_id=run["run_id"],
         ))
@@ -2824,7 +2825,7 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
         _append_skill_test_run(key, before)
         _append_skill_test_run(key, after)
         before["_next"] = after["run_id"]
-        _asyncio.create_task(_run_skill_test_job(
+        spawn_tracked(_run_skill_test_job(
             key, name, before_md, task, url, model, headers, user, skills_manager,
             run_id=before["run_id"],
         ))
@@ -2979,7 +2980,7 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
                 "resuming test."
             ),
         })
-        _asyncio.create_task(_run_skill_test_job(
+        spawn_tracked(_run_skill_test_job(
             key,
             name,
             run.get("md", ""),
@@ -3188,6 +3189,7 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
             "platforms": sk.platforms,
             "requires_toolsets": sk.requires_toolsets,
             "fallback_for_toolsets": sk.fallback_for_toolsets,
+            "fits": sk.fits,
             "status": sk.status,
             "confidence": sk.confidence,
             "source": sk.source,

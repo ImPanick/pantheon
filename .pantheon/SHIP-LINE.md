@@ -490,9 +490,9 @@ Re-measured 2026-12-11, after Deep Research merged into dev on top of the rows b
 
 **Direction as of 2026-12-11, after Deep Research: the open count is flat.**
 
-Re-measured 2026-12-25, after the enterprise readiness rows (`B2740`, `B2741`, `B2745` to `B2747` and `B2750` to `B2757`, each filed and closed in this wave, and `B2361`, `B2451` and `B2452`, open before it): the ten distinct headlines read **38 filed, 41 closed**, open **269 → 266**, done 89.3 % → 89.6 %, falling by those three rows.
+Re-measured 2026-12-26, after the enterprise readiness rows (`B2740`, `B2741`, `B2745` to `B2747` and `B2750` to `B2757`, each filed and closed in this wave, and `B2361`, `B2451` and `B2452`, open before it): joined with the network builder, the VM, consoles and zones, the ops toolkit and the security scan: the ten distinct headlines read **79 filed, 82 closed**, open **269 → 266**, done 89.4 % → 89.8 %, falling by those three rows.
 
-**Direction as of 2026-12-25, after enterprise readiness: the open count is falling.**
+**Direction as of 2026-12-26, after enterprise readiness: the open count is falling.**
 
 ### A second number, which is the one that moves
 

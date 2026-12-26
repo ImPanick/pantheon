@@ -10,6 +10,8 @@
     GET  /api/networks/people        admin: every person's networks; of a linked login
                                      only `login_linked` — never which, nor anything in it;
                                      and everyone's infrastructure map on the same terms
+    GET  /api/networks/out-of-band   admin: what keeps the marked networks closed, and who is
+                                     on a console now (`B2790`)
 
 **Only a person** changes their list (`request_is_a_person`): linking a vault
 login to a network decides what the agent signs in with, and a token or the
@@ -141,6 +143,27 @@ def setup_person_network_routes() -> APIRouter:
                     "maps": everyones_maps(db, people)}
         finally:
             db.close()
+
+    @router.get("/out-of-band")
+    async def out_of_band(request: Request):
+        require_admin(request)
+        from src import consoles, oob
+        from src.workstation_access import WorkstationError, sync_config, workstation_for
+
+        async def daemon():
+            try:
+                client = await asyncio.to_thread(workstation_for, get_current_user(request))
+            except WorkstationError:
+                client = None       # switched off
+            if client is None:
+                return False, None
+            try:
+                return True, await sync_config(client)
+            except WorkstationError:
+                return True, None
+        marked = [n.name for n in await asyncio.to_thread(oob.marked)]
+        station, got = await daemon() if marked else (False, None)
+        return {"marked": marked, "walls": oob.walls(got, station=station) if marked else [], "on": consoles.on_now()}
 
     return router
 
