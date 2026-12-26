@@ -4001,7 +4001,8 @@ def setup_chat_routes(
                             _stream_set(session, status="done")
                             yield chunk
                 except (asyncio.CancelledError, GeneratorExit):
-                    if full_response and not incognito:
+                    # Reasoning alone is kept too, as an agent turn's is (`B1247`).
+                    if (full_response or thinking_response.strip()) and not incognito:
                         logger.info("Client disconnected mid-stream (chat mode) for session %s, saving partial (%d chars)", session, len(full_response))
                         _stopped_content, _stopped_md = clean_thinking_for_save(
                             full_response,

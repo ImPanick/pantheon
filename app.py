@@ -1981,6 +1981,8 @@ async def _lifespan(app):
     asyncio.get_running_loop().set_default_executor(
         ThreadPoolExecutor(WORKER_THREADS, thread_name_prefix="pantheon-work"))
     # ── STARTUP ──
+    from src import agent_runs
+    agent_runs.wind_down_when_stopped()   # `B2944`
     await _startup_event()
     yield
     # ── SHUTDOWN ──
@@ -2535,6 +2537,13 @@ async def _startup_event():
 
 async def _shutdown_event():
     logger.info("Application shutting down...")
+    # `B2944`: the replies still being written, before anything they lean on
+    # (the scheduler, the tools' servers) is taken away.
+    try:
+        from src import agent_runs as _agent_runs
+        await _agent_runs.wind_down()
+    except Exception as e:
+        logger.warning(f"Error saving the replies in progress: {e}")
     if upload_cleanup_task:
         upload_cleanup_task.cancel()
         try:

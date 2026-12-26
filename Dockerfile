@@ -340,4 +340,7 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # and X-Forwarded-Proto it believes (default 127.0.0.1). Compose, the Swarm stack
 # and the Helm chart set it so the router in front of more than one copy is
 # believed (`B2464`, docs/deployment.md).
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "7000"]
+# A stopping server waits this long for the connections it holds (a page keeps
+# one open for as long as it is up), then closes them and shuts down: the same
+# bound `python app.py` runs with (`GRACEFUL_SHUTDOWN_SECONDS`, `B1595`).
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "7000", "--timeout-graceful-shutdown", "10"]
