@@ -87,7 +87,8 @@ def test_a_fragment_takes_no_name_the_page_uses():
     (r"po\73ition:fixed;width:calc(100vw * 9)", None),
 ])
 def test_a_style_changes_how_its_own_words_look(style, kept):
-    els = _elements(_run(f"md.sanitizeAllowedHtml({json.dumps(f'<p style=\"{style}\">w</p>')})"))
+    html = '<p style="' + style + '">w</p>'
+    els = _elements(_run(f"md.sanitizeAllowedHtml({json.dumps(html)})"))
     assert els[0][1].get("style") == kept, els
 
 
