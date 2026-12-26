@@ -476,6 +476,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
     now();
     fingers.delete(ev.pointerId);
     const did = hand;
+    clearTimeout(zoneSoon);
     if (did && did.kind === 'pinch') { if (!fingers.size) hand = null; return; }
     hand = null;
     if (!did) return;
@@ -493,10 +494,10 @@ export function mountMap(host, on, { wheel = false } = {}) {
     if (did.kind === 'zone-line') {
       did.draft.remove();
       if (did.over) on.zoneLine?.(did.name, did.over);
-      else if (!did.moved) { choose(`n:${did.name}`); on.selectZone?.(_drawnZone(did.name)); }
+      else if (!did.moved) _zonePressed(_drawnZone(did.name));
     } else if (did.kind === 'zone') {
       const z = did.z;
-      if (!did.moved) { choose(z.key); on.selectZone?.(z); }
+      if (!did.moved) _zonePressed(z);
       else if (z.empty) on.zoneMoved?.(z.name, [Math.round(z.x + did.by.x), Math.round(z.y + did.by.y)]);
       else on.moved(Object.assign(_places(z.roots[0]), Object.fromEntries(z.roots.map((id) => [id, [Math.round(node(id).x), Math.round(node(id).y)]]))));
     } else if (did.kind === 'line') {
@@ -512,7 +513,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
       on.selectLine(...did.id.split(' '));
     } else if (did.kind === 'pan') {
       const z = did.zone && map.zones.find((k) => k.key === did.zone);
-      if (!did.moved && z && on.selectZone) { choose(z.key); on.selectZone(z); }
+      if (!did.moved && z && on.selectZone) _zonePressed(z);
       else if (!did.moved) { choose(null); on.select(null); }
     } else if (!did.moved) {
       choose(did.id);
@@ -530,6 +531,15 @@ export function mountMap(host, on, { wheel = false } = {}) {
     }
   }
   svg.addEventListener('pointerup', _up);
+
+  // Its details come once a second press would have: they take room from the
+  // drawing, and a double press adds a thing where the pointer is.
+  let zoneSoon = 0;
+  function _zonePressed(z) {
+    choose(z.key);
+    clearTimeout(zoneSoon);
+    zoneSoon = setTimeout(() => on.selectZone?.(z), 260);
+  }
   svg.addEventListener('pointercancel', (ev) => {
     now();
     fingers.delete(ev.pointerId);
@@ -539,6 +549,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
   });
 
   svg.addEventListener('dblclick', (ev) => {
+    clearTimeout(zoneSoon);
     const box = ev.target.closest('[data-id]');
     if (box && node(box.getAttribute('data-id')).e.ghost) return;
     if (box) { on.edit(box.getAttribute('data-id')); return; }

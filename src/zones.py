@@ -123,9 +123,9 @@ _FILTERS = re.compile(
     r"docker\s+network|firewalld|netfilter|net\d+|shorewall|csf|apf|(nf|ip|ip6)_tables|"
     r"wg(-quick)?|wireguard|swanctl|ipsec|strongswan|openvpn|tailscale|zerotier-cli|netplan|nmcli|nmstatectl|ifup|ifdown|ifconfig|"
     r"ifreload|brctl|ovs-\w+|networking|networkd|networkmanager|vtysh|frr|bird|uci|attach-interface|detach-interface|"
-    r"vconfig|tc)\b|\btag=\d|--net(work)?[= ]|\bsysctl\b.*(-p\b|--system|\bnet[./])|/etc/sysctl|/proc/sys/net|"
-    r"\bip\s+(-\S+\s+)*(r|ro|route|rule)\b|\bset\s+interfaces?\b|"
-    r"\bip\s+(-\S+\s+)*(a|addr|address|l|link|netns|tunnel|tun|tuntap|n|neigh|xfrm)\s+(a|add|d|del|delete|change|replace|flush|set|exec)\b|"
+    r"vconfig|tc)\b|\btag=\d|--net(work)?[= ]|/etc/sysctl|/proc/sys/net|"
+    r"\bip( -[^ ]+)* (r|ro|route|rule)\b|\bset\s+interfaces?\b|"
+    r"\bip( -[^ ]+)* (a|addr|address|l|link|netns|tunnel|tun|tuntap|n|neigh|xfrm) (a|add|d|del|delete|change|replace|flush|set|exec)\b|"
     r"/etc/(network|netplan|sysconfig/network\S*|systemd/network|iproute2)\b", re.I)
 #: What lets through, whatever else the words around it say.
 _LETS = re.compile(r"\b(allow|accept|permit|pass|masquerade|[ds]nat|redirect|port[ _-]?forward\w*|ip_forward|trunk|tagged|"
@@ -165,7 +165,7 @@ _READS = re.compile(r"^\s*(sudo\s+(-n\s+)?)?(?:(cat|ls|grep|head|tail|ss|stat|te
                     r"docker\s+network\s+(ls|inspect)\b)" + _PLAIN, re.I)
 #: What goes somewhere by itself, where a command stands. `_CONNECTS` below is
 #: wider, for a command that names an address in passing.
-_GOES = re.compile(r"(?:^|[;&|(`]|\b(?:sudo|exec|xargs|env|nohup|time|timeout\s+\S+)\s)\s*(?:-\S+\s+|\w+=\S*\s+)*(?:/\S*/)?"
+_GOES = re.compile(r"(?:^|[;&|(`]|\b(?:sudo|exec|xargs|env|nohup|time|timeout [^ ]+) ) *(?:-[^ ]+ |\w+=[^ ]* )*(?:/[^ ]*/)?"
                    r"(curl|wget|https?|ssh|sshpass|scp|sftp|rsync|ftp|tftp|nc|ncat|netcat|socat|telnet|ping6?|traceroute|tracepath|mtr|nmap|"
                    r"arping|smbclient|openssl|snmp\w+|ipmitool|racadm|expect)\b", re.I)
 #: A command whose text does not say what it runs.
@@ -217,11 +217,11 @@ def _zone_of(net: Any, nets: List[N.Network]) -> Any:
 
 
 def _clauses(text: str) -> List[str]:
-    """Each rule of its own, as a shell reads it: without its remarks, and with
-    no quote or backslash inside a word. A request's body stays whole."""
+    """Each rule of its own, as a shell reads it: without its remarks, one space
+    between words, and no quote or backslash inside one. A request's body stays whole."""
     text = _REMARKS.sub(lambda m: (m[2] + '""') if m[2] else " ", text)
     if _BODY.search(text):
-        return [text]
+        return [" ".join(text.split())]
     text = re.sub(r"\\(.)", r"\1", text)
     return [" ".join(c.replace('"', "").replace("'", "").split()) for c in re.split(r"[\n;]|&&|\|\|", text) if c.strip()]
 
@@ -248,6 +248,8 @@ def _ends(clause: str, nets: List[N.Network]) -> Tuple[List[Any], List[Any]]:
 def _is_filter(clause: str) -> bool:
     """Whether this changes what may go where: by its words, or, for a request's
     body, by saying what is done between two ends."""
+    if re.search(r"\bsysctl\b", clause, re.I) and re.search(r"-p\b|--(?:load|system)\b|\bnet[./]", clause, re.I):
+        return True
     return bool(_FILTERS.search(clause) or _BODY.search(clause) and (
         any(_BLOCKS.fullmatch(d) or _LETS.fullmatch(d) for d in _DOES.findall(clause))
         or re.search(r"[\"'](?:source|src)\w*[\"']", clause, re.I) and re.search(r"[\"'](?:dest|dst)\w*[\"']", clause, re.I)))

@@ -258,10 +258,11 @@ def _marks(networks: Any) -> List[Any]:
 def person_only(key: str, value: Any) -> Optional[str]:
     """Why only a person at a screen may store `value`: it opens, or moves, what
     this module closes. Marking a network and stopping everything are anyone's
-    who may write settings; None for those and for every other key."""
-    if key == HOLD_SETTING and value is not True:
+    who may write settings; None for those, for what is so already, and for every
+    other key."""
+    if key == HOLD_SETTING and value is False and stopped():
         return "Only a person starts the out-of-band network again, in Settings → Networks."
-    if key == ENABLED_SETTING and value is not False:
+    if key == ENABLED_SETTING and value is True and not enabled():
         return "Only a person turns consoles on, in Settings → Networks."
     if key == OLD_GEAR_SETTING and (value not in OLD_GEAR or OLD_GEAR.index(value) > OLD_GEAR.index(old_gear())):
         return "Only a person lets old gear be reached in an older way, in Settings → Networks."

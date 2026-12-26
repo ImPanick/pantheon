@@ -536,7 +536,7 @@ def setup_backup_routes(memory_manager, preset_manager, skills_manager) -> APIRo
         # before the export left it out still carries it (as `""`, or as a
         # token from an older pairing), and the setting outranks the pairing
         # volume, so writing it would blank or replace the token in use.
-        left_alone = []
+        left_alone, persons = [], []
         if "settings" in body and isinstance(body["settings"], dict):
             incoming = body["settings"]
             left_alone = sorted(k for k in incoming if k in WITHHELD_SETTING_KEYS)
@@ -544,8 +544,8 @@ def setup_backup_routes(memory_manager, preset_manager, skills_manager) -> APIRo
             from src.auth_helpers import request_is_a_person
             if not request_is_a_person(request):    # `B2790`: a script's restore can't open what a person closed
                 from src.oob import person_only
-                left_alone += sorted(k for k, v in incoming.items() if person_only(k, v))
-            current.update({k: v for k, v in without_withheld_settings(incoming).items() if k not in left_alone})
+                persons = sorted(k for k, v in incoming.items() if person_only(k, v))
+            current.update({k: v for k, v in without_withheld_settings(incoming).items() if k not in persons})
             save_settings(current)
             imported.append("settings")
 
@@ -592,7 +592,10 @@ def setup_backup_routes(memory_manager, preset_manager, skills_manager) -> APIRo
         if left_alone:
             names = ", ".join(WITHHELD_SETTING_LABELS[k] for k in left_alone)
             message += f". Left as it was: {names} — it pairs again on its own."
-        return {"ok": True, "imported": imported, "left_alone": left_alone,
+        if persons:
+            message += (f". Left as they were, because only a person at a screen changes them: {', '.join(persons)}. "
+                        "Restore the file from Settings while signed in")
+        return {"ok": True, "imported": imported, "left_alone": left_alone + persons,
                 "switched_off": switched_off, "message": message}
 
     return router

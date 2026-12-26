@@ -615,7 +615,7 @@ def _body(said: str) -> str:
     """An answer without the rest of the entered line and without the prompt
     after it."""
     lines = said.split("\n")
-    return "\n".join(ln for ln in (lines[1:-1] if len(lines) > 1 else []) if not CW._MORE.fullmatch(ln.strip() or "."))
+    return "\n".join(ln for ln in (lines[1:-1] if len(lines) > 1 else []) if len(ln) > 200 or not CW._MORE.fullmatch(ln.strip() or "."))
 
 
 @contextlib.asynccontextmanager

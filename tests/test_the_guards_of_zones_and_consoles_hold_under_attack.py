@@ -284,3 +284,18 @@ def test_a_rehearsal_that_breaks_off_puts_the_spare_back(ready, monkeypatch):  #
         pass
     assert ready.typed("Spare") == UP + BACK and "   description old" in ready.state("Spare")["config"]
     assert I and ready.typed("Switch") == []
+
+
+def test_no_text_makes_the_reading_itself_hang():
+    """A device's answer is up to 60,000 characters and a request's body 32,000,
+    from whoever wrote them."""
+    import time
+    began = time.monotonic()
+    for bit in ("-a ", "0= ", "ip -a ", "sysctl ", "_password", "password ", "-", "a", "(", "\\", "::", "1.1.1.1 ", "[edit ", "iptables -n ", '"name": "'):
+        long = (bit * 60_000)[:60_000]
+        for read in (CW.hide_secrets, CW.where, CW.state_lines, CW.complaint, lambda t: CW.facts("show", {"a": t}), C._body):
+            read(long)
+        Z.filter_change(long[:2000], NETS)
+        Z.filter_change('POST /x {"type":"pass","a":"' + long[:32_000] + '"}', NETS)
+        Z._HIDDEN.search(long[:2000])
+    assert time.monotonic() - began < 20

@@ -338,7 +338,11 @@ def test_with_nothing_marked_an_old_workstation_is_asked_nothing(settings):
 def test_only_a_person_opens_it_and_anyone_may_close_it(settings):
     assert oob.person_only("consoles_stopped", True) is None
     assert oob.person_only("consoles_enabled", False) is None
-    assert oob.person_only("consoles_stopped", False) and oob.person_only("consoles_enabled", True)
+    assert oob.person_only("consoles_enabled", True) and oob.person_only("consoles_stopped", False) is None
+    settings.update(consoles_enabled=True, consoles_stopped=True)
+    assert oob.person_only("consoles_enabled", True) is None, "what is so already opens nothing: a backup restores"
+    assert oob.person_only("consoles_stopped", False)
+    settings.update(consoles_enabled=False, consoles_stopped=False)
     assert oob.person_only("networks", [OOB, LAN, {**LAN, "name": "new"}]) is None
     for moved in ([LAN], [], [{**OOB, "trust": "trusted"}], [{**OOB, "enabled": False}],
                   [{**OOB, "cidrs": ["198.51.100.0/25"]}], "[]", "nonsense", None):

@@ -291,7 +291,7 @@ def where(text: str, family: str = "show") -> Dict[str, str]:
     """What the console waits for, from the text it last showed: `{"at": …}`,
     one of `nothing`, `login`, `password`, `question`, `more`, `loader`,
     `press`, `prompt` (with `name`, `mode` and `end`) or `unknown`."""
-    lines = [ln for ln in text.split("\n") if ln.strip()]
+    lines = [ln[-400:] for ln in text.split("\n") if ln.strip()]
     if not lines:
         return {"at": "nothing"}
     last = lines[-1]
@@ -345,7 +345,7 @@ def complaint(text: str) -> Optional[str]:
 #: A line that speaks of a secret, whatever word order or number stands before it:
 #: from that word on, only what says how it is kept is shown.
 _SPEAKS = re.compile(
-    r"(?P<keep>(?:\b|_|-)(?:\w*(?:password|passwd|passphrase|psksecret|preshared|secret|apikey|api[_-]key|community|psk|cak|pwd)\w*|key-string|"
+    r"(?P<keep>(?:(?:password|passwd|passphrase|psksecret|preshared|secret|apikey|api[_-]key|community|psk|cak|pwd)\w{0,40}|key-string|"
     r"pre-shared-key|shared-key|private-key|authentication-key|authentication(?=\s+(?:md5|sha\d*|text|key|\S+\s*$)))"
     r"(?:-name| name|-local|-remote)?[\"']?\s*(?:[:=]|\s)\s*)(?P<value>\S.*)", re.I)
 _HOW = re.compile(r"(?:level|encrypted|enc|cipher|irreversible-cipher|simple|plain|hash|sha\d*|md5|text|ascii(?:-text)?|hex(?:adecimal)?|"

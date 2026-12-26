@@ -193,7 +193,7 @@ function _form(e, data, { took, cancel }) {
 
   const acts = _el('div', 'infra-acts');
   acts.append(go, _btn('Cancel', cancel));
-  if (e.console) acts.append(_btn('Remove', async () => { took(await Store.ask('DELETE', `/api/infrastructure/${encodeURIComponent(e.id)}/console`)); }, 'infra-remove'));
+  if (e.console) acts.append(_btn('Forget console', async () => { took(await Store.ask('DELETE', `/api/infrastructure/${encodeURIComponent(e.id)}/console`)); }, 'infra-remove'));
   const login = e.login ? null : _el('p', 'infra-hint', 'Link its login first, a line above: Pantheon signs in with it, and Apollo never sees it.');
   box.append(line, line2, twin.label, more, ...(login ? [login] : []), next, say, acts);
   shape();
