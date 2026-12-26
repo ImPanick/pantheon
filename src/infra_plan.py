@@ -152,8 +152,6 @@ def _act(raw: Any, what: str) -> Dict[str, Any]:
 def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
     """The plan in one shape, or `PlanRefused` with the sentence that fixes it."""
     title = _said(raw.get("title") or raw.get("goal") or raw.get("what"))
-    if not title:
-        raise PlanRefused("`change` needs “title”: one line saying what this gets the person.")
     steps = raw.get("steps")
     if isinstance(steps, dict):
         steps = [steps]
@@ -170,6 +168,9 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
                                 *(_said(s.get("on") or s.get("name")) for s in looks)]}
     if len(steps) > STEPS_MAX:
         raise PlanRefused(f"A plan has at most {STEPS_MAX} steps. Plan the first part, and the rest after it worked.")
+    if not title:       # small models leave it out, and the steps say what it is
+        title = next((_said(s.get("why") or s.get("says")) for s in steps if isinstance(s, dict) and (s.get("why") or s.get("says"))), "") or "Change " + (
+            ", ".join(dict.fromkeys(_said(s.get("on") or s.get("name")) for s in steps if isinstance(s, dict))) or "something")
     out: Dict[str, Any] = {"title": title[:TITLE_MAX], "steps": [], "add": [], "check": []}
     known: set = set()
     for n, step in enumerate(steps, 1):
@@ -228,7 +229,7 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
         act = {"on": on, **_act(c, f"Check {n}")}
         req = act.get("request")
         if req:
-            if req["method"] not in R.READS:
+            if req["method"] not in (*R.READS, "POST"):     # a POST some makers look with: `fit` knows whose it is
                 raise PlanRefused(f"Check {n} only looks, so its request is a GET.")
             req.pop("save", None)
             _known(req, known, f"Check {n}")
@@ -339,6 +340,10 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool =
             out["machine"] = ways["commands"]
             out["root"] = bool(ways["commands"].get("host_root") and _ROOT.search(act["do"]))
         elif act.get("request"):
+            from src import infra_gear as G
+            shut = G.never_changed(entry, act["request"])       # `B2904`: a server's own controller is only looked at
+            if shut:
+                raise PlanRefused(f"{what} can't be done from here. {shut}")
             if not entry.get("url"):
                 signs_in = [f"“{e['name']}”" for e in whole if e.get("url") and doors(e, by_id)["login"]][:6]
                 raise PlanRefused(f"{what} is a web request, and “{entry['name']}” has no web address on the map (an "
@@ -360,7 +365,13 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool =
             raise PlanRefused(f"Step {n} has a timer on “{s['machine']['name']}”, which runs it and its undo from one account. "
                               "Write `sudo -n` in both or in neither.")
         steps.append(s)
-    return new, steps, [_on(c, f"Check {n}") for n, c in enumerate(plan["check"], 1)]
+    checks = [_on(c, f"Check {n}") for n, c in enumerate(plan["check"], 1)]
+    from src import infra_gear as G
+    for n, c in enumerate(checks, 1):       # `B2904`
+        if c.get("request") and not G.only_looks(c["entry"], c["request"]):
+            raise PlanRefused(f"Check {n} only looks, and {c['request']['method']} {c['request']['path'][:80]} can change something on "
+                              f"“{c['entry']['name']}”. Its request is a GET, or what its maker asks with.")
+    return new, steps, checks
 
 
 def _target(act: Dict[str, Any], new: bool) -> str:
@@ -601,6 +612,8 @@ class _Run:
         self.jars: Dict[str, Dict[str, str]] = {}
         self.names: set = set()               # every name a step of the plan saves
         self.pins: Dict[str, Tuple[str, str]] = {}     # entry id -> (vault item id, pinned certificate)
+        self.sessions: Dict[str, Dict[str, Any]] = {}  # entry id -> the session opened there (`B2904`)
+        self.opened = 0
 
     async def ready(self, steps: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> Optional[str]:
         """Everything that could stop it, asked before anything changes; the
@@ -723,6 +736,85 @@ class _Run:
                 command = command.replace(f"{{{name}}}", value)
         return command
 
+    async def _signed(self, entry: Dict[str, Any], req: Dict[str, Any], login: Optional[Dict[str, Any]],
+                      pin: str) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+        """The request, and the login, with the sign-in this maker wants where it says
+        none itself (`src/infra_gear.py`, `B2904`): a header for a key, or a session
+        opened once and ended with the run."""
+        from src import infra_gear as G
+        req = await asyncio.to_thread(G.dressed, entry, req)
+        how = await asyncio.to_thread(G.sign_in, entry) if login and not R.explicit(req, self.saved) else None
+        if how is None:
+            return req, login
+        name, sign = how
+        is_key = login.get("kind") == "key"
+        carry = sign.key if is_key else sign.login
+        carry = carry(login) if callable(carry) else carry
+        if carry and "{basic}" in str(carry):       # a key in two halves, sent as a name and a password
+            return req, {**login, "kind": "login"}
+        if carry is None and sign.first and (not is_key or "{user}" not in str(sign.first)):
+            session = self.sessions.get(entry["id"]) or await self._open(entry, name, sign, login, pin, req)
+            carry = self._carrying(session, writes=req["method"] not in R.READS)
+            if session["open"]:
+                login = None
+        return ({**req, "headers": {**carry, **(req.get("headers") or {})}} if carry else req), login
+
+    @staticmethod
+    def _carrying(session: Dict[str, Any], *, writes: bool) -> Dict[str, str]:
+        sign = session["sign"]
+        if session["open"]:
+            return {}
+        return {h: R._SLOT.sub(lambda m: "{" + session["slots"][m.group(1)] + "}", v)
+                for h, v in {**sign.then, **(sign.writes if writes else {})}.items()}
+
+    async def _open(self, entry: Dict[str, Any], name: str, sign: Any, login: Dict[str, Any], pin: str,
+                    req: Dict[str, Any]) -> Dict[str, Any]:
+        """One session with one thing, for as long as this run: what opens it is fixed in
+        `infra_gear.SIGN_INS`, and what it gives is kept out of sight."""
+        from src import infra_gear as G
+        user = login.get("username") or ""
+        who = {**login, "username": f"{user}@pam" if sign.pam and user and "@" not in user else user}
+        first = G.dressed(entry, R.parse(sign.first(req) if callable(sign.first) else sign.first))
+        got = await R.send(self.place, entry, first, login=who, pin=pin, hidden=self.secret, cookies={})
+        self.secret += [h for h in got["hidden"] if h not in self.secret]
+        no = None if not got["ok"] else G.failed_inside(got["body"])
+        if not got["ok"] or no:
+            from src.vault import scrub
+            raise R.RequestRefused(f"“{entry['name']}” did not take the login “{login.get('label') or name}”: "
+                                   + scrub(no or f"HTTP {got['status']} {got['text'][:200]}", self.secret))
+        self.jars.setdefault(entry["id"], {}).update(got["cookies"])
+        session = {"slots": {}, "entry": entry, "sign": sign, "pin": pin, "open": False}
+        self.opened += 1
+        for word, path in sign.keep.items():
+            try:
+                value = got["heads"].get(path[7:].lower(), "") if path.startswith("header:") else R.dig(got["body"], path)
+            except R.RequestRefused:
+                value = ""
+            if not value:
+                if sign.open_door and '"valid":true' in got["body"].replace(" ", ""):
+                    session["open"] = True      # it has no password set, and says so
+                    break
+                raise R.RequestRefused(f"“{entry['name']}” took the login and gave no session, so nothing more was asked of it.")
+            slot = f"session_{self.opened}_{word}"
+            self.saved[slot], session["slots"][word] = value, slot
+            self.secret.append(value)
+        self.sessions[entry["id"]] = session
+        return session
+
+    async def close(self) -> None:
+        """End every session this run opened. One that does not end runs out by itself."""
+        while self.sessions:
+            _, s = self.sessions.popitem()
+            if not s["sign"].last or s["open"]:
+                continue
+            try:
+                from src import infra_gear as G
+                req = G.dressed(s["entry"], R.parse(s["sign"].last))
+                req["headers"] = {**(req.get("headers") or {}), **self._carrying(s, writes=True)}
+                await R.send(self.place, s["entry"], req, pin=s["pin"], saved=self.saved, hidden=self.secret, cookies=self.jars.get(s["entry"]["id"]))
+            except Exception:  # noqa: BLE001 — the work is done; the session ends on its own
+                logger.debug("a session was not ended", exc_info=True)
+
     async def _request(self, act: Dict[str, Any]) -> Dict[str, Any]:
         from src.events import record_access_audit
         entry, req = act["entry"], act["request"]
@@ -730,10 +822,16 @@ class _Run:
         got: Dict[str, Any] = {}
         try:
             login, pin = await self._login(entry["id"]) if act.get("login") else (None, "")
+            req, login = await self._signed(entry, req, login, pin)
             got = await R.send(self.place, entry, req, login=login, pin=pin, saved=self.saved, hidden=self.secret,
                                cookies=jar)
             jar.update(got["cookies"])
             self.secret += [h for h in got["hidden"] if h not in self.secret]
+            if got["ok"] and act.get("look") is None and req["method"] not in R.READS:
+                from src import infra_gear as G
+                no = G.failed_inside(got["body"])
+                if no:      # it answered 200 and says inside that it did not do it
+                    got = {**got, "ok": False, "text": f"it says it failed: {R.shown(no, self.secret)}"}
             saved = {}
             if got["ok"]:
                 for name, path in (req.get("save") or {}).items():
@@ -746,7 +844,10 @@ class _Run:
             status = f"HTTP {got['status']}" if got["status"] else ""
             more = f", sent on to {got['location']}, which was not followed" if got["location"] and not got["ok"] else ""
             from src.vault import scrub
-            result = {"ok": got["ok"], "said": _short(scrub(f"{status}{more} {got['text']}".strip(), self.secret)),
+            said = got["text"]
+            if act.get("look") is not None and got["ok"]:
+                said = R.answered(got["body"], self.secret, find=act["look"])
+            result = {"ok": got["ok"], "said": _short(scrub(f"{status}{more} {said}".strip(), self.secret), R.SHOWN_MAX + 400 if act.get("look") is not None else SAID_MAX),
                       "unknown": got["unknown"], "saved": saved}
         except R.RequestRefused as e:
             # A value that was not in the answer comes after the request ran, so
@@ -772,9 +873,10 @@ class _Run:
         return got
 
 
-def _short(text: str) -> str:
+def _short(text: str, most: int = SAID_MAX) -> str:
     text = str(text)
-    return text if len(text) <= SAID_MAX else text[:SAID_MAX] + f"… ({len(text) - SAID_MAX} more characters)"
+    return text if len(text) <= most else text[:most] + f"… ({len(text) - most} more characters)"
+
 
 
 async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, session_id: Optional[str] = None,
@@ -811,6 +913,7 @@ async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, se
         raise
     finally:
         _running.pop(plan_id, None)
+        await run.close()
 
 
 def _saves(plan: Dict[str, Any]) -> set:
@@ -993,6 +1096,7 @@ async def put_back(owner: Optional[str], plan_id: str) -> str:
         return f"{said}{off}"
     finally:
         _running.pop(plan_id, None)
+        await run.close()
 
 
 def _off_map(owner: Optional[str], made: List[str]) -> str:
@@ -1009,29 +1113,59 @@ def _off_map(owner: Optional[str], made: List[str]) -> str:
     return "".join(out)
 
 
+def _other_way(owner: Optional[str], agent: Optional[str], name: str) -> str:
+    """Where a refused `read` belongs: a command for the machine itself is a question
+    to `host`."""
+    entry = I.pick(_db(lambda db: _map(db, owner, agent)), name)
+    if not entry or not entry.get("host"):
+        return ""
+    return (f" `read` asks a web API. To ask the machine itself: `host` with action “diagnose”, host “{entry['name']}” and a verb like "
+            "“failed”, “service”, “journal” or “disk”.")
+
+
+def early(content: Any, owner: Optional[str]) -> Optional[str]:
+    """`B2907`. Why a plan can't run, before a card is shown for it: a yes to something
+    that is then refused teaches a person to press yes, and leaves the model that wrote
+    it nothing to put right. The sentence, or None."""
+    from src.agent_tools.infra_tools import card_summary, parse_args
+    args, problem = parse_args(content)
+    if problem:
+        return problem
+    return (card_summary(content, owner) or {}).get("problem") if args["action"] == "change" else None
+
+
 async def read_one(owner: Optional[str], name: str, raw: Any, *, session_id: Optional[str] = None,
                    agent: Optional[str] = None, station_workspace: Optional[str] = None) -> str:
     """`infra read`: ask a thing's own web API something, signed in with the
     login linked to it. A GET, so it only looks; what it says, for the model."""
+    from src import infra_gear as G
     try:
+        find = " ".join(str(raw.get("find") or "").split())[:100] if isinstance(raw, dict) else ""
         req = R.parse(raw)
-        if req["method"] not in R.READS:
-            raise R.RequestRefused("`read` only looks, so it is a GET. Anything else goes in a `change`.")
         req.pop("save", None)
         plan = {"title": "read", "steps": [{"on": name, "request": req}], "add": [], "check": []}
         _, steps, _ = fit(plan, await asyncio.to_thread(_db, lambda db: _map(db, owner, agent)))
+        if not await asyncio.to_thread(G.only_looks, steps[0]["entry"], req):
+            raise R.RequestRefused("`read` only looks, and that request can change something there. Ask it another way, or put it in a "
+                                   "`change`, which the person sees first.")
     except (R.RequestRefused, PlanRefused) as e:
-        raise I.InfraRefused(str(e).replace("Step 1 is on", "That is")) from None
+        raise I.InfraRefused(str(e).replace("Step 1 is on", "That is").replace("Step 1 is a", "That is a")
+                             + await asyncio.to_thread(_other_way, owner, agent, name)) from None
     run = _Run(owner, session_id, agent, station_workspace)
     problem = await run.ready(steps, [])
     if problem:
         raise I.InfraRefused(problem)
-    got = await run.act(steps[0])
+    try:
+        got = await run.act({**steps[0], "look": find})
+    finally:
+        await run.close()
     name = steps[0]["entry"]["name"]
     if not got["ok"]:
-        raise I.InfraRefused(f"“{name}” answered {req['method']} {req['path']} with: {got['said']}")
+        sheets = await asyncio.to_thread(G.sheets_for, steps[0]["entry"], owner)
+        raise I.InfraRefused(f"“{name}” answered {req['method']} {req['path']} with: {got['said']}"
+                             + (f" Its sheet has the paths that work: `use_skill` with name “{sheets[0]['name']}”." if sheets else ""))
     return f"“{name}” answered: {got['said']}"
 
 
-__all__ = ["PlanRefused", "carry_out", "card", "doors", "fit", "listing", "parse", "put_back", "read_one", "shown", "tag",
+__all__ = ["PlanRefused", "carry_out", "card", "doors", "early", "fit", "listing", "parse", "put_back", "read_one", "shown", "tag",
            "touches_network", "waiting"]

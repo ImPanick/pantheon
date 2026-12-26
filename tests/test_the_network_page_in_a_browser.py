@@ -377,7 +377,7 @@ finish(async () => {
   const said = 'On “Basement host” you let a plan run any command as root, so what you see here is the only check.';
   plans = [{ ...plan, id: 'p2', card: { ...card, root: said, steps: [{ ...card.steps[0], command: 'sudo -n machinectl clone base wiki', where: 'as root' }, ...card.steps.slice(1)] } }];
   let asked = null;
-  await page.route('**/api/infrastructure/n3/way-in/look', (r) => r.fulfill({ json: { keys: [{ key: 'ssh-ed25519 AAAA', fingerprint: 'SHA256:abc' }], elevate: [], any_root: false } }));
+  await page.route('**/api/infrastructure/n3/way-in/look', (r) => r.fulfill({ json: { keys: [{ key: 'ssh-ed25519 AAAA', fingerprint: 'SHA256:abc' }], elevate: [], any_root: false, root_reads: true } }));
   await page.route('**/api/infrastructure/n3/way-in', (r) => { asked = r.request().postDataJSON(); r.fulfill({ json: { ...whole(), done: 'Apollo is in.' } }); });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
@@ -393,14 +393,17 @@ finish(async () => {
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await page.click('button:has-text("Set up again")');
   await page.click('.infra-way-in summary:has-text("What it may run as root")');
-  const box = page.locator('.infra-way-in .hosts-check input');
+  const box = page.locator('.infra-way-in .hosts-check', { hasText: 'Any command' }).locator('input');
+  // `B2902`. Offered ticked for a machine nobody set up, and in sight.
+  const reads = page.locator('.infra-way-in > * .hosts-check, .infra-way-in > .hosts-check', { hasText: 'only root can' }).locator('input');
+  out.root.reads = await reads.isVisible() && await reads.isChecked();
   out.root.off = !(await box.isChecked());
   await box.focus();
   await page.keyboard.press('Space');
   await shot('way-in-root');
   await page.click('.infra-way-in button:has-text("This is my machine")');
   for (let i = 0; i < 40 && !asked; i += 1) await page.waitForTimeout(50);
-  out.root.asked = asked && asked.any_root === true && asked.elevate.length === 0;
+  out.root.asked = asked && asked.any_root === true && asked.root_reads === true && asked.elevate.length === 0;
 });
 """
 
@@ -429,7 +432,7 @@ def test_a_plan_is_drawn_before_it_runs_watched_and_put_back(world, tmp_path):  
     assert out["running"] == {"words": ["done", "running"], "touched": 1, "ghosts": 1}
     assert out["done"] == {"ghosts": 0, "wiki": 1} and out["back"] == 0
     assert out["closed"] and out["shown"] and out["phone"], out
-    assert out["root"] == {"said": True, "where": 2, "off": True, "asked": True}, "marked where it is read, off until ticked"
+    assert out["root"] == {"said": True, "where": 2, "off": True, "reads": True, "asked": True}, "marked where it is read, off until ticked"
 
 
 def test_a_network_is_built_by_dragging_naming_and_linking(world, tmp_path):  # noqa: F811

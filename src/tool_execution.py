@@ -1327,6 +1327,20 @@ def _plan_mode_turn(disabled_tools) -> bool:
     return bool(ask and ask(WITHHELD_BY_PLAN_MODE))
 
 
+def cannot_run(block: Any, owner: Optional[str]) -> Optional[str]:
+    """`B2907`. Why a change to the person's machines could not run even with their yes,
+    or None. Anything that breaks here is left to the tool to say."""
+    try:
+        if block.tool_type == "infra":
+            from src.infra_plan import early
+        else:
+            from src.agent_tools.hosts_tools import early
+        return early(block.content, owner)
+    except Exception:  # noqa: BLE001
+        logger.debug("whether a change can run was not asked", exc_info=True)
+        return None
+
+
 def _host_play_call(content) -> bool:
     from src.agent_tools.hosts_tools import parse_args as _host_args
     args, _err = _host_args(content)
@@ -1513,6 +1527,14 @@ async def execute_tool_block(
     if held_back:
         return _refused(block, {"error": held_back, "exit_code": 1, "blocked": True,
                                 "policy": "labels"}, session_id=session_id, owner=owner)
+
+    # `B2907`. What could not run whatever the person says is told to the model now,
+    # and never put in front of them as a thing to allow.
+    if not approval_claimed and getattr(block, "tool_type", None) in ("infra", "host"):
+        cannot = await asyncio.to_thread(cannot_run, block, owner)
+        if cannot:
+            return _refused(block, {"error": cannot, "exit_code": 1, "blocked": True, "policy": "cannot_run"},
+                            session_id=session_id, owner=owner)
 
     workstation_only = False
     # `B2681`. Inside an Autopilot window, a `play` of a playbook that removes

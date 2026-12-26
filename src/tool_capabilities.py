@@ -1115,7 +1115,9 @@ _ACTION_ALIASES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                                    "get": "show", "view": "show", "create": "add", "new": "add",
                                    "edit": "update", "delete": "remove", "revert": "undo",
                                    "plan": "change", "apply": "change", "deploy": "change", "fix": "change",
-                                   "request": "read", "fetch": "read", "ask": "read"}),
+                                   "request": "read", "fetch": "read", "ask": "read",
+                                   "subnet": "addresses", "subnets": "addresses", "split": "addresses",
+                                   "free_address": "addresses", "address": "addresses"}),
         # `P24-30`. `ledger_table`'s spellings, as `src/tools/ledger.py` maps them.
         "ledger_table": MappingProxyType(
             {"create": "add", "new": "add", "post": "add", "record": "add",
@@ -1348,6 +1350,9 @@ _ACTION_CAPABILITIES: Mapping[str, Mapping[str, ToolCapabilities]] = MappingProx
         "show": _capabilities(ToolEffect.READ_PRIVATE),
         "check": _capabilities(ToolEffect.BROKERED_NETWORK_READ,
                                result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED),
+        # `B2903`. It asks machines who they have spoken to, and only the
+        # addresses in their answers reach the model, never their words.
+        "addresses": _capabilities(ToolEffect.READ_PRIVATE, ToolEffect.BROKERED_NETWORK_READ),
         "add": _capabilities(ToolEffect.WRITE_PRIVATE),
         "update": _capabilities(ToolEffect.WRITE_PRIVATE),
         "undo": _capabilities(ToolEffect.WRITE_PRIVATE),

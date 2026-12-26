@@ -16,6 +16,7 @@ Frontmatter shape (YAML):
     platforms: [linux, macos]            # optional
     requires_toolsets: []                # optional
     fallback_for_toolsets: []            # optional
+    fits: [opnsense]                     # optional: a sheet for one kind of gear (`B2904`)
     status: published                    # draft | published
     confidence: 0.8                      # 0..1
     source: learned                      # learned | taught | imported
@@ -470,6 +471,7 @@ class Skill:
     platforms: List[str] = field(default_factory=list)
     requires_toolsets: List[str] = field(default_factory=list)
     fallback_for_toolsets: List[str] = field(default_factory=list)
+    fits: List[str] = field(default_factory=list)      # `B2904`: words that say a thing on the map is this gear
     status: str = "draft"                              # draft | published
     confidence: float = 0.8
     source: str = "learned"
@@ -502,6 +504,7 @@ class Skill:
         if self.platforms:             fm["platforms"] = list(self.platforms)
         if self.requires_toolsets:     fm["requires_toolsets"] = list(self.requires_toolsets)
         if self.fallback_for_toolsets: fm["fallback_for_toolsets"] = list(self.fallback_for_toolsets)
+        if self.fits:                  fm["fits"] = list(self.fits)
         fm["status"] = self.status
         fm["confidence"] = round(float(self.confidence), 3)
         fm["source"] = self.source
@@ -521,6 +524,7 @@ class Skill:
             "platforms": list(self.platforms),
             "requires_toolsets": list(self.requires_toolsets),
             "fallback_for_toolsets": list(self.fallback_for_toolsets),
+            "fits": list(self.fits),
             "status": self.status,
             "confidence": round(float(self.confidence), 3),
             "source": self.source,
@@ -558,6 +562,7 @@ class Skill:
             platforms=_as_list(fm.get("platforms")),
             requires_toolsets=_as_list(fm.get("requires_toolsets")),
             fallback_for_toolsets=_as_list(fm.get("fallback_for_toolsets")),
+            fits=_as_list(fm.get("fits")),
             status=normalize_status(fm.get("status", "draft")),
             confidence=_as_float(fm.get("confidence", 0.8), 0.8),
             source=str(fm.get("source", "learned") or "learned"),

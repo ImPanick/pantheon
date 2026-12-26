@@ -59,6 +59,7 @@ _SLOT = re.compile(r"(?<![$\{])\{([a-z][a-z0-9_]{0,30})\}(?!\})")
 LOGIN_SLOTS = ("user", "secret", "otp")
 _SECRET_NAME = re.compile(r"(pass(word|phrase|wd)?|secret|token|ticket|csrf|api[_-]?key|private[_-]?key|"
                           r"session(id)?|cookie|credential|authorization|jwt|bearer|psk|otp)", re.I)
+_ENV_SECRET = re.compile(r"\b([A-Z0-9_]*(?:PASS|SECRET|TOKEN|API_?KEY|CREDENTIAL|PRIVATE_?KEY)[A-Z0-9_]*[=:]\s*)[^\s\"',;]+")
 _HEADER = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,60}\Z")
 #: Not a caller's: what frames the request, and what makes one method another.
 _NOT_HEADERS = {"host", "content-length", "transfer-encoding", "connection", "proxy-authorization", "te", "upgrade",
@@ -174,7 +175,8 @@ def _fill(value: Any, have: Dict[str, str]) -> Any:
 
 
 def _path_value(name: str, value: str) -> str:
-    if not PLAIN.match(value):
+    # A Proxmox task id holds a “!”, which is written as %21 and ends nothing.
+    if not PLAIN.match(value.replace("!", "")):
         raise RequestRefused(f"What came back for “{name}” is not a plain id, so it was not put in a path.")
     return quote(value, safe="")
 
@@ -263,6 +265,10 @@ def redact(value: Any, secrets: Any = (), under: bool = False) -> Any:
     from src.vault import scrub
     if isinstance(value, dict):
         out = {}
+        # `{"name": "DB_PASSWORD", "value": "…"}`: the secret's name stands beside it.
+        told = next((str(value[k]) for k in ("name", "key", "Name", "Key") if isinstance(value.get(k), str)), "")
+        if told and _SECRET_NAME.search(told):
+            value = {k: "••••" if k in ("value", "Value") and v not in (None, "") else v for k, v in value.items()}
         for k, v in value.items():
             named = bool(_SECRET_NAME.search(str(k)))
             hide = named and isinstance(v, (str, int)) and str(v)
@@ -271,7 +277,10 @@ def redact(value: Any, secrets: Any = (), under: bool = False) -> Any:
     if isinstance(value, list):
         return ["••••" if under and isinstance(v, (str, int)) else redact(v, secrets, under) for v in value]
     if isinstance(value, str):
-        return ("••••" if value else "") if under else scrub(html.unescape(scrub(value, secrets)), secrets)
+        if under:
+            return "••••" if value else ""
+        # `DB_PASSWORD=…`, as a container's own settings hold it.
+        return _ENV_SECRET.sub(r"\1••••", scrub(html.unescape(scrub(value, secrets)), secrets))
     return value
 
 
@@ -292,7 +301,7 @@ def dig(body: str, path: str) -> str:
     """The value at `data.rules.0.id` in a JSON answer, or a sentence raised."""
     try:
         at = json.loads(body)
-        for part in path.replace("[", ".").replace("]", "").lstrip("$.").split("."):
+        for part in [] if path in ("", "$") else path.replace("[", ".").replace("]", "").lstrip("$.").split("."):
             at = at[int(part)] if isinstance(at, list) else at[part]
     except (ValueError, KeyError, IndexError, TypeError, RecursionError):
         raise RequestRefused(f"The answer has nothing at “{path}”.") from None
@@ -374,6 +383,58 @@ def _public(address: str) -> bool:
         return True
 
 
+def explicit(req: Dict[str, Any], saved: Dict[str, str]) -> bool:
+    """Whether a request says for itself how it signs in."""
+    low = {k.lower() for k in (req.get("headers") or {})}
+    return "authorization" in low or "cookie" in low or any(s in slots(req) for s in LOGIN_SLOTS) or _carries_saved(req, saved)
+
+
+def lean(value: Any, row: bool = False) -> Any:
+    """An answer whose rows are without their empty fields, which say nothing and cost
+    as much to read as the ones that do. What is empty outside a row stays: that there
+    are no rules is an answer."""
+    if isinstance(value, dict):
+        out = {k: lean(v, row) for k, v in value.items()}
+        return {k: v for k, v in out.items() if v not in (None, "", [], {})} if row else out
+    if isinstance(value, list):
+        return [lean(v, True) for v in value]
+    return value
+
+
+def holding(value: Any, word: str) -> Any:
+    """The rows of an answer's lists that hold `word`, and what stands around them;
+    None where nothing does."""
+    if isinstance(value, dict):
+        kept = {k: holding(v, word) for k, v in value.items() if isinstance(v, (dict, list))}
+        kept = {k: v for k, v in kept.items() if v is not None}
+        if kept or not any(word in str(v).casefold() for v in value.values()):
+            return kept or None
+        return value
+    if isinstance(value, list):
+        rows = [v for v in value if word in json.dumps(v, ensure_ascii=False).casefold()]
+        return rows or None
+    return None
+
+
+def answered(body: str, secrets: List[str], *, find: str = "", limit: int = SHOWN_MAX) -> str:
+    """What a look brings back: without empty fields, and only the rows that hold
+    `find` where one was asked for."""
+    try:
+        got = lean(json.loads(body))
+    except (ValueError, RecursionError):
+        if find:
+            lines = [line for line in body.splitlines() if find.casefold() in line.casefold()]
+            if lines and body.lstrip()[:1] != "<":
+                return shown("\n".join(lines), secrets, limit=limit)
+        return shown(body, secrets, limit=limit)
+    if find:
+        rows = holding(got, find.casefold())
+        if rows is None:
+            return f"Nothing in the answer holds “{find}”. The whole answer: " + shown(json.dumps(got), secrets, limit=limit // 2)
+        got = rows
+    return shown(json.dumps(got), secrets, limit=limit)
+
+
 async def send(place: Any, entry: Dict[str, Any], req: Dict[str, Any], *, login: Optional[Dict[str, Any]] = None,
                pin: str = "", saved: Optional[Dict[str, str]] = None, hidden: Optional[List[str]] = None,
                cookies: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -422,7 +483,7 @@ async def send(place: Any, entry: Dict[str, Any], req: Dict[str, Any], *, login:
         # It broke after it left: what it did there is not known.
         return {"status": got.get("status"), "ok": False, "body": "",
                 "text": f"no whole answer came back ({got['error'].split(':')[0]})",
-                "location": "", "cookies": {}, "hidden": secrets, "unknown": req["method"] not in READS}
+                "location": "", "cookies": {}, "hidden": secrets, "heads": {}, "unknown": req["method"] not in READS}
     try:
         text = base64.b64decode(got.get("body") or "").decode("utf-8", "replace")
     except (binascii.Error, ValueError):
@@ -440,8 +501,9 @@ async def send(place: Any, entry: Dict[str, Any], req: Dict[str, Any], *, login:
     secrets += [v for v in jar.values() if len(v) >= 3]
     status = int(got.get("status") or 0)
     return {"status": status, "ok": 200 <= status < 300, "body": text, "text": shown(text, secrets),
-            "location": shown(location, secrets, limit=200), "cookies": jar, "hidden": secrets, "unknown": False}
+            "location": shown(location, secrets, limit=200), "cookies": jar, "hidden": secrets, "unknown": False,
+            "heads": {str(k).lower(): str(v) for k, v in got.get("headers") or []}}
 
 
-__all__ = ["PLAIN", "READS", "RequestRefused", "dig", "is_secret", "parse", "redact", "send", "shown", "signed", "slots",
+__all__ = ["PLAIN", "READS", "RequestRefused", "answered", "dig", "explicit", "is_secret", "parse", "redact", "send", "shown", "signed", "slots",
            "touches_network", "words"]

@@ -275,8 +275,13 @@ def turn_messages(owner: Optional[str], words: str, agent: Optional[str] = None)
         from src.agent_tools.infra_tools import about, read_map
         whole = read_map(owner, agent)
         ids = {n["id"] for n in named}
-        out.append(own_context_message("infrastructure map", "On their map:\n" + "\n".join(
-            f"- {about(e, whole)}" for e in whole if e["id"] in ids)))
+        mine = [e for e in whole if e["id"] in ids]
+        out.append(own_context_message("infrastructure map", "On their map:\n" + "\n".join(f"- {about(e, whole)}" for e in mine)))
+        # `B2904`. How to work what was named, only when it is named.
+        from src import infra_gear
+        sheets = infra_gear.of(mine, owner)
+        if sheets:
+            out.append(own_context_message("sheets for the gear they named", infra_gear.words_of(sheets)))
         note.append("The message names something on the person's infrastructure map. To see whether it is up, "
                     "use `infra` with action \"check\" and its name; \"show\" gives the way in, and \"change\" makes a change on it, as a plan they approve. Say what was "
                     "checked and what came back, and never that something is up without a check.")

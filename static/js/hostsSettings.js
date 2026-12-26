@@ -122,6 +122,7 @@ function _showBackend() {
   $('hosts-change-login-field').hidden = !tailscale;
   $('hosts-change-row').hidden = !ssh;
   $('hosts-any-root-row').hidden = !ssh;
+  $('hosts-root-reads-row').hidden = !ssh;
   const runner = _backend() === 'runner';
   $('hosts-address-row').hidden = runner;
   const note = $('hosts-runner-note');
@@ -141,6 +142,7 @@ function _resetForm() {
     'hosts-change-login', 'hosts-elevate']
     .forEach((id) => { const n = $(id); if (n) n.value = ''; });
   $('hosts-any-root').checked = false;
+  $('hosts-root-reads').checked = true;
   $('hosts-port').value = '22';
   $('hosts-backend').disabled = false;
   const keyLine = $('hosts-key-line'); if (keyLine) keyLine.hidden = true;
@@ -167,6 +169,7 @@ function _edit(host) {
   $('hosts-change-login').value = options.change_login || '';
   $('hosts-elevate').value = (options.elevate || []).join('\n');
   $('hosts-any-root').checked = options.any_root === true;
+  $('hosts-root-reads').checked = options.root_reads === true;
   _showBackend();
   $('hosts-secret').value = '';
   $('hosts-secret').placeholder = host.has_secret ? 'Blank keeps the one stored' : '';
@@ -583,6 +586,7 @@ async function _save() {
       body.change_login = $('hosts-change-login').value.trim();
     }
     body.any_root = $('hosts-any-root').checked;
+    body.root_reads = $('hosts-root-reads').checked;
     body.elevate = $('hosts-elevate').value.split('\n').map((l) => l.trim()).filter(Boolean);
   } else if (body.backend === 'runner') {
     delete body.address;

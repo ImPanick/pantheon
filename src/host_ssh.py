@@ -623,6 +623,14 @@ def any_root(host: Dict[str, Any]) -> bool:
     return host.get("backend") in ("ssh", "tailscale") and (host.get("options") or {}).get("any_root") is True
 
 
+def root_reads(host: Dict[str, Any]) -> bool:
+    """`B2902`. Whether this host's owner lets its questions read what only root
+    can: firewall rules, a disk's health, the memory slots. Off unless they turned
+    it on. It widens what is read and nothing else: the one sudo rule runs the
+    question table itself, which has no question that changes anything."""
+    return host.get("backend") in ("ssh", "tailscale") and (host.get("options") or {}).get("root_reads") is True
+
+
 def root_line_refusal(line: str) -> None:
     """`SSHError` when `line` is not something the change account may be
     let run as root: a program by full path and fixed words, never a shell."""
@@ -767,9 +775,25 @@ def _diag_source() -> str:
     return (Path(__file__).resolve().parents[1] / "netagent" / "diag.py").read_text(encoding="utf-8")
 
 
-def _account_and_table(user: str, diag: str) -> str:
+def _account_and_table(user: str, diag: str, root: bool = False) -> str:
     """The shell lines both setups share: an unprivileged account that may
-    read the journal, and the diagnose table installed for it."""
+    read the journal, and the diagnose table installed for it. `root` (`B2902`):
+    that table, and no other program, may run as root for the questions it marks;
+    without it, a setup run again takes that right away."""
+    from netagent.diag import ROOT_MARK
+    if root:
+        rights = f"""install -d -m 0755 {os.path.dirname(ROOT_MARK)}
+cat > /etc/sudoers.d/pantheon-questions.tmp <<'PANTHEON_SUDO_END'
+# Pantheon host access (B2902): the questions only root can answer, asked by the table itself.
+{user} ALL=(root) NOPASSWD: {DIAG_COMMAND} --root *
+PANTHEON_SUDO_END
+chmod 0440 /etc/sudoers.d/pantheon-questions.tmp
+if command -v visudo >/dev/null 2>&1; then visudo -cf /etc/sudoers.d/pantheon-questions.tmp; fi
+mv /etc/sudoers.d/pantheon-questions.tmp /etc/sudoers.d/pantheon-questions
+: > {ROOT_MARK}
+"""
+    else:
+        rights = f"rm -f {ROOT_MARK} /etc/sudoers.d/pantheon-questions\n"
     return f"""if ! id {user} >/dev/null 2>&1; then
   useradd --system --create-home --home-dir /var/lib/{user} --shell /bin/sh {user}
 fi
@@ -782,7 +806,7 @@ cat > {DIAG_COMMAND} <<'PANTHEON_DIAG_END'
 {diag}
 PANTHEON_DIAG_END
 chmod 0755 {DIAG_COMMAND}
-"""
+{rights}"""
 
 
 _ACCOUNT = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
@@ -843,8 +867,11 @@ def elevate_of(host: Dict[str, Any]) -> List[str]:
 
 
 def _root_words(host: Dict[str, Any]) -> str:
-    """What a setup script says of itself where plans may run anything as root."""
-    return (f"\n#  - makes the account {ROOT_USER}, which may run ANYTHING as root. Only a plan a\n"
+    """What a setup script says of itself where questions may read as root, and
+    where plans may run anything as root."""
+    reads = ("\n#  - lets that table, and nothing else, run as root for the questions only root can\n"
+             "#    answer (firewall rules, disk health, memory slots). None of them changes anything" if root_reads(host) else "")
+    return reads + (f"\n#  - makes the account {ROOT_USER}, which may run ANYTHING as root. Only a plan a\n"
             "#    person approved in Pantheon signs in to it, through the same gate" if any_root(host) else "")
 
 
@@ -871,7 +898,7 @@ def tailscale_setup_script(host: Dict[str, Any]) -> str:
 set -eu
 umask 022
 
-{_account_and_table(user, diag)}
+{_account_and_table(user, diag, root_reads(host))}
 {_change_lines(change_user, elevate_of(host), any_root(host))}
 echo "Set up for {host['name']}. Allow tag:pantheon as {', '.join((user, change_user) + ((ROOT_USER,) if any_root(host) else ()))} in the tailnet policy, then press Test."
 """
@@ -917,7 +944,7 @@ cat > /etc/ssh/pantheon/user_ca.pub <<'PANTHEON_CA_END'
 {ca_text}
 PANTHEON_CA_END
 
-{_account_and_table(DIAG_USER, diag)}
+{_account_and_table(DIAG_USER, diag, root_reads(host))}
 printf '%s\\n' '{principal(host, 'diag')}' > /etc/ssh/pantheon/principals/{DIAG_USER}
 {_change_lines(CHANGE_USER, elevate_of(host), any_root(host))}
 printf '%s\\n' '{principal(host, 'change')}' > /etc/ssh/pantheon/principals/{CHANGE_USER}

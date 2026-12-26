@@ -103,6 +103,27 @@ the Workshop with sign-in off; signed-in forking is `B1421`).
 `tests/test_the_workstation_skills_ship_switched_on.py` holds what they say to
 the protocol they describe (screen size, limits, the action list).
 
+Twelve are for running machines and networks (`B2906`, `category: operations`), for any
+maker's gear: `find-why-something-is-down`, `change-a-network-safely`,
+`patch-machines-in-waves`, `prove-a-backup-restores`, `look-after-certificates`,
+`plan-network-addresses`, `trace-a-connection`, `see-what-will-run-out`,
+`take-stock-of-an-infrastructure`, `put-a-new-server-to-work`,
+`replace-failing-hardware` and `check-what-is-exposed`. They need `infra`, and most
+`host` too, and are pasted in when the request holds one of their tags.
+
+**41 are gear sheets** (`B2904`, `category: gear`): one maker's firewall, switch,
+hypervisor, storage, backup or service each, with what to ask, how a change is saved and
+taken back, and what goes wrong. The `fits` line holds the words that say a thing on the
+person's map is that gear. A sheet is in no catalogue and matches no request: it comes
+with the thing when the person names it, two at most, and `use_skill` opens it by name.
+Each ends with the documents it was read in, their version and the day.
+
+To add one: copy a sheet, read the maker's current documents, and run
+`tests/test_each_gear_sheet_says_what_its_maker_does.py`. It holds a sheet to 3,000
+characters, to requests Pantheon would really send, and to `read` and `change` agreeing
+with what the sheet calls a look and a change. How a login is used and what only looks on
+that gear are code (`src/infra_gear.py`), because neither may depend on what a model reads.
+
 ## `ecc/` — 286 skills
 
 From [ECC](https://github.com/affaan-m/ECC) by Affaan Mustafa, **MIT licensed**
