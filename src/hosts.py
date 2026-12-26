@@ -751,9 +751,10 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
         raise HostError(str(no))
     # `B2675`. A group's per-member rights stay with the host while it stays
     # that group's, whatever else the edit changes.
-    if (owner.lower(), group_id) != ((ex.get("owner") or "").lower(), ex.get("group_id") or "") and "any_root" not in data:
-        # `B2731`. Whoever it belongs to now has not said that plans may be root on it.
-        options = {k: v for k, v in options.items() if k not in ("any_root", "root_reads")}
+    if (owner.lower(), group_id) != ((ex.get("owner") or "").lower(), ex.get("group_id") or ""):
+        # `B2731`. Whoever it belongs to now has not said that plans may be root on
+        # it, nor that its questions may be.
+        options = {k: v for k, v in options.items() if k not in ("any_root", "root_reads") or k in data}
     rights = (ex.get("options") or {}).get("rights")
     if rights and group_id and group_id == (ex.get("group_id") or ""):
         options = dict(options, rights=rights)

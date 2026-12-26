@@ -341,6 +341,9 @@ def test_only_a_person_lets_plans_be_root_on_a_host(client, world, monkeypatch):
     client.who["name"] = "root"
     assert not {"any_root", "root_reads"} & set(client.patch(path, json={"group_id": "", "owner": "out"}).json()["host"]["options"])
     assert world["audit"][-1]["action"] == "host_root_off"
+    # Each is its own right: saying no to one is not leaving the other as it was.
+    client.patch(path, json={"root_reads": True})
+    assert "root_reads" not in client.patch(path, json={"owner": "boss", "any_root": False}).json()["host"]["options"]
 
 
 def test_rights_and_ways_in_through_the_routes(client, world):
