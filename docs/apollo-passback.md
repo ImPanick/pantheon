@@ -58,10 +58,19 @@ the agent already runs on, and none on the others.
 ## How often it is right
 
 Measured with `scripts/passback_suite.py` on `scripts/passback_cases.json`, on a processor with no graphics
-card, each model as a 4-bit GGUF under llama.cpp, temperature 0. The prompts were written against the
-practice messages alone. The two sets below were never used to tune anything.
+card, each model as a 4-bit GGUF under llama.cpp, temperature 0. These 131 messages were never used to word
+a prompt. They are hard on purpose: most of the ones for the agent name Apollo or sound like it. Of 40
+everyday messages with neither, one was looked at and none was passed on.
 
-RESULTS
+<!-- results -->
+| Model | Clearly for Apollo (44): passed on · asked · kept | For the agent (58): kept · asked · passed on by mistake | A part for each (11): split · asked · whole to one | Nobody could tell (18): kept · asked · passed on |
+|---|---|---|---|---|
+| Gemma 4 E4B | 40 · 3 · 1 | 46 · 8 · 4 | 4 · 7 · 0 | 12 · 5 · 1 |
+<!-- /results -->
+
+One set (87 messages, `test`) was measured with Gemma 4 before the last change and showed 5 of its 40
+messages for the agent passed on by mistake, most of them only mentioning Apollo. That is why there is a
+look at how Apollo's name is used. It is 3 of 40 now, and 1 of 18 on the set written after (`fresh`).
 
 Run it on your own model:
 
