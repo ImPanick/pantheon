@@ -36,6 +36,22 @@ def test_the_chat_is_read_for_the_vm_in_a_thread_and_only_its_newest_messages(tu
     assert [f["state"] for f in frames if f.get("type") == "vm_work"] == ["watch"], "the newest is still heard"
 
 
+def test_the_skills_library_is_parsed_in_a_thread(turn, monkeypatch, loop_thread):  # noqa: F811
+    from services.memory import skills
+    skills.invalidate_skill_cache()
+    where = []
+    real = skills.SkillsManager._read_skill
+
+    def read(self, path):
+        where.append(threading.get_ident())
+        return real(self, path)
+
+    monkeypatch.setattr(skills.SkillsManager, "_read_skill", read)
+    turn("Install nginx and deploy the site with docker")
+    assert where, "nothing was parsed, so this proves nothing"
+    assert loop_thread not in where
+
+
 @pytest.mark.parametrize("text", ["why not " * 750, "\n" * 6000,
                                   "Please look at the report and fix the table so that the numbers add up. " * 85])
 def test_a_message_that_names_no_screen_costs_one_look(text):

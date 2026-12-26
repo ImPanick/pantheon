@@ -9590,7 +9590,7 @@ async def stream_agent_loop(
     # `manage_skills` in `disabled_tools` at the route, `can_manage_memory` still
     # withholds it, and `_skills_suppressed` is a superset of the old gate's
     # greeting case.
-    if not guide_only and _relevant_tools is not None and not _skills_suppressed:
+    if not guide_only and not _skills_suppressed:
         # `B2130`. Skills on demand (the owner, 2026-11-15): the turn carries
         # `use_skill`, a read-only way to list, search and open the person's
         # skills, and nothing else of theirs. `manage_skills` (the editor,
@@ -9598,11 +9598,15 @@ async def stream_agent_loop(
         # and a skill's `requires_toolsets` load when the model opens it.
         # Supersedes `B1426`'s "rides with the owner's own skills" and the
         # matched-skill tool pass.
+        # Asked in a thread, and on a turn without a selection too: the first
+        # look reads and parses the whole library, which the prompt built
+        # below then finds already read.
         try:
             from services.memory.skills import SkillsManager
             from src.constants import DATA_DIR
-            if _skills_pref_enabled(owner) and _skills_to_open(
-                    SkillsManager(DATA_DIR), owner, disabled_tools):
+            if (_skills_pref_enabled(owner)
+                    and await asyncio.to_thread(_skills_to_open, SkillsManager(DATA_DIR), owner, disabled_tools)
+                    and _relevant_tools is not None):
                 _relevant_tools.add("use_skill")
         except Exception as _e:
             logger.debug(f"[tool-rag] skill-aware tool include skipped: {_e}")
