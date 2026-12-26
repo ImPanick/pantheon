@@ -17,6 +17,8 @@ import asyncio
 import contextlib
 import datetime as dt
 import json
+import threading
+import time
 
 import pytest
 from sqlalchemy import create_engine
@@ -110,6 +112,27 @@ def test_what_is_asked_after_a_runner_dialled_again_goes_to_the_new_connection(h
                 assert R.link(host["id"])["connected"] is True
                 again.hang_up()
     asyncio.run(asyncio.wait_for(go(), 60))
+
+
+def test_a_connection_that_ended_does_not_say_the_new_one_is_gone(host, monkeypatch):
+    ending, mark = threading.Event(), R._mark
+
+    def slow(host_id, connected, about=None):
+        if not connected:
+            ending.set()
+            time.sleep(0.5)             # the end of the old one is still being written
+        mark(host_id, connected, about)
+    monkeypatch.setattr(R, "_mark", slow)
+
+    async def go():
+        async with _listening() as port:
+            (await Runner.dial(port, host)).hang_up()
+            assert await asyncio.to_thread(ending.wait, 10)
+            again = await Runner.dial(port, host)
+            await asyncio.sleep(0.8)
+            assert R.link(host["id"])["connected"] is True
+            again.hang_up()
+    asyncio.run(go())
 
 
 def test_a_connection_that_ends_before_its_answer_says_so_at_once(host):

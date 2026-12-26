@@ -41,6 +41,7 @@ import secrets
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -409,6 +410,15 @@ async def _send(writer: asyncio.StreamWriter, value: Dict[str, Any]) -> None:
 #: before the end of its last connection is noticed; the newest one is the one
 #: that is asked.
 _open: Dict[str, List[object]] = {}
+_saying = threading.Lock()
+
+
+def _say_open(host_id: str, about: Optional[Dict[str, Any]] = None) -> None:
+    """Write down whether the host's runner is connected, as it is when this is
+    written: one at a time, so a connection that ended a moment ago can't have
+    the last word over the one that replaced it."""
+    with _saying:
+        _mark(host_id, bool(_open.get(host_id)), about)
 
 
 async def _ask_runner(job: Dict[str, str], reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> Any:
@@ -434,7 +444,7 @@ async def _converse(host: Dict[str, Any], peer: Dict[str, str], me: object,
     about["held"] = bool(hello.get("held"))
     about["changes"] = bool(hello.get("changes"))
     about["address"] = peer.get("address", "")
-    await asyncio.to_thread(_mark, host["id"], True, about)
+    await asyncio.to_thread(_say_open, host["id"], about)
     await _send(writer, {"welcome": host["name"]})
     logger.info("runner for host %r connected from %s", host["name"], about["address"])
     checked = pinged = time.monotonic()
@@ -450,12 +460,12 @@ async def _converse(host: Dict[str, Any], peer: Dict[str, str], me: object,
         job = await asyncio.to_thread(_claim, host["id"]) if _open[host["id"]][-1] is me else None
         if job:
             await asyncio.to_thread(_finish, job["id"], await _ask_runner(job, reader, writer))
-            await asyncio.to_thread(_mark, host["id"], True)
+            await asyncio.to_thread(_say_open, host["id"])
             continue
         if now - pinged >= PING_SECONDS:
             await _send(writer, {"ping": 1})
             await _line(reader, 15)
-            await asyncio.to_thread(_mark, host["id"], True)
+            await asyncio.to_thread(_say_open, host["id"])
             pinged = now
         await asyncio.sleep(0.5)
 
@@ -486,7 +496,7 @@ def _relay_handler(secret: str):
                 try:
                     if not left:
                         _open.pop(host["id"])
-                        await asyncio.to_thread(_mark, host["id"], False)
+                        await asyncio.to_thread(_say_open, host["id"])
                 except Exception:  # noqa: BLE001 — a closing connection
                     logger.debug("runner link not marked closed", exc_info=True)
             try:
