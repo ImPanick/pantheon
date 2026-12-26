@@ -51,6 +51,7 @@ from src import sealing
 
 from core.atomic_io import atomic_write_json
 from core.platform_compat import safe_chmod
+from core.shared_store import holding
 
 logger = logging.getLogger(__name__)
 
@@ -140,10 +141,13 @@ def _sql_pass(ring: sealing.Ring, *, write: bool) -> Dict[str, Dict[str, int]]:
                 new, state = _reseal(row[-1], ring)
                 tally[state] += 1
                 if write and new is not None:
+                    # Only while the row still holds what was read: a password
+                    # saved meanwhile is already under the new key and stays.
                     where = " AND ".join(f'"{p}" = :k{i}' for i, p in enumerate(pks))
                     params = {f"k{i}": row[i] for i in range(len(pks))}
-                    params["v"] = new
-                    db.execute(text(f'UPDATE "{table.name}" SET "{col}" = :v WHERE {where}'), params)
+                    params["v"], params["was"] = new, row[-1]
+                    db.execute(text(f'UPDATE "{table.name}" SET "{col}" = :v '
+                                    f'WHERE {where} AND "{col}" = :was'), params)
         if write:
             db.commit()
     except Exception:
@@ -173,12 +177,13 @@ def _json_pass(ring: sealing.Ring, *, write: bool) -> Dict[str, Dict[str, int]]:
     for path in json_stores():
         if not os.path.isfile(path):
             continue
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)  # an unreadable store stops the rotation, not reads as empty
-        tally = {"current": 0, "resealed": 0, "unreadable": 0}
-        out = _walk(data, ring, tally)
-        if write and tally["resealed"]:
-            atomic_write_json(path, out, indent=2, preserve_unreadable=True)
+        with holding(path):
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)  # an unreadable store stops the rotation, not reads as empty
+            tally = {"current": 0, "resealed": 0, "unreadable": 0}
+            out = _walk(data, ring, tally)
+            if write and tally["resealed"]:
+                atomic_write_json(path, out, indent=2, preserve_unreadable=True)
         if any(tally.values()):
             counts[os.path.basename(path)] = tally
     return counts
@@ -350,8 +355,8 @@ def rotate_webhook_key(data_dir: str) -> Dict[str, Any]:
             for wid, secret in list(_webhook_values(db)):
                 sealed = seal(secret)
                 if sealed is not None:
-                    db.execute(text("UPDATE webhooks SET secret = :s WHERE id = :i"),
-                               {"s": sealed, "i": wid})
+                    db.execute(text("UPDATE webhooks SET secret = :s WHERE id = :i AND secret = :was"),
+                               {"s": sealed, "i": wid, "was": secret})
                     hooks += 1
             db.commit()
         except Exception:
@@ -362,23 +367,24 @@ def rotate_webhook_key(data_dir: str) -> Dict[str, Any]:
 
         keys_file = os.path.join(data_dir, "api_keys.json")
         api_keys = 0
-        if os.path.isfile(keys_file):
-            with open(keys_file, encoding="utf-8") as fh:
-                stored = json.load(fh)
-            if isinstance(stored, dict):
-                out = {}
-                for provider, value in stored.items():
-                    if not isinstance(value, str):
-                        out[provider] = value
-                        continue
-                    try:
-                        sealed = ring.reseal(value)
-                    except sealing.Unsealable:
-                        sealed = None  # dropped on load today; left as it was
-                    out[provider] = sealed or value
-                    api_keys += 1 if sealed else 0
-                if api_keys:
-                    atomic_write_json(keys_file, out, preserve_unreadable=True)
+        with holding(keys_file):
+            if os.path.isfile(keys_file):
+                with open(keys_file, encoding="utf-8") as fh:
+                    stored = json.load(fh)
+                if isinstance(stored, dict):
+                    out = {}
+                    for provider, value in stored.items():
+                        if not isinstance(value, str):
+                            out[provider] = value
+                            continue
+                        try:
+                            sealed = ring.reseal(value)
+                        except sealing.Unsealable:
+                            sealed = None  # dropped on load today; left as it was
+                        out[provider] = sealed or value
+                        api_keys += 1 if sealed else 0
+                    if api_keys:
+                        atomic_write_json(keys_file, out, preserve_unreadable=True)
 
         retired = retire(data_dir, "webhook-key-rotation", [key_path],
                          note="The webhook and api_keys.json key before this rotation.")

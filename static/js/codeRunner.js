@@ -335,9 +335,17 @@ export function runHTML(code, panel) {
     return;
   }
   try { win.opener = null; } catch (_) {}
-  win.document.open();
-  win.document.write(code);
-  win.document.close();
+  // The page was written by a model or another person, so it is drawn in a
+  // frame of no origin, with what the document editor's preview of the same
+  // page may do.
+  const doc = win.document;
+  doc.title = 'Preview';
+  doc.body.style.margin = '0';
+  const frame = doc.createElement('iframe');
+  frame.setAttribute('sandbox', 'allow-scripts allow-modals');
+  frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff';
+  frame.srcdoc = code;
+  doc.body.appendChild(frame);
 
   showOutput(panel, 'Opened in new window', false);
   addCloseBtn(panel);

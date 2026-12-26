@@ -118,8 +118,8 @@ resolver the container was given.
 and round with no card, and the person gets a notice each time. *The adversary* is a page or a mail the agent reads
 that tells it to cut the power. What bounds it: the account is the one the run is for, and nothing in the call names
 another; a machine several people share is never switched, only that person's desktop; it is refused while the person
-holds the screen, while a command runs, and while another chat, goal or background job of theirs works in the VM; open
-windows are named before they are closed; six switches an hour; a shutdown is a clean one and the disk is kept; and a
+holds the screen, while a command runs, and while another chat, goal, scheduled or background job of theirs works in the VM; open
+windows are named before they are closed; six switches an hour, turning on what was turned off among them; a shutdown is a clean one and the disk is kept; and a
 VM whose image starts fresh at every boot is not switched by an agent at all, since that would erase it. *Not covered*:
 an unsaved document in a window the agent decided was done with. A person who wants a card for it sets *Ask* in their
 tool rules, or a rung that asks every time, and both still apply. The feature switched off by an admin is not "off" in
@@ -128,7 +128,9 @@ this sense: an agent says so and never switches it on.
 **A job on the watched screen (`B2760`).** Asked for in the VM, a job is typed on a display its person, an admin and
 an invited pair can see. So the login tools that hand a command a vault secret (`shell_with_login`) are off for that job,
 no tool types a vault value on the screen, and the agent is told to stop at a password and have the person take over.
-Commands that delete or overwrite ask when they are typed on the screen as they do in a shell.
+Commands that delete or overwrite ask when they are typed on the screen as they do in a shell, and one typed in parts
+over a turn is read whole. *Not covered*: a command put together another way (pasted, picked from the shell's history,
+or written to a file and run), or in parts across two turns.
 
 **The backend switch and the host's Docker (`B1478`).** Where the operator added `docker/host-docker.yml` — the
 The Forge's opt-in, broad control of the host's Docker daemon — an admin's *Backend* choice also starts that backend's

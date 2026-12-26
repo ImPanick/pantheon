@@ -4,6 +4,7 @@
 
 from src.owner_ids import owned as _owned  # `B2551`: account id first
 import asyncio
+import contextlib
 import json
 import uuid
 import logging
@@ -20,6 +21,7 @@ from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.constants import DATA_DIR
 from src.upload_handler import reserve_upload_references
 from src.note_edits import note_base_is_current  # `B2490`
+from src.row_hold import take
 from src.note_versions import (  # `B2491`
     drop_note_versions, keep_note_version, note_snapshot, version_to_dict,
 )
@@ -159,6 +161,23 @@ def _reminder_text_from_note(note: Note) -> tuple[str, str]:
 # and fires real browser Notification(...) popups). Optional; works without it.
 _scheduler_ref = None
 
+#: One reminder goes out at a time, by owner and note: `[lock, how many hold or
+#: wait for it]`, dropped when nobody does.
+_dispatching: dict = {}
+
+
+@contextlib.asynccontextmanager
+async def _one_at_a_time(key):
+    held = _dispatching.setdefault(key, [asyncio.Lock(), 0])
+    held[1] += 1
+    try:
+        async with held[0]:
+            yield
+    finally:
+        held[1] -= 1
+        if not held[1]:
+            _dispatching.pop(key, None)
+
 
 async def dispatch_reminder(
     title: str,
@@ -180,7 +199,19 @@ async def dispatch_reminder(
     Returns: {synthesis, email_sent, ntfy_sent}. Browser channel is wired via
     the in-memory notification queue picked up by the frontend poller, so
     nothing is "sent" synchronously for it — the channel just routes there.
+
+    Every open tab fires a reminder at its due time, and so does the background
+    scanner. A second dispatch of the same note waits for the first and reads
+    the receipt it wrote, or each would send its own while the first one's
+    sentence was still being written.
     """
+    async with _one_at_a_time((owner or "", str(note_id or uuid.uuid4()))):
+        return await _dispatch_one(title, note_body, note_id, owner, queue_browser,
+                                   settings_override)
+
+
+async def _dispatch_one(title: str, note_body: str, note_id: str, owner: str,
+                        queue_browser: bool, settings_override: dict | None) -> dict:
     from src.settings import load_settings
     settings = {**load_settings(), **(settings_override or {})}
     channel = settings.get("reminder_channel", "browser")
@@ -595,7 +626,9 @@ async def dispatch_reminder(
                 _STATE = _P(DATA_DIR) / f"note_pings_{_slug}.json"
             _STATE.parent.mkdir(parents=True, exist_ok=True)
             try:
-                _cache = cache or (_json.loads(_STATE.read_text(encoding="utf-8")) if _STATE.exists() else {})
+                # Read again: another note's receipt may have been written while
+                # this one was being sent.
+                _cache = _json.loads(_STATE.read_text(encoding="utf-8")) if _STATE.exists() else {}
             except Exception:
                 _cache = {}
             sent_channel = "email" if email_sent else "ntfy" if ntfy_sent else "webhook" if webhook_sent else "browser"
@@ -812,6 +845,7 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
             def _as_seen():
                 return _note_to_dict(note) if access.mine else shared_note_dict(note, access.role, access.share_id)
 
+            take(db, note)   # until the save below: two saves are one after the other
             # `B2490`: the note changed since the editor opened it. Save
             # nothing and send the newer copy; the editor keeps its draft.
             if not note_base_is_current(note.title, note.content, note.items, body.base):
@@ -921,6 +955,7 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
                  .first())
             if not v:
                 raise HTTPException(404, "Version not found")
+            take(db, note)
             before = note_snapshot(note)
             note.title = v.title or ""
             note.content = v.content

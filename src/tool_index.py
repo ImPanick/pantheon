@@ -323,7 +323,7 @@ def asks_for_a_workflow(text: str) -> bool:
 # a network's or a server room's; or a machine spoken of as one's own ("our servers",
 # "which switch"). `server` alone is not one: a model server is Forge's.
 GEAR_WORDS_RE = re.compile(
-    r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\w)|(?<![\w:])(?:[0-9a-f]{1,4}:){2,}[0-9a-f:]*/\d{1,3}\b"
+    r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\w)|(?<![\w:])(?:[0-9a-f]{1,4}:){2,8}[0-9a-f:]{0,40}/\d{1,3}\b"
     r"|\b(?:sub-?nets?|vlans?|cidr|dhcp|bgp|ospf|vrrp|lacp|firewalls?|port[- ]forward\w*|switch ?ports?|access points?|uplinks?|routing table"
     r"|(?:default|static) routes?|mac addresses|ip address(?:es)?|name ?servers?|dns (?:records?|zones?|servers?|names?)|reverse prox(?:y|ies)"
     r"|hypervisors?|proxmox|vcenter|vsphere|esxi|hyper-v|xcp-ng|truenas|synology|opnsense|pfsense|fortigate|vyos|mikrotik|routeros|unifi|omada"

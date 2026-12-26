@@ -87,7 +87,10 @@ class _FakeClient:
         self.url = url
         # Mirror the real DAVClient: _build_dav_client sets
         # session.max_redirects = 0 right after construction.
-        self.session = types.SimpleNamespace(max_redirects=30)
+        # A session of the library's own: the addresses it connects to are
+        # checked in its resolver.
+        import niquests
+        self.session = niquests.Session()
 
     def principal(self):
         return _FakePrincipal()

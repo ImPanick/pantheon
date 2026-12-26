@@ -43,7 +43,7 @@ def network(raw: Any) -> Net:
 
 def _count(value: Any) -> Optional[int]:
     m = re.search(r"\d+", str(value)) if not isinstance(value, bool) else None
-    return int(m.group(0)) if m else None
+    return (int(m.group(0)) if len(m.group(0)) <= 12 else 10 ** 12) if m else None      # more than any network holds
 
 
 def wanted(raw: Any) -> List[Tuple[str, int]]:
@@ -132,15 +132,15 @@ _ADDRESS = re.compile(r"(?<![\w.:])(\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{0,4}(?::
 
 
 def addresses_in(text: Any, net: Net) -> List[Any]:
-    out = []
+    out: Dict[Any, None] = {}
     for word in _ADDRESS.findall(str(text or "")):
         try:
             ip = ipaddress.ip_address(word)
         except ValueError:
             continue
-        if ip.version == net.version and ip in net and ip not in out:
-            out.append(ip)
-    return out
+        if ip.version == net.version and ip in net:
+            out[ip] = None
+    return list(out)
 
 
 def _holds(net: Net, address: Any) -> bool:
@@ -159,11 +159,11 @@ async def taken(net: Net, whole: List[Dict[str, Any]], *, owner: Optional[str], 
     for e in whole:
         if _holds(net, e.get("address")):
             known.setdefault(ipaddress.ip_address(e["address"].strip("[]")), f"“{e['name']}”")
-    for n in N.declared_networks(owner=owner):
+    for n in await asyncio.to_thread(N.declared_networks, owner=owner):
         for h in n.hosts:
             if _holds(net, h):
                 known.setdefault(ipaddress.ip_address(h), f"a host of the network “{n.name}”")
-    if N.untrusted_refusal(str(net.network_address)):
+    if await asyncio.to_thread(N.untrusted_refusal, str(net.network_address)):
         return known, [], []
     here = list(dict.fromkeys(e["host"] for e in whole if e.get("host") and _holds(net, e.get("at"))))[:ASKED_MAX]
 
@@ -214,7 +214,7 @@ async def about(raw: Any, whole: List[Dict[str, Any]], *, owner: Optional[str], 
     net = network(raw)
     from src import networks as N
     clash = []
-    for n in N.declared_networks(owner=owner):
+    for n in await asyncio.to_thread(N.declared_networks, owner=owner):
         for c in n.cidrs:
             if c.version == net.version and c.overlaps(net):
                 clash.append(f"“{n.name}” ({c}, {n.trust})")

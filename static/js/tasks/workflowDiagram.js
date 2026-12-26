@@ -154,9 +154,9 @@ export const SHAPE_WORDS = Object.freeze([
  * label and turns the rest of a task's name into diagram syntax.
  *
  * `#` goes first, so a person who types `#quot;` into a task name sees
- * `#quot;` rather than a quotation mark. `<` and `>` matter because
- * `markdown.js` initialises Mermaid with `securityLevel: 'loose'`, under which
- * labels are rendered as HTML.
+ * `#quot;` rather than a quotation mark. `<` and `>` are entities too, so a
+ * name holding them is drawn as typed: Mermaid runs at `securityLevel:
+ * 'strict'` (`markdown/mermaidTheme.js`), which takes markup out of a label.
  */
 export function mermaidText(value) {
   return String(value == null ? '' : value)

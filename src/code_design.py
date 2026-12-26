@@ -325,8 +325,8 @@ def picture(data_url: object) -> Tuple[bytes, str]:
 _FENCE = re.compile(r"```[a-zA-Z]*\s*\n([\s\S]*?)```")
 _STRIP_BLOCKS = re.compile(r"<(script|style|iframe|object|embed)\b[\s\S]*?</\1\s*>|<(script|style|iframe|object|embed)\b[^>]*/?>", re.I)
 _WRAPPERS = re.compile(r"<!doctype[^>]*>|</?(html|head|body)\b[^>]*>|<meta\b[^>]*>|<title>[\s\S]*?</title>", re.I)
-_HANDLERS = re.compile(r"\s+on[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", re.I)
-_JS_URLS = re.compile(r"""((?:href|src|action|formaction)\s*=\s*["']?)\s*javascript:[^"'\s>]*""", re.I)
+_HANDLERS = re.compile(r"(?<!\s)\s++on[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", re.I)
+_JS_URLS = re.compile(r"""((?:href|src|action|formaction)\s*=\s*+["']?)\s*javascript:[^"'\s>]*""", re.I)
 
 
 def clean_markup(text: str) -> str:

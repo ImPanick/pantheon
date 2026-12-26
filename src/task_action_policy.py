@@ -19,6 +19,14 @@ def is_admin_only_task_action(task_type: str | None, action: str | None) -> bool
     return (task_type or "llm") == "action" and (action or "") in ADMIN_ONLY_TASK_ACTIONS
 
 
+def is_admin_only_delivery(output_target: str | None) -> bool:
+    """Whether a result sent here goes out through an MCP server. The
+    servers are the operator's, signed in as the operator, so a task that
+    delivers through one calls an `mcp__` tool: an admin's, as it is in a chat
+    (`tool_security.is_public_blocked_tool`)."""
+    return isinstance(output_target, str) and output_target.strip().startswith("mcp__")
+
+
 def owner_has_admin_task_privileges(owner: str | None) -> bool:
     # `D-2026-10-07-02` §2: no auth-off install answers every owner as an admin
     # any more; an owner is an admin by name, or Pantheon's own loopback.
@@ -93,6 +101,8 @@ def admin_only_action_in(graph) -> str | None:
         if node.get("kind") == NODE_KIND_ACTION and is_admin_only_task_action(
                 NODE_KIND_ACTION, config.get("action")):
             return config.get("action")
+        if is_admin_only_delivery(config.get("output_target")):
+            return config.get("output_target")
     return None
 
 
@@ -123,7 +133,8 @@ def admin_only_action_of(db, task) -> str | None:
     if is_admin_only_task_action(getattr(task, "task_type", None), getattr(task, "action", None)):
         return task.action
     if (getattr(task, "task_type", None) or "llm") != "workflow":
-        return None
+        target = getattr(task, "output_target", None)
+        return target if is_admin_only_delivery(target) else None
     from core.database import ScheduledTask, Workflow
     from src.workflow_document import (
         ADMIN_ONLY_KINDS, NODE_KIND_HTTP, NODE_KIND_RUN_TASK, DocumentError, parse_graph,
@@ -153,6 +164,8 @@ def admin_only_action_of(db, task) -> str | None:
         for row in db.query(ScheduledTask).filter(ScheduledTask.id.in_(targets)).all():
             if is_admin_only_task_action(row.task_type, row.action):
                 return row.action
+            if is_admin_only_delivery(row.output_target):
+                return row.output_target
     return None
 
 

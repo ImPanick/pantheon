@@ -12,6 +12,7 @@ import threading
 from collections import OrderedDict
 from pathlib import Path
 from fastapi import APIRouter, Request, File, UploadFile, HTTPException, Form
+from starlette.concurrency import run_in_threadpool
 from typing import List, Optional
 import logging
 from core.middleware import require_operator
@@ -100,6 +101,31 @@ UPLOAD_READ_SCOPES = frozenset({"chat", "documents:read", "documents:write"})
 UPLOAD_WRITE_SCOPES = frozenset({"chat", "documents:write"})
 
 
+def _write_thumbnail(path: str, thumb_path: str) -> None:
+    """A preview of the picture at *path*, 320 pixels at most. Decoding a
+    photograph takes a good part of a second, so this runs on a worker thread,
+    and it is whole before it is there, so a second viewer never reads half."""
+    from PIL import Image, ImageOps
+    with Image.open(path) as im:
+        im.draft("RGB", (640, 640))      # a JPEG is decoded no larger than this needs
+        # iPhone / camera JPEGs encode rotation in EXIF rather than
+        # the pixel data. Browsers honour that on the original via
+        # image-orientation:from-image, but PIL strips EXIF when it
+        # saves the JPEG thumb, leaving the pixels sideways. Bake
+        # the rotation into the pixels before thumbnailing.
+        im = ImageOps.exif_transpose(im)
+        im.thumbnail((320, 320))
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        tmp = f"{thumb_path}.{uuid.uuid4().hex}.tmp"
+        try:
+            im.save(tmp, "JPEG", quality=80)
+            os.replace(tmp, thumb_path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+
 def _token_upload_gate(request, file_owner: Optional[str] = None, *,
                        write: bool, check_owner: bool = True) -> None:
     """Refuse a bearer token what it may not do with an upload; anything that
@@ -149,6 +175,9 @@ def _token_upload_gate(request, file_owner: Optional[str] = None, *,
 _SVG_VERDICT_MAX = 512
 _svg_verdicts: "OrderedDict[tuple, Optional[str]]" = OrderedDict()
 _svg_verdicts_lock = threading.Lock()
+# A picture is opened to all its pixels to make a small one, up to some 700 MB
+# of them: two at a time, in a worker thread.
+_making_thumbnails = threading.BoundedSemaphore(2)
 
 
 def _svg_version_key(path: str, st) -> tuple:
@@ -562,9 +591,12 @@ def setup_upload_routes(upload_handler):
         
         for u in files:
             try:
-                meta = upload_handler.save_upload(u, client_ip, owner=owner)
+                # Hashing, copying and probing up to the size limit's worth of
+                # bytes: on a worker thread, so nobody else waits for it.
+                meta = await run_in_threadpool(upload_handler.save_upload, u, client_ip, owner=owner)
                 gallery_id = (None if keeps_nothing
-                              else _promote_chat_image_to_gallery(meta, owner, session_id))
+                              else await run_in_threadpool(
+                                  _promote_chat_image_to_gallery, meta, owner, session_id))
                 item = {
                     "id": meta["id"],
                     # `P21-03`. What the chip, the markdown image's alt text and
@@ -851,6 +883,8 @@ def setup_upload_routes(upload_handler):
         from src.context_budget import context_window_report
         from src.document_processor import build_user_content
 
+        # A token reads its owner's files here only with a scope that reads them.
+        _token_upload_gate(request, write=False, check_owner=False)
         owner = effective_user(request)
         wanted = [part.strip() for part in str(ids or "").split(",") if part.strip()]
         # Ownership is enforced one layer down: `build_user_content` resolves
@@ -919,27 +953,21 @@ def setup_upload_routes(upload_handler):
         # `P21-03`: asked of both names, so a readable name can only widen the
         # SVG gate — `x.svg` is SVG however its ASCII fold came out.
         if is_svg(original_name, mime) or is_svg(display, mime):
-            return _svg_response(path, bool(thumb))
+            return await asyncio.to_thread(_svg_response, path, bool(thumb))
         # Downscaled thumbnail for image previews — generated once and cached.
         if thumb and mime.startswith("image/"):
-            try:
-                from PIL import Image, ImageOps
+            def _thumbnail() -> str:
                 thumb_dir = os.path.join(_upload_root(), ".thumbs")
                 os.makedirs(thumb_dir, exist_ok=True)
                 thumb_path = os.path.join(thumb_dir, file_id + ".jpg")
                 if (not os.path.exists(thumb_path)
                         or os.path.getmtime(thumb_path) < os.path.getmtime(path)):
-                    im = Image.open(path)
-                    # iPhone / camera JPEGs encode rotation in EXIF rather than
-                    # the pixel data. Browsers honour that on the original via
-                    # image-orientation:from-image, but PIL strips EXIF when it
-                    # saves the JPEG thumb, leaving the pixels sideways. Bake
-                    # the rotation into the pixels before thumbnailing.
-                    im = ImageOps.exif_transpose(im)
-                    im.thumbnail((320, 320))
-                    if im.mode not in ("RGB", "L"):
-                        im = im.convert("RGB")
-                    im.save(thumb_path, "JPEG", quality=80)
+                    with _making_thumbnails:
+                        _write_thumbnail(path, thumb_path)
+                return thumb_path
+
+            try:
+                thumb_path = await asyncio.to_thread(_thumbnail)
                 return FileResponse(thumb_path, media_type="image/jpeg", headers=UPLOAD_RESPONSE_HEADERS)
             except Exception as e:
                 logger.warning(f"Thumbnail generation failed for {file_id}: {e}")
@@ -1122,8 +1150,8 @@ def setup_upload_routes(upload_handler):
             except Exception as e:
                 logger.warning(f"Vision cache read failed for {file_id}: {e}")
         if markup:
-            return _svg_caption_response(path, file_id, info,
-                                         file_owner or current_user, cache_path)
+            return await asyncio.to_thread(_svg_caption_response, path, file_id, info,
+                                           file_owner or current_user, cache_path)
         from src.document_processor import analyze_image_with_vl
         try:
             # `B1588`. A synchronous model call — the endpoint table read, then

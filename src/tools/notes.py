@@ -16,6 +16,7 @@ from src.tool_utils import get_upload_handler
 from src.upload_handler import reserve_upload_references
 from src.note_versions import drop_note_versions, keep_note_version, note_snapshot  # `B2491`
 from src.note_access import drop_note_shares  # `B2492`
+from src.row_hold import take
 
 logger = logging.getLogger(__name__)
 
@@ -289,6 +290,7 @@ async def do_manage_notes(content: str, owner: Optional[str] = None) -> Dict:
                 }
             # `B2491`: the words this edit replaces are kept as a version, so
             # the person can undo the assistant's change from the note.
+            take(db, note)   # until the edit is saved: a save landing beside it is not undone
             before = note_snapshot(note)
             for field in ("title", "content", "note_type", "color", "label"):
                 if field in args and args[field] is not None:
@@ -350,6 +352,7 @@ async def do_manage_notes(content: str, owner: Optional[str] = None) -> Dict:
                 return {"error": "Note not found", "exit_code": 1}
             if not note.items:
                 return {"error": "Note has no checklist items", "exit_code": 1}
+            take(db, note)
             before = note_snapshot(note)  # `B2491`
             items = json.loads(note.items)
             if index < 0 or index >= len(items):

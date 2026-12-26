@@ -69,6 +69,9 @@ RATIO_FLOOR = 64 << 20                # 64 MiB
 #: Longest relative name, and longest single part of one.
 MAX_NAME = 1024
 MAX_PART = 255
+#: The most a tar entry that only describes the next one (a long name, extra
+#: details) may weigh. `tarfile` reads such an entry whole into memory.
+MAX_DESCRIBING = 1 << 20              # 1 MiB
 #: How many left-out members are listed back by name.
 LIST_SKIPPED = 50
 
@@ -86,6 +89,10 @@ _DRIVE = re.compile(r"^[A-Za-z]:")
 _UNSUPPORTED = {".7z": "7z", ".rar": "RAR", ".zst": "Zstandard", ".tzst": "Zstandard",
                 ".lz4": "LZ4", ".cab": "CAB", ".iso": "ISO"}
 SUPPORTED_TEXT = ".zip, .tar, .tar.gz (.tgz), .tar.bz2 (.tbz2) or .tar.xz (.txz)"
+
+
+_BOMB = ("The archive unpacks to far more than its own size, the way a zip bomb does, so it was not "
+         "imported.")
 
 
 class ArchiveError(Exception):
@@ -168,7 +175,7 @@ def kind_of(path: str, filename: str = "") -> str:
     if zipfile.is_zipfile(path):
         return "zip"
     try:
-        if tarfile.is_tarfile(path):
+        with tarfile.open(path, "r:*", tarinfo=_TarInfo):
             return "tar"
     except (OSError, EOFError, tarfile.TarError):
         pass  # unreadable as a tar too: the refusal below says so in words
@@ -205,8 +212,31 @@ def _zip_members(zf: zipfile.ZipFile) -> Iterator[_Member]:
                       (lambda i=info: zf.open(i, "r")))
 
 
-def _tar_members(tf: tarfile.TarFile) -> Iterator[_Member]:
+class _TarInfo(tarfile.TarInfo):
+    """`tarfile`'s own reading, except that an entry describing another is
+    refused before it is read when it is larger than any real one."""
+
+    _DESCRIBING = (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE,
+                   tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK)
+
+    def _proc_member(self, tar):
+        if self.type in self._DESCRIBING and self.size > MAX_DESCRIBING:
+            raise ArchiveError("The archive describes a file with more than a megabyte of details, "
+                               "which no real one does, so it was not read.", 413)
+        return super()._proc_member(tar)
+
+
+def _tar_members(tf: tarfile.TarFile, archive_size: int) -> Iterator[_Member]:
+    claimed = 0
+    ratio_cap = max(RATIO_FLOOR, archive_size * MAX_RATIO)
     for info in tf:
+        # The next header is reached by unpacking everything before it, so what
+        # the entries claim is held to the caps here, before that is done.
+        claimed += max(0, int(info.size or 0))
+        if claimed > MAX_UNPACKED_BYTES:
+            raise ArchiveError(f"The archive unpacks to more than {MAX_UNPACKED_BYTES >> 30} GB.", 413)
+        if claimed > ratio_cap:
+            raise ArchiveError(_BOMB, 413)
         if info.isdir():
             kind = "dir"
         elif info.isreg():
@@ -237,8 +267,8 @@ def repack(src_path: str, out: BinaryIO, *, filename: str = "",
         with zipfile.ZipFile(src_path) as zf:
             return _repack_members(_zip_members(zf), out, size)
     try:
-        with tarfile.open(src_path, "r:*") as tf:
-            return _repack_members(_tar_members(tf), out, size)
+        with tarfile.open(src_path, "r:*", tarinfo=_TarInfo) as tf:
+            return _repack_members(_tar_members(tf, size), out, size)
     except tarfile.TarError as e:
         raise ArchiveError(f"The archive could not be read: {e}.") from e
 
@@ -364,8 +394,7 @@ def _read_capped(m: _Member, got: Repacked, archive_size: int, sink: BinaryIO) -
             if n > budget:
                 raise ArchiveError(f"The archive unpacks to more than {MAX_UNPACKED_BYTES >> 30} GB.", 413)
             if total > ratio_cap:
-                raise ArchiveError("The archive unpacks to far more than its own size, the way a zip "
-                                   "bomb does, so it was not imported.", 413)
+                raise ArchiveError(_BOMB, 413)
     got.bytes += n
     return n
 
@@ -426,7 +455,7 @@ def convert(tgz: BinaryIO, out: BinaryIO, fmt: str) -> None:
             if sink is not out:
                 sink.close()
         return
-    with tarfile.open(fileobj=tgz, mode="r|gz") as tf, \
+    with tarfile.open(fileobj=tgz, mode="r|gz", tarinfo=_TarInfo) as tf, \
             zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for info in tf:
             name = info.name.rstrip("/")

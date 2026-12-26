@@ -309,8 +309,9 @@ def _quarantine_memories(db, chat, label_set, key, memory_manager):
 
     def finish(memory_vector) -> None:
         fresh = memory_manager.load_all_for_update()
-        memory_manager.save([e for e in fresh if not (e.get("session_id") == chat.id
-                                                      and e.get("owner") in (chat.owner, None))])
+        fresh[:] = [e for e in fresh if not (e.get("session_id") == chat.id
+                                             and e.get("owner") in (chat.owner, None))]
+        memory_manager.save(fresh)
         if memory_vector is not None and getattr(memory_vector, "healthy", False):
             for mid in gone:
                 try:

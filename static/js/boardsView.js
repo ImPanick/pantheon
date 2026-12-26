@@ -1329,7 +1329,7 @@ export function createBoardView(host, opts = {}) {
       box.setAttribute('aria-label', a.text);
       box.addEventListener('change', () => {
         const next = items.map((x, j) => ({ text: x.text, done: j === i ? box.checked : !!x.done }));
-        patch({ acceptance: next }).then(() => drawCard());
+        patch({ acceptance: next, acceptance_was: items }).then(() => drawCard());
       });
       li.appendChild(box);
       li.appendChild(_el('span', 'bd-acc-t', a.text));
@@ -1346,7 +1346,7 @@ export function createBoardView(host, opts = {}) {
         e.preventDefault();
         const line = t.value.trim();
         if (!line) return;
-        patch({ acceptance: [...items.map((x) => ({ text: x.text, done: !!x.done })), { text: line, done: false }] }).then(() => drawCard());
+        patch({ acceptance: [...items.map((x) => ({ text: x.text, done: !!x.done })), { text: line, done: false }], acceptance_was: items }).then(() => drawCard());
       });
       wrap.appendChild(f);
     }

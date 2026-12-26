@@ -229,7 +229,7 @@ def forget(owner: str, line_id: str, where=None) -> bool:
     with _lock:
         entries = mgr.load_all_for_update()
         e = _find(entries, owner, str(line_id or ""), where)
-        entries = [x for x in entries if x is not e]
+        entries[:] = [x for x in entries if x is not e]
         mgr.save(entries)
     return True
 
@@ -274,5 +274,6 @@ def move_lines(owner: str, space_id: str, from_edge: Optional[str], to_edge: Opt
         ids = {e.get("id") for e in there if isinstance(e, dict)}
         there.extend(e for e in going if e.get("id") not in ids)
         dst.save(there)
-        src.save([e for e in have if not any(e is g for g in going)])
+        have[:] = [e for e in have if not any(e is g for g in going)]
+        src.save(have)
     return len(going)

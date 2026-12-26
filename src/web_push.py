@@ -41,6 +41,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
 from core.atomic_io import atomic_write_json
+from core.shared_store import holding
 from src.constants import DATA_DIR
 
 logger = logging.getLogger(__name__)
@@ -69,8 +70,6 @@ DEFAULT_TTL_SECONDS = 60 * 60
 # no static file of its own (its precache lists are derived, `B86`).
 PUSH_ICON = "/static/icons/icon-192.png"
 TOKEN_LIFETIME_SECONDS = 12 * 60 * 60
-
-_lock = threading.RLock()
 
 
 class PushError(ValueError):
@@ -119,7 +118,7 @@ def vapid_keys() -> Dict[str, Any]:
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
 
-    with _lock:
+    with holding(VAPID_FILE):
         data = _read_json(VAPID_FILE)
         if data and data.get("private_pem"):
             private_key = _private_key_from_pem(str(data["private_pem"]))
@@ -291,7 +290,7 @@ def _public_row(row: dict) -> dict:
 
 def list_devices(owner: Any) -> List[dict]:
     who = _normalized_owner(owner)
-    with _lock:
+    with holding(SUBSCRIPTIONS_FILE):
         return [_public_row(r) for r in _load_subscriptions() if r.get("owner") == who]
 
 
@@ -314,7 +313,7 @@ def subscribe(owner: Any, subscription: Any, *, label: Any = "") -> dict:
     except (ValueError, TypeError):
         raise PushError("That subscription's keys are not a browser's push keys.")
     label = str(label or "").strip()[:60] or "This device"
-    with _lock:
+    with holding(SUBSCRIPTIONS_FILE):
         rows = _load_subscriptions()
         rows = [r for r in rows if r.get("endpoint") != endpoint]
         mine = [r for r in rows if r.get("owner") == who]
@@ -341,7 +340,7 @@ def subscribe(owner: Any, subscription: Any, *, label: Any = "") -> dict:
 
 def unsubscribe(owner: Any, *, device_id: Any = None, endpoint: Any = None) -> bool:
     who = _normalized_owner(owner)
-    with _lock:
+    with holding(SUBSCRIPTIONS_FILE):
         rows = _load_subscriptions()
         kept = [
             r for r in rows
@@ -357,7 +356,7 @@ def unsubscribe(owner: Any, *, device_id: Any = None, endpoint: Any = None) -> b
 
 
 def _note_result(endpoint: str, status: int, *, drop: bool) -> None:
-    with _lock:
+    with holding(SUBSCRIPTIONS_FILE):
         rows = _load_subscriptions()
         if drop:
             kept = [r for r in rows if r.get("endpoint") != endpoint]
@@ -426,7 +425,7 @@ async def send_to_owner(owner: Any, message: Dict[str, Any], *,
     body = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     if len(body) > MAX_PAYLOAD_BYTES:
         raise PushError("The message is too long for a push.")
-    with _lock:
+    with holding(SUBSCRIPTIONS_FILE):
         rows = [r for r in _load_subscriptions() if r.get("owner") == who
                 and (not device_id or r.get("id") == device_id)]
     if not rows:
@@ -441,7 +440,7 @@ def has_devices(owner: Any) -> bool:
     if not who:
         return False
     try:
-        with _lock:
+        with holding(SUBSCRIPTIONS_FILE):
             return any(r.get("owner") == who for r in _load_subscriptions())
     except Exception:
         return False

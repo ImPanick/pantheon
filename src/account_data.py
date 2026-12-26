@@ -37,10 +37,13 @@ from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
 
+#: How a store that could not be read is named: unknown, not known to hold.
+_UNCHECKED = "(could not be checked)"
+
 #: Tables whose person column is `account` rather than `owner`. `ledger_entries`
 #: has an `account` too, but that one is a bank account, not a person.
 ACCOUNT_TABLES = ("person_networks", "infra_entries", "infra_changes", "infra_plans", "infra_consoles",
-                  "infra_rehearsals", "git_identities", "git_credentials",
+                  "infra_rehearsals", "infra_zones", "git_identities", "git_credentials",
                   "design_systems", "vault_keys", "vault_items")
 
 #: Rows that are about the person but kept when they are erased: the
@@ -135,6 +138,21 @@ def rename_references(db, old: str, new: str) -> None:
         attr = getattr(model, column)
         (db.query(model).filter(func.lower(attr) == old)
          .update({column: new}, synchronize_session=False))
+    # And the tables filed under `account` rather than `owner`: a vault, a map
+    # of machines, networks, git sign-ins and design systems stay their
+    # person's. Each spelling moves to the same spelling of the new name.
+    from core.database import Base
+    from src.workstation_access import account_of
+    spellings = ((old, new), (account_of(old), account_of(new)))
+    for mapper in Base.registry.mappers:
+        model = mapper.class_
+        if getattr(model, "__tablename__", None) not in ACCOUNT_TABLES:
+            continue
+        for spelled, becomes in spellings:
+            (db.query(model).filter(func.lower(model.account) == spelled.lower())
+             .update({"account": becomes}, synchronize_session=False))
+    from src.zones import renamed
+    renamed(db, old, new)
 
 
 def _reference_models():
@@ -258,19 +276,29 @@ def _upload_index_never_written(handler: Any) -> bool:
     return not os.path.exists(live) and not os.path.exists(live + ".bak")
 
 
-def _personal_dirs(keys: List[str]) -> List[str]:
-    try:
-        from routes.personal_routes import _personal_upload_dir_for_owner
-    except Exception:  # noqa: BLE001
-        return []
+def _personal_folders(app_state: Any, keys: List[str]) -> list:
+    """Each folder these owners' knowledge uploads are in, with which files
+    in it are theirs (`routes.personal_routes.personal_upload_folders`)."""
+    from routes.personal_routes import personal_upload_folders
+    pdm, rag = _knowledge(app_state)
+    return [f for key in keys
+            for f in personal_upload_folders(key, personal_docs_manager=pdm, rag_manager=rag)]
+
+
+def _knowledge(app_state: Any) -> tuple:
+    pdm = getattr(app_state, "personal_docs_manager", None)
+    return pdm, getattr(pdm, "rag_manager", None)
+
+
+def _untold_uploads(app_state: Any, keys: List[str]) -> List[str]:
+    """What an erase left of the knowledge uploads because it may be somebody
+    else's, in words an admin can act on."""
     out = []
-    for key in keys:
-        try:
-            d = _personal_upload_dir_for_owner(key, create=False)
-        except ValueError:
-            continue
-        if os.path.isdir(d):
-            out.append(d)
+    for f in _personal_folders(app_state, keys):
+        if f.untold:
+            n = len(f.untold)
+            out.append(f"{n} personal knowledge upload{'' if n == 1 else 's'} "
+                       f"that may be {' or '.join(f.sharers)}'s")
     return out
 
 
@@ -299,10 +327,15 @@ def _file_stores_holding(keys: List[str], app_state: Any) -> List[str]:
             found.append("uploads")
     except RuntimeError:
         found.append("uploads (could not be checked)")
-    if _personal_dirs(keys):
+    folders = _personal_folders(app_state, keys)
+    if any(f.files for f in folders):
         found.append("personal knowledge uploads")
+    elif any(f.untold for f in folders) and not getattr(_knowledge(app_state)[1], "healthy", False):
+        found.append("personal knowledge uploads (could not be checked)")
     if _prefs_keys(keys):
         found.append("preferences")
+    from src.named_stores import holding
+    found.extend(holding(keys))
     return found
 
 
@@ -405,6 +438,7 @@ def erase_owner(app_state: Any, owner_keys: Iterable[str], *,
         for store in name_has_data(key, app_state=app_state):
             if store not in left:
                 left.append(store)
+    left.extend(_untold_uploads(app_state, keys))
     return {"erased": {k: v for k, v in erased.items() if v}, "left": left}
 
 
@@ -447,18 +481,20 @@ def _erase_rows(keys: List[str]) -> Dict[str, int]:
 
 def _erase_files(app_state: Any, keys: List[str]) -> Dict[str, int]:
     from core.atomic_io import atomic_write_json
+    from core.shared_store import holding
     from src.constants import MEMORY_FILE, SKILLS_DIR
     out: Dict[str, int] = {}
 
     try:
-        if os.path.isfile(MEMORY_FILE):
-            with open(MEMORY_FILE, encoding="utf-8") as fh:
-                rows = json.load(fh)
-            if isinstance(rows, list):
-                kept = [r for r in rows if not (isinstance(r, dict) and str(r.get("owner") or "").strip().lower() in keys)]
-                if len(kept) != len(rows):
-                    atomic_write_json(MEMORY_FILE, kept)
-                    out["memory.json"] = len(rows) - len(kept)
+        with holding(MEMORY_FILE):
+            if os.path.isfile(MEMORY_FILE):
+                with open(MEMORY_FILE, encoding="utf-8") as fh:
+                    rows = json.load(fh)
+                if isinstance(rows, list):
+                    kept = [r for r in rows if not (isinstance(r, dict) and str(r.get("owner") or "").strip().lower() in keys)]
+                    if len(kept) != len(rows):
+                        atomic_write_json(MEMORY_FILE, kept)
+                        out["memory.json"] = len(rows) - len(kept)
     except Exception as e:  # noqa: BLE001
         logger.warning("Erasing memory.json entries for %s failed: %s", keys, e)
 
@@ -483,8 +519,8 @@ def _erase_files(app_state: Any, keys: List[str]) -> Dict[str, int]:
         out["skills"] = n
     usage = Path(SKILLS_DIR) / "_usage.json"
     try:
-        if usage.is_file():
-            data = json.loads(usage.read_text(encoding="utf-8"))
+        with holding(usage):
+            data = json.loads(usage.read_text(encoding="utf-8")) if usage.is_file() else None
             if isinstance(data, dict):
                 kept = {k: v for k, v in data.items() if k.partition("::")[0].lower() not in keys}
                 if len(kept) != len(data):
@@ -497,18 +533,13 @@ def _erase_files(app_state: Any, keys: List[str]) -> Dict[str, int]:
         out["uploads"] = n
 
     n = 0
-    pdm = getattr(app_state, "personal_docs_manager", None)
-    rag = getattr(pdm, "rag_manager", None) if pdm is not None else None
-    for d in _personal_dirs(keys):
+    pdm, rag = _knowledge(app_state)
+    from routes.personal_routes import erase_personal_uploads
+    for key in keys:
         try:
-            if rag is not None and callable(getattr(rag, "remove_directory", None)):
-                rag.remove_directory(d)
-            if pdm is not None and d in getattr(pdm, "indexed_directories", []):
-                pdm.remove_directory(d)
-            n += sum(len(files) for _r, _d, files in os.walk(d))
-            shutil.rmtree(d)
+            n += erase_personal_uploads(key, personal_docs_manager=pdm, rag_manager=rag)
         except Exception as e:  # noqa: BLE001
-            logger.warning("Could not remove personal uploads in %s: %s", d, e)
+            logger.warning("Could not remove the personal uploads of %s: %s", key, e)
     if pdm is not None:
         owners = getattr(pdm, "directory_owners", None)
         if isinstance(owners, dict):
@@ -535,6 +566,9 @@ def _erase_files(app_state: Any, keys: List[str]) -> Dict[str, int]:
                 out["preferences"] = len(gone)
     except Exception as e:  # noqa: BLE001
         logger.warning("Erasing preferences for %s failed: %s", keys, e)
+
+    from src.named_stores import erase as erase_named
+    out.update(erase_named(keys))
 
     sm = getattr(app_state, "session_manager", None)
     if sm is not None:
@@ -939,12 +973,16 @@ def _export_files(zf, app_state, keys, manifest):
     if n:
         manifest["counts"]["uploads"] = n
     n = 0
-    for d in _personal_dirs(keys):
-        for root, _dirs, files in os.walk(d):
-            for f in files:
-                full = os.path.join(root, f)
-                zf.write(full, f"files/knowledge/{os.path.relpath(full, d)}")
-                n += 1
+    packed = set()
+    for folder in _personal_folders(app_state, keys):
+        for full in folder.files:
+            name = os.path.relpath(full, folder.path)
+            if name in packed:
+                name = os.path.join(os.path.basename(folder.path), name)
+            packed.add(name)
+            zf.write(full, f"files/knowledge/{name}")
+            n += 1
+    manifest["left_out"].extend(_untold_uploads(app_state, keys))
     if n:
         manifest["counts"]["personal knowledge uploads"] = n
     for k in _prefs_keys(keys):
@@ -969,13 +1007,22 @@ def _export_avatar(zf, app_state, name):
         zf.write(path, f"files/avatar/{avatar}")
 
 
-def held_or_owned(username: str, auth_manager: Any, app_state: Any = None) -> Optional[str]:
-    """Why a new account can't take *username* now, or None when it can."""
+def held_or_owned(username: str, auth_manager: Any, app_state: Any = None, *,
+                  for_account: Optional[str] = None) -> Optional[str]:
+    """Why a new account can't take *username* now, or None when it can.
+    *for_account* is the account being renamed to it, by id. A name found with
+    data under it that nobody had held is held from then on, so it is listed
+    under *Left behind* with its Erase."""
     name = (username or "").strip().lower()
     held = getattr(auth_manager, "held_names", {}) or {}
+    if for_account and (held.get(name) or {}).get("id") == for_account:
+        return None     # held for the account that left it, which is taking it back
     if name in held:
-        return "That name belonged to a deleted account and can't be used yet."
-    if name_has_data(name, app_state=app_state):
+        return "That name still has an earlier account's data under it and can't be used yet."
+    left = name_has_data(name, app_state=app_state)
+    if left:
+        if not all(store.endswith(_UNCHECKED) for store in left):
+            auth_manager.hold_name(name, account_id=None, left=left)
         return "That name belonged to a deleted account whose data is still here. An admin can erase it first."
     return None
 

@@ -596,3 +596,19 @@ const offeredButNot = _queuePanelDriver.canSteer();
 console.log(JSON.stringify({ live, tail, offeredButNot }));
 """)
     assert out == {"live": True, "tail": False, "offeredButNot": False}, out
+
+
+def test_a_message_steered_while_another_lands_stays_until_it_lands_itself():
+    """Two rows are steered; the step picks up the first, and the second was
+    accepted while that news was on its way. Only the first leaves the queue,
+    so a run that ends there sends the second next instead of losing it."""
+    out = _run_driver("""
+_queuedAgentRequests.push({ id: 'q1', message: 'turn left', sessionId: 's1' }, { id: 'q2', message: 'then right', sessionId: 's1' });
+await _queuePanelDriver.steerNow('q1');
+await _queuePanelDriver.steerNow('q2');
+window.dispatchEvent(new CustomEvent('pantheon:steer-applied', { detail: { count: 1, queued: 1, round: 3, steers: ['turn left'] } }));
+const afterTheStep = _queuedAgentRequests.map(it => it.id);
+window.dispatchEvent(new CustomEvent('pantheon:chat-busy-change', { detail: { active: false } }));
+console.log(JSON.stringify({ afterTheStep, removed: calls.removed, left: _queuedAgentRequests.map(it => [it.id, !!it.steering]) }));
+""")
+    assert out == {"afterTheStep": ["q2"], "removed": ["q1"], "left": [["q2", False]]}, out

@@ -259,7 +259,8 @@ class NativeMemoryProvider(MemoryProvider):
         if deleted_id is None:
             return False
 
-        self.memory_manager.save(remaining)
+        memories[:] = remaining
+        self.memory_manager.save(memories)
         if self._vector_available():
             self.memory_vector.remove(deleted_id)
         return True

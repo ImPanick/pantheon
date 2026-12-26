@@ -1786,7 +1786,8 @@ def restore_chain(db, wf, trigger, *, owner, name_of=None) -> tuple:
     and this workflow is switched off. Nothing is deleted. Returns
     `(chain_resumed, notes)`."""
     from src.task_action_policy import (
-        admin_refusal_message, is_admin_only_task_action, owner_has_admin_task_privileges,
+        admin_refusal_message, is_admin_only_delivery, is_admin_only_task_action,
+        owner_has_admin_task_privileges,
     )
     ScheduledTask = _models()[0]
     name_of = name_of or (lambda task: task.name)
@@ -1800,6 +1801,8 @@ def restore_chain(db, wf, trigger, *, owner, name_of=None) -> tuple:
     if is_admin_only_task_action(head.task_type, head.action) and not owner_has_admin_task_privileges(owner):
         # The resume door's rule (`task_routes.resume_task`).
         raise WorkflowRefused(403, admin_refusal_message(head.action))
+    if is_admin_only_delivery(head.output_target) and not owner_has_admin_task_privileges(owner):
+        raise WorkflowRefused(403, admin_refusal_message(head.output_target))
     if trigger is not None:
         trigger.status = "paused"
     head.status = "active"

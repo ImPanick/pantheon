@@ -209,7 +209,7 @@ def test_the_switch_the_panel_and_the_routes_are_wired():
 def test_erase_and_export_reach_groups():
     auth_routes = (ROOT / "routes" / "auth_routes.py").read_text(encoding="utf-8")
     start = auth_routes.index("def _erase_deleted(")
-    assert "forget_account(account_id)" in auth_routes[start:start + 900]
+    assert "forget_account(account_id)" in auth_routes[start:auth_routes.index("\n    def ", start)]
     account_data = (ROOT / "src" / "account_data.py").read_text(encoding="utf-8")
     assert 'account["groups"] = export_for(row.get("id"))' in account_data
 

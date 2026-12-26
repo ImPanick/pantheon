@@ -2338,6 +2338,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "body": {"type": "string", "description": "Email body text"},
                     "cc": {"type": "string", "description": "CC recipients, comma-separated"},
                     "bcc": {"type": "string", "description": "BCC recipients, comma-separated"},
+                    "send_at": {"type": "string", "description": "Send later, at this time: ISO 8601 with UTC offset"},
                     "account": {"type": "string", "description": "Optional account name/email/id from list_email_accounts, e.g. Gmail or user@example.com"},
                 },
                 "required": ["to", "subject", "body"]
@@ -2417,7 +2418,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "reply_to_email",
-            "description": "SEND a reply email immediately by UID. Do not use this when the user asks to write/draft/open/start a reply; use ui_control action=open_email_reply with body instead so the user can review. Only use when the user explicitly says to send now. Use the exact UID from the latest read_email/list_emails result; never invent UID 1. Threads automatically with In-Reply-To/References headers, prefixes Re: on the subject, and replies to the original sender — set reply_all=true to also CC the original To/Cc recipients.",
+            "description": "SEND a reply email immediately by UID. Do not use this when the user asks to write/draft/open/start a reply; use ui_control action=open_email_reply with body instead so the user can review. Only use when the user explicitly says to send, now or at a time they name (send_at). Use the exact UID from the latest read_email/list_emails result; never invent UID 1. Threads automatically with In-Reply-To/References headers, prefixes Re: on the subject, and replies to the original sender — set reply_all=true to also CC the original To/Cc recipients.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2425,6 +2426,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "body": {"type": "string", "description": "Reply body text"},
                     "reply_all": {"type": "boolean", "description": "Reply to all recipients rather than only the sender (default: false)", "default": False},
                     "folder": {"type": "string", "description": "IMAP folder (default: INBOX)", "default": "INBOX"},
+                    "send_at": {"type": "string", "description": "Send later, at this time: ISO 8601 with UTC offset"},
                     "account": {"type": "string", "description": "Optional account name/email/id from list_email_accounts, especially when the UID came from a non-default mailbox"},
                 },
                 "required": ["uid", "body"]

@@ -13,6 +13,7 @@ import contextlib
 import contextvars
 import ipaddress
 import socket
+import time
 from typing import Callable, Optional
 from urllib.parse import urljoin, urlparse
 
@@ -366,6 +367,12 @@ class _CappedFetch:
             )
 
 
+#: How long one fetch may take in all. Room for the largest page read
+#: (`WEB_FETCH_HARD_MAX_BYTES`) over a slow line, and an end for one that
+#: never finishes.
+TOTAL_SECONDS = 120.0
+
+
 def _get_public_url(
     url: str,
     headers: dict,
@@ -373,10 +380,15 @@ def _get_public_url(
     max_redirects: int = 5,
     max_bytes: int | None = None,
     *,
+    total_timeout: float | None = None,
     resolve_public_ips: Callable[[str], list[ipaddress._BaseAddress]] | None = None,
     transport_factory: Callable[[ipaddress._BaseAddress], httpx.BaseTransport] | None = None,
 ) -> _CappedFetch:
-    """Capped streaming GET with SSRF-guarded, DNS-pinned redirects."""
+    """Capped streaming GET with SSRF-guarded, DNS-pinned redirects.
+
+    `timeout` is httpx's, for one connect or one read; `total_timeout` is for
+    the whole fetch, every redirect included (`TOTAL_SECONDS` unless given), so
+    an answer sent a byte at a time ends too."""
     resolve_public_ips = resolve_public_ips or _resolve_public_ips
     transport_factory = transport_factory or _PinnedTransport
     try:
@@ -387,17 +399,21 @@ def _get_public_url(
     _ceiling = (1 << 62) if _no_cap else WEB_FETCH_HARD_MAX_BYTES
     _default = (1 << 62) if _no_cap else WEB_FETCH_SOFT_MAX_BYTES
     cap = min(max_bytes or _default, _ceiling)
+    ends = time.monotonic() + (total_timeout or TOTAL_SECONDS)
     current = url
     for _ in range(max_redirects + 1):
         ips = resolve_public_ips(current)
         req_headers = dict(headers or {})
         req_headers["Accept-Encoding"] = "identity"
+        transport = transport_factory(ips[0])
+        if isinstance(transport, _PinnedTransport):
+            transport.end_after(ends - time.monotonic())
 
         with httpx.Client(
             headers=req_headers,
             timeout=timeout,
             follow_redirects=False,
-            transport=transport_factory(ips[0]),
+            transport=transport,
         ) as client:
             with client.stream("GET", current) as response:
                 if response.status_code in (301, 302, 303, 307, 308):

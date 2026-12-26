@@ -45,7 +45,6 @@ import ipaddress
 import json
 import logging
 import re
-import threading
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from src import networks as N
@@ -446,13 +445,15 @@ def _part_refusal(host: Dict[str, Any], command: str) -> Optional[str]:
     nets = N.declared_networks()
     if _READS.match(command):
         return None
-    no, says = crossing([of(host.get("address"), nets)], command, nets)
+    from src.infra import _host_address
+    at = _host_address(host)
+    no, says = crossing([of(at, nets)], command, nets)
     if no:
         return no
     got = filter_change(command, nets)
     if got["refused"]:
         return got["refused"]
-    where = gear().get(_canonical(host.get("address")))
+    where = gear().get(_canonical(at))
     to = next((names_gear(c) for c in _clauses(command) if (_GOES.search(c) or _CONNECTS.search(c)) and names_gear(c)), None)
     if got["edge"] or says or where or to or _HIDDEN.search(command):
         about = where or to
@@ -486,8 +487,17 @@ def names_gear(text: str) -> Optional[str]:
 
 
 def gear() -> Dict[str, str]:
-    """`{address: name}` of every firewall, router, switch and access point on
-    anybody's map, kept briefly."""
+    """`{address: name}` of every firewall, router, switch and access point that a
+    zone in force here may have its edge on: those on the maps of the install's
+    admins and, in a person's run, on their own. Nobody else's map says it."""
+    rows, admins = _all_gear()
+    whose = {*admins, _state_key(N.bound_person(), admin=False)}
+    return {address: name for account, address, name in rows if not admins or account in whose}
+
+
+def _all_gear() -> Tuple[List[Tuple[str, str, str]], List[str]]:
+    """`(account, address, name)` of all of it, and the admins' accounts (none where
+    that can't be told, and then every map counts). Kept briefly."""
     import time
     if _gear_cache and time.monotonic() - _gear_cache["at"] < 20:
         return _gear_cache["got"]
@@ -495,10 +505,12 @@ def gear() -> Dict[str, str]:
     from src.infra import shown_kind
     db = SessionLocal()
     try:
-        got = {_canonical(r.address): r.name for r in db.query(InfraEntry).filter(InfraEntry.address != "").all()
-               if shown_kind({"kind": r.kind, "name": r.name, "port": r.port, "inside": r.inside_id}, False) in GEAR}
+        rows = [(r.account, _canonical(r.address), r.name) for r in db.query(InfraEntry).filter(InfraEntry.address != "").all()
+               if shown_kind({"kind": r.kind, "name": r.name, "port": r.port, "inside": r.inside_id}, False) in GEAR]
     finally:
         db.close()
+    from src.workstation_access import admin_accounts
+    got = rows, admin_accounts()
     _gear_cache.update(at=time.monotonic(), got=got)
     return got
 
@@ -541,9 +553,6 @@ def words(e: Dict[str, Any], nets: List[N.Network]) -> str:
 
 
 # ── drawing them ─────────────────────────────────────────────────────────────
-
-_lock = threading.Lock()
-
 
 def drawer(owner: Optional[str], *, admin: bool) -> str:
     """Whose list a zone drawn here goes in: the install's for an admin, a
@@ -588,7 +597,7 @@ def _change(owner: Optional[str], *, admin: bool, work: Callable[[List[Dict[str,
         from src import person_networks as PN
         db = SessionLocal()
         try:
-            nets = PN._stored(db, PN.account(owner))
+            nets = PN.held(db, PN.account(owner))
             got = work(nets)
             PN.save(db, owner, nets)
             return got
@@ -597,9 +606,13 @@ def _change(owner: Optional[str], *, admin: bool, work: Callable[[List[Dict[str,
             raise ZoneRefused(e.sentence, e.status) from None
         finally:
             db.close()
-    from src.settings import load_settings, save_settings
-    with _lock:
-        settings = load_settings()
+    from core.shared_store import holding
+    from src import settings as S
+    # From the read to the write, so a zone another tab, another admin or another
+    # copy of Pantheon draws at the same moment is kept too.
+    with holding(S.SETTINGS_FILE):
+        S._invalidate_caches()
+        settings = S.load_settings()
         nets = settings.get("networks")
         nets = json.loads(nets) if isinstance(nets, str) and nets.strip() else list(nets or [])
         got = work(nets)
@@ -607,7 +620,7 @@ def _change(owner: Optional[str], *, admin: bool, work: Callable[[List[Dict[str,
         if problems:
             raise ZoneRefused(" ".join(problems))
         settings["networks"] = nets
-        save_settings(settings)
+        S.save_settings(settings)
     return got
 
 
@@ -843,6 +856,16 @@ def _keep_state(db, key: str, **fields: Any) -> None:
     for name, value in fields.items():
         setattr(row, name, json.dumps(value))
     db.commit()
+
+
+def renamed(db, old: str, new: str) -> None:
+    """A person who checked zones, their own or the install's, has another name:
+    they are still who `watch` tries them again as. In the caller's transaction."""
+    from core.database import InfraZones
+    for row in db.query(InfraZones).all():
+        found = _state(db, row.account)["found"]
+        if str(found.get("by") or "").lower() == old:
+            row.found = json.dumps({**found, "by": new})
 
 
 def _policy(n: N.Network, nets: List[N.Network]) -> Dict[str, Any]:

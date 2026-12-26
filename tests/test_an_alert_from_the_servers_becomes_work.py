@@ -235,6 +235,35 @@ def test_only_an_alerts_write_token_hands_alerts_in(client, world):
 
 # ── the goal ─────────────────────────────────────────────────────────────────
 
+def test_one_alert_that_arrives_from_two_sources_at_once_is_one_goal(world, monkeypatch):
+    """The same alert read from Prometheus and pushed by Alertmanager in one
+    moment: the two are handled in threads of their own, and one goal is made."""
+    import src.event_bus as eb
+    from src.apollo import goal_lead, tasks
+    monkeypatch.setattr(eb, "_resolve_event_owner", lambda owner: "ada")
+    monkeypatch.setattr(goal_lead, "write", lambda *a, **k: None)
+    seen = [A._alert({"id": i, "name": i}, DOWN["labels"], DOWN["annotations"], DOWN["activeAt"])
+            for i in ("prometheus", "webhook")]
+    real, other, made = tasks.create, [], []
+
+    def create(*args, **kwargs):
+        if not other:
+            other.append(threading.Thread(target=lambda: made.append(A._make_goal(seen[1], None))))
+            other[0].start()
+            other[0].join(0.5)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(tasks, "create", create)
+    made.append(A._make_goal(seen[0], None))
+    other[0].join(10)
+    assert sorted(made, key=str) == ["", None]
+    from core.database import ApolloTask
+    db = world()
+    try:
+        assert db.query(ApolloTask).count() == 1
+    finally:
+        db.close()
+
+
 def test_a_goal_quotes_the_alert_as_data_and_waits_six_hours_before_another(world, monkeypatch):
     import src.event_bus as eb
     from src.apollo import goal_lead

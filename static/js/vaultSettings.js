@@ -434,7 +434,11 @@ async function _save() {
 
 async function _lock(body) {
   const r = await _call('PUT', '/api/vault/mine/lock', body);
-  if (!r.ok) { _say(r.sentence, { error: true }); return; }
+  if (!r.ok) {
+    if ('idle_minutes' in body) await _refresh();   // refused: show what it is still set to
+    _say(r.sentence, { error: true });
+    return;
+  }
   draw(r.data);
   _say(body.locked === true ? 'Locked.' : body.locked === false ? 'Unlocked.' : 'Saved.');
 }

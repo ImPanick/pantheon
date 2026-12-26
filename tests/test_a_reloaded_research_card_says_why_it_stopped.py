@@ -19,7 +19,6 @@ Driven (`Law 20`):
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import shutil
 import subprocess
@@ -54,8 +53,8 @@ def _library_rows(user: str = "alice") -> list[dict]:
     router = setup_research_routes(handler)
     endpoint = next(r.endpoint for r in router.routes
                     if getattr(r, "path", "") == "/api/research/library" and "GET" in r.methods)
-    out = asyncio.run(endpoint(request=SimpleNamespace(state=SimpleNamespace(current_user=user)),
-                               search=None, sort="recent", limit=50, archived=False))
+    out = endpoint(request=SimpleNamespace(state=SimpleNamespace(current_user=user)),
+                   search=None, sort="recent", limit=50, archived=False)
     return out["research"]
 
 

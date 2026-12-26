@@ -10,7 +10,6 @@ URL shape: DELETE /api/admin/wipe/{kind}
 Kinds: chats, memory, skills, notes, tasks, documents, gallery, calendar.
 """
 
-import json
 import logging
 import os
 import shutil
@@ -34,6 +33,8 @@ from core.database import (
     CalendarEvent,
     CalendarCal,
 )
+from core.atomic_io import atomic_write_text
+from core.shared_store import holding
 from src.constants import DATA_DIR, SKILLS_DIR, SKILLS_FILE, GALLERY_DIR, GALLERY_UPLOADS_DIR
 
 logger = logging.getLogger(__name__)
@@ -48,8 +49,8 @@ def _wipe_memory_files():
             continue
         try:
             if name == "memory.json":
-                with open(p, "w", encoding="utf-8") as f:
-                    json.dump([], f)
+                with holding(p):
+                    atomic_write_text(p, "[]")
             else:
                 os.remove(p)
         except OSError as e:

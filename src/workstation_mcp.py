@@ -100,6 +100,8 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from core.shared_store import holding
+
 logger = logging.getLogger(__name__)
 
 #: The folder under the person's workstation home that built servers live in.
@@ -842,7 +844,6 @@ MAX_SENT_PER_PERSON = 20
 #: The answer to "is the code there still what was sent?" (`Law 10`).
 NOW_AS_SENT, NOW_CHANGED, NOW_UNKNOWN = "as_sent", "changed", "unknown"
 
-_SENT_LOCK = threading.Lock()
 _CODING_RE = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
 # Explicit embeddings and overrides, isolates, and the marks (U+200E/F, U+061C),
 # spelled as escapes: a literal one in this file is what it refuses.
@@ -969,7 +970,7 @@ async def ws_send(owner: Optional[str], name: Any, *, auth_manager: Any = None) 
              "server": slug, "pin": digest, "files": files,
              "tools": [{"name": o["name"], "description": o["description"]} for o in check["offers"]],
              "sent_at": time.time()}
-    with _SENT_LOCK:
+    with holding(_sent_path()):
         entries = [e for e in _sent_load()
                    if not (e.get("owner_word") == word and e.get("server") == slug)]
         if sum(1 for e in entries if e.get("owner_word") == word) >= MAX_SENT_PER_PERSON:
@@ -1000,7 +1001,7 @@ def sent_waiting(rows: Sequence[Any]) -> List[Dict[str, Any]]:
     store); one registered before with other code says so (`registered_before`),
     because Register then registers it again rather than adding a second row."""
     pins = _registered_pins(rows)
-    with _SENT_LOCK:
+    with holding(_sent_path()):
         entries = _sent_load()
         kept = [e for e in entries
                 if e.get("pin") not in pins.get((e.get("owner_word"), e.get("server")), set())]
@@ -1056,7 +1057,7 @@ async def sent_for_admin(sent_id: Any, *, auth_manager: Any = None) -> Dict[str,
 def sent_remove(sent_id: Any, *, by: Optional[str], is_admin: bool) -> Dict[str, Any]:
     """Take a build off the list: an admin dismissing it, or its sender
     withdrawing it. Nobody else."""
-    with _SENT_LOCK:
+    with holding(_sent_path()):
         entries = _sent_load()
         entry = _sent_entry(sent_id)
         if not is_admin and _owner_word(by) != entry.get("owner_word"):

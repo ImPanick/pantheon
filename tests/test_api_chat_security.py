@@ -223,7 +223,7 @@ class _WebhookManager:
     async def fire(self, event, payload):
         return None
 
-    def fire_and_forget(self, event, payload):
+    def fire_and_forget(self, event, payload, **kw):
         return None
 
 

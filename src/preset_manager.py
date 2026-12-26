@@ -4,7 +4,11 @@ import json
 import logging
 from typing import Dict, Any
 
+from core.shared_store import file_stamp, holding, holds
+
 logger = logging.getLogger(__name__)
+
+_one_at_a_time = holds(lambda self, *args, **kwargs: self.presets_file)
 
 class PresetManager:
     DEFAULT_PRESETS = {
@@ -67,8 +71,24 @@ Use precise language. Show causal relationships explicitly. Quantify uncertainty
     
     def __init__(self, data_dir: str):
         self.presets_file = os.path.join(data_dir, "presets.json")
+        self._presets: Dict[str, Any] = {}
+        self._stamp = None
         self.presets = self.load()
-    
+
+    # The file is every copy of Pantheon's on this data directory, not this
+    # process's: what another one saved is read before it is answered or built
+    # on, or the next save here would drop it.
+    @property
+    def presets(self) -> Dict[str, Any]:
+        stamp = file_stamp(self.presets_file)
+        if stamp != self._stamp:
+            self._presets, self._stamp = self.load(), stamp
+        return self._presets
+
+    @presets.setter
+    def presets(self, value: Dict[str, Any]) -> None:
+        self._presets, self._stamp = value, file_stamp(self.presets_file)
+
     def load(self) -> Dict[str, Any]:
         """Load presets from file, creating defaults if needed"""
         if not os.path.exists(self.presets_file):
@@ -125,8 +145,9 @@ Use precise language. Show causal relationships explicitly. Quantify uncertainty
             # `DEFAULT_PRESETS.copy()`, and the built-in top-up inside it calls
             # this — so without the guard a corrupt file is migrated to
             # defaults and every saved preset is gone.
-            atomic_write_json(self.presets_file, presets, indent=2, preserve_unreadable=True)
-            self.presets = presets
+            with holding(self.presets_file):
+                atomic_write_json(self.presets_file, presets, indent=2, preserve_unreadable=True)
+                self.presets = presets
             return True
         except Exception as e:
             logger.error(f"Error saving presets: {e}")
@@ -136,6 +157,7 @@ Use precise language. Show causal relationships explicitly. Quantify uncertainty
         """Get a specific preset"""
         return self.presets.get(preset_id)
     
+    @_one_at_a_time
     def update_custom(
         self,
         temperature: float,
@@ -167,6 +189,7 @@ Use precise language. Show causal relationships explicitly. Quantify uncertainty
         """Get user-saved character templates."""
         return self.presets.get("user_templates", [])
 
+    @_one_at_a_time
     def save_user_template(self, template: dict) -> bool:
         """Save a new user template or update existing by id."""
         templates = self.presets.get("user_templates", [])
@@ -179,6 +202,7 @@ Use precise language. Show causal relationships explicitly. Quantify uncertainty
         self.presets["user_templates"] = templates
         return self.save(self.presets)
 
+    @_one_at_a_time
     def delete_user_template(self, template_id: str) -> bool:
         """Delete a user template by id."""
         templates = self.presets.get("user_templates", [])
@@ -189,6 +213,7 @@ Use precise language. Show causal relationships explicitly. Quantify uncertainty
         """Get saved group chat presets."""
         return self.presets.get("group_presets", [])
 
+    @_one_at_a_time
     def save_group_presets(self, groups: list) -> bool:
         """Save group chat presets."""
         self.presets["group_presets"] = groups

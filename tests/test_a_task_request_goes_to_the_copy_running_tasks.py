@@ -14,6 +14,7 @@ around an app that answers "here".
 from __future__ import annotations
 
 import asyncio
+import json
 import socket
 import threading
 import time
@@ -53,9 +54,37 @@ async def _stream(request: Request):
     return StreamingResponse(parts(), media_type="text/event-stream")
 
 
+#: What the copy running tasks saw of a long body, and of a caller who left.
+SEEN: dict = {}
+
+
+async def _count(request: Request):
+    taken = 0
+    async for chunk in request.stream():
+        taken += len(chunk)
+    return JSONResponse({"taken": taken, "length": request.headers.get("content-length")})
+
+
+async def _refuse(request: Request):
+    return JSONResponse({"error": "Not authenticated"}, status_code=401)
+
+
+async def _wait_for_them_to_leave(request: Request):
+    SEEN["waiting"] = True
+    for _ in range(200):
+        if await request.is_disconnected():
+            SEEN["left"] = True
+            return JSONResponse({})
+        await asyncio.sleep(0.05)
+    return JSONResponse({})
+
+
 @pytest.fixture(scope="module")
 def running_copy():
     app = Starlette(routes=[
+        Route("/api/tasks/count", _count, methods=["POST"]),
+        Route("/api/tasks/refused", _refuse, methods=["POST"]),
+        Route("/api/tasks/wait", _wait_for_them_to_leave, methods=["POST"]),
         Route("/api/tasks/{rest:path}", _echo, methods=["GET", "POST", "PUT", "DELETE"]),
         Route("/api/workflows/{wid}/runs/{rid}/events", _stream),
     ])
@@ -126,6 +155,81 @@ def test_a_streamed_answer_streams_through(follower):
     status, chunks = asyncio.run(go())
     assert status == 200
     assert "".join(chunks) == "data: 0\n\ndata: 1\n\ndata: 2\n\n"
+
+
+def _ask(path, receive, headers=()):
+    """One request to the copy passing it on, body and all, as uvicorn hands it."""
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": path, "raw_path": path.encode(),
+             "query_string": b"", "headers": list(headers), "client": ("203.0.113.9", 5000)}
+    asyncio.run(asyncio.wait_for(ForwardToTheLeader(_here_app())(scope, receive, send), 30))
+    return sent
+
+
+MB = 1024 * 1024
+
+
+def test_a_long_body_is_passed_on_as_it_arrives(follower):
+    left = [b"x" * MB] * 24
+
+    async def receive():
+        if not left:                         # said it all, and still there
+            await asyncio.Event().wait()
+        chunk = left.pop()
+        return {"type": "http.request", "body": chunk, "more_body": bool(left)}
+
+    sent = _ask("/api/tasks/count", receive, [(b"content-length", str(24 * MB).encode())])
+    assert sent[0]["status"] == 200
+    got = json.loads(b"".join(m.get("body", b"") for m in sent[1:]))
+    assert got == {"taken": 24 * MB, "length": str(24 * MB)}
+
+
+def test_a_body_nobody_is_signed_in_for_is_not_kept_here(follower):
+    """The copy running tasks says who may ask. Until it has, the body of a
+    request nobody is signed in for is not kept in memory here."""
+    import tracemalloc
+    taken = [0]
+
+    async def receive():
+        if taken[0] >= 200 * MB:
+            await asyncio.Event().wait()
+        taken[0] += MB
+        await asyncio.sleep(0)
+        return {"type": "http.request", "body": b"x" * MB, "more_body": taken[0] < 200 * MB}
+
+    tracemalloc.start()
+    try:
+        sent = _ask("/api/tasks/refused", receive, [(b"content-length", str(200 * MB).encode())])
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert sent[0]["status"] == 401
+    assert peak < 50 * MB
+
+
+def test_the_copy_running_tasks_hears_that_the_caller_left(follower):
+    SEEN.clear()
+    first = [True]
+
+    async def receive():
+        if first.pop() if first else False:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        while not SEEN.get("waiting"):
+            await asyncio.sleep(0.02)
+        return {"type": "http.disconnect"}
+
+    started = time.time()
+    _ask("/api/tasks/wait", receive)
+    for _ in range(60):
+        if SEEN.get("left"):
+            break
+        time.sleep(0.05)
+    assert SEEN.get("left"), "it went on working for nobody"
+    assert time.time() - started < 5
 
 
 def test_other_requests_are_answered_here(follower):

@@ -26,6 +26,7 @@ Not forwarded:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -102,20 +103,22 @@ class ForwardToTheLeader:
         return not any(k.lower() == wanted for k, _ in scope.get("headers") or [])
 
     async def _forward(self, scope, receive, send, address: str) -> None:
-        import httpx
+        """Pass the request on and its answer back, both as they come.
+
+        The body is never collected here: the copy running tasks is the one
+        that says who may ask, and until it has, a body of any length would be
+        a stranger's in this copy's memory. And when the person leaves, the
+        connection to that copy is closed, so it hears it as it would from
+        them and stops what it was doing for them."""
         from src import leader
 
-        body = b""
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                return
-            body += message.get("body", b"")
-            if not message.get("more_body"):
-                break
-
+        names = {k.lower() for k, _ in scope.get("headers") or []}
+        length = next((v for k, v in scope.get("headers") or [] if k.lower() == b"content-length"), None)
+        chunked = b"transfer-encoding" in names
         out = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in scope.get("headers") or []
                if k.decode("latin-1").lower() not in _HOP]
+        if length is not None and not chunked:
+            out.append(("content-length", length.decode("latin-1")))
         client = scope.get("client")
         if client:
             prior = next((v for k, v in out if k.lower() == "x-forwarded-for"), None)
@@ -125,6 +128,42 @@ class ForwardToTheLeader:
         url = address + scope.get("raw_path", scope["path"].encode()).decode("latin-1")
         if scope.get("query_string"):
             url += "?" + scope["query_string"].decode("latin-1")
+
+        has_body = chunked or (length or b"0").strip() != b"0"
+        read = asyncio.Event()        # one `receive` at a time: the body, then the hang-up
+        if not has_body:
+            read.set()
+
+        async def body():
+            more = True
+            while more:
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    raise _CallerLeft
+                if message.get("body"):
+                    yield message["body"]
+                more = message.get("more_body")
+            read.set()
+
+        async def left() -> None:
+            await read.wait()
+            while (await receive())["type"] != "http.disconnect":
+                pass
+
+        passing = asyncio.create_task(self._pass(scope, send, address, url, out,
+                                                 body() if has_body else None))
+        gone = asyncio.create_task(left())
+        try:
+            await asyncio.wait({passing, gone}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in (passing, gone):
+                task.cancel()
+            await asyncio.gather(passing, gone, return_exceptions=True)
+        if not passing.cancelled() and passing.exception():
+            raise passing.exception()
+
+    async def _pass(self, scope, send, address: str, url: str, out, body) -> None:
+        import httpx
 
         timeout = httpx.Timeout(None, connect=CONNECT_TIMEOUT)
         started = False
@@ -144,6 +183,8 @@ class ForwardToTheLeader:
                     async for chunk in answer.aiter_raw():
                         await send({"type": "http.response.body", "body": chunk, "more_body": True})
                     await send({"type": "http.response.body", "body": b""})
+        except _CallerLeft:
+            return
         except httpx.TransportError as exc:
             logger.warning("Could not pass %s %s to the copy running tasks at %s: %s",
                            scope["method"], scope["path"], address, exc)
@@ -152,6 +193,10 @@ class ForwardToTheLeader:
                 return
             await _say(send, 503, "The copy of Pantheon running tasks did not answer. "
                                   "Try again in a few seconds.", retry_after=5)
+
+
+class _CallerLeft(Exception):
+    """The person's connection ended before their request did."""
 
 
 def _route_path(scope) -> str:

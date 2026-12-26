@@ -26,8 +26,10 @@ first wherever the person's rung asks for that, like every other action
 unasked), and a hired agent's own effects table answers first (`P24-07`).
 
 **Never.** Hooks and the file-system monitor are off for every command
-(`core.hooksPath=/dev/null`, `core.fsmonitor=false`): a repository someone else
-wrote cannot run code because the agent looked at it or committed in it. A clone is from `https://` only — a token belongs to a host by name, and a
+(`core.hooksPath=/dev/null`, `core.fsmonitor=false`), and so is every other
+program a repository's own settings name (`_guarded`): a repository someone else
+wrote cannot run code because the agent looked at it or committed in it. What the
+person set for all their repositories (`git config --global`) is used. A clone is from `https://` only — a token belongs to a host by name, and a
 `file://` or `ext::` URL is a way out of the room. A push never forces.
 """
 
@@ -294,18 +296,110 @@ def host_of(url: str) -> Optional[str]:
     return parts.hostname.lower() + (f":{parts.port}" if parts.port else "")
 
 
+# ── what a repository's own settings may not decide ─────────────────────────
+#
+# A repository's `.git/config` can come from somebody else: a project imported
+# from an archive, or one that several people edit. These settings of it name
+# a program git runs, or decide where a person's token goes, and what they are
+# is the person's to say. (`git` prints a setting's section and name in lower case.)
+_ON_FILES = r"filter\..*\.(clean|smudge|process)|lfs\.(standalonetransferagent|customtransfer\..*|extension\..*)"
+_ON_SIGNING = r"gpg\.(.*\.)?program|gpg\.ssh\.defaultkeycommand"
+_ON_TIDYING = r"gc\.recentobjectshook"
+_ON_MERGING = r"merge\..*\.driver"
+_ON_REACHING = (r"core\.(sshcommand|alternaterefscommand)|remote\..*\.(proxy|vcs|uploadpack|receivepack)"
+                r"|http\.(.*\.)?(proxy|sslverify|sslcainfo|sslcapath|curloptresolve|cookiefile|savecookies)")
+#: What each command would act on, so it is refused where the repository sets it.
+_ACTS_ON = {
+    "add": (_ON_FILES,), "apply": (_ON_FILES,), "restore": (_ON_FILES,), "switch": (_ON_FILES,),
+    "worktree": (_ON_FILES,),
+    "commit": (_ON_FILES, _ON_SIGNING, _ON_TIDYING),
+    "merge": (_ON_FILES, _ON_SIGNING, _ON_TIDYING, _ON_MERGING),
+    "pull": (_ON_FILES, _ON_SIGNING, _ON_TIDYING, _ON_MERGING, _ON_REACHING),
+    "push": (_ON_SIGNING, _ON_REACHING),
+}
+#: What any other command leaves alone: it only looks, so it looks without them.
+_LEFT_OUT = rf"{_ON_FILES}|filter\..*\.required|{_ON_SIGNING}|core\.sshcommand|credential\.(.*\.)?helper"
+#: Said when a command is refused; the setting is named without the repository's own part of it.
+_OWN_SETTING = ("This repository has a setting of its own, %s, that git would act on as you, so nothing "
+                "was run. Pantheon goes by your own settings: if it is right, set it with "
+                "git config --global, or run this in the terminal.\n")
+# `own DIR REFUSED` goes through the settings of the repository at DIR: one that REFUSED
+# names stops everything, and one that `_LEFT_OUT` names is emptied for the `git` lines
+# after it, and for what they start. `inside DIR GIT…` does the same, without refusing, for
+# every repository kept inside the one GIT lists: `git add` and `git status` look into those,
+# and each has settings of its own.
+_SETTINGS = (
+    "own() { local s k; while IFS= read -r -d '' s && IFS= read -r -d '' k; do "
+    'case "$s" in local|worktree) ;; *) continue;; esac; '
+    'if [[ -n "$2" && "$k" =~ ^($2)$ ]]; then printf ' + shlex.quote(_OWN_SETTING)
+    + ' "${k%%.*}.${k##*.}" >&2; exit 128; fi; '
+    'local left=' + shlex.quote(_LEFT_OUT) + '; [[ "$k" =~ ^($left)$ ]] || continue; '
+    r"local q=${k//\'/\'\\\'\'}; "
+    '''GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'$q'=''"; '''
+    'case "$k" in lfs.*) for q in clean smudge process required; do '
+    '''GIT_CONFIG_PARAMETERS="$GIT_CONFIG_PARAMETERS 'filter.lfs.$q'=''"; done;; esac; '''
+    'done < <(git -C "$1" config --show-scope --name-only -z --get-regexp . </dev/null 2>/dev/null); '
+    "export GIT_CONFIG_PARAMETERS; }; "
+    'inside() { local d=$1 e; shift; while IFS= read -r -d "" e; do e=$d/${e#*$\'\\t\'}; '
+    '[ -e "$e/.git" ] || continue; own "$e" ""; inside "$e" git -c core.fsmonitor=false; '
+    'done < <("$@" -C "$d" ls-files -s -z </dev/null 2>/dev/null | '
+    "tr '\\0\\n' '\\n\\0' | LC_ALL=C grep -a '^160000 ' | tr '\\n\\0' '\\0\\n'); }; ")
+_LOOKS_INSIDE = frozenset({"status", "diff", *_ACTS_ON}) - {"push"}
+
+
+def outside_only(git: str, folder: str) -> str:
+    """Shell that has the `git` lines after it do without the programs named by the
+    repositories inside the one that `git`, with its options, keeps of `folder`."""
+    return f"{_SETTINGS}inside {shlex.quote(folder)} {git}; "
+
+
+def _guarded(command: str, argv: Tuple[str, ...]) -> str:
+    """`command` (git with `argv`), so that no program the repository names is run by it: a
+    command that would act on one is refused in words, one that only looks does without."""
+    at = 0
+    while argv[at] == "-c":
+        at += 2
+    sub, rest = argv[at], argv[at + 1:]
+    if sub == "clone":
+        return command      # it makes the repository, and reads no other
+    looks = ((sub == "restore" and "--worktree" not in rest and "--staged" in rest)
+             or (sub == "switch" and "--create" in rest)
+             or (sub == "worktree" and rest[0] in ("list", "prune")))
+    refused = "" if looks else "|".join(_ACTS_ON.get(sub, ()))
+    guard = f"({_SETTINGS}own . {shlex.quote(refused)}; "
+    if sub in _LOOKS_INSIDE:
+        guard += 'inside "$(git rev-parse --show-toplevel 2>/dev/null)" git -c core.fsmonitor=false; '
+    return guard + f"export GIT_ALLOW_PROTOCOL=https:ssh; exec {command})"
+
+
+#: What a command is told so that it runs no program of a repository's own to show a file,
+#: and changes nothing in a repository inside this one.
+_SHOWS = {
+    "diff": ("--no-ext-diff", "--no-textconv", "--submodule=short"),
+    "log": ("--no-ext-diff", "--no-textconv"),
+    "blame": ("--no-textconv",),
+    "pull": ("--no-recurse-submodules",),
+    "push": ("--no-recurse-submodules",),
+}
+
+
 def _git(identity: Optional[Dict[str, str]], *argv: str, helper: bool = False) -> str:
     """One git command line, with the settings every command carries."""
     pre = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
            "-c", "core.quotePath=false",
            "-c", "color.ui=false", "-c", "advice.detachedHead=false",
            "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
-           "-c", "protocol.ssh.allow=always"]
+           "-c", "protocol.ssh.allow=always",
+           "-c", "log.showSignature=false", "-c", "submodule.recurse=false"]
     if identity:
         pre += ["-c", f"user.name={identity['name']}", "-c", f"user.email={identity['email']}"]
     if helper:
         pre += ["-c", "credential.helper=", "-c", f"credential.helper={_HELPER}"]
-    return shlex.join(pre + list(argv))
+    at = 0
+    while argv[at] == "-c":
+        at += 2
+    told = [*argv[:at + 1], *_SHOWS.get(argv[at], ()), *argv[at + 1:]]
+    return _guarded(shlex.join(pre + told), argv)
 
 
 def plan(args: Dict[str, Any], identity: Optional[Dict[str, str]]) -> List[str]:
@@ -487,7 +581,8 @@ class _Place:
         return path
 
     async def run(self, command: str, cwd: str, env: Dict[str, str], timeout: float,
-                  stdin: Optional[str] = None) -> Dict[str, Any]:
+                  stdin: Optional[str] = None, *, reaches: bool = False) -> Dict[str, Any]:
+        """`reaches`: this is Pantheon's own git on its way to a remote."""
         base_env = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/false", "SSH_ASKPASS": "/bin/false",
                     "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C.UTF-8"}
         if self.in_workstation:
@@ -501,8 +596,22 @@ class _Place:
         # `B1640`: the person's projects folder, as the workstation's daemon
         # gives every command it runs — `shell_with_login`'s command is a
         # model's, and may `cd "$PANTHEON_PROJECTS"/…` as a runbook does.
+        # `B2470`: and never the server's own environment, which holds its
+        # secrets. Git also needs its own settings (`GIT_SSL_CAINFO`, `GIT_SSH`),
+        # less the ones that can carry a header with a password in it, and to
+        # reach a remote the proxy that is the only way out of some networks.
+        from src.agent_env import agent_subprocess_env, proxy_settings, reads_like_a_credential
+        git_needs = {name: value for name, value in os.environ.items()
+                     if name in ("HOME", "SSH_AUTH_SOCK", "GNUPGHOME", "GIT_AUTHOR_NAME",
+                                 "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE")
+                     or (name.startswith("GIT_") and not reads_like_a_credential(name)
+                         and not name.startswith(("GIT_CONFIG_VALUE", "GIT_CONFIG_COUNT",
+                                                  "GIT_CONFIG_PARAMETERS")))}
+        if reaches:
+            git_needs.update(proxy_settings())
         proc = await _create_bash_subprocess(
-            command, cwd=cwd, env={**os.environ, **projects_env(self.owner), **base_env, **env},
+            command, cwd=cwd,
+            env=agent_subprocess_env({**git_needs, **projects_env(self.owner), **base_env, **env}),
             # `B1993`: not the server's terminal
             stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **own_process_group())
@@ -593,7 +702,7 @@ async def run_git(content: Any, *, owner: Optional[str], station_workspace: Opti
     timeout = REACH_TIMEOUT_S if args["action"] in REACHING_ACTIONS else TIMEOUT_S
     out_parts: List[str] = []
     for n, command in enumerate(commands):
-        r = await place.run(command, cwd, env, timeout)
+        r = await place.run(command, cwd, env, timeout, reaches=args["action"] in REACHING_ACTIONS)
         stdout, stderr = _scrub(r.get("stdout"), secret), _scrub(r.get("stderr"), secret)
         if r.get("timed_out"):
             return {"error": f"git {args['action']} did not finish within {int(timeout)} seconds.",
@@ -736,10 +845,10 @@ async def _vault_credential(db, owner: Optional[str], host: str, session_id: Opt
 
 REPOS_MAX = 50
 _LIST = ('find . -maxdepth 4 -type d -name .git -prune 2>/dev/null | head -n {n} | '
-         'while IFS= read -r g; do r="${{g%/.git}}"; '
-         'b=$({git} -C "$r" symbolic-ref --short -q HEAD || {git} -C "$r" rev-parse --short HEAD 2>/dev/null); '
-         'c=$({git} -C "$r" status --porcelain 2>/dev/null | wc -l); '
-         'printf "%s\\t%s\\t%s\\n" "$r" "$b" "$c"; done')
+         'while IFS= read -r g; do r="${{g%/.git}}"; ( cd "$r" 2>/dev/null || exit; '
+         'b=$( {branch} || {commit} 2>/dev/null ); '
+         'c=$( {status} 2>/dev/null | wc -l ); '
+         'printf "%s\\t%s\\t%s\\n" "$r" "$b" "$c" ); done')
 
 
 async def list_repos(owner: Optional[str], *, station_workspace: Optional[str] = None,
@@ -759,8 +868,9 @@ async def list_repos(owner: Optional[str], *, station_workspace: Optional[str] =
             return {"error": "Git runs where your shell runs, and you have no shell here yet: an "
                              "admin can switch the workstation on for you in Settings → Workstation."}
     base = place.base()
-    git = shlex.join(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
-    r = await place.run(_LIST.format(n=REPOS_MAX, git=git), base, {}, TIMEOUT_S)
+    r = await place.run(_LIST.format(n=REPOS_MAX, branch=_git(None, "symbolic-ref", "--short", "-q", "HEAD"),
+                                     commit=_git(None, "rev-parse", "--short", "HEAD"),
+                                     status=_git(None, "status", "--porcelain")), base, {}, TIMEOUT_S)
     repos = []
     for line in str(r.get("stdout") or "").splitlines():
         parts = line.split("\t")

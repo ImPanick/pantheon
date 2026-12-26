@@ -477,7 +477,13 @@ const _FRAGMENT_KEEPS = Object.freeze({
 
 // Where a fragment stands is the page's to say, so of a style only what draws
 // its own words stays: a list, as with the names above.
-const _KEPT_CSS_RE = /^(?:color|background(?:-color)?|font(?:-[a-z]+)*|text-[a-z-]+|line-height|letter-spacing|word-(?:break|spacing|wrap)|overflow-wrap|white-space|vertical-align|direction|display|list-style(?:-[a-z]+)*|(?:margin|padding|border)(?:-[a-z]+)*|(?:min-|max-)?(?:width|height)|--em)$/;
+const _KEPT_CSS_RE = /^(?:color|background(?:-color)?|font(?:-[a-z]+)*|text-[a-z-]+|line-height|letter-spacing|word-(?:break|spacing|wrap)|overflow-wrap|white-space|vertical-align|direction|display|(?:row-|column-)?gap|justify-content|align-items|table-layout|float|box-shadow|list-style(?:-[a-z]+)*|(?:margin|padding|border)(?:-[a-z]+)*|(?:min-|max-)?(?:width|height)|--em)$/;
+
+const _SHADOW_REACH = 64;   // px
+function _keptShadow(value) {
+  const lengths = value.replace(/\b(?:rgba?|hsla?|var)\([^)]*\)|#[0-9a-f]+/gi, ' ').match(/[\d.]+(?:e[+-]?\d+)?[a-z%]*/gi) || [];
+  return lengths.every((n) => /^[\d.]+(?:px)?$/i.test(n) && parseFloat(n) <= _SHADOW_REACH);
+}
 
 /** The declarations of a `style` value that only change how its own text looks. */
 function _keptCss(css) {
@@ -489,6 +495,8 @@ function _keptCss(css) {
     // The one `url()`: this app's own drawing of an emoji (`_emojiImg`).
     if (prop === '--em') return /^url\((['"]?)\/api\/emoji\/[0-9a-f-]+\.svg\1\)$/i.test(value) ? `${prop}:${value}` : '';
     if (/[\\{}]|\/\*/.test(value) || /\(/.test(value.replace(/\b(?:rgba?|hsla?|var)\(/gi, ''))) return '';
+    // A shadow is its element's edge. One thrown further is a cover over the page.
+    if (prop.endsWith('-shadow') && !_keptShadow(value)) return '';
     if (prop.startsWith('margin') && value.includes('-') && !/var\(/i.test(value)) return '';
     return `${prop}:${value}`;
   }).filter(Boolean).join(';');

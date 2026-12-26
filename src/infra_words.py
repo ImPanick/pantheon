@@ -225,8 +225,10 @@ def put(owner: Optional[str], session_id: Optional[str], action: str, data: Dict
         own, kept, left = held(messages, action, ref, data)
         # `B2789`: only the person says what their zones' gear is, or where; and, with
         # a console set up, what the way back runs through (`console_trials`).
-        if own and (action == "update" and guards_an_edge(row, kept) or (kept.get("connects") or kept.get("inside"))
-                    and action == "update" and has_consoles(db, owner)):
+        # A new thing on one other is no way between two.
+        ways = len(kept.get("connects") or []) + bool(kept.get("inside"))
+        if own and (action == "update" and guards_an_edge(row, kept)
+                    or ways > (action == "add") and has_consoles(db, owner)):
             own = False
         if own:
             if action == "add":

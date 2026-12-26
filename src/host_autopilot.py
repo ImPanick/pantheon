@@ -40,6 +40,7 @@ import asyncio
 import contextvars
 import json
 import logging
+import threading
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
@@ -239,6 +240,22 @@ def end_all(user: str) -> int:
     return len(ids)
 
 
+def _change_state(db, window_id: str, change) -> None:
+    """Change what a window keeps about its hosts, onto what it says at the
+    write: a fix that ends and a person turning a host off write the same
+    column at the same moment, and neither may undo the other. Not committed."""
+    from core.database import HostAutopilotWindow as W
+    for _ in range(20):
+        raw = db.query(W.state).filter(W.id == window_id).scalar()
+        state = _json(raw, {})
+        change(state)
+        held = W.state.is_(None) if raw is None else W.state == raw
+        if db.query(W).filter(W.id == window_id, held).update({W.state: json.dumps(state)},
+                                                              synchronize_session=False):
+            return
+    raise RuntimeError("the window kept changing under this write")
+
+
 def set_host(window_id: str, host_id: str, on: bool, user: str, *, admin: bool) -> Dict[str, Any]:
     """Stop Autopilot on one host of a window, or turn it back on there after
     it stopped itself (which needs whoever could turn the window on)."""
@@ -259,15 +276,15 @@ def set_host(window_id: str, host_id: str, on: bool, user: str, *, admin: bool) 
         elif not (admin or H.may_change(host, user, admin=False)
                   or view["created_by"].lower() == user.lower()):
             raise AutopilotRefused("That Autopilot window is not here.", 404)
-        state = _json(row.state, {})
-        entry = dict(state.get(host_id) or {})
-        if on:
-            entry = {"failures": 0}
-        else:
-            entry["halted"] = f"turned off by {user}"
-        state[host_id] = entry
-        row.state = json.dumps(state)
+
+        def change(state):
+            if on:
+                state[host_id] = {"failures": 0}
+            else:
+                state[host_id] = dict(state.get(host_id) or {}, halted=f"turned off by {user}")
+        _change_state(db, row.id, change)
         db.commit()
+        db.refresh(row)
         view = _view(row)
     finally:
         db.close()
@@ -311,12 +328,19 @@ def _covering(host_id: str) -> Optional[Dict[str, Any]]:
 current_claim: contextvars.ContextVar = contextvars.ContextVar("host_autopilot_claim", default=None)
 
 
+_claiming = threading.Lock()
+
+
 def claim(owner: Optional[str], content: Any, *, run_key: Optional[str],
           delegated: bool = False) -> Optional[Dict[str, Any]]:
     """Whether this `play` runs without a card now, and if so a claim on one
     of the host's slots. `None` is "ask as always", never a refusal."""
     try:
-        return _claim(owner, content, run_key=run_key, delegated=delegated)
+        # One at a time: what a claim reads (is a fix running there, how many
+        # this hour) has to hold until it is written. Only the leading copy
+        # claims, so a lock in this process is the whole of it.
+        with _claiming:
+            return _claim(owner, content, run_key=run_key, delegated=delegated)
     except Exception:  # noqa: BLE001 — Autopilot that cannot answer steps aside
         logger.exception("Autopilot could not decide; the fix is asked as a card")
         return None
@@ -386,8 +410,9 @@ def finish(held: Dict[str, Any], *, outcome: str, why: str = "") -> None:
         if action is not None:
             action.finished_at, action.outcome = _now(), outcome
         window = db.query(HostAutopilotWindow).filter(HostAutopilotWindow.id == held["window_id"]).first()
-        if window is not None and outcome not in ("fixed", "not_run"):
-            state = _json(window.state, {})
+
+        def change(state):
+            nonlocal halted
             entry = dict(state.get(held["host_id"]) or {})
             entry["failures"] = int(entry.get("failures") or 0) + (1 if outcome == "failed" else 0)
             if outcome in ("refused", "unverified") or entry["failures"] >= FAILURES_HALT:
@@ -395,7 +420,8 @@ def finish(held: Dict[str, Any], *, outcome: str, why: str = "") -> None:
                     "refused": "the host refused it", "unverified": "its check did not pass",
                 }.get(outcome, f"{entry['failures']} fixes failed")
             state[held["host_id"]] = entry
-            window.state = json.dumps(state)
+        if window is not None and outcome not in ("fixed", "not_run"):
+            _change_state(db, window.id, change)
         db.commit()
     finally:
         db.close()

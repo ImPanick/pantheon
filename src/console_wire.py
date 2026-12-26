@@ -48,13 +48,31 @@ class WireRefused(Exception):
     """A sentence: why there is no console."""
 
 
+#: How much of what came waits here to be read. A console nobody looks at, and
+#: one that never stops, wait at the far end after that.
+WAITING_MAX = 1024 * 1024
+
+
 class Wire:
     """Bytes in and out. `read` waits up to `seconds` for something and answers
     `b""` for nothing, or raises `WireRefused` when the wire is gone."""
 
     def __init__(self) -> None:
         self._in: asyncio.Queue = asyncio.Queue()
+        self._waiting = 0
+        self._room = asyncio.Event()
         self.gone: Optional[str] = None
+
+    def _keep(self, data: bytes) -> None:
+        self._waiting += len(data)
+        self._in.put_nowait(data)
+
+    async def _came(self, data: bytes) -> None:
+        """`data` to be read, once there is room for it."""
+        while self._waiting >= WAITING_MAX:
+            self._room.clear()
+            await self._room.wait()
+        self._keep(data)
 
     async def read(self, seconds: float) -> bytes:
         if self.gone and self._in.empty():
@@ -65,6 +83,8 @@ class Wire:
             return b""
         while not self._in.empty():
             got += self._in.get_nowait()
+        self._waiting -= len(got)
+        self._room.set()
         if not got and self.gone:
             raise WireRefused(self.gone)
         return got
@@ -179,9 +199,9 @@ class SSHWire(Wire):
             if not chunk:
                 await self._proc.wait()
                 self.gone = "The console closed the connection."
-                await self._in.put(b"")
+                self._keep(b"")
                 return
-            await self._in.put(chunk)
+            await self._came(chunk)
 
     async def _errors(self) -> None:
         while chunk := await self._proc.stderr.read(4096):
@@ -204,7 +224,7 @@ class SSHWire(Wire):
                                   else _say(name, user, said, classical)) from None
         rest = got.replace(token + b"\r\n", b"").replace(token + b"\n", b"")
         if rest:
-            self._in.put_nowait(rest)
+            self._keep(rest)
 
     async def write(self, data: bytes) -> None:
         if self.gone or self._proc is None or self._proc.stdin.is_closing():
@@ -262,12 +282,13 @@ class ClearWire(Wire):
                 text, answer = self._telnet(self._held + chunk)
                 if answer:
                     self._writer.write(answer)
+                    await self._writer.drain()
                 if text:
-                    await self._in.put(text)
+                    await self._came(text)
         except OSError:
             pass        # it hung up, which is what `gone` says
         self.gone = self.gone or "The console closed the connection."
-        await self._in.put(b"")
+        self._keep(b"")
 
     def _telnet(self, data: bytes) -> tuple:
         """`(what it showed, what to answer)`. Every option is refused but the
@@ -405,7 +426,9 @@ class SerialWire(Wire):
             self.gone = "The serial cable is gone."
             if self._fd is not None:
                 self._loop.remove_reader(self._fd)
-        self._in.put_nowait(got)
+        # A cable has nobody at the other end to wait: what nobody read is let go.
+        if not got or self._waiting < WAITING_MAX:
+            self._keep(got)
 
     async def write(self, data: bytes) -> None:
         for at in range(0, len(data), 16):          # many devices take a console only slowly
