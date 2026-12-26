@@ -151,6 +151,7 @@ from src.agent_tools import (
     ToolBlock,
     MAX_AGENT_ROUNDS,
 )
+from src.tool_parsing import unread_call_in_text   # `B2940`
 from src.active_plan import ActivePlan, bind_active_plan   # `B1415`
 from src.failure_explain import FAILURE_KEY   # `B2340`
 from src.agent_tools.document_tools import bind_turn_document, new_turn_document  # `B1599`
@@ -6588,11 +6589,65 @@ def _unknown_tool_refusal(name: str) -> str:
     )
 
 
-#: `B1383`. How many rounds a turn whose model asked only for tools that do
-#: not exist is handed back, told so, before it ends. Two, like the
-#: intent-without-action supervisor's cap: enough for a model that misspelled
-#: a name to correct it, and a bound on one that cannot.
+#: `B1383`. How many rounds in a row a turn whose model asked only for tools
+#: that do not exist, or only in calls nobody could read (`B2940`), is handed
+#: back, told so, before it ends. Two, like the intent-without-action
+#: supervisor's cap: enough for a model that misspelled a name to correct it,
+#: and a bound on one that cannot. A call that runs starts the count again: a
+#: slip at step 3 and one at step 30 are two slips, not a model that is stuck.
 _MAX_UNKNOWN_TOOL_NUDGES = 2
+
+
+def _unread_native_calls(native_tool_calls, converted_calls) -> list:
+    """`B2940`. `[(name, why)]` for this round's calls to a tool that exists
+    whose arguments could not be read: cut off part way, quoted like Python, a
+    comma too many, or the one argument the tool needs left out.
+
+    Such a call is refused like an unknown name and was said to nobody either,
+    so one slip ended the turn as *"The model returned an empty response"*, or
+    with nothing at all when the model had reasoned first."""
+    from src.tool_schemas import unread_call_reason
+
+    unread: list = []
+    for tc in native_tool_calls or []:
+        if not isinstance(tc, dict) or any(tc is c for c in (converted_calls or [])):
+            continue
+        name = str(tc.get("name") or "").strip()
+        why = unread_call_reason(name, tc.get("arguments", "{}")) if name else ""
+        if why:
+            unread.append((name, why))
+    return unread
+
+
+def _unread_call_note(unread: list) -> str:
+    """`B2940`. What the model is told: which call, what was wrong with it, and
+    what a right one looks like. Never the call itself, which it would copy."""
+    from src.tool_schemas import required_argument_names
+
+    lines = []
+    for name, why in unread:
+        needs = required_argument_names(name)
+        lines.append(
+            f"Your call to `{name}` did not run: {why}."
+            + (f" It needs {', '.join(f'`{n}`' for n in needs)}." if needs else "")
+        )
+    note = " ".join(dict.fromkeys(lines)) + (
+        " Send the arguments again as one complete JSON object, with every name "
+        "and every text value in double quotes."
+    )
+    if any("cut off" in why for _name, why in unread):
+        note += " If it is long, do the work in smaller calls so each one fits."
+    return note
+
+
+#: `B2940`. The same, for a call written in the reply's text by a model with no
+#: structured channel: which tool it meant is part of what could not be read.
+_UNREAD_TEXT_CALL_NOTE = (
+    "Your last reply held a tool call that could not be read, so nothing ran. "
+    "Either it stopped before its end, its JSON is not valid, or it names a "
+    "tool you were not given. Write the call again, complete, with its "
+    "arguments as one JSON object in double quotes, or answer without a tool."
+)
 
 
 def _keeps_every_reasoning(endpoint_url: str) -> bool:
@@ -10374,8 +10429,9 @@ async def stream_agent_loop(
     # that *can't* call the tool from looping forever.
     _intent_nudge_count = 0
     _MAX_INTENT_NUDGES = 2
-    # `B1383`. Rounds handed back because every call named a tool that does
-    # not exist; capped by `_MAX_UNKNOWN_TOOL_NUDGES`.
+    # `B1383`, `B2940`. Rounds in a row handed back because every call named a
+    # tool that does not exist or could not be read; capped by
+    # `_MAX_UNKNOWN_TOOL_NUDGES`.
     _unknown_tool_nudges = 0
     # `B1327`. The intent supervisor's mirror image. It catches a turn that
     # announced an action and did not take it; this catches a turn that **asked
@@ -12071,11 +12127,24 @@ async def stream_agent_loop(
             [] if _force_answer
             else _unknown_native_call_names(native_tool_calls, converted_calls)
         )
-        for _unknown_name in _unknown_tool_names:
-            _unknown_reason = _unknown_tool_refusal(_unknown_name)
+        # `B2940`. And a call that could not be read, the same way: refused,
+        # said to the person as a row and to the model as the next request.
+        _unread_calls = (
+            [] if _force_answer
+            else _unread_native_calls(native_tool_calls, converted_calls)
+        )
+        _unread_text_call = bool(
+            not _force_answer and not tool_blocks and not native_tool_calls
+            and not guide_only and unread_call_in_text(_normalized_doc_round)
+        )
+        for _unknown_name, _unknown_reason, _refused_policy in (
+            [(n, _unknown_tool_refusal(n), "unknown_tool") for n in _unknown_tool_names]
+            + [(n, f"The model's call could not be read ({why}), so nothing ran.",
+                "unread_call") for n, why in _unread_calls]
+        ):
             logger.info(
-                "[agent] round %s asked for a tool nothing registers: %s",
-                round_num, _unknown_name,
+                "[agent] round %s made a call nothing can run: %s (%s)",
+                round_num, _unknown_name, _refused_policy,
             )
             yield (
                 "data: "
@@ -12086,7 +12155,7 @@ async def stream_agent_loop(
                     **_step_fields(_step_offset),   # `B1199`
                     "command": "",
                     "reason": _unknown_reason,
-                    "policy": "unknown_tool",
+                    "policy": _refused_policy,
                 })
                 + "\n\n"
             )
@@ -12101,7 +12170,7 @@ async def stream_agent_loop(
                 "command": "",
                 "status": tool_outcome({"error": _unknown_reason}),
                 "blocked": True,
-                "policy": "unknown_tool",
+                "policy": _refused_policy,
                 "output": _unknown_reason,
                 "exit_code": 1,
             })
@@ -12340,32 +12409,52 @@ async def stream_agent_loop(
         if _pan_qwen_finetune_model and not tool_blocks and cleaned_round:
             yield f'data: {json.dumps({"delta": cleaned_round})}\n\n'
 
-        if not tool_blocks and _unknown_tool_names:
-            # `B1383`. Every call this round named a tool that does not exist.
-            # Hand the round back with the fact, the way the intent supervisor
-            # below hands back a promise with no call — capped, so a model that
-            # cannot stop inventing names does not pin the loop.
+        if tool_blocks:
+            _unknown_tool_nudges = 0
+        elif _unknown_tool_names or _unread_calls or _unread_text_call:
+            # `B1383`, `B2940`. Every call this round named a tool that does not
+            # exist or could not be read. Hand the round back with the fact, the
+            # way the intent supervisor below hands back a promise with no call
+            # — capped, so a model that cannot stop does not pin the loop.
+            _listed = ", ".join(f"`{n}`" for n in _unknown_tool_names)
             if _unknown_tool_nudges < _MAX_UNKNOWN_TOOL_NUDGES:
                 _unknown_tool_nudges += 1
-                _listed = ", ".join(f"`{n}`" for n in _unknown_tool_names)
-                _next_round_reason = "supervisor:unknown_tool"   # `B2120`
-                _loop_note(messages, (
-                    f"You called {_listed}, but no tool by that name exists "
-                    "here, so nothing ran. Use one of the tools you were "
-                    "given, by its exact name, or answer without a tool."
-                ), answer=cleaned_round)
+                _next_round_reason = (   # `B2120`
+                    "supervisor:unknown_tool" if _unknown_tool_names
+                    else "supervisor:unread_call")
+                _refused_notes = []
+                if _unknown_tool_names:
+                    _refused_notes.append(
+                        f"You called {_listed}, but no tool by that name exists "
+                        "here, so nothing ran. Use one of the tools you were "
+                        "given, by its exact name, or answer without a tool."
+                    )
+                if _unread_calls:
+                    _refused_notes.append(_unread_call_note(_unread_calls))
+                if _unread_text_call:
+                    _refused_notes.append(_UNREAD_TEXT_CALL_NOTE)
+                _loop_note(messages, " ".join(_refused_notes), answer=cleaned_round)
                 _step = _next_step_frame(round_num)   # `B906`
                 if _step:
                     yield _step
                 continue
             if not _strip_think_blocks(cleaned_round).strip():
-                # Told and still inventing: the turn ends on what happened,
-                # not on "the model returned an empty response".
-                _listed = ", ".join(f"'{n}'" for n in _unknown_tool_names)
-                _unknown_close = (
-                    f"The model kept asking for a tool that does not exist "
-                    f"({_listed}), so nothing ran and it gave no answer."
-                )
+                # Told and still at it: the turn ends on what happened, not on
+                # "the model returned an empty response".
+                if _unknown_tool_names:
+                    _listed = ", ".join(f"'{n}'" for n in _unknown_tool_names)
+                    _unknown_close = (
+                        f"The model kept asking for a tool that does not exist "
+                        f"({_listed}), so nothing ran and it gave no answer."
+                    )
+                else:
+                    _listed = ", ".join(dict.fromkeys(
+                        f"'{n}': {why}" for n, why in _unread_calls))
+                    _unknown_close = (
+                        "The model kept making a tool call that could not be read"
+                        + (f" ({_listed})" if _listed else "")
+                        + ", so nothing ran and it gave no answer."
+                    )
                 full_response += _unknown_close
                 yield f'data: {json.dumps({"delta": _unknown_close})}\n\n'
 
@@ -14095,6 +14184,9 @@ async def stream_agent_loop(
                 f"You also called {_listed}, but no tool by that name "
                 "exists here, so nothing ran for it."
             ))
+        if _unread_calls:   # `B2940`
+            _next_round_reason = "tool_results+unread_call"
+            _loop_note(messages, _unread_call_note(_unread_calls))
 
         # `B2590`. Steps failing one after another: the run phones a friend.
         _stuck_why = _friend_ctx.stuck()

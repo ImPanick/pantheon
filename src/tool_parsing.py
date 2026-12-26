@@ -2296,6 +2296,41 @@ def parse_tool_blocks(text: str, skip_fenced: bool = False) -> List[ToolBlock]:
     return blocks
 
 
+#: What ends a call written in a reply's text, for `unread_call_in_text`.
+_EXPLICIT_CALL_CLOSE_RE = re.compile(
+    r"\[/TOOL_CALLS?\]|</\s*(?:\w+:)?(?:tool_calls?|function_calls?|function|invoke|tool_code|function_model)\s*>|"
+    r"<\|?/?tool_calls?(?:_end)?\|?>|<｜tool▁calls?▁end｜>",
+    re.IGNORECASE,
+)
+_EXPLICIT_CALL_OPEN_RE = re.compile(
+    r"\[TOOL_CALLS?\]|<\s*(?:\w+:)?(?:tool_call|function_call|invoke|tool_code|function_model)\b|"
+    r"<function=|<\|?tool_call\|?>|<｜tool▁call▁begin｜>",
+    re.IGNORECASE,
+)
+
+
+def unread_call_in_text(text: str) -> bool:
+    """`B2940`. Whether a reply that made no call ends on one nobody could read.
+
+    A model with no structured channel writes its calls as markup. One with a
+    slip in its JSON, or cut off part way, makes no block, and
+    `strip_tool_blocks` takes the markup off the screen, so what was left was
+    an empty reply. Asked only when `parse_tool_blocks` found nothing. Markup
+    inside a fence or inline code is an example, and so is markup with prose
+    after it."""
+    outside = _FENCE_OR_CODE_SPAN_RE.sub(" ", text or "")
+    opened = None
+    for opened in _EXPLICIT_CALL_OPEN_RE.finditer(outside):
+        pass
+    if opened is None:
+        return False
+    after = opened.end()
+    closed = False
+    for m in _EXPLICIT_CALL_CLOSE_RE.finditer(outside, after):
+        after, closed = m.end(), True
+    return not closed or not outside[after:].strip()
+
+
 def strip_tool_blocks(text: str, skip_fenced: bool = False) -> str:
     """Remove executable tool blocks from text for clean display.
 

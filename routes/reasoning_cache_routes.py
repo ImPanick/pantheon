@@ -30,8 +30,9 @@ def summary(owner: str) -> Dict[str, Any]:
     chosen = roles.mode_for(owner)
     acting = roles.effective_mode(owner)
     if chosen == "auto":
-        why = ("Learning by itself: every model the cache uses is local, so it costs nothing."
-               if acting == "live" else
+        why = ("Learning and checking by itself: every model the cache uses is local, so it "
+               "costs nothing. The model answers every turn until you choose Live."
+               if acting == "shadow" else
                "Waiting: a model the cache uses is billed, so it stays out of your runs "
                "until you choose Shadow or Live.")
     else:

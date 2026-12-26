@@ -363,12 +363,13 @@ def test_the_mode_is_automatic_unless_chosen(monkeypatch):
     assert roles.mode_for("ada") == "auto"
 
 
-def test_automatic_is_live_on_local_models_and_off_on_billed_ones(monkeypatch):
-    """`B2242`. Nobody turns the cache on: it runs while every model it uses
-    is unbilled, and never spends money unasked."""
+def test_automatic_learns_on_local_models_and_is_off_on_billed_ones(monkeypatch):
+    """`B2242`. Nobody turns the cache on: it learns while every model it uses
+    is unbilled, and never spends money unasked. `B2942`: and never answers
+    unasked either; only a person who chose Live is answered from it."""
     monkeypatch.setattr(roles, "mode_for", lambda owner: "auto")
     monkeypatch.setattr(roles, "all_local", lambda owner: True)
-    assert roles.effective_mode("ada") == "live"
+    assert roles.effective_mode("ada") == "shadow"
     monkeypatch.setattr(roles, "all_local", lambda owner: False)
     assert roles.effective_mode("ada") == "off"
 
