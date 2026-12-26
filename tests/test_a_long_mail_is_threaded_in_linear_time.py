@@ -60,3 +60,24 @@ def test_the_replies_in_an_ordinary_mail_are_still_found():
     assert "Bob Smith" in turns[1]["meta"] and "Lunch?" in turns[2]["body_html"]
     outlook = parse_thread(None, "Ok\n\nFrom: Bob <b@y.test>\nSent: Monday\nTo: Ana\nSubject: Hi\n\nHello")
     assert [t["level"] for t in outlook] == [0, 1] and "Bob" in outlook[1]["meta"]
+
+
+@pytest.mark.parametrize("line", [
+    "2026年5月11日(月) 21:28 b@y.test:",
+    "2026年5月11日(月) 21:28 田中 &lt;b@y.test&gt;:",
+    "2026/05/11 21:28に 田中 &lt;b@y.test&gt; のメッセージ:",
+])
+def test_a_dated_line_above_a_quote_is_not_left_in_the_reply(line):
+    turns = parse_thread(f"<p>了解です</p>\n<div>{line}</div>\n<blockquote><p>昼食は?</p></blockquote>", None)
+    assert [t["level"] for t in turns] == [0, 1]
+    assert "了解" in turns[0]["body_html"] and "21:28" not in turns[0]["body_html"]
+    assert "昼食" in turns[1]["body_html"]
+
+
+def test_many_dated_lines_above_a_quote_are_read_quickly():
+    began = time.perf_counter()
+    parse_thread("<div>2026年5月11日(月) 21:28 b@y.test:</div>" + "2026/1/1 1:11 a " * 3_000
+                 + "a@b.test " * 3_000 + "<blockquote>x</blockquote>", None)
+    parse_thread("<p>" + "x " * 9_000 + "</p>\n<div>2026年5月11日(月) 21:28 " + " " * 150 + "a@" * 90
+                 + "b.test:</div><blockquote>x</blockquote>", None)
+    assert time.perf_counter() - began < 5

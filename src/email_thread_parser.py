@@ -543,7 +543,7 @@ def _parse_html(html: str) -> list[dict[str, Any]] | None:
             tail_nodes.append(sib)
 
     def _strip_trailing_attribution(html_chunk: str) -> str:
-        text = _attribution_text(re.sub(r"<[^<>]+>", " ", html_chunk))
+        text = _attribution_text(_html.unescape(re.sub(r"<[^<>]+>", " ", html_chunk)))
         if not (_WROTE_LINE_RE.search(text) or _ORIG_RE.search(text) or _CJK_ATTRIB_LINE_RE.search(text)):
             return html_chunk
         # It is at the end, so the end is what is searched for it.
@@ -556,9 +556,9 @@ def _parse_html(html: str) -> list[dict[str, Any]] | None:
         )
         html_chunk = re.sub(
             r"(?:<br\s*/?>|</p>|</div>|\n)?\s*"
-            r"(?:\d{4}[年/.-]\d{1,2}[月/.-]\d{1,2}日?(?:\s*[\(\(][^\)\)]+?[\)\)])?"
+            r"\d{4}[年/.-]\d{1,2}[月/.-]\d{1,2}日?(?:\s*[\(\(][^\)\)]+?[\)\)])?"
             r"\s+\d{1,2}:\d{2}(?:\s*[ＡＰAP][ＭM])?(?:に|、|,)?"
-            r"\s*(?:.+?\s+)?[<＜]?[\w.+\-]+@[\w.\-]+\.[A-Za-z]{2,}[>＞]?"
+            r"\s*(?:.+?\s+)?(?:&lt;|[<＜])?[\w.+\-]+@[\w.\-]+\.[A-Za-z]{2,}(?:&gt;|[>＞])?"
             r"\s*(?:のメッセージ|さんは(?:書|お?書き)きました|wrote)?\s*[:：]"
             r"\s*(?:</[^>]+>)*\s*$",
             "",
