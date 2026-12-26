@@ -42,6 +42,8 @@ import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, quote_plus, urlsplit
 
+from src import device_secrets as D
+
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 READS = ("GET", "HEAD")
 PATH_MAX = 2000
@@ -57,11 +59,6 @@ PLAIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,199}\Z")
 #: `{name}`, and not `${name}` or `{{name}}`, which belong to what is being sent.
 _SLOT = re.compile(r"(?<![$\{])\{([a-z][a-z0-9_]{0,30})\}(?!\})")
 LOGIN_SLOTS = ("user", "secret", "otp")
-_SECRET_NAME = re.compile(r"(pass(word|phrase|wd)?|secret|token|ticket|csrf|api[_-]?key|private[_-]?key|"
-                          r"session(id)?|cookie|credential|authorization|jwt|bearer|psk|otp)", re.I)
-#: A name that holds one of these, and its value. The name is looked at once and
-#: taken whole (`++`), so a long word that is no name costs its length.
-_ENV_SECRET = re.compile(r"\b(?=[A-Z0-9_]*(?:PASS|SECRET|TOKEN|API_?KEY|CREDENTIAL|PRIVATE_?KEY))([A-Z0-9_]++[=:]\s*)[^\s\"',;]+")
 _HEADER = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,60}\Z")
 #: Not a caller's: what frames the request, and what makes one method or path another.
 _NOT_HEADERS = {"host", "content-length", "transfer-encoding", "connection", "proxy-authorization", "te", "upgrade",
@@ -266,6 +263,17 @@ def secrets_of(login: Optional[Dict[str, Any]], headers: Dict[str, str], extra: 
     return [v for v in dict.fromkeys(out) if len(v) >= 3]
 
 
+def _communities(value: Any) -> Any:
+    """What stands under an SNMP community's name, without the name each goes by."""
+    if isinstance(value, str):
+        return "••••" if D.keeps("community", value) else value
+    if isinstance(value, list):
+        return [_communities({"name": v})["name"] if isinstance(v, str) else _communities(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _communities(v) if k in ("name", "string", "data", "community") else v for k, v in value.items()}
+    return value
+
+
 def redact(value: Any, secrets: Any = (), under: bool = False) -> Any:
     """An answer without `secrets`, and without what a service gives out under a
     secret's name, however deep: there, a number in an object stays (an id)."""
@@ -274,31 +282,44 @@ def redact(value: Any, secrets: Any = (), under: bool = False) -> Any:
         out = {}
         # `{"name": "DB_PASSWORD", "value": "…"}`: the secret's name stands beside it.
         told = next((str(value[k]) for k in ("name", "key", "Name", "Key") if isinstance(value.get(k), str)), "")
-        if told and _SECRET_NAME.search(told):
+        if told and D.NAME.search(told):
             value = {k: "••••" if k in ("value", "Value") and v not in (None, "") else v for k, v in value.items()}
         for k, v in value.items():
-            named = bool(_SECRET_NAME.search(str(k)))
+            named = bool(D.NAME.search(str(k))) and " " not in str(k)
             hide = named and isinstance(v, (str, int)) and str(v)
-            out[scrub(str(k), secrets)] = "••••" if hide else redact(v, secrets, under or named)
+            if D.COMMUNITY.search(str(k)):
+                v = _communities(v)
+            # A line of a configuration may be the name itself, with its lines under it.
+            name = D.shown(scrub(str(k), secrets))
+            out[name if name not in out else f"{name} ({len(out)})"] = "••••" if hide else redact(v, secrets, under or named)
         return out
     if isinstance(value, list):
         return ["••••" if under and isinstance(v, (str, int)) else redact(v, secrets, under) for v in value]
     if isinstance(value, str):
         if under:
             return "••••" if value else ""
-        # `DB_PASSWORD=…`, as a container's own settings hold it.
-        return _ENV_SECRET.sub(r"\1••••", scrub(html.unescape(scrub(value, secrets)), secrets))
+        # `DB_PASSWORD=…`, as a container's own settings hold it, or a configuration's lines.
+        return D.shown(scrub(html.unescape(scrub(value, secrets)), secrets))
     return value
 
 
-def shown(body: str, secrets: List[str], *, limit: int = SHOWN_MAX) -> str:
+#: What is a page's code, to its end or the page's, and any other tag.
+_TAGS = re.compile(r"<(script|style)\b.*?(?:</\1>|\Z)|<[^<>]+>", re.S | re.I)
+
+
+def shown(body: str, secrets: List[str], *, path: str = "", limit: int = SHOWN_MAX) -> str:
+    """An answer as a model or a card may have it. `path` is what was asked: what is
+    listed under a name there says that name nowhere in the answer."""
     from src.vault import scrub
     try:
-        text = json.dumps(redact(json.loads(body), secrets), ensure_ascii=False, separators=(",", ":"))
+        got = json.loads(body)
+        if D.COMMUNITY.search(urlsplit(path).path.rstrip("/").rsplit("/", 1)[-1]):
+            got = _communities(got)
+        text = json.dumps(redact(got, secrets), ensure_ascii=False, separators=(",", ":"))
     except (ValueError, RecursionError):
-        text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", body)
+        text = D.shown(scrub(re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", body), secrets))
         if text.lstrip()[:1] == "<":        # a page, not an answer: its words
-            text = " ".join(re.sub(r"<(script|style)\b.*?</\1>|<[^>]+>", " ", scrub(text, secrets), flags=re.S | re.I).split())
+            text = " ".join(_TAGS.sub(" ", text).split())
         text = html.unescape(text)
     text = scrub(text, secrets)
     return text if len(text) <= limit else text[:limit] + f"… ({len(text) - limit} more characters)"
@@ -319,7 +340,7 @@ def dig(body: str, path: str) -> str:
 
 def is_secret(name: str, path: str, value: str) -> bool:
     """Whether a value saved from an answer is one to keep out of sight."""
-    return bool(_SECRET_NAME.search(name) or _SECRET_NAME.search(path)) or len(value) > 64
+    return D.keeps(name, value) or D.keeps(path, value) or len(value) > 64
 
 
 # ── sending it ───────────────────────────────────────────────────────────────
@@ -423,7 +444,7 @@ def holding(value: Any, word: str) -> Any:
     return None
 
 
-def answered(body: str, secrets: List[str], *, find: str = "", limit: int = SHOWN_MAX) -> str:
+def answered(body: str, secrets: List[str], *, find: str = "", path: str = "", limit: int = SHOWN_MAX) -> str:
     """What a look brings back: without empty fields, and only the rows that hold
     `find` where one was asked for."""
     try:
@@ -433,13 +454,13 @@ def answered(body: str, secrets: List[str], *, find: str = "", limit: int = SHOW
             lines = [line for line in body.splitlines() if find.casefold() in line.casefold()]
             if lines and body.lstrip()[:1] != "<":
                 return shown("\n".join(lines), secrets, limit=limit)
-        return shown(body, secrets, limit=limit)
+        return shown(body, secrets, path=path, limit=limit)
     if find:
         rows = holding(got, find.casefold())
         if rows is None:
-            return f"Nothing in the answer holds “{find}”. The whole answer: " + shown(json.dumps(got), secrets, limit=limit // 2)
+            return f"Nothing in the answer holds “{find}”. The whole answer: " + shown(json.dumps(got), secrets, path=path, limit=limit // 2)
         got = rows
-    return shown(json.dumps(got), secrets, limit=limit)
+    return shown(json.dumps(got), secrets, path=path, limit=limit)
 
 
 async def send(place: Any, entry: Dict[str, Any], req: Dict[str, Any], *, login: Optional[Dict[str, Any]] = None,
@@ -507,7 +528,7 @@ async def send(place: Any, entry: Dict[str, Any], req: Dict[str, Any], *, login:
             location = value
     secrets += [v for v in jar.values() if len(v) >= 3]
     status = int(got.get("status") or 0)
-    return {"status": status, "ok": 200 <= status < 300, "body": text, "text": shown(text, secrets),
+    return {"status": status, "ok": 200 <= status < 300, "body": text, "text": shown(text, secrets, path=path),
             "location": shown(location, secrets, limit=200), "cookies": jar, "hidden": secrets, "unknown": False,
             "heads": {str(k).lower(): str(v) for k, v in got.get("headers") or []}}
 

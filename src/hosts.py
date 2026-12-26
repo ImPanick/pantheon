@@ -952,14 +952,16 @@ VERBS_MOST = 200
 
 def _shaped(got: Any) -> Dict[str, Any]:
     """What a machine answered, held to what an answer is: a machine somebody else
-    got into sends what it likes, of any size and shape."""
+    got into sends what it likes, of any size and shape. A log or a service's own
+    command line may hold a password, which goes no further than here."""
+    from src.device_secrets import said
     if not isinstance(got, dict):
         return {"error": "it answered with something that is not an answer", "exit_code": 1}
     out: Dict[str, Any] = {k: got[k] for k in ("allowed", "refused", "timed_out", "needs_root") if isinstance(got.get(k), bool)}
     for k in ("verb", "output", "stderr", "error"):
         if got.get(k) is not None:
             text = got[k] if isinstance(got[k], str) else json.dumps(got[k])[:ANSWER_CHARS]
-            out[k] = text if len(text) <= ANSWER_CHARS else text[:ANSWER_CHARS] + "\n… [cut here]"
+            out[k] = said(text if len(text) <= ANSWER_CHARS else text[:ANSWER_CHARS] + "\n… [cut here]")
     if "exit_code" in got:
         out["exit_code"] = got["exit_code"] if isinstance(got["exit_code"], int) else 1
     if isinstance(got.get("verbs"), list):

@@ -1177,7 +1177,7 @@ class _Run:
             from src.vault import scrub
             said = got["text"]
             if act.get("look") is not None and got["ok"]:
-                said = R.answered(got["body"], self.secret, find=act["look"])
+                said = R.answered(got["body"], self.secret, find=act["look"], path=req["path"])
             result = {"ok": got["ok"], "said": _short(scrub(f"{status}{more} {said}".strip(), self.secret), R.SHOWN_MAX + 400 if act.get("look") is not None else SAID_MAX),
                       "unknown": got["unknown"], "saved": saved}
         except R.RequestRefused as e:
