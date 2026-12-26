@@ -101,6 +101,46 @@ def test_an_editors_picture_is_opened_beside_other_work(monkeypatch):
     assert longest < HELD
 
 
+@pytest.mark.parametrize("route,extra", [
+    ("sharpen", {}), ("enhance-face", {}), ("remove-bg", {"hint_mask": base64.b64encode(_png()).decode()}),
+])
+def test_an_editors_picture_is_worked_on_and_saved_beside_other_work(monkeypatch, route, extra):
+    """The filter, the cut and the save, two at a time, as pictures are opened."""
+    import sys
+    from PIL.Image import Image as Picture
+    monkeypatch.setattr(gallery_routes, "require_privilege", lambda *_a: "ana")
+    monkeypatch.setitem(sys.modules, "rembg", SimpleNamespace(remove=lambda im: im.convert("RGBA")))
+    monkeypatch.setitem(sys.modules, "gfpgan", None)
+    body = {"image": base64.b64encode(_png()).decode(), **extra}
+    now, most, guard, real = 0, 0, threading.Lock(), Picture.save
+
+    def slow(*args, **kwargs):
+        nonlocal now, most
+        with guard:
+            now += 1
+            most = max(most, now)
+        time.sleep(SLOW)
+        try:
+            return real(*args, **kwargs)
+        finally:
+            with guard:
+                now -= 1
+
+    async def ask():
+        async with _app(gallery_routes.setup_gallery_routes()) as client:
+            return await asyncio.gather(*(client.post(f"/api/image/{route}", json=body) for _ in range(4)))
+
+    monkeypatch.setattr(Picture, "save", slow)
+    monkeypatch.setattr(Picture, "getbbox", _slowly(Picture.getbbox))
+    monkeypatch.setattr(Picture, "filter", _slowly(Picture.filter))
+    answers, longest = _beside_a_clock(ask)
+    assert [a.status_code for a in answers] == [200] * 4, answers[0].text
+    made = Image.open(io.BytesIO(base64.b64decode(answers[0].json()["image"])))
+    assert made.size == (900, 700)
+    assert longest < HELD
+    assert most == 2
+
+
 def test_pictures_are_opened_two_at_a_time(uploaded, monkeypatch, tmp_path):
     ends, name = uploaded(_png(), ".png", "image/png")
     now, most, guard, real = 0, 0, threading.Lock(), Image.open
