@@ -155,7 +155,7 @@ def validate(db, owner: Optional[str], value: Any) -> List[str]:
             value = json.loads(value)
         except ValueError:
             return ["networks must be a list of objects."]
-    problems = validate_networks(value)
+    problems = validate_networks(value, install=False)
     if not isinstance(value, list):
         return problems
     if len(value) > NETWORKS_MAX:
