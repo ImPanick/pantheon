@@ -67,15 +67,16 @@ _FILTER_ARGS = re.compile(r"^[\w .:/,^*\[\]()\"'+@#%=-]*$")
 #: What could carry a second command or a place to write to, on any of them.
 _JOINS = re.compile(r"[;&<>`$\\{}!]")
 
+#: `(?!-)`: a name stands there, and one that starts with a dash is an option.
 _UNIX_LOOKS = tuple(re.compile(p) for p in (
     r"hostname(?: -[fsI])?", r"uptime", r"uname(?: -[a-z]+)?", r"date", r"who", r"w", r"id", r"free(?: -[a-z]+)?",
     r"df(?: -[a-zT]+)*(?: /[\w./-]*)?", r"lsblk(?: -[a-z]+)?", r"lscpu", r"lspci", r"cat /etc/os-release",
     r"cat /proc/(?:meminfo|cpuinfo|mdstat|uptime|version)", r"cat /etc/machine-id",
     r"cat /sys/class/dmi/id/(?:product_name|sys_vendor|bios_version)",
-    r"ip(?: -(?:br|4|6|s|d|c=never))* (?:a|addr|address|l|link|r|route|n|neigh|neighbour|rule)(?: show(?: (?:dev )?[\w.@-]+)?)?",
-    r"ss(?: -[a-z]+)*", r"systemctl (?:--failed|status|is-active|is-enabled)(?: --no-pager)?(?: [\w@.:-]+)?(?: --no-pager)?",
-    r"journalctl(?: (?:-b|-k|-e|--no-pager|-p (?:\w+|\d)|-n \d{1,4}|-u [\w@.:-]+))*", r"ls(?: -[a-zA-Z]+)*(?: /[\w./-]*)?",
-    r"zpool (?:status|list)(?: [\w.-]+)?", r"bridge (?:link|vlan)(?: show)?", r"ping -c [1-9] [\w.:-]+"))
+    r"ip(?: -(?:br|4|6|s|d|c=never))* (?:a|addr|address|l|link|r|route|n|neigh|neighbour|rule)(?: show(?: (?:dev )?(?!-)[\w.@-]+)?)?",
+    r"ss(?: -[a-z]+)*", r"systemctl (?:--failed|status|is-active|is-enabled)(?: --no-pager)?(?: (?!-)[\w@.:-]+)?(?: --no-pager)?",
+    r"journalctl(?: (?:-b|-k|-e|--no-pager|-p (?:\w+|\d)|-n \d{1,4}|-u (?!-)[\w@.:-]+))*", r"ls(?: -[a-zA-Z]+)*(?: /[\w./-]*)?",
+    r"zpool (?:status|list)(?: (?!-)[\w.-]+)?", r"bridge (?:link|vlan)(?: show)?", r"ping -c [1-9] (?!-)[\w.:-]+"))
 
 _BMC_LOOKS = re.compile(
     r"(?:racadm )?(?:getsysinfo|getversion|getsensorinfo|getled|getsvctag|getractime|getsel|hwinventory|swinventory"
@@ -194,7 +195,7 @@ def never(line: str) -> Optional[str]:
     if _JOINS.search(text):
         return f"“{text}” joins or redirects something. A console line is one command."
     words = text.lower().split()
-    while words and words[0] in ("no", "do", "default", "set") and len(words) > 1:
+    while words and (words[0] in ("no", "do", "set") or _means(words[0], "default")) and len(words) > 1:
         # `no`, `do` and `default` stand in front of what the line is about.
         said = _words_never(words)
         if said:
@@ -212,8 +213,9 @@ _MGMT = re.compile(r"(?:(?:ma|mg)[a-z]*(?=[\d/ -]|$)|(?:me|em|fxp|vme|oob)-?\d)"
 
 
 def _words_never(words: List[str]) -> Optional[str]:
-    for w in re.split(r"[ ,]+", " ".join(words)) if words[0].startswith("int") else words[:3]:
-        m = _MGMT.match(w)
+    port = words[0].startswith("int")
+    for w in re.split(r"[ ,]+", " ".join(words)) if port else words[:3]:
+        m = _MGMT.match(w) or (re.match(r"m\d", w) if port else None)
         if m and (m[0][-1].isdigit() or any(whole.startswith(m[0]) for whole in ("management", "mgmtethernet"))):
             return "it is the port the out-of-band network is on"
     if _means(words[0], "clear", 2) and not any(" ".join(words[1:]).startswith(c) for c in _CLEARS):
