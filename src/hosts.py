@@ -876,15 +876,21 @@ def delete_host(host_id: str) -> bool:
 async def diagnose(host: Dict[str, Any], verb: str, arg: str = "", *, person: bool = False) -> Dict[str, Any]:
     """Ask `host` one diagnose question through its backend. Never raises.
     `person`: their own press asked, which the verbs that connect onward need."""
-    from netagent.diag import PERSONS
-    if str(verb).strip().lower() in PERSONS and not person:
+    from netagent.diag import PERSONS, Refusal, question
+    try:
+        # Held to the table here too: what follows judges the question by its name,
+        # and only a name and an argument the table takes are ever sent.
+        verb, arg = question(verb, arg) if verb or arg else ("", "")      # no question: which ones it answers
+    except Refusal as no:
+        return {"error": str(no), "refused": True, "exit_code": 1}
+    if verb in PERSONS and not person:
         return {"error": f"“{verb}” is asked by a person, with “Check it” on the Network page.", "exit_code": 1}
     from src import oob
     refused = None if host.get("local") else (backend_refusal(host.get("backend"), host.get("group_id"))
                                               or await asyncio.to_thread(oob.look_refusal, host))        # `B2790`
     if refused:
         return {"error": refused, "exit_code": 1}
-    refused, arg = await _elsewhere(host, verb, arg)
+    refused, arg = await _elsewhere(host, verb, arg) if verb else (None, "")
     if refused:
         return {"error": refused, "exit_code": 1}
     return _said_plainly(host, verb, await _asked(host, verb, arg))
@@ -899,14 +905,10 @@ async def _elsewhere(host: Dict[str, Any], verb: str, arg: str) -> Tuple[Optiona
     address that was judged, so the name can't come to mean another in between.
     `(a sentence or None, what to ask)`."""
     from netagent import diag as D
-    asked = D.VERBS.get(D.named(verb))
-    if asked is None or asked.arg not in ("target", "address:port") or not arg:
+    asked = D.VERBS[verb]
+    if asked.arg not in ("target", "address:port"):
         return None, arg
-    try:
-        at = D._place_of(arg)[0] if asked.arg == "address:port" else arg
-        D.check(verb, arg, "Linux")
-    except D.Refusal as no:
-        return str(no), arg
+    at = D._place_of(arg)[0] if asked.arg == "address:port" else arg
     places, ask = [at], arg
     try:
         ipaddress.ip_address(at)

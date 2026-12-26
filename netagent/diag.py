@@ -785,9 +785,10 @@ def named(verb: str) -> str:
     return name if name in VERBS else ALSO.get(name, name)
 
 
-def programs(verb: str, arg: str = "", system: str = SYSTEM) -> List[List[str]]:
-    """Every argv that would answer `verb` with `arg` on `system`, best first,
-    or `Refusal`. Pure."""
+def question(verb: str, arg: str = "") -> Tuple[str, str]:
+    """One question by its own name, and its argument, each held to this table,
+    or `Refusal`. Whatever machine it is for: Pantheon asks here before anything
+    is sent, and the machine asks again. Pure."""
     name = named(verb)
     v = VERBS.get(name)
     if v is None:
@@ -804,7 +805,14 @@ def programs(verb: str, arg: str = "", system: str = SYSTEM) -> List[List[str]]:
             raise Refusal(f"“{arg}” is not {words}.")
         if arg and v.arg == "address:port":
             _place_of(arg)
-    argv = v.build(system, arg)
+    return name, arg
+
+
+def programs(verb: str, arg: str = "", system: str = SYSTEM) -> List[List[str]]:
+    """Every argv that would answer `verb` with `arg` on `system`, best first,
+    or `Refusal`. Pure."""
+    name, arg = question(verb, arg)
+    argv = VERBS[name].build(system, arg)
     if not argv:
         raise Refusal(f"“{name}” is not something {system or 'this system'} answers here.")
     return argv if isinstance(argv[0], list) else [argv]

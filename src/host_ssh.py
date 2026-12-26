@@ -668,7 +668,8 @@ def _argv(host: Dict[str, Any], tier: str, tmp: Path, line: str, kex: List[str])
         # No key: the tailnet's policy is the credential. The forced command a
         # certificate would carry is sent instead.
         who = ["-o", "PubkeyAuthentication=no", "-o", "IdentityFile=none", *_proxy_option()]
-        line = (f"{DIAG_COMMAND} {line}".strip() if tier == "diag"
+        # A login shell reads this one, so each word is quoted for it.
+        line = (" ".join([DIAG_COMMAND, *(shlex.quote(w) for w in line.split())]) if tier == "diag"
                 else f"{CHANGE_COMMAND} {shlex.quote(line)}")
     else:
         who = ["-o", "PubkeyAuthentication=yes", "-o", f"IdentityFile={tmp / 'id'}",
