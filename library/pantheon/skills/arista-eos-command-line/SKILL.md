@@ -1,6 +1,6 @@
 ---
 name: arista-eos-command-line
-description: Read and change a Arista switch over its command line: ports, VLANs, neighbors, errors, routing.
+description: Read and change an Arista switch over its command line: ports, VLANs, neighbors, errors, routing.
 version: 1.0.0
 category: gear
 tags: [arista, eos, cli, ssh, switch, vlan, bgp, mlag]
@@ -13,7 +13,7 @@ source: pantheon
 
 ## When to Use
 
-A Arista switch, reached over SSH, with its command line set up on the Network page.
+An Arista switch, reached over SSH, with its command line set up on the Network page.
 
 ## Procedure
 

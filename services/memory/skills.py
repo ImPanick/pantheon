@@ -1773,7 +1773,7 @@ class SkillsManager:
         # 1.65× higher than the lint's tokens on the same pair, so the two
         # numbers were never comparable and `B731` compared them anyway.
         # Measured over all 40,755 pairs of the bundled library on 2026-09-19:
-        # the corpus maximum is 0.700 on either scale, so nothing reaches 0.82
+        # the corpus maximum is 0.700 on either scale, 0.791 on 2026-12-26, so nothing reaches 0.82
         # and this unification changed no decision this branch has ever made.
         #
         # **And the exemption is no longer silent.** `SkillAddRequest.source`

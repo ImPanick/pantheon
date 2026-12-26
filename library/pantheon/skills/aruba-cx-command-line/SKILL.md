@@ -1,6 +1,6 @@
 ---
 name: aruba-cx-command-line
-description: Read and change a HPE Aruba CX switch over its command line: ports, VLANs, neighbors, errors, routing.
+description: Read and change an HPE Aruba CX switch over its command line: ports, VLANs, neighbors, errors, routing.
 version: 1.0.0
 category: gear
 tags: [aruba, aos-cx, hpe, cli, ssh, switch, vlan, bgp, vsx]
@@ -13,7 +13,7 @@ source: pantheon
 
 ## When to Use
 
-A HPE Aruba CX switch, reached over SSH, with its command line set up on the Network page.
+An HPE Aruba CX switch, reached over SSH, with its command line set up on the Network page.
 
 ## Procedure
 

@@ -891,8 +891,9 @@ async def _said_to_run(plan_id: str) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        saying.cancel()
         _running.pop(plan_id, None)
+        saying.cancel()
+        await asyncio.wait([saying])
 
 
 def _live(row: Any) -> bool:
