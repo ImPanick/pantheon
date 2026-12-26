@@ -447,7 +447,7 @@ class Session:
         with nothing entered."""
         c = self.c
         await self._wait(quiet=1.2, most=8)
-        if c.way.get("first"):
+        if c.way.get("first") and self.at["at"] != "loader":
             await self._type(c.way["first"].encode() + b"\r")
             await self._wait(quiet=1.5, most=10)
         if self.at["at"] in ("nothing", "unknown"):
@@ -781,7 +781,7 @@ async def person_open(owner: str, entry_id: str) -> Dict[str, Any]:
         try:
             async with s.lock:
                 await s._wait(quiet=0.8, most=4)
-                if c.way.get("first"):
+                if c.way.get("first") and s.at["at"] != "loader":
                     await s._type(c.way["first"].encode() + b"\r")
                     await s._wait(quiet=1.0, most=6)
         except ConsoleRefused:
