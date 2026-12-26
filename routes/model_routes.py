@@ -3150,6 +3150,8 @@ def setup_model_routes(model_discovery):
                     ep.is_enabled = not ep.is_enabled
                 db.commit()
                 _invalidate_models_cache()
+                from src import model_request_rules
+                model_request_rules.forget()   # `B2941`: it may be another server now
                 _local_probe_cache["data"] = None
                 return {
                     "id": ep.id,

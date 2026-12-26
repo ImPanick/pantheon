@@ -2487,7 +2487,9 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
         messages_copy = non_sys
 
     provider = _detect_provider(url)
+    _asked = max_tokens
     max_tokens = _carried_max_tokens(url, model, max_tokens) if max_tokens else max_tokens   # `B2941`
+    _raised, _roomed = _was_raised(_asked, max_tokens), False
     # `P4-25` — before the cache check, deliberately. A turn answered from cache
     # still HAD a configuration, and a receipt that exists only for cache misses
     # is one that goes missing exactly when two runs of the same thing are being
@@ -2546,48 +2548,59 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
             _turn_thinking_off(payload, url)
     _request_rules.apply_learned(payload, target_url, model)   # `B2941`
     _prompt_cache.apply(payload, provider=provider, url=url, model=model, session_id=None)   # `B2132`
-    try:
-        note_model_activity(target_url, model)
-        r = httpx_post_kimi_aware(target_url, h, json=payload, timeout=timeout)
-    except Exception as e:
-        raise HTTPException(502, f"POST {target_url} failed: {e}")
-    if not r.is_success:
-        # `B1750`: OpenAI says this model answers only at /v1/responses.
-        # `B2941`: or the server says it does not take a field this carried.
-        if (_openai_responses.learn_from_refusal(target_url, model, r.status_code, r.text)
-                or _learn_refused_field(target_url, model, r.status_code, r.text, payload)):
-            return llm_call(url, model, messages, temperature=temperature, max_tokens=max_tokens,
-                            headers=headers, timeout=timeout, prompt_type=prompt_type,
-                            explicit_params=explicit_params, thinking=thinking)
-        raise HTTPException(502, f"Upstream {target_url} -> {r.status_code}: {r.text}")
-    data = r.json()
-    try:
-        if provider == "openai" and _openai_responses.is_openai_platform_url(target_url) \
-                and target_url.endswith("/responses"):
-            response, _calls = _openai_responses.parse_response(data)
-        elif provider == "anthropic":
-            response = _parse_anthropic_response(data)
-        elif provider == "ollama":
-            response = _parse_ollama_response(data)
-        else:
-            msg = data["choices"][0]["message"]
-            content = msg.get("content")
-            _reasoning = "" if thinking is False else msg.get("reasoning_content")
-            if isinstance(content, list):
-                # Mistral structured content — extract thinking + text
-                text_part, thinking_part = _normalize_mistral_content(content)
-                if thinking_part and thinking is not False:
-                    response = thinking_part + "\n\n" + (text_part or "")
-                else:
-                    response = text_part or _reasoning or ""
+    while True:
+        try:
+            note_model_activity(target_url, model)
+            r = httpx_post_kimi_aware(target_url, h, json=payload, timeout=timeout)
+        except Exception as e:
+            raise HTTPException(502, f"POST {target_url} failed: {e}")
+        if not r.is_success:
+            # `B2941`: the server named a field this model does not take, or
+            # refused the room it was given to reason in.
+            if _learn_refused_field(target_url, model, r.status_code, r.text, payload):
+                _request_rules.apply_learned(payload, target_url, model)
+                continue
+            if _raised and _room_refused(target_url, model, r.status_code, r.text, payload, _asked):
+                _raised = False
+                continue
+            # `B1750`: OpenAI says this model answers only at /v1/responses.
+            if _openai_responses.learn_from_refusal(target_url, model, r.status_code, r.text):
+                return llm_call(url, model, messages, temperature=temperature, max_tokens=max_tokens,
+                                headers=headers, timeout=timeout, prompt_type=prompt_type,
+                                explicit_params=explicit_params, thinking=thinking)
+            raise HTTPException(502, f"Upstream {target_url} -> {r.status_code}: {r.text}")
+        data = r.json()
+        try:
+            if provider == "openai" and _openai_responses.is_openai_platform_url(target_url) \
+                    and target_url.endswith("/responses"):
+                response, _calls = _openai_responses.parse_response(data)
+            elif provider == "anthropic":
+                response = _parse_anthropic_response(data)
+            elif provider == "ollama":
+                response = _parse_ollama_response(data)
             else:
-                response = content or _reasoning or ""
-    except Exception:
-        raise HTTPException(502, f"Unexpected schema from {target_url}: {str(data)[:400]}")
-    if _spent_on_reasoning(url, target_url, model, provider, data, _sent_length(payload)):   # `B2941`
-        return llm_call(url, model, messages, temperature=temperature, max_tokens=max_tokens,
-                        headers=headers, timeout=timeout, prompt_type=prompt_type,
-                        explicit_params=explicit_params, thinking=thinking)
+                msg = data["choices"][0]["message"]
+                content = msg.get("content")
+                _reasoning = "" if thinking is False else msg.get("reasoning_content")
+                if isinstance(content, list):
+                    # Mistral structured content — extract thinking + text
+                    text_part, thinking_part = _normalize_mistral_content(content)
+                    if thinking_part and thinking is not False:
+                        response = thinking_part + "\n\n" + (text_part or "")
+                    else:
+                        response = text_part or _reasoning or ""
+                else:
+                    response = content or _reasoning or ""
+        except Exception:
+            raise HTTPException(502, f"Unexpected schema from {target_url}: {str(data)[:400]}")
+        if not _roomed and _spent_on_reasoning(url, model, provider, data, _sent_length(payload)):   # `B2941`
+            _asked = _sent_length(payload)
+            _request_rules.give_room(payload, _request_rules.REASONING_ROOM)
+            _raised = _roomed = True
+            continue
+        if _roomed and _raised:
+            _request_rules.learn_room(target_url, model, _sent_length(payload))
+        break
     _set_cached_response(cache_key, response)
     return response
 
@@ -2603,17 +2616,46 @@ def _learn_refused_field(target_url: str, model: str, status: int, body, payload
     return True
 
 
+def _length_field(payload: Dict) -> Optional[str]:
+    """The field this payload carries its reply length in, or None."""
+    return next((f for f in ("max_tokens", "max_completion_tokens", "max_output_tokens") if f in payload), None)
+
+
 def _sent_length(payload: Dict):
-    return payload.get("max_tokens") or payload.get("max_completion_tokens") or payload.get("max_output_tokens")
+    return payload.get(_length_field(payload) or "")
 
 
-def _spent_on_reasoning(url: str, target_url: str, model: str, provider: str, data, sent) -> bool:
+def _was_raised(asked, carried) -> bool:
+    """Whether Pantheon asked for more than its caller did, for the reasoning."""
+    return bool(asked and carried and asked > 0 and carried > asked)
+
+
+#: A refusal that is about how long the request or its reply is.
+_LENGTH_WORDS = re.compile(r"token|length|context", re.I)
+
+
+def _room_refused(target_url: str, model: str, status: int, body: str, payload: Dict, asked: int) -> bool:
+    """`B2941`. A length Pantheon had raised was refused: put what the server can
+    serve, or what the caller asked, into `payload` and say to send it once more."""
+    sent = _sent_length(payload)
+    if status not in (400, 422) or not sent or not _LENGTH_WORDS.search(body or ""):
+        return False
+    room = _request_rules.room_refused(target_url, model, body, sent, asked,
+                                       servable_max_tokens(status, body, sent))
+    _request_rules.give_room(payload, room)
+    logger.info("[llm] %s refused max_tokens=%s for %s; asking for %s",
+                _host_key(target_url), sent, model, room)
+    return True
+
+
+def _spent_on_reasoning(url: str, model: str, provider: str, data, sent) -> bool:
     """`B2941`. A finished answer with no text in it, cut at the length it was
-    given: a hosted model that counts its reasoning against the reply. True
-    once per model, when asking again with room is worth it. A self-hosted
+    given: a hosted model that counts its reasoning against the reply, and is
+    worth asking again with room (its caller does so once). A self-hosted
     server is left as it was: there the reasoning is returned beside the answer,
     and a side call turned it off (`B1755`) to keep the person's own GPU free."""
-    if provider == "ollama" or not sent or not _request_rules.cut_before_answering(data):
+    if provider == "ollama" or not sent or sent >= _request_rules.REASONING_ROOM \
+            or not _request_rules.cut_before_answering(data):
         return False
     if provider == "anthropic":
         text = _parse_anthropic_response(data)
@@ -2626,10 +2668,8 @@ def _spent_on_reasoning(url: str, target_url: str, model: str, provider: str, da
             return False
     if str(text).strip():
         return False
-    if not _request_rules.learn_reasoning(target_url, model, sent):
-        return False
     logger.info("[llm] %s spent all %s tokens of a reply on reasoning (%s); asking again with room",
-                model, sent, _host_key(target_url))
+                model, sent, _host_key(url))
     return True
 
 
@@ -2878,8 +2918,10 @@ async def llm_call_async(
     #
     # `B1588`: both read the endpoint table (is it local?) and the receipt is a
     # commit, so they are made on a worker thread, awaited — not on the loop.
+    _asked = max_tokens
     max_tokens = await asyncio.to_thread(_carried_max_tokens, url, model, max_tokens,
                                          max_tokens_floor is not None)
+    _raised, _roomed = max_tokens_floor is None and _was_raised(_asked, max_tokens), False   # `B2941`
     max_tokens = fitted_max_tokens(url, model, messages, None, max_tokens, max_tokens_floor)
     await _capture_run_config_async(temperature, max_tokens, session_id, url=url, model=model,
                                     explicit_params=explicit_params)
@@ -3041,8 +3083,7 @@ async def llm_call_async(
             _schema_key = "response_format"
 
     _request_rules.apply_learned(payload, target_url, model)   # `B2941`
-    if _length_key and _length_key not in payload:
-        _length_key = "max_completion_tokens"
+    _length_key = _length_key and _length_field(payload)
     _prompt_cache.apply(payload, provider=provider, url=url, model=model, session_id=session_id)   # `B2132`
 
     if _is_host_dead(target_url):
@@ -3069,9 +3110,16 @@ async def llm_call_async(
                 # Once per field, without it; not a retry, so no attempt spent.
                 if _learn_refused_field(target_url, model, r.status_code, r.text, payload):
                     _request_rules.apply_learned(payload, target_url, model)
-                    if _length_key and _length_key not in payload:
-                        _length_key = "max_completion_tokens"
+                    _length_key = _length_key and _length_field(payload)
                     await _capture_run_config_async(temperature, max_tokens, session_id, url=url,
+                                                    model=model, explicit_params=explicit_params,
+                                                    resent=True)
+                    attempt -= 1
+                    continue
+                # And the room it was given to reason in, once.
+                if _raised and _room_refused(target_url, model, r.status_code, r.text, payload, _asked):
+                    _raised = False
+                    await _capture_run_config_async(temperature, _sent_length(payload), session_id, url=url,
                                                     model=model, explicit_params=explicit_params,
                                                     resent=True)
                     attempt -= 1
@@ -3202,14 +3250,15 @@ async def llm_call_async(
                     else:
                         response = content or _reasoning or ""
                 # `B2941`: nothing but reasoning, on a length nobody chose.
-                if max_tokens_floor is None and await asyncio.to_thread(
-                        _spent_on_reasoning, url, target_url, model, provider, data,
-                        _sent_length(payload)):
-                    for _field in ("max_tokens", "max_completion_tokens"):
-                        if _field in payload:
-                            payload[_field] = _request_rules.REASONING_ROOM
+                if max_tokens_floor is None and not _roomed and await asyncio.to_thread(
+                        _spent_on_reasoning, url, model, provider, data, _sent_length(payload)):
+                    _asked = _sent_length(payload)
+                    _request_rules.give_room(payload, _request_rules.REASONING_ROOM)
+                    _raised = _roomed = True
                     attempt -= 1
                     continue
+                if _roomed and _raised:
+                    _request_rules.learn_room(target_url, model, _sent_length(payload))
                 _set_cached_response(
                     cache_key,
                     response,
@@ -3708,8 +3757,10 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
     # `B1106`. The length the payload will carry, the local profile's included,
     # so the fit below and the resend inside judge the number that is sent.
     # `B1588`: on a worker thread, as `llm_call_async`'s.
+    _asked = max_tokens
     max_tokens = await asyncio.to_thread(_carried_max_tokens, url, model, max_tokens,
                                          max_tokens_floor is not None)
+    _raised_from = _asked if max_tokens_floor is None and _was_raised(_asked, max_tokens) else None
     # Before the receipt, so it records the number sent (`B933`).
     max_tokens = fitted_max_tokens(url, model, messages, tools, max_tokens, max_tokens_floor)
     await _capture_run_config_async(temperature, max_tokens, session_id, tools=tools, url=url,
@@ -3735,6 +3786,7 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
             explicit_params=explicit_params,
             max_tokens_floor=max_tokens_floor,
             reasoning_level=_reasoning_level,
+            raised_from=_raised_from,
         ):
             yield chunk
 
@@ -3745,7 +3797,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                             tools: Optional[List[Dict]] = None, session_id: Optional[str] = None,
                             tool_choice_none: bool = False, explicit_params=frozenset(),
                             max_tokens_floor: Optional[int] = None,
-                            reasoning_level: str = "auto"):
+                            reasoning_level: str = "auto", raised_from: Optional[int] = None):
     """Stream LLM responses with improved error handling.
 
     Yields SSE chunks:
@@ -3854,15 +3906,16 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
     _request_rules.apply_learned(payload, target_url, model)   # `B2941`
     _prompt_cache.apply(payload, provider=provider, url=url, model=model, session_id=session_id)   # `B2132`
 
-    async def _again_without_what_was_refused():
+    async def _again_without_what_was_refused(max_tokens=max_tokens, raised_from=raised_from):
         """`B2941`. The same request once more, now that this address has named a
-        field the model does not take; `apply_learned` above leaves it out."""
+        field the model does not take; `apply_learned` above leaves it out. Or
+        with another length, where the room to reason in was refused."""
         async for _chunk in _stream_llm_inner(
             url, model, messages, temperature=temperature, max_tokens=max_tokens,
             headers=headers, timeout=timeout, prompt_type=prompt_type, tools=tools,
             session_id=session_id, tool_choice_none=tool_choice_none,
             explicit_params=explicit_params, max_tokens_floor=max_tokens_floor,
-            reasoning_level=reasoning_level,
+            reasoning_level=reasoning_level, raised_from=raised_from,
         ):
             yield _chunk
 
@@ -4151,6 +4204,13 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                         async for _chunk in _again_without_what_was_refused():
                             yield _chunk
                         return
+                    if raised_from and _room_refused(target_url, model, r.status_code, raw, payload, raised_from):
+                        _room = _sent_length(payload)
+                        await _capture_run_config_async(temperature, _room, session_id, tools=tools, url=url,
+                                                        model=model, explicit_params=explicit_params, resent=True)
+                        async for _chunk in _again_without_what_was_refused(max_tokens=_room, raised_from=None):
+                            yield _chunk
+                        return
                     friendly = _format_upstream_error(r.status_code, raw, target_url, model=model)
                     yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly, "raw": raw[:500]})}\n\n'
                     return
@@ -4350,6 +4410,13 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                     await _capture_run_config_async(temperature, max_tokens, session_id, tools=tools, url=url,
                                                     model=model, explicit_params=explicit_params, resent=True)
                     async for _chunk in _again_without_what_was_refused():
+                        yield _chunk
+                    return
+                if raised_from and _room_refused(target_url, model, r.status_code, raw, payload, raised_from):
+                    _room = _sent_length(payload)
+                    await _capture_run_config_async(temperature, _room, session_id, tools=tools, url=url,
+                                                    model=model, explicit_params=explicit_params, resent=True)
+                    async for _chunk in _again_without_what_was_refused(max_tokens=_room, raised_from=None):
                         yield _chunk
                     return
                 _note_unloadable(target_url, model, r.status_code, raw)

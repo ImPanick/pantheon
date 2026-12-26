@@ -369,3 +369,128 @@ def test_copilots_smaller_windows_are_not_raised(monkeypatch):
     monkeypatch.setattr(model_context, "_admin_set_window", lambda *_a: 0)
     model_context._context_cache.clear()
     assert model_context.get_context_length("https://api.githubcopilot.com", "claude-sonnet-4.6") == 200_000
+
+
+# ── several at once, and what a refusal does not say ────────────────────────
+
+
+class Slow(Provider):
+    """Answers after a moment, as a network does, so calls overlap."""
+
+    async def later(self, request):
+        await asyncio.sleep(0.05)
+        return self(request)
+
+
+def _overlapping(monkeypatch, provider):
+    monkeypatch.setattr(llm_core, "_client_for",
+                        lambda _u: httpx.AsyncClient(transport=httpx.MockTransport(provider.later)))
+
+
+def _together(*calls):
+    async def go():
+        return await asyncio.gather(*calls, return_exceptions=True)
+    return asyncio.run(go())
+
+
+def _q(i):
+    return [{"role": "user", "content": f"question {i}"}]
+
+
+def test_calls_already_on_their_way_are_answered_too(monkeypatch):
+    """A research step sends several at once; each was refused before any of
+    them had taught the rule."""
+    _overlapping(monkeypatch, Slow(_kimi))
+    assert _together(*[llm_core.llm_call_async(UNKNOWN, "newlab-1", _q(i), temperature=0.3)
+                       for i in range(4)]) == ["yes"] * 4
+
+    rules.forget()
+
+    async def stream(i):
+        return "".join([c async for c in llm_core.stream_llm(UNKNOWN, "newlab-1", _q(i), temperature=0.3)])
+    for got in _together(*[stream(i) for i in range(3)]):
+        assert "event: error" not in got and "yes" in got
+
+
+def test_replies_cut_in_their_reasoning_are_each_asked_again(monkeypatch):
+    _overlapping(monkeypatch, Slow(reasons=900))
+    assert _together(*[llm_core.llm_call_async(UNKNOWN, "newlab-1", _q(i), max_tokens=20)
+                       for i in range(3)]) == ["yes"] * 3
+
+
+@pytest.mark.parametrize("says", [
+    "'max_tokens' is too large: {n}. This model's maximum context length is 8192 tokens "
+    "and your request has 50 input tokens ({n} > 8192 - 50).",
+    "`max_tokens` must be less than or equal to `8192`, the maximum value for `max_tokens` for this model is less.",
+    "The reply length is not acceptable.",
+])
+@pytest.mark.parametrize("door", ["async", "sync"])
+def test_a_server_with_less_room_than_that_still_answers(serve, door, says):
+    """Room to reason is a request, not a fact: a small server refuses it, and
+    what it can serve is asked for instead, now and from then on."""
+    provider = serve(Provider(lambda b: says.format(n=b["max_tokens"]) if (b.get("max_tokens") or 0) > 8192 else None,
+                              reasons=300))
+    for asked in (1000, 4000):
+        llm_core._response_cache.clear()
+        assert _ask(door, UNKNOWN, "newlab-1", max_tokens=asked) == "yes"
+    llm_core._response_cache.clear()
+    _ask(door, UNKNOWN, "newlab-1", max_tokens=20)   # empty at worst, never an error
+    before = len(provider.seen)
+    llm_core._response_cache.clear()
+    assert _ask(door, UNKNOWN, "newlab-1", max_tokens=2000) == "yes"
+    assert len(provider.seen) - before == 1, "refused once, not every time"
+
+
+@pytest.mark.parametrize("model", ["gpt-35-turbo", "gpt-35-turbo-16k", "azure/gpt-35-turbo", "gpt-41", "gpt-41-mini"])
+def test_a_version_written_without_its_dot_is_not_a_new_one(model):
+    assert not rules.openai_takes_max_completion_tokens(model)
+    assert rules.with_reasoning_room("https://x", model, "openai", 200) == 200
+
+
+def test_a_server_older_than_the_new_length_field(serve):
+    serve(Provider(lambda b: "Unrecognized request argument supplied: max_completion_tokens"
+                   if "max_completion_tokens" in b else None))
+    assert _ask("async", UNKNOWN, "o3-mini", max_tokens=200) == "yes"
+
+
+def test_a_server_that_takes_neither_length_field_is_not_asked_forever(serve):
+    provider = serve(Provider(lambda b: "Unrecognized argument: max_completion_tokens, max_tokens not supported"))
+    with pytest.raises(Exception):
+        _ask("async", UNKNOWN, "o3-mini", max_tokens=200)
+    assert len(provider.seen) <= 6
+
+
+def _learn(text, **payload):
+    rules.forget()
+    payload = payload or {"temperature": 0.3, "top_p": 0.9, "max_tokens": 100}
+    return rules.learn_from_refusal("https://x", "m", 400, text, payload), set(rules.learned("https://x", "m"))
+
+
+def test_a_refusal_about_something_else_that_reads_the_request_back():
+    for text in ('{"error":"tools are not supported by this model","request":{"model":"m","temperature":0.3,"top_p":0.9}}',
+                 "This model does not support image input. (params: temperature=0.3, top_p=0.9)"):
+        assert _learn(text) == (False, set())
+    assert _learn("newlab does not support parameters: {'temperature': 0.3}, for model=m")[1] == {"temperature"}
+
+
+def test_either_or_leaves_one():
+    assert _learn("`temperature` and `top_p` cannot both be specified for this model.")[1] == {"top_p"}
+
+
+def test_a_refusal_that_hangs_on_the_request_is_not_held_against_the_model(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(rules.time, "monotonic", lambda: now[0])
+    assert _learn("`temperature` may only be set to 1 when thinking is enabled.")[1] == {"temperature"}
+    now[0] += rules.CONDITIONAL_FOR_S + 1
+    assert not rules.learned("https://x", "m")
+    assert _learn("`temperature` is deprecated for this model.")[1] == {"temperature"}
+    now[0] += rules.CONDITIONAL_FOR_S + 1
+    assert rules.learned("https://x", "m")
+    now[0] += rules.LEARNED_FOR_S   # another model may stand there by now
+    assert not rules.learned("https://x", "m")
+
+
+@pytest.mark.parametrize("model,fixed", [("kimi-k2.5-0127", True), ("kimi-k2.6-0301-preview", True),
+                                         ("kimi-k2-0905-preview", False), ("kimi-k2.50", False)])
+def test_a_dated_kimi(model, fixed):
+    assert rules.kimi_fixes_sampling(model) is fixed

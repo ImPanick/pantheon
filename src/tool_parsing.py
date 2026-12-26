@@ -14,6 +14,7 @@ import re
 from typing import List, Optional, Tuple
 
 from src.agent_tools import ToolBlock, TOOL_TAGS
+from src.text_helpers import strip_closed_think_blocks
 from src.tool_security import BUILTIN_EMAIL_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -2309,26 +2310,46 @@ _EXPLICIT_CALL_OPEN_RE = re.compile(
 )
 
 
+# What stands after the opener of a call somebody meant: a tool's name in the
+# tag itself, or a body of JSON or tags. Not "tags wrap it", not "{...}".
+_CALL_NAMED_RE = re.compile(r"""=?[^<>\n]{0,200}?(?:(?<=function)=|\bname\s*=)\s*["']?[\w.:-]+""")
+_CALL_BODY_RE = re.compile(r"""(?:[^<>\n]{0,200}>)?\s*(?:[\w.:-]{1,64}\s*)?(?:[{\[]\s*[{\[]?\s*["'\w}]|<\s*/?[a-zA-Z｜])""")
+_EXAMPLE_RE = re.compile(r"^(~{3,}+)[^\n]*\n[\s\S]*?(?:^\1|\Z)|^(?: {4}|\t)[^\n]*", re.MULTILINE)
+
+
+def _went_on(tail: str) -> bool:
+    """A paragraph of words after unclosed markup: it was an example."""
+    last = re.split(r"\n[ \t]*\n", tail.rstrip())
+    return len(last) > 1 and bool(re.search(r"\w", last[-1])) and not re.search(r"[{}<>\[\]]", last[-1])
+
+
 def unread_call_in_text(text: str) -> bool:
     """`B2940`. Whether a reply that made no call ends on one nobody could read.
 
     A model with no structured channel writes its calls as markup. One with a
     slip in its JSON, or cut off part way, makes no block, and
     `strip_tool_blocks` takes the markup off the screen, so what was left was
-    an empty reply. Asked only when `parse_tool_blocks` found nothing. Markup
-    inside a fence or inline code is an example, and so is markup with prose
-    after it."""
-    outside = _FENCE_OR_CODE_SPAN_RE.sub(" ", text or "")
+    an empty reply. Asked only when `parse_tool_blocks` found nothing.
+
+    Words about markup are not a call: a reply asked again for nothing is said
+    twice. So it has to look like a call (`_CALL_BODY_RE`), stand outside code
+    and finished reasoning, and be the last thing in the reply."""
+    outside = strip_closed_think_blocks(text or "")
+    outside = _FENCE_OR_CODE_SPAN_RE.sub(" ", _EXAMPLE_RE.sub(" ", outside))
     opened = None
-    for opened in _EXPLICIT_CALL_OPEN_RE.finditer(outside):
-        pass
+    for hit in _EXPLICIT_CALL_OPEN_RE.finditer(outside):
+        rest = outside[hit.end() - (1 if hit.group().endswith("=") else 0): hit.end() + 600]
+        named = hit.group().endswith("=") or _CALL_NAMED_RE.match(rest)
+        cut = not rest.strip(" \n>") and not outside[:hit.start()].rstrip(" ").rpartition("\n")[2]
+        if named or cut or _CALL_BODY_RE.match(rest):
+            opened = hit
     if opened is None:
         return False
     after = opened.end()
     closed = False
     for m in _EXPLICIT_CALL_CLOSE_RE.finditer(outside, after):
         after, closed = m.end(), True
-    return not closed or not outside[after:].strip()
+    return not (outside[after:].strip() if closed else _went_on(outside[after:]))
 
 
 def strip_tool_blocks(text: str, skip_fenced: bool = False) -> str:

@@ -43,7 +43,7 @@ import re
 from contextlib import contextmanager
 from typing import Dict, Iterator, List, Optional
 
-from src.model_request_rules import claude_version
+from src.model_request_rules import GPT_NEW, claude_version
 
 AUTO = "auto"
 LEVELS = ("low", "medium", "high", "extra", "max")
@@ -135,7 +135,7 @@ def _claude_native(model: str) -> Optional[Dict[str, str]]:
     return native
 
 
-_OPENAI_REASONING_RE = re.compile(r"^(?:openai/)?(?:o\d(?:[-_].*)?|gpt-(?:[5-9]|\d\d)(?:[.\-_:].*)?)$")
+_OPENAI_REASONING_RE = re.compile(r"^(?:openai/)?(?:o\d(?:[-_].*)?|" + GPT_NEW + r"(?:[.\-_:].*)?)$")
 _THREE = {"low": "low", "medium": "medium", "high": "high", "extra": "high", "max": "high"}
 
 

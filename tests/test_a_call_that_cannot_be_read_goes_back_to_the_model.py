@@ -144,6 +144,11 @@ def test_a_good_call_beside_a_broken_one_runs_and_the_model_hears_of_both(monkey
     '<tool_call>{"name":"bash","arguments":{"command":"ls -la',
     '<invoke name="bash"><parameter name="command">ls',
     '<function=bash>{"command":"ls",}</function>',
+    'Let me look.\n<tool_call>\n{"name": "bash", "arguments": {"command": "ls"',
+    '[TOOL_CALLS]bash{"command": "ls",}',
+    '[TOOL_CALLS] [{"name": "bash", "arguments": {"command": "ls",}}]',
+    '<think>I should list it.</think>\n<tool_call>{"name":"bash",}</tool_call>',
+    'I will list it.\n<tool_call>',
 ])
 def test_a_call_written_in_the_text_is_handed_back_too(monkeypatch, text):
     assert parse_tool_blocks(text) == [] and unread_call_in_text(text)
@@ -159,9 +164,24 @@ def test_a_call_written_in_the_text_is_handed_back_too(monkeypatch, text):
     "Models write calls as `<tool_call>{...}</tool_call>`.",
     "Like this:\n```\n<tool_call>{\"name\":\"x\",}\n```",
     "The markup <tool_call>{…}</tool_call> wraps a call, and the server parses it.",
+    "To call a tool, a Hermes model wraps its JSON in <tool_call> tags. That is the whole format.",
+    "Use the [TOOL_CALLS] token in Mistral templates; it is token id 9.",
+    "The WCF proxy calls <invoke method='x'/> and returns.",
+    "Hermes models emit <tool_call>{...}</tool_call>",
+    "Models end a turn with <tool_call>",
+    "~~~\n<tool_call>{\"name\":\"x\",}\n~~~\nDone.",
+    "Indented:\n\n    <tool_call>{\"name\":\"x\",}\n",
+    "<think>I might use <tool_call>{\"name\": but I know it.</think>The folder holds two files.",
+    "It starts <tool_call>{\"name\": \"x\"\n\nand the server waits for the rest.",
 ])
 def test_words_about_a_call_are_not_a_call(text):
     assert not unread_call_in_text(text)
+
+
+def test_an_answer_about_markup_is_said_once(monkeypatch):
+    answer = "A Hermes model wraps its JSON in <tool_call> tags. That is the whole format."
+    _events, _ran, requests = _drive(monkeypatch, [answer] * 5)
+    assert len(requests) == 1
 
 
 def test_the_reason_and_the_refusal_never_differ():

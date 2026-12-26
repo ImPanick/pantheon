@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from typing import Dict, Optional, Set, Tuple
 
 # ── names ───────────────────────────────────────────────────────────────────
@@ -43,7 +44,7 @@ _CLAUDE_OLD_RE = re.compile(
     r"claude[-_](\d)(?:[-_.](\d))?[-_](opus|sonnet|haiku)(?![a-z])")
 # A model *named* Claude, not one named after it: `anthropic/claude-opus-5` and
 # `us.anthropic.claude-opus-5-v1:0`, not `Qwen3-Claude-Opus-4.7-Distill`.
-_CLAUDE_NAME_RE = re.compile(r"^(?:[a-z]{2,6}\.)?(?:anthropic\.)?claude[-_.]")
+_CLAUDE_NAME_RE = re.compile(r"^(?:[a-z]{2,6}(?:-[a-z]{2,4})?\.)?(?:anthropic\.)?claude[-_.]")
 
 
 def _bare(model) -> str:
@@ -117,8 +118,11 @@ def claude_window(model) -> Optional[int]:
 
 # OpenAI's own ids. `gpt-4.5` is no reasoning model and still takes only
 # `max_completion_tokens`; `gpt-5-chat` and its kind answer without reasoning.
-_OPENAI_COMPLETION_RE = re.compile(r"(?:^|/)(?:o\d|gpt-4\.5|gpt-(?:[5-9]|\d\d))(?![0-9])")
-_OPENAI_REASONS_RE = re.compile(r"(?:^|/)(?:o\d|gpt-(?:[5-9]|\d\d))(?![0-9])(?!.*[-_.]chat)")
+# Azure writes 3.5 as `gpt-35-turbo` and some gateways 4.1 as `gpt-41`, so a
+# two-digit number is a version only from 10 to 29.
+GPT_NEW = r"gpt-(?:[5-9]|[12]\d)(?!\d)"
+_OPENAI_COMPLETION_RE = re.compile(r"(?:^|/)(?:o\d(?!\d)|gpt-4\.5(?!\d)|" + GPT_NEW + ")")
+_OPENAI_REASONS_RE = re.compile(r"(?:^|/)(?:o\d(?!\d)|" + GPT_NEW + r")(?!.*[-_.]chat)")
 
 
 def openai_takes_max_completion_tokens(model) -> bool:
@@ -129,7 +133,7 @@ def openai_reasons_first(model) -> bool:
     return bool(isinstance(model, str) and _OPENAI_REASONS_RE.search(model.lower()))
 
 
-_KIMI_RE = re.compile(r"^kimi-k(\d{1,2})(?:\.(\d))?(?:$|[-_:.])(?!\d)")
+_KIMI_RE = re.compile(r"^kimi-k(\d{1,2})(?:\.(\d)(?!\d))?(?:$|[-_:.])")
 
 
 def kimi_fixes_sampling(model) -> bool:
@@ -163,7 +167,24 @@ _OUT_OF_RANGE = re.compile(
 #: is about sits beside the words.
 _NEAR = 90
 
-_LEARNED: Dict[Tuple[str, str], Set[str]] = {}
+# A refusal that hangs on the rest of the request, not on the model alone.
+_CONDITIONAL = re.compile(r"\b(?:when|while|if|unless|together|with (?:extended )?thinking)\b|cannot both|can't both|both\b", re.I)
+_BOTH = re.compile(r"\bboth\b|only one of", re.I)
+
+# `"temperature": 0.3`, `temperature=0.3`: a request read back, not a sentence
+# about the field; unless it lists what is not supported, as LiteLLM does.
+_READ_BACK = re.compile(r"[\s\\'\"`]*[:=]\s*(?:-?\d|null|true|false|none)", re.I)
+_LISTED = re.compile(r"support\w*\s+(?:\w+\s+)?param\w*\s*:?\s*[\[{(][^\])]*$", re.I)
+
+#: How long a refusal is believed. A server can be given another model under the
+#: same name or a newer version, and a person can edit an endpoint: asking again
+#: costs one refused request. One that hung on the rest of the request is kept
+#: only for the request that goes again.
+LEARNED_FOR_S = 60 * 60.0
+CONDITIONAL_FOR_S = 30.0
+
+#: `(address, model)` -> field -> when it stops being believed (monotonic).
+_LEARNED: Dict[Tuple[str, str], Dict[str, float]] = {}
 _LOCK = threading.Lock()
 
 
@@ -187,6 +208,8 @@ def _refused_fields(text: str, sent) -> Set[str]:
         else:
             pattern = r"(?<![A-Za-z_])(?:" + "|".join(re.escape(n) for n in sorted(names)) + r")(?![A-Za-z_])"
         for hit in re.finditer(pattern, text):
+            if _READ_BACK.match(text, hit.end()) and not _LISTED.search(text[max(0, hit.start() - _NEAR): hit.start()]):
+                continue
             around = text[max(0, hit.start() - _NEAR): hit.end() + _NEAR]
             words = _NOT_TAKEN.search(around)
             if words and not (_OUT_OF_RANGE.search(around)
@@ -199,8 +222,9 @@ def _refused_fields(text: str, sent) -> Set[str]:
 def learn_from_refusal(target_url: str, model: str, status: int, body, payload) -> bool:
     """Remember the fields a 400 says this model does not take. True when the
     answer named one this request carried, so the request is worth sending again
-    (:func:`apply_learned` takes it out). A second refusal of the same request
-    teaches nothing new and is the caller's to report."""
+    (:func:`apply_learned` takes it out first, which is what ends it: the next
+    refusal cannot name it). True as well for a field another request learned a
+    moment ago: this one was already on its way with it."""
     if status not in (400, 422) or not isinstance(payload, dict):
         return False
     if isinstance(body, bytes):
@@ -209,32 +233,39 @@ def learn_from_refusal(target_url: str, model: str, status: int, body, payload) 
     if not text:
         return False
     refused = _refused_fields(text, [f for f in SAMPLING_FIELDS if f in payload])
-    # OpenAI: *"Unsupported parameter: 'max_tokens' is not supported with this
-    # model. Use 'max_completion_tokens' instead."* Only where the answer names
-    # the field to use: a model with no length field at all is not that.
-    if _LENGTH in payload and _LENGTH_NEW in text and _refused_fields(text, [_LENGTH]):
-        refused.add(_LENGTH)
-    if not refused:
-        return False
+    if len(refused) > 1 and _BOTH.search(text):   # either one is fine: the first stays
+        refused.discard(next(f for f in SAMPLING_FIELDS if f in refused))
+    key, now = _key(target_url, model), time.monotonic()
     with _LOCK:
-        known = _LEARNED.setdefault(_key(target_url, model), set())
-        if refused <= known:
-            return False
-        known |= refused
-    return True
+        known = _LEARNED.setdefault(key, {})
+        # OpenAI: *"Unsupported parameter: 'max_tokens' is not supported with
+        # this model. Use 'max_completion_tokens' instead."* Only where the
+        # answer names the field to use. And the other way round, for a server
+        # older than the new name; never back and forth.
+        if _LENGTH in payload and _LENGTH_NEW in text and known.get(_LENGTH_NEW, 0) <= now \
+                and _refused_fields(text, [_LENGTH]):
+            refused.add(_LENGTH)
+        elif _LENGTH_NEW in payload and known.get(_LENGTH, 0) <= now and _refused_fields(text, [_LENGTH_NEW]):
+            refused.add(_LENGTH_NEW)
+        lasts = CONDITIONAL_FOR_S if _CONDITIONAL.search(text) else LEARNED_FOR_S
+        for field in refused:
+            known[field] = max(known.get(field, 0), now + lasts)
+    return bool(refused)
 
 
 def learned(target_url: str, model: str) -> frozenset:
     """The fields this address has said `model` does not take."""
-    return frozenset(_LEARNED.get(_key(target_url, model), ()))
+    now = time.monotonic()
+    with _LOCK:
+        return frozenset(f for f, until in _LEARNED.get(_key(target_url, model), {}).items() if until > now)
 
 
 def apply_learned(payload: Dict, target_url: str, model: str) -> Dict:
     """Take out of `payload`, in place, what this address refused before."""
     for field in learned(target_url, model):
-        if field == _LENGTH:
-            if _LENGTH in payload:
-                payload[_LENGTH_NEW] = payload.pop(_LENGTH)
+        if field in (_LENGTH, _LENGTH_NEW):
+            if field in payload:
+                payload[_LENGTH_NEW if field == _LENGTH else _LENGTH] = payload.pop(field)
         elif field in payload:
             del payload[field]
     return payload
@@ -246,13 +277,22 @@ def apply_learned(payload: Dict, target_url: str, model: str) -> Dict:
 #: is a ceiling, not a target: a model that needs 40 tokens is billed for 40.
 REASONING_ROOM = 16_000
 
-_REASONS: Set[Tuple[str, str]] = set()
+#: What a model was given room for, where asking showed it: `REASONING_ROOM`, a
+#: smaller number its server stated, or 0 where the server takes no more than
+#: it was asked. Until then a name may say so (`reasons_in_the_reply`).
+_ROOM: Dict[Tuple[str, str], int] = {}
+
+# "supports at most 8192 completion tokens", "must be less than or equal to
+# `8192`", "the valid range of max_tokens is [1, 8192]".
+_STATED_CAP = re.compile(
+    r"(?:at most|less than or equal to|no more than|up to|maximum (?:value )?(?:of|is|allowed)|<=|≤|\[\s*[01]\s*,)"
+    r"\D{0,24}(\d{2,6})(?!\d)", re.I)
 
 
 def reasons_in_the_reply(target_url: str, model: str, provider: str) -> bool:
     """Whether this model's reasoning is counted against `max_tokens`: by name
     where the provider documents it, or because it has answered so."""
-    if _key(target_url, model) in _REASONS:
+    if _ROOM.get(_key(target_url, model)):
         return True
     if provider == "anthropic" or is_claude_name(model):
         return claude_thinks_first(model)
@@ -263,19 +303,35 @@ def with_reasoning_room(target_url: str, model: str, provider: str, asked):
     """`asked`, or the room a reasoning model needs to reach an answer that
     long. For a length Pantheon chose for a side call; a number a person set is
     their ceiling and is not passed here."""
-    if not asked or asked < 0 or asked >= REASONING_ROOM:
+    if not asked or asked < 0 or not reasons_in_the_reply(target_url, model, provider):
         return asked
-    return REASONING_ROOM if reasons_in_the_reply(target_url, model, provider) else asked
+    return max(asked, _ROOM.get(_key(target_url, model), REASONING_ROOM))
 
 
-def learn_reasoning(target_url: str, model: str, sent) -> bool:
-    """A reply cut at its length with nothing in it: this model spent `sent` on
-    reasoning. True when asking again with room is new."""
-    key = _key(target_url, model)
-    if not sent or sent >= REASONING_ROOM or key in _REASONS:
-        return False
-    _REASONS.add(key)
-    return True
+def give_room(payload: Dict, room: int) -> None:
+    """Set this payload's own length field, whatever it is called, to `room`."""
+    for field in (_LENGTH, _LENGTH_NEW, "max_output_tokens"):
+        if field in payload:
+            payload[field] = room
+
+
+def learn_room(target_url: str, model: str, room: int) -> None:
+    """Asked with `room`, this model answered."""
+    _ROOM[_key(target_url, model)] = room
+
+
+def room_refused(target_url: str, model: str, body, sent: int, asked: int, servable=None) -> int:
+    """The length to send instead, now that `sent`, which Pantheon had raised
+    from `asked`, came back refused: what the server says it can serve, or what
+    was asked. Kept, so the next side call is not refused as well."""
+    room = int(servable or 0)
+    if not room:
+        stated = [int(n) for n in _STATED_CAP.findall(str(body or ""))]
+        room = max((n for n in stated if n < sent), default=0)
+    if room <= asked:
+        room = 0
+    _ROOM[_key(target_url, model)] = room
+    return room or asked
 
 
 def cut_before_answering(data) -> bool:
@@ -290,7 +346,7 @@ def cut_before_answering(data) -> bool:
 
 
 def forget() -> None:
-    """Everything learned this run, dropped (a changed endpoint; tests)."""
+    """Everything learned this run, dropped (an endpoint was changed; tests)."""
     with _LOCK:
         _LEARNED.clear()
-        _REASONS.clear()
+        _ROOM.clear()

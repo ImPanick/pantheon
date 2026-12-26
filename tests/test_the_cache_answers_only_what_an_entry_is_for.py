@@ -48,11 +48,11 @@ def cache(apollo_db, monkeypatch):
     monkeypatch.setattr(roles, "model_name", lambda role, owner: "small")
     monkeypatch.setattr(roles, "all_local", lambda owner: True)
 
-    def entry(applies_when=COVERS, request="which invoices are unpaid"):
+    def entry(applies_when=COVERS, request="which invoices are unpaid", tools=("read_file",)):
         db = apollo_db()
         made = store.add_entry(
             db, "ada", "chat", applies_when=applies_when, request=request, answer="x" * 30,
-            embedding=[1.0, 0.0], parameters=[], code=CODE, root="solve", tools=[],
+            embedding=[1.0, 0.0], parameters=[], code=CODE, root="solve", tools=list(tools),
             source_tokens=500, embedder="e1", target_model="small")
         for _ in range(3):
             store.record_shadow(db, "ada", made, True, 3)
@@ -113,7 +113,33 @@ def test_the_same_words_inside_a_conversation_are_looked_at_with_it(cache, monke
     assert "Globex's books" in target.asked[0] and "Read them." in target.asked[0]
 
 
-@pytest.mark.parametrize("says", ["", "NO", "I think YES", "Maybe", "{}"])
+def test_an_answer_that_is_never_looked_up_is_asked_about_every_time(cache, monkeypatch):
+    """"What day is it today?" is the same words tomorrow."""
+    cache(tools=(), applies_when="asks what day it is", request="what day is it today")
+    target = Target()
+    assert _ask("what day is it today", target=target, monkeypatch=monkeypatch).startswith("The model")
+    asked = target.asked[0]
+    assert "was written on 20" in asked and "Today is" in asked and "can change with time" in asked
+
+
+@pytest.mark.parametrize("says", ["YES", "yes.", "**YES**", "YES!", "Answer: YES", "<think>Same thing.</think>\nYES"])
+def test_a_yes_said_another_way_is_one(cache, monkeypatch, says):
+    cache()
+    target = Target("unpaid ones?", says=says)
+    assert _ask("unpaid ones?", target=target, monkeypatch=monkeypatch).startswith("Unpaid:")
+
+
+def test_a_model_that_must_reason_has_room_to_say_yes(cache, monkeypatch):
+    cache()
+    given = []
+
+    async def call(role, owner, messages, max_tokens=0, **kw):
+        given.append(max_tokens)
+        return "YES" if max_tokens >= 300 else ""
+    assert _ask("unpaid ones?", target=call, monkeypatch=monkeypatch).startswith("Unpaid:"), given
+
+
+@pytest.mark.parametrize("says", ["", "NO", "I think YES", "Maybe", "{}", "Yesterday", "<think>YES</think>NO", "<think>YES"])
 def test_anything_but_a_plain_yes_is_a_no(cache, monkeypatch, says):
     cache()
     target = Target("unpaid ones?", says=says)
