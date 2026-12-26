@@ -133,7 +133,7 @@ def forget(owner: Optional[str] = None) -> None:
 
 def _install_names() -> List[str]:
     from src import networks as N
-    return [n.name for n in N.declared_networks(include_disabled=True, person=False)]
+    return [n.name for n in N.install_networks(include_disabled=True)]
 
 
 def validate(db, owner: Optional[str], value: Any) -> List[str]:

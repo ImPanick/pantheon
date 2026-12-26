@@ -213,18 +213,15 @@ def _person_raw(owner: Optional[str] = None) -> List[Dict[str, Any]]:
         return []
 
 
-def declared_networks(*, include_disabled: bool = False, person: bool = True,
-                      owner: Optional[str] = None) -> List[Network]:
-    """Every network the operator has named — and, inside a person's run with
-    per-person networks on, that person's own after them (`B1475`; the
-    install's first, so its names win a tie). Empty out of the box.
-    `person=False` is the install's list alone; `owner` names the person when
-    no run is bound (a route checking a task's scope as its owner sees it)."""
+def install_networks(*, include_disabled: bool = False) -> List[Network]:
+    """The networks an admin declared for everyone. Read from settings alone, so
+    it is safe to ask on the event loop."""
+    return _built(_raw_networks(), include_disabled)
+
+
+def _built(rows, include_disabled: bool, person: bool = False) -> List[Network]:
     out = []
-    sources = [(raw, False) for raw in _raw_networks()]
-    if person:
-        sources += [(raw, True) for raw in _person_raw(owner)]
-    for raw, mine in sources:
+    for raw in rows:
         if not isinstance(raw, dict) or not str(raw.get("name") or "").strip():
             continue
         net = Network(
@@ -234,12 +231,21 @@ def declared_networks(*, include_disabled: bool = False, person: bool = True,
             trust=raw.get("trust") or DEFAULT_TRUST,
             enabled=raw.get("enabled", True),
             notes=raw.get("notes") or "",
-            person=mine,
+            person=person,
             **_zone_fields(raw),
         )
         if net.enabled or include_disabled:
             out.append(net)
     return out
+
+
+def declared_networks(*, include_disabled: bool = False, owner: Optional[str] = None) -> List[Network]:
+    """Every network the operator has named — and, inside a person's run with
+    per-person networks on, that person's own after them (`B1475`; the
+    install's first, so its names win a tie). Empty out of the box.
+    `install_networks` is the install's list alone; `owner` names the person when
+    no run is bound (a route checking a task's scope as its owner sees it)."""
+    return install_networks(include_disabled=include_disabled) + _built(_person_raw(owner), include_disabled, person=True)
 
 
 def _zone_fields(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -279,7 +285,7 @@ def untrusted_network_of(*hosts: str) -> Optional[str]:
 def oob_networks() -> List[Network]:
     """`B2790`. The out-of-band networks an admin declared. Never a person's
     own: they close every shell on the install (`src/oob.py`)."""
-    return [n for n in declared_networks(person=False) if n.trust == OOB]
+    return [n for n in install_networks() if n.trust == OOB]
 
 
 def closed_ranges() -> List[str]:
@@ -288,7 +294,7 @@ def closed_ranges() -> List[str]:
     (`workstation/netrules.clean_closed`). An admin's alone: the kernel holds
     them for everyone."""
     out: List[str] = []
-    for net in (n for n in declared_networks(person=False) if n.trust == OOB or (n.apart and not n.apollo)):
+    for net in (n for n in install_networks() if n.trust == OOB or (n.apart and not n.apollo)):
         out += [str(c) for c in net.cidrs]
         for host in net.hosts:
             with contextlib.suppress(ValueError):
