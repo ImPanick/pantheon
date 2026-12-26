@@ -12,9 +12,11 @@ import asyncio
 import threading
 import time
 
+from tests.helpers.fresh_import import import_app_in_this_test
+
 
 def test_there_is_a_thread_for_other_work_while_many_wait(monkeypatch):
-    import app as app_module
+    app_module = import_app_in_this_test(monkeypatch)
     order, waits = [], threading.Event()
 
     async def note(what):
