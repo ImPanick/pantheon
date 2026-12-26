@@ -9167,8 +9167,14 @@ async def stream_agent_loop(
             # screen keeps doing what it does (`P22-16`).
             _allowed_tools is not None and tool_policy.outside_allowed("computer")
             and tool_policy.allowed_owner != AGENT_KIT):
-        _vm_said = (_vmr.standing(_persons_messages(messages)) if vm_hold is None
-                    else _vmr.Standing(_vmr.Hold(vm_hold), fresh=True))
+        if vm_hold is None:
+            # In a thread, and the newest messages only, as the route reads them
+            # (`infra_words.person_words`): a long chat is a lot to read.
+            from src.infra_words import MESSAGES_READ
+            _vm_said = await asyncio.to_thread(
+                _vmr.standing, _persons_messages(messages)[-MESSAGES_READ:])
+        else:
+            _vm_said = _vmr.Standing(_vmr.Hold(vm_hold), fresh=True)
         if _vm_said.firm:
             _hold_to_the_vm(_vm_said)
         elif _vm_said.hold is _vmr.Hold.SOFT and disabled_tools.allows("computer"):

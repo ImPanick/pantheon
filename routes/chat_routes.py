@@ -2172,7 +2172,7 @@ def setup_chat_routes(
             return note_escalation(_escalations, why)
 
         auto_escalated = False
-        _tool_intent = _classify_tool_intent(message) if isinstance(message, str) else None
+        _tool_intent = await asyncio.to_thread(_classify_tool_intent, message) if isinstance(message, str) else None
         _workspace_agent_intent = False
         # `P7-01`. Whether a workspace promotion was allowed to switch the shell
         # on. Tracked rather than assumed, because the two sites below used to
