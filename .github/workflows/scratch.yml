@@ -41,8 +41,7 @@ jobs:
           ref: ${{ matrix.ref }}
           path: tree
       - run: |
-          cp bench/scripts/ops_suite.py bench/scripts/ops_world.py tree/scripts/
-          [ "${{ matrix.tree }}" = p1 ] || cp bench/scripts/ops_switches.py tree/scripts/
+          diff bench/scripts/ops_suite.py tree/scripts/ops_suite.py && echo the same ruler
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.14"
