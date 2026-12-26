@@ -840,8 +840,8 @@ FUNCTION_TOOL_SCHEMAS = [
                 "change; remove (asks them). Give only what they said: anything else waits for their yes. "
                 "Never a login: they link one on the Network page. read: a GET to a thing's web API, "
                 "signed in with its login. change: one plan across machines, which the person sees and "
-                "approves before it runs. zones: what the person drew (a DMZ, a lab, any zone) and what of it is "
-                "not in place, with how to plan it; only a plan they approve changes a zone's edge. "
+                "approves before it runs. zones: what the person drew and what of it is not in place, with how to "
+                "plan it; only a plan they approve changes a zone's edge. "
                 "Look first; never guess a command, a path or a port."
             ),
             "parameters": {

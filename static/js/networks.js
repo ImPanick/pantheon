@@ -476,7 +476,7 @@ async function savePerPerson(on) {
 
 const _OLD_GEAR = {
   '': 'Gear with no post-quantum key exchange is not signed in to. A serial cable always works.',
-  ssh: 'You may let one device at a time use today’s ordinary SSH. Someone who records that wire now could read the session, login included, once a large quantum computer exists.',
+  ssh: 'You may let one device at a time use today’s ordinary SSH. Someone who records that wire now could read everything on it, login included, once a large quantum computer exists.',
   clear: 'You may also let one device at a time use Telnet. Anyone on that network reads the login and everything typed, and can type along. Apollo changes nothing over it.',
 };
 

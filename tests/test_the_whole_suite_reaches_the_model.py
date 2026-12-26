@@ -174,11 +174,12 @@ def test_the_whole_builtin_set_costs_what_the_measurement_says():
     as the relationship the brief's number got wrong: a chars/4 estimate is
     more than 15% low against the product's own estimator. `B2572` moved
     the ceiling from 120,000 to 130,000 characters: the `collab` tool and
-    the arguments `board` was missing took it to 121,681 over 102 tools."""
+    the arguments `board` was missing took it to 121,681 over 102 tools. `B2801` moved it to 135,000: the
+    zones, consoles and rehearsals of `infrastructure` took it to 130,781."""
     chars = len(json.dumps(FUNCTION_TOOL_SCHEMAS))
     tokens = tool_schema_tokens(FUNCTION_TOOL_SCHEMAS)
     assert len(FUNCTION_TOOL_SCHEMAS) >= 74
-    assert 60_000 <= chars <= 130_000, chars
+    assert 60_000 <= chars <= 135_000, chars
     assert 18_000 <= tokens <= 40_000, tokens
     quarter = chars / 4
     assert tokens > quarter * 1.15, (
