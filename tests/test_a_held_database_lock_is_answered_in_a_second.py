@@ -303,7 +303,7 @@ def test_a_snapshot_leaves_out_the_live_sidecars_of_a_database_it_copied(tmp_pat
     assert (data / "app.db-wal").exists()
     (data / "notes.txt").write_text("kept")
     out = tmp_path / "snap.tar.gz"
-    backup.cmd_snapshot(SimpleNamespace(out=str(out), include_research=False,
+    backup.cmd_snapshot(SimpleNamespace(out=str(out), plain=True, include_research=False,
                                         include_attachments=False, pretty=False))
     live.close()
     with tarfile.open(out) as tar:

@@ -35,6 +35,7 @@ def _script() -> str:
         "import { installDom, installHtmlParsing, Node } from './dom.js';",
         "const document = installDom();",
         "installHtmlParsing();",
+        "const { NO_CHOICES, endsText, lastsOptions } = await import('./settings/tokenExpiry.js');",
         esc_source(),
         "const el = (id) => document.getElementById(id);",
         js_binding(src, "INTG_TYPES") + ";",
@@ -46,11 +47,12 @@ def _script() -> str:
         "async function renderList() { listed += 1; }",
         "globalThis.fetch = async (url, opts = {}) => {",
         "  if (String(url).endsWith('/api/tokens/profiles'))",
-        "    return { ok: true, status: 200, json: async () => ({ allowed_scopes: ['chat', 'metrics:read', 'todos:read'] }) };",
+        "    return { ok: true, status: 200, json: async () => ({ allowed_scopes: ['chat', 'metrics:read', 'todos:read'],",
+        "      days: { choices: [30, 90, 365, 0], default: 90, longest: 0 } }) };",
         "  if (String(url).endsWith('/api/tokens') && opts.method === 'POST') {",
         "    const f = Object.fromEntries(opts.body._d); posted.push(f);",
         "    return { ok: true, status: 200, json: async () => ({ id: 't1', name: f.name, token: 'pan_s3cret',",
-        "      scopes: f.scopes.split(',') }) };",
+        "      scopes: f.scopes.split(','), expires_at: '2027-03-25T12:00:00', expired: false }) };",
         "  }",
         "  return { ok: false, status: 404, json: async () => ({}) };",
         "};",
@@ -82,6 +84,13 @@ def _script() -> str:
 def drawn(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("tokenform")
     (tmp / "dom.js").write_text(_DOM)
+    # `B2741`: the form's "Lasts" menu, the real module.
+    (tmp / "settings").mkdir()
+    (tmp / "workbench").mkdir()
+    (tmp / "ui.js").write_text(esc_source() + "\nexport default { esc };\n")
+    js = ROOT / "static" / "js"
+    shutil.copy(js / "settings" / "tokenExpiry.js", tmp / "settings")
+    shutil.copy(js / "workbench" / "refusal.js", tmp / "workbench")
     return _run(tmp, "", _script())
 
 
@@ -102,9 +111,10 @@ def test_a_name_and_scopes_mint_a_token_shown_once(drawn):
     """The row's `Verify:` — Add Integration → API token → a name and scopes →
     the token shown once."""
     created = drawn["created"]
-    assert created["posted"] == [{"name": "grafana scrape", "scopes": "metrics:read"}]
+    assert created["posted"] == [{"name": "grafana scrape", "scopes": "metrics:read",
+                                  "expires_in_days": "90"}]
     assert created["shown"] == "pan_s3cret"
     assert created["revealed"] == "flex"
-    assert "metrics:read" in created["msg"]
+    assert "metrics:read" in created["msg"] and "works until" in created["msg"]
     assert created["listed"] == 1, "the new row appears in the list"
     assert drawn["reopened"] == {"shown": "", "revealed": "none"}

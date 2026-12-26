@@ -73,6 +73,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from core.database import SessionLocal
+from src.audit_context import note_gate
 from src.auth_helpers import get_current_user, request_is_a_person
 from src import workflow_store as store
 from src.workflow_store import WorkflowRefused
@@ -832,8 +833,11 @@ def setup_workflow_routes(task_scheduler) -> APIRouter:
                 wf = store.owned_workflow(db, workflow_id, user)
                 trigger = store.require_trigger(db, wf)
                 found = admin_only_action_of(db, trigger)
-                if found and not owner_has_admin_task_privileges(user):
-                    raise WorkflowRefused(403, admin_refusal_message(found))
+                if found:
+                    may = owner_has_admin_task_privileges(user)
+                    note_gate("admin", may)   # `B2745`
+                    if not may:
+                        raise WorkflowRefused(403, admin_refusal_message(found))
                 return trigger.id
             finally:
                 db.close()
@@ -888,8 +892,11 @@ def setup_workflow_routes(task_scheduler) -> APIRouter:
                 if run is None:
                     raise WorkflowRefused(404, "No such run of this workflow.")
                 found = admin_only_action_of(db, trigger)
-                if found and not owner_has_admin_task_privileges(user):
-                    raise WorkflowRefused(403, admin_refusal_message(found))
+                if found:
+                    may = owner_has_admin_task_privileges(user)
+                    note_gate("admin", may)   # `B2745`
+                    if not may:
+                        raise WorkflowRefused(403, admin_refusal_message(found))
                 return trigger.id, store.plan_retry(db, wf, trigger, run, node_id=node_id or None)
             finally:
                 db.close()

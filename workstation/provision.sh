@@ -266,14 +266,16 @@ packages_apt() {
     # shellcheck disable=SC2086 # the list is words on purpose
     apt-get install -y --no-install-recommends $PACKAGES
     # Firefox from Mozilla's own repository: Ubuntu's `firefox` is a snap
-    # wrapper, and snapd does not run in a container. The pin keeps apt from
-    # ever preferring the wrapper. Mozilla's key is committed, not fetched
+    # wrapper, and snapd does not run in a container. The first pin prefers
+    # Mozilla's; the second refuses the wrapper, so a build that cannot reach
+    # Mozilla stops here instead of shipping a Firefox that does not start
+    # (`B2755`: it did, saying nothing). Mozilla's key is committed, not fetched
     # (`firefox/packages.mozilla.org.asc`, fingerprint 35BAA0B3…15A3).
     install -d -m 0755 /etc/apt/keyrings
     install -m 0644 "$HERE/firefox/packages.mozilla.org.asc" /etc/apt/keyrings/packages.mozilla.org.asc
     printf 'Types: deb\nURIs: https://packages.mozilla.org/apt\nSuites: mozilla\nComponents: main\nSigned-By: /etc/apt/keyrings/packages.mozilla.org.asc\n' \
         > /etc/apt/sources.list.d/mozilla.sources
-    printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' \
+    printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n\nPackage: firefox\nPin: release o=Ubuntu\nPin-Priority: -1\n' \
         > /etc/apt/preferences.d/mozilla
     apt-get update
     apt-get install -y --no-install-recommends firefox

@@ -378,6 +378,22 @@ export const SETTINGS_PANELS = Object.freeze([
                'csv', 'compliance', 'soc 2'],
   }),
   definePanel({
+    id: 'audit',
+    icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h7"/><path d="M14 2v6h6"/><path d="M8 13h4M8 17h3"/><path d="m15 18 2 2 5-5"/></svg>',
+    label: 'Audit trail',
+    group: 'administration',
+    adminOnly: true,
+    // `B2745`, `B2747`. What was done here and by whom, whether anybody
+    // changed the record of it, and the SIEM it is sent to. An admin's and not
+    // an operator's: where the trail goes is the audited person's reach.
+    // `controller` stays 'settings' for the reason `networks` gives:
+    // `settings.js` activates it and lazy-imports `auditTrail.js`.
+    keywords: ['audit', 'audit trail', 'audit log', 'siem', 'syslog', 'splunk', 'hec',
+               'elasticsearch', 'opensearch', 'wazuh', 'graylog', 'qradar', 'sentinel',
+               'forward', 'forwarding', 'log server', 'who changed', 'admin changes',
+               'sign-ins', 'tamper', 'csv', 'compliance', 'hipaa', 'soc 2'],
+  }),
+  definePanel({
     id: 'workstation',
     icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m7 8 3 2-3 2"/><path d="M12 12h4"/></svg>',
     label: 'Workstation',

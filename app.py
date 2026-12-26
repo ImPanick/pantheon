@@ -74,6 +74,7 @@ from core.constants import (
 from core.database import SessionLocal, ApiToken
 from core.api_tokens import (
     bearer_credential as _bearer_credential,
+    is_expired as _token_expired,
     register_cache_invalidator as _register_token_cache_invalidator,
 )
 from core.middleware import (
@@ -478,7 +479,7 @@ def _is_auth_exempt(path: str, method: str) -> bool:
         return True
     return any(p.match(path) for p in AUTH_EXEMPT_PATTERNS)
 
-# In-memory token cache: prefix → list[(token_id, token_hash, owner, scopes)]. The DB
+# In-memory token cache: prefix → list[(token_id, token_hash, owner, scopes, expires_at)]. The DB
 # query was running on every API-bearer request and scanning bcrypt
 # checks linearly. With this cache, we hit the DB only when the cache
 # version bumps (token created/revoked) — see _token_cache_invalidate
@@ -495,13 +496,42 @@ _token_cache_version = 1
 _token_cache_built_version = 0
 
 
-def _token_cache_invalidate():
+# `B2756`. With more than one copy of Pantheon the map is one per copy, and a
+# token made or revoked on one was not made or revoked on the others: found by
+# booting two copies, where a revoked token went on answering on the copy that
+# had not heard. The copy that changes one says so on the line between them
+# (`src/bus.py`), and because that line can be off or down, a map on a shared
+# database is also read again after this many seconds.
+_TOKEN_CACHE_SHARED_MAX_AGE_S = 15.0
+_TOKENS_TOPIC = "tokens"
+_token_cache_built_at = 0.0
+
+
+def _token_cache_changed_elsewhere(_body=None, _origin: str = "") -> None:
     global _token_cache_version
     _token_cache_version += 1
 
 
+def _token_cache_invalidate():
+    _token_cache_changed_elsewhere()
+    from src import bus
+    bus.publish(_TOKENS_TOPIC, {"changed": True})
+
+
 def _token_cache_stale() -> bool:
-    return _token_cache_built_version != _token_cache_version
+    if _token_cache_built_version != _token_cache_version:
+        return True
+    from src import leader
+    return (not leader.alone()
+            and time.monotonic() - _token_cache_built_at > _TOKEN_CACHE_SHARED_MAX_AGE_S)
+
+
+def _listen_for_token_changes() -> None:
+    from src import bus
+    bus.on(_TOKENS_TOPIC, _token_cache_changed_elsewhere)
+
+
+_listen_for_token_changes()
 app.state.invalidate_token_cache = _token_cache_invalidate
 # Same setter, reachable without a `Request`. Routes keep using
 # `app.state.invalidate_token_cache` exactly as before; the agent's tool
@@ -550,9 +580,9 @@ def _bcrypt_match_bearer_token(raw_token: str, candidates):
 
 def _refresh_token_cache():
     """Rebuild the prefix→[(id,hash)] map from the DB."""
-    global _token_cache_built_version
+    global _token_cache_built_version, _token_cache_built_at
     from collections import defaultdict
-    building = _token_cache_version
+    building, started = _token_cache_version, time.monotonic()
     new_map = defaultdict(list)
     db = SessionLocal()
     try:
@@ -567,7 +597,8 @@ def _refresh_token_cache():
                 )
                 continue
             scopes = [s.strip() for s in (getattr(r, "scopes", "") or "chat").split(",") if s.strip()]
-            new_map[r.token_prefix].append((r.id, r.token_hash, owner_key, scopes))
+            new_map[r.token_prefix].append((r.id, r.token_hash, owner_key, scopes,
+                                            getattr(r, "expires_at", None)))
     finally:
         db.close()
     # Swap without an empty moment: the refresh runs in a thread while the
@@ -576,6 +607,7 @@ def _refresh_token_cache():
     for stale_prefix in [k for k in _token_cache if k not in new_map]:
         _token_cache.pop(stale_prefix, None)
     _token_cache_built_version = building
+    _token_cache_built_at = started
 
 # Headers that prove a request was forwarded by a proxy/tunnel (cloudflared,
 # nginx, Caddy, Tailscale Funnel, …). cloudflared connects to the app FROM
@@ -681,8 +713,15 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     # for that long, once per bearer-authenticated call.
                     hit = await _asyncio.to_thread(_bcrypt_match_bearer_token, raw_token, candidates)
                 if hit is not None:
-                    matched_id, _thash, matched_owner, matched_scopes = hit
+                    matched_id, _thash, matched_owner, matched_scopes, *_ends = hit
                     matched_scopes = matched_scopes or []
+                    # `B2741`. Asked of the clock on every request, since the
+                    # map it came from may be older than its end date. Said
+                    # plainly: whoever holds the token already knows it is one.
+                    if _ends and _token_expired(_ends[0]):
+                        return JSONResponse(status_code=401, content={
+                            "error": "This API token has expired. An admin can extend it or "
+                                     "make a new one in Settings, Integrations."})
                 if matched_id:
                     # Update last_used_at off the hot path. Doing it
                     # inline used to keep the request open across an
@@ -746,6 +785,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
             logger.warning("Could not set the routing cookie", exc_info=_e)
         return response
 
+# `B2745`: inside the sign-in check, so it knows who is asking. A change behind
+# an admin gate leaves a row in the admin audit (`src/audit_middleware.py`).
+from src.audit_middleware import AdminAuditMiddleware
+app.add_middleware(AdminAuditMiddleware)
 app.add_middleware(AuthMiddleware)
 # `B2463`: outside the sign-in check. With more than one copy, a request about tasks is
 # passed to the copy that runs them (`src/leader_forward.py`), which checks
@@ -1180,6 +1223,9 @@ app.include_router(setup_group_routes(auth_manager))
 # `B2554`: Admin > Access review, every share on this Pantheon.
 from routes.access_routes import setup_access_routes
 app.include_router(setup_access_routes(auth_manager))
+# `B2745`, `B2747`: the audit trail an admin reads, checks and sends to a SIEM.
+from routes.audit_routes import setup_audit_routes
+app.include_router(setup_audit_routes())
 # `B2555`. Each person's inbox: mentions and shares, pushed and mailed as
 # they choose, held through their quiet hours.
 from routes.notification_routes import setup_notification_routes
@@ -2307,6 +2353,12 @@ async def _startup_event():
     # runs it (the duties lease), or every copy would fire each alert.
     from src.telemetry_alerts import watch_loop as _telemetry_alert_watch_loop
     _as_leader(lambda: _telemetry_alert_watch_loop(auth_manager))
+
+    # `B2747`. The audit trails, sent on to every destination an admin gave;
+    # nothing where none is. One copy runs it (the duties lease), so rows go
+    # in order and once.
+    from src.audit_forward import forward_loop as _audit_forward_loop
+    _as_leader(_audit_forward_loop)
 
     # `B2667`. The listener a host's outbound runner dials, when
     # PANTHEON_RUNNER_PORT names a port; every copy listens, and the queue is

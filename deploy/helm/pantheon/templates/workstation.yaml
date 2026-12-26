@@ -63,6 +63,7 @@ spec:
       labels:
         {{- include "pantheon.selector" (dict "ctx" . "component" "workstation") | nindent 8 }}
     spec:
+      enableServiceLinks: false  # `B2752`, _helpers.tpl
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

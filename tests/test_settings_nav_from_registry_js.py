@@ -224,7 +224,7 @@ def test_every_tab_is_drawn_from_the_registry_in_the_registrys_order(sandbox):
     # `B2242`: + reasoning-cache, each person's own. `B2553`: + groups.
     # `B2554`: + access, an admin's. `B2555`: + notifications, everyone's.
     # `B2595`: + telemetry, an admin's. `B2660`: + hosts, each person's own.
-    assert len(buttons) == 29, f"expected twenty-nine tabs, drew {len(buttons)}"
+    assert len(buttons) == 30, f"expected thirty tabs, drew {len(buttons)}"
     assert all(b["hasIcon"] for b in buttons), "a tab lost its glyph"
 
 
@@ -276,6 +276,7 @@ def test_the_admin_tabs_still_carry_the_class_that_hides_them(sandbox):
                           "forge", "agents",  # `P24-15`: its two controls are admin settings
                           "voice",  # `B1718`: every control saves to `POST /api/auth/settings`
                           "access",  # `B2554`: every share on the instance, an admin's
+                          "audit",  # `B2745`: names every account, and where the trail is sent
                           "telemetry"}  # `B2595`: sources carry a credential
     for row in out["nav"]:
         if row.get("tab"):
@@ -349,7 +350,7 @@ def test_redrawing_the_nav_keeps_the_tab_you_were_on(sandbox):
         }));
     """ % json.dumps(_index_panel_ids()))
     assert out["active"] == ["appearance"]
-    assert out["count"] == 29, "a redraw duplicated the nav"  # `B2660`: + hosts; `B2595`: + telemetry; `B1229`: + forge; `P24-15`: + agents; `P25-02`: + git; `P27-03`: + vault; `B1475`: + my-networks; `B1718`: + voice; `B1730`: + conversation; `B2242`: + reasoning-cache; `B2553`: + groups; `B2554`: + access; `B2555`: + notifications
+    assert out["count"] == 30, "a redraw duplicated the nav"  # `B2745`: + audit; `B2660`: + hosts; `B2595`: + telemetry; `B1229`: + forge; `P24-15`: + agents; `P25-02`: + git; `P27-03`: + vault; `B1475`: + my-networks; `B1718`: + voice; `B1730`: + conversation; `B2242`: + reasoning-cache; `B2553`: + groups; `B2554`: + access; `B2555`: + notifications
 
 
 def test_a_missing_container_is_not_an_exception(sandbox):
@@ -406,7 +407,7 @@ def test_the_page_carries_the_container_and_no_hand_written_tab():
     assert 'data-settings-tab=' not in html, "a tab is still declared in the markup"
     # The panels are still markup, deliberately — that is the half the
     # self-check still has something to compare.
-    assert len(_index_panel_ids()) == 29  # `B2660`: + hosts; `B2595`: + telemetry; `P20-02`: + workstation; `B1229`: + forge; `P24-15`: + agents; `P25-02`: + git; `P27-03`: + vault; `B1475`: + my-networks; `B1718`: + voice; `B1730`: + conversation; `B2242`: + reasoning-cache; `B2553`: + groups; `B2554`: + access; `B2555`: + notifications
+    assert len(_index_panel_ids()) == 30  # `B2745`: + audit; `B2660`: + hosts; `B2595`: + telemetry; `P20-02`: + workstation; `B1229`: + forge; `P24-15`: + agents; `P25-02`: + git; `P27-03`: + vault; `B1475`: + my-networks; `B1718`: + voice; `B1730`: + conversation; `B2242`: + reasoning-cache; `B2553`: + groups; `B2554`: + access; `B2555`: + notifications
 
 
 def test_the_generated_nav_has_the_css_it_needs():
