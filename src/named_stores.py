@@ -21,17 +21,19 @@ import logging
 import os
 import shutil
 import sqlite3
-from contextlib import nullcontext
 from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
+
+from core.shared_store import holding as hold_file
 
 logger = logging.getLogger(__name__)
 
 
 class _JsonStore(NamedTuple):
+    """A file held with `hold_file` by its own module and here, for a read, a
+    change and a write: no thread or other copy of Pantheon writes in between."""
     label: str
     path: str
     lists: Tuple[str, ...]       # the keys whose lists hold the rows; () when the file is one list
-    lock: Any
     word: Optional[str] = None   # a second field spelled from the name (`_owner_word`)
 
 
@@ -40,12 +42,11 @@ def _json_stores() -> List[_JsonStore]:
     from src import integrations, web_push, workstation_mcp
     from src.constants import SKILLS_DIR
     return [
-        _JsonStore("service connections", integrations.DATA_FILE, (), nullcontext()),
-        _JsonStore("notification devices", web_push.SUBSCRIPTIONS_FILE, ("subscriptions",), web_push._lock),
+        _JsonStore("service connections", integrations.DATA_FILE, ()),
+        _JsonStore("notification devices", web_push.SUBSCRIPTIONS_FILE, ("subscriptions",)),
         _JsonStore("skill groups", os.path.join(SKILLS_DIR, skill_collections.COLLECTIONS_FILENAME),
-                   ("packages", "groups", "replaced"), skill_collections._LOCK),
-        _JsonStore("servers sent to an admin", workstation_mcp._sent_path(), (),
-                   workstation_mcp._SENT_LOCK, "owner_word"),
+                   ("packages", "groups", "replaced")),
+        _JsonStore("servers sent to an admin", workstation_mcp._sent_path(), (), "owner_word"),
     ]
 
 
@@ -145,7 +146,7 @@ def erase(keys: List[str]) -> Dict[str, int]:
     out: Dict[str, int] = {}
     for store in _json_stores():
         try:
-            with store.lock:
+            with hold_file(store.path):
                 data, n = _read(store), 0
                 for rows in _lists(store, data):
                     kept = [r for r in rows if not _owned_by(r, keys)]
@@ -192,7 +193,7 @@ def rename(old: str, new: str) -> None:
     from src.workstation_mcp import _owner_word
     for store in _json_stores():
         try:
-            with store.lock:
+            with hold_file(store.path):
                 data, moved = _read(store), 0
                 for rows in _lists(store, data):
                     for row in rows:
