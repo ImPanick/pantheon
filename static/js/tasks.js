@@ -26,6 +26,8 @@ import {
   _builtinActions, _edgeWhenLabel, _localTimeToUtc, _zonePlace, _zoneDrawable,
   DAYS_OF_WEEK,
 } from './tasks/taskFields.js';
+import { scheduleKinds } from './tasks/scheduleKinds.js';   // `B3021`
+import { DOORS, whenLine, waysButton } from './doors.js';   // `B3020`
 import { bindMenuDismiss, dismissOrRemove, registerMenuDismiss } from './escMenuStack.js';
 import backStack from './backStack.js';   // `P23-01`
 import { PLAY_GLYPH, playIcon, stopIcon, WORKFLOW_GLYPH } from './icons.js';
@@ -1213,11 +1215,36 @@ const _TASK_PRESETS = [
   { label: 'Action on schedule',    desc: 'Run tidy/cleanup on a timer',                  taskType: 'action',   triggerType: 'schedule' },
   { label: 'Action on event',       desc: 'Run tidy/cleanup every N chats or messages',   taskType: 'action', triggerType: 'event' },
   { label: 'Webhook triggered',     desc: 'Trigger via external HTTP call',               taskType: 'llm',      triggerType: 'webhook' },
+  // `B3021`. The scheduler's other work, made in the same form.
+  { label: 'Agent on schedule',     desc: 'One of the agents, doing its job on its own',  kind: 'agent' },
+  { label: 'Workflow',              desc: 'Several steps in a row, drawn in the Workbench', kind: 'workflow' },
+  { label: 'Apollo’s check-ins',    desc: 'When Apollo briefs you, and its quiet hours',  kind: 'checkins' },
 ];
+
+/** `B3021`. The kinds beside the task's own, for the tools this person has. */
+function _moreKinds() {
+  const openBench = (opts) => {
+    const from = _open ? 'tasks-modal' : undefined;
+    if (from) backStack.noteOpener('workbench-modal', from);
+    return import('./workbench/workbench.js')
+      .then((wb) => wb.openWorkbench({ room: 'automations', describeTrigger: _scheduleLabel, from, ...opts }))
+      .catch(() => uiModule.showError('The Workbench did not load. Reload the page and try again.'));
+  };
+  return scheduleKinds({
+    say: (text) => uiModule.showToast(text),
+    done: () => _formSaved(),
+    cancel: () => { _formDirty = false; _switchTab('tasks'); },
+    openWorkflow: (id) => openBench({ workflowId: id }),
+    describeWorkflow: (text) => openBench({ describe: text }),
+  });
+}
 
 // Icon for each preset, keyed off task/trigger type (24x24 stroke SVG).
 function _presetIcon(p) {
   const wrap = (inner) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.4;flex-shrink:0;">${inner}</svg>`;
+  if (p.kind === 'agent') return wrap('<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4"/><path d="M9 13h.01M15 13h.01"/>');
+  if (p.kind === 'workflow') return wrap('<rect x="3" y="3" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M6.5 9v5a3 3 0 0 0 3 3H14"/>');
+  if (p.kind === 'checkins') return wrap('<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2"/>');
   if (p.taskType === 'research') return wrap('<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>');
   if (p.taskType === 'action') return wrap('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10z"/>'); // sparkle
   if (p.triggerType === 'webhook') return wrap('<path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 0 1 0 10h-2"/><line x1="8" y1="12" x2="16" y2="12"/>'); // link
@@ -1234,7 +1261,7 @@ function _showPresetPicker() {
 
   let html = '<div class="admin-card" style="flex:1;display:flex;flex-direction:column;overflow:hidden;">';
   html += '<div style="display:flex;align-items:baseline;gap:8px;margin-bottom:2px;"><h2 style="margin:0;padding:0;line-height:1;">Add task</h2></div>';
-  html += '<p class="memory-desc" style="position:relative;top:4px;">Describe it, or pick a type below.</p>';
+  html += '<p class="memory-desc" style="position:relative;top:4px;">Describe it, or pick what should run.</p>';
   // flex-wrap + min-width:0 on the input lets the row collapse cleanly
   // on narrow modal widths instead of pushing the AI button past the
   // right edge. margin-left:-4px nudges the compose row 4px into the
@@ -1244,7 +1271,9 @@ function _showPresetPicker() {
     + '<button class="memory-toolbar-btn active" id="task-ai-btn" title="Draft a task from your words" style="white-space:nowrap;height:28px;flex:0 0 auto;"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-1px;margin-right:3px;"><path d="M12 0L14.59 8.41L23 12L14.59 15.59L12 24L9.41 15.59L1 12L9.41 8.41Z"/></svg>Draft it</button>'
     + '</div>';
   html += '<div class="memory-list" style="max-height:none;flex:1;gap:0px;margin-top:2px;padding-right:8px;">';
+  const offered = new Set(_moreKinds().map((k) => k.val));
   _TASK_PRESETS.forEach((p, i) => {
+    if (p.kind && !offered.has(p.kind)) return;   // its tool is switched off
     html += `<button class="memory-item task-card" data-idx="${i}" style="cursor:pointer;text-align:left;width:100%;font-family:inherit;">
       <div style="flex:1;min-width:0;">
         <div style="display:flex;align-items:center;gap:6px;">${_presetIcon(p)}<span class="memory-item-title" style="flex:1;position:relative;top:0px;">${p.label}</span></div>
@@ -1259,7 +1288,7 @@ function _showPresetPicker() {
   body.querySelectorAll('.memory-item[data-idx]').forEach(card => {
     card.addEventListener('click', () => {
       const p = _TASK_PRESETS[parseInt(card.dataset.idx, 10)];
-      _showForm(null, p.taskType, p.triggerType);
+      _showForm(null, p.taskType, p.triggerType, p.kind);
     });
   });
 
@@ -1285,7 +1314,7 @@ function _showPresetPicker() {
  * a save go back to the Tasks tab, after a save with the list refetched; and Esc
  * steps back to the Add tab's presets rather than closing the window.
  */
-function _showForm(existing, initTaskType, initTriggerType) {
+function _showForm(existing, initTaskType, initTriggerType, startKind = '') {
   const modal = document.getElementById('tasks-modal');
   if (!modal) return;
   const body = modal.querySelector('.modal-body');
@@ -1299,14 +1328,9 @@ function _showForm(existing, initTaskType, initTriggerType) {
   mountTaskFields(body, {
     task,
     tasks: _tasks,
-    onSaved: async () => {
-      _formDirty = false;
-      await _fetchTasks();
-      _switchTab('tasks');
-      const after = _afterSave;
-      _afterSave = null;
-      if (typeof after === 'function' && after !== _showPresetPicker) after();
-    },
+    onSaved: _formSaved,
+    moreKinds: task?.id ? [] : _moreKinds(),
+    startKind,
     onCancel: () => { _formDirty = false; _switchTab('tasks'); },
   });
 
@@ -1324,6 +1348,16 @@ function _showForm(existing, initTaskType, initTriggerType) {
   _trackFormEdits(body);
   _releaseLayers();
   _holdFormLayer();
+}
+
+/** Something was made or saved: back to the list, read again. */
+async function _formSaved() {
+  _formDirty = false;
+  await _fetchTasks();
+  _switchTab('tasks');
+  const after = _afterSave;
+  _afterSave = null;
+  if (typeof after === 'function' && after !== _showPresetPicker) after();
 }
 
 // `P23-01`. The Tasks window's two inner layers, on the Escape stack while
@@ -1347,8 +1381,17 @@ function _formMounted() {
 function _formChanges() {
   if (!_formMounted() || !_formDirty) return null;
   const m = document.getElementById('tasks-modal');
+  // `B3021`. A kind that is not the form's own has a button of its own, and
+  // check-ins are saved as they change: with nothing to press, nothing is lost.
+  const more = m.querySelector('.task-form[data-more]');
+  if (more) return _moreGo(more) ? { name: more.dataset.more === 'agent' ? 'This agent' : 'This workflow' } : null;
   const name = (m.querySelector('#task-form-name')?.value || '').trim();
   return { name: name || 'This task' };
+}
+
+/** `B3021`. The button that makes what is on show, when it is not a task. */
+function _moreGo(form) {
+  return form ? form.querySelector('.task-form-more .agents-primary, .task-form-more .memory-toolbar-btn.active') : null;
 }
 
 function _trackFormEdits(body) {
@@ -1381,7 +1424,7 @@ async function _askAboutForm(u, go) {
   // Save: the form's own Save, which goes back to the list when it works;
   // `go` runs after it (`onSaved`). A refused save keeps the form and says why.
   _afterSave = go;
-  document.getElementById('task-form-save')?.click();
+  (_moreGo(document.querySelector('#tasks-modal .task-form[data-more]')) || document.getElementById('task-form-save'))?.click();
   if (_formMounted() && !_formLayer) _holdFormLayer();
 }
 let _afterSave = null;
@@ -3288,6 +3331,7 @@ function _renderMainView() {
         <h2 style="margin:0;padding:0;line-height:1;position:relative;top:-4px;">Tasks <span id="tasks-head-count" class="memory-count" style="font-size:0.6em;opacity:0.6;font-weight:normal"></span></h2>
         <button class="memory-toolbar-btn" id="tasks-pause-all-btn" title="Pause all active tasks" style="margin-left:auto;">Pause all</button>
       </div>
+      <div class="door-line" id="tasks-door-line"></div>
       <div class="memory-toolbar">
         <div class="memory-category-filters" style="display:flex;align-items:center;gap:6px;">
           <select class="memory-sort-select" id="tasks-sort" aria-label="Sort tasks" title="Sort tasks" style="position:relative;top:-4px;width:86px;font-size:11px;height:24px;">
@@ -3309,6 +3353,13 @@ function _renderMainView() {
       <div id="tasks-list" class="memory-list" style="flex:1;gap:4px;position:relative;top:-4px;"></div>
     </div>
   `;
+
+  // `B3020`. When this is the page to use, and the ways it opens onto.
+  const doorLine = document.getElementById('tasks-door-line');
+  if (doorLine) {
+    doorLine.appendChild(whenLine(DOORS.schedule.when));
+    doorLine.appendChild(waysButton('schedule', 'memory-toolbar-btn'));
+  }
 
   const searchEl = document.getElementById('tasks-search');
   if (searchEl) searchEl.addEventListener('input', () => { _taskSearch = searchEl.value; _renderList(); });

@@ -649,7 +649,7 @@ def _check_programs(raw: Any, inputs: Tuple[Dict[str, Any], ...]) -> List[Dict[s
     restore of a postgres dump needs a postgres server, a sqlite one does not).
     A bare name is `{name: <it>}`."""
     _need(isinstance(raw, list) and bool(raw),
-          "“needs.programs” is a list of the programs the runbook runs, like [ffmpeg].")
+          "“needs.programs” is a list of the programs the playbook runs, like [ffmpeg].")
     _need(len(raw) <= PROGRAMS_MAX, f"“needs.programs” names more than {PROGRAMS_MAX} programs.")
     declared = {i["key"]: i for i in inputs}
     out: List[Dict[str, Any]] = []
@@ -786,8 +786,8 @@ def lint(fm: Dict[str, Any], runbook: str, *, source: str = "shipped", path: str
         _need("manage_memory" in tools, "“memory: shared” needs manage_memory among the tools.")
     company = _check_company(fm)
     body = (runbook or "").strip()
-    _need(len(body) >= 40, "The runbook under the frontmatter is empty — it is what the model is told to do.")
-    _need(len(body) <= RUNBOOK_MAX_CHARS, f"The runbook is longer than {RUNBOOK_MAX_CHARS} characters.")
+    _need(len(body) >= 40, "The playbook under the frontmatter is empty — it is what the model is told to do.")
+    _need(len(body) <= RUNBOOK_MAX_CHARS, f"The playbook is longer than {RUNBOOK_MAX_CHARS} characters.")
     return Manifest(
         id=aid, name=name, tagline=tagline, section=section, version=version, wave=wave,
         starred=starred, icon=icon, inputs=inputs, triggers=triggers, tools=tools,

@@ -204,7 +204,7 @@ def _card_line(c: Dict[str, Any]) -> str:
 def _board_text(view: Dict[str, Any], *, cards: bool = True) -> str:
     cols = ", ".join(f"{c['name']} ({c['kind']}" + (f", WIP {c['wip_limit']}" if c.get("wip_limit") else "")
                      + ")" for c in view.get("columns") or [])
-    head = (f"{view['key']} {view['name']} (you are {view['role']}; autopilot {view['autopilot']}"
+    head = (f"{view['key']} {view['name']} (you are {view['role']}; auto-start {view['autopilot']}"
             + (f"; project {view['project_path']}" if view.get("project_path") else "") + ")")
     lines = [head, "Columns: " + cols, *_plan_lines(view)]
     _named_stages(view)
@@ -275,7 +275,7 @@ def _do(db, actor: S.Actor, args: Dict[str, Any], auth_manager: Any = None) -> T
         rows = S.boards_for(db, actor.person)
         if not rows:
             return "No boards yet. Make one with action new_board (name).", None
-        return "\n".join(f"{b.key} {b.name} (autopilot {b.autopilot})" for b in rows), None
+        return "\n".join(f"{b.key} {b.name} (auto-start {b.autopilot})" for b in rows), None
     if a == "new_board":
         b = S.create_board(db, actor, name=args.get("name") or args.get("title"), key=args.get("key"),
                            project_path=args.get("project"), guidance=args.get("guidance"),

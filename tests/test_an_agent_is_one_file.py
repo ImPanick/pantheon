@@ -84,7 +84,7 @@ def test_a_good_manifest_reads_whole():
     ("memory: own", "memory: own\nsecret: yes", "The frontmatter has a field nothing reads: secret."),
     ("tools: [web_search]", "tools: []", "“tools” is empty"),
     ("1. Search each topic and say what is new, with its source.", "Do it.",
-     "The runbook under the frontmatter is empty"),
+     "The playbook under the frontmatter is empty"),
 ])
 def test_each_kind_of_mistake_is_refused_in_a_sentence(old, new, sentence):
     with pytest.raises(ManifestRefused) as refused:

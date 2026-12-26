@@ -307,6 +307,27 @@ html.cockpit .ck-wave.lg i { width: 5px; }
   }
   html.cockpit .icon-rail .rail-separator,
   html.cockpit .icon-rail .ck-band { width: 18px; height: 1px; background: var(--ck-edge); margin: 7px 0; flex: none; border: 0; }
+  /* `B3020`. The three doors: their word is under them, so the first three
+     things on the rail can be read, not guessed. */
+  html.cockpit .icon-rail-btn.rail-door {
+    width: 52px !important; height: 44px !important; min-height: 44px; align-content: center; row-gap: 3px;
+    color: var(--ck-text-2) !important;
+  }
+  html.cockpit .icon-rail-btn.rail-door svg { width: 17px; height: 17px; }
+  html.cockpit .rail-door-word { font: 500 10.5px/1 var(--ck-font-ui); letter-spacing: 0; }
+  /* The rail holds more than a short window is tall, and its foot (Settings)
+     ran out of the bottom. It closes up instead; nothing is hidden. */
+  @media (max-height: 1010px) {
+    html.cockpit .icon-rail { gap: 2px; }
+    html.cockpit .icon-rail-btn:not(.rail-door) { height: 30px !important; min-height: 30px; border-radius: 10px !important; }
+    html.cockpit .icon-rail .ck-band { margin: 4px 0; }
+  }
+  @media (max-height: 850px) {
+    html.cockpit .icon-rail { gap: 1px; padding: 8px 1px !important; }
+    html.cockpit .icon-rail-btn:not(.rail-door) { height: 25px !important; min-height: 25px; border-radius: 8px !important; }
+    html.cockpit .icon-rail-btn.rail-door { height: 38px !important; min-height: 38px; }
+    html.cockpit .icon-rail .ck-band { margin: 3px 0; }
+  }
   html.cockpit #rail-chats,
   html.cockpit #rail-documents { display: grid !important; }
   html.cockpit #rail-delete-session { display: none !important; }
@@ -412,7 +433,7 @@ html.cockpit .sidebar .session-item .session-menu-btn { opacity: 0; width: 24px 
 html.cockpit .sidebar .session-item:hover .session-menu-btn, html.cockpit .sidebar .session-item:focus-within .session-menu-btn { opacity: 1; }
 /* the drawer shows what belongs to the destination you are on; on a desktop the
    rail already holds every tool. A phone has no rail, so its drawer keeps them. */
-@media (min-width: 769px) { html.cockpit #tools-section { display: none !important; } }
+@media (min-width: 769px) { html.cockpit #tools-section, html.cockpit #doors-list { display: none !important; } }
 html.cockpit #email-section { order: 3; }
 /* Boards in the drawer (`B2465`, `boardsSidebar.js`): out of the Tools and
    above the chats, so a board is one press away from anywhere. Each row is a
@@ -3398,7 +3419,10 @@ html.cockpit .apo-bar {
 html.cockpit .apo-bar-mark { display: inline-flex; color: var(--ck-accent); }
 html.cockpit .apo-bar-name { font-weight: 600; letter-spacing: .01em; font-size: 15px; }
 html.cockpit .apo-bar-space { display: inline-flex; min-width: 0; }
-html.cockpit .apo-bar-grow { flex: 1 1 auto; }
+html.cockpit .apo-bar-grow {
+  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; color: var(--ck-text-3);
+}
 html.cockpit .apo-bar-btn {
   display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0;
   border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--ck-text-2, inherit); cursor: pointer;
@@ -3508,7 +3532,7 @@ html.cockpit.apollo-view .apo-deck.rail-out {
   html.cockpit.apollo-view .chat-top-bar > .chat-meta-overlay { order: 2; }
   html.cockpit.apollo-view .chat-top-bar > .pan-modes { order: 3; }
   html.cockpit.apollo-view .apo-bar > .apo-bar-space { order: 5; flex: 0 1 auto; }
-  html.cockpit.apollo-view .apo-bar > .apo-bar-grow { order: 6; }
+  html.cockpit.apollo-view .apo-bar > .apo-bar-grow { order: 6; font-size: 0; }   /* no room for its words: the tile says them */
   html.cockpit.apollo-view .apo-bar > .apo-bar-btn { order: 7; flex: none; }
   /* The space menu stays inside the page (`floatPlace.js` places it). */
   html.cockpit.apollo-view .apo-bar .apo-space-menu { max-width: calc(100cqw - 36px); }

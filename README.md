@@ -180,7 +180,7 @@ data, `.pantheon/retrieval_eval.py --generate` builds a test set from your memor
   retyping anything (on your own install, that's you), and from then on the agent can call it. The
   agent can't register a server itself, on purpose: text it reads must never become a program it
   runs.
-- **259 agents to hire.** 26 departments and 18 teams, each agent a runbook with its own schedule,
+- **259 agents to hire.** 26 departments and 18 teams, each agent a playbook with its own schedule,
   tools and evaluation cases. `@` in the message box summons one, `/` calls a skill. The roster is
   growing: more agents are coming, and the ones already here keep getting sharper.
 - **A desktop of its own.** XFCE on Ubuntu 24.04, Debian 13, Fedora 45 or Rocky Linux 9, kept
@@ -320,11 +320,11 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2627 tracked tasks, 2361 done.** Over the last ten waves, done went **89.4% → 89.9%** and open
-went **269 → 266**: 86 rows filed against 89 closed, a file-to-close ratio of **0.966**. That's new
+**2630 tracked tasks, 2364 done.** Over the last ten waves, done went **89.4% → 89.9%** and open
+went **269 → 266**: 81 rows filed against 84 closed, a file-to-close ratio of **0.964**. That's new
 work held open until it's been tested by hand, not a pile of defects; on 2026-11-11 I closed 177 rows
 on CI evidence, every test each one names passing. Of the last 40 rows filed
-(`B2807`–`B3002`), **none** is on the ship line, the short list of things that would stop a
+(`B2810`–`B3022`), **none** is on the ship line, the short list of things that would stop a
 stranger relying on this repository ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so

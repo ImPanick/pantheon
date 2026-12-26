@@ -2394,17 +2394,17 @@ steps before it are undone. When it worked, what was made is on your map, and
 
 **Apollo knows your gear.** Write what a thing is in its notes ("OPNsense 26", "Cisco
 Catalyst, IOS XE") and Apollo works it by its maker's own documents: how it signs in,
-where to look, how a change is saved, and how it is taken back. There are 41 sheets,
+where to look, how a change is saved, and how it is taken back. There are 41 playbooks,
 from firewalls (OPNsense, pfSense, FortiGate, Palo Alto, VyOS, MikroTik) and switches
 with a web API (Arista, Cisco IOS XE and NX-OS, Aruba CX, Juniper, UniFi, Omada) to
 hypervisors, storage, backup, DNS and DHCP, monitoring and server controllers. Each says
-which version of the documents it was read in and the day. Gear with no sheet works too:
+which version of the documents it was read in and the day. Gear with no playbook works too:
 Apollo looks before it plans, as with anything. A login is used the way the maker wants:
 a key in its own header, or a session that is opened, used and closed.
 
 **A look can't change anything.** On some gear even a plain web request can delete or
 restart something. Apollo's looking is held to what each maker documents as a look, and
-to harmless words on gear without a sheet. Anything else has to be in a plan. A server's
+to harmless words on gear without a playbook. Anything else has to be in a plan. A server's
 own controller (iDRAC, iLO and others) is only ever looked at from here.
 
 **Addresses.** Ask *"split 10.0.0.0/22 into four"*, *"I need room for 100, 50 and 10

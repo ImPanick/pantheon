@@ -93,6 +93,7 @@ function _buildBar() {
   space.className = 'apo-bar-space';
   const grow = document.createElement('span');
   grow.className = 'apo-bar-grow';
+  grow.textContent = 'For something you want done now.';   // `B3020`: when this is the page to use
 
   bar.appendChild(mark);
   bar.appendChild(name);
@@ -101,6 +102,11 @@ function _buildBar() {
   for (const extra of (_hooks.extraButtons || [])) bar.appendChild(extra());
   bar.appendChild(_button('apollo-pane-btn', "Apollo's pane", PANE, _togglePane));
   bar.appendChild(_button('assistant-header-gear', 'Apollo settings', GEAR, () => _hooks.openSettings?.()));
+
+  // `B3020`. *More ways*: the agents, skills and pages that asking leads to.
+  import('./doors.js').then((D) => {
+    if (bar.isConnected) bar.insertBefore(D.waysButton('ask', 'apo-bar-btn apo-bar-btn-text'), grow.nextSibling);
+  }).catch(() => { /* the bar and its own buttons still work */ });
 
   const top = document.querySelector('.chat-top-bar');
   const host = top || byId('chat-container');

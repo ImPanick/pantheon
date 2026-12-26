@@ -1061,7 +1061,8 @@ body.bg-pattern-ascii {
     #tools-section {
       margin-top: 1px;
     }
-    #tools-section .list-item {
+    #tools-section .list-item,
+    .doors-list .list-item {
       padding: 8px 8px;
     }
     .sidebar.right-side .sidebar-header {
@@ -55499,3 +55500,51 @@ textarea.cde-design-input { min-height: 56px; resize: vertical; }
 #oob-card select { flex: 0 0 auto; width: 210px; }
 #oob-walls { margin-top: 14px; gap: 8px; }
 #oob-walls .infra-state { min-width: 58px; }
+
+/* `B3020`, `B3021`. The three doors: the word a tile wears, the line under a
+   page's name that says when to use it, *More ways* and its menu, and the task
+   form showing a kind of work that is not a task's own fields. */
+.rail-door-word { font-size: 10px; line-height: 1; }
+.icon-rail-btn.rail-door { flex-direction: column; height: auto; }
+.doors-list { display: flex; flex-direction: column; }
+.door-page { margin-left: 4px; font-weight: 400; color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted)); }
+.door-when { margin: 0; font-size: 12px; line-height: 1.45; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+.door-line { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+.door-line .door-when { flex: 1 1 auto; min-width: 0; }
+.door-line .door-more { flex: none; }
+.bd-when { flex: 1 0 100%; }
+.door-menu {
+  position: fixed; box-sizing: border-box; width: 264px; max-width: calc(100vw - 16px); padding: 5px;
+  display: flex; flex-direction: column; gap: 1px;
+  background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 24px var(--shadow-ink-3);
+}
+.door-way {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; text-align: left;
+  border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.door-way:hover, .door-way:focus-visible { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.door-way-name { font-size: 13px; font-weight: 600; }
+.door-way-hint { font-size: 12px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+.task-form-kinds { flex-wrap: wrap; }
+.task-form-kinds .task-toggle-btn { flex: 1 1 30%; min-height: 28px; }
+.task-form[data-more] > :not(.task-form-kinds):not(.task-form-kinds-label):not(.task-form-more) { display: none; }
+.task-form-more { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.task-more-field { display: flex; flex-direction: column; gap: 4px; }
+.task-more-agents { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.task-more-agent {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; text-align: left; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--fg); font: inherit;
+}
+.task-more-agent:hover, .task-more-agent:focus-visible { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.task-more-agent-name { font-size: 13px; font-weight: 600; }
+.task-more-agent-tag { font-size: 12px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+.task-more-agent-head { display: flex; flex-direction: column; gap: 3px; }
+.task-more-may > summary { cursor: pointer; font-size: 12px; }
+.task-more-say { margin: 0; font-size: 12px; }
+.task-more-say:empty { display: none; }
+.task-more-refused { color: var(--color-error); }
+@media (max-width: 768px) {
+  .wf-shelf-when, .bd-when { display: none; }
+  .task-form-kinds .task-toggle-btn { min-height: 36px; }
+}

@@ -928,6 +928,7 @@ const _formModes = new WeakMap();
 export function mountTaskFields(host, {
   task = null, tasks = [], onSaved = null, onCancel = null, mode = 'task',
   slots = null, pickField = null, extra = null, problem = null, chain = true, ownIds = false,
+  moreKinds = [], startKind = '',
 } = {}) {
   if (!host) return { destroy() {} };
   // `B1041`. A mount beside the page's form (the Workbench's) has ids of its
@@ -979,6 +980,14 @@ export function mountTaskFields(host, {
   //               steps. (It saved itself on its own Save while a step waited
   //               for the toolbar's, and closing asked about the steps only.)
   //
+  // `B3021`. `moreKinds` — read in `'task'` mode, for a task not made yet:
+  // kinds of work the scheduler runs that are not a task's own fields (an
+  // agent, a workflow, Apollo's check-ins), as `{ val, label, icon, mount(el)
+  // → { destroy() } }` (`tasks/scheduleKinds.js`). Each is a button beside
+  // Prompt, Research and Action; choosing one draws it under the buttons and
+  // puts this form's own fields away, unread and untouched, until a kind of
+  // its own is chosen again. `startKind` opens the form on one of them.
+  //
   // `P22-09`/`P22-16` (wf-canvas) — three hooks, read in `'node'` mode only,
   // so the other two draw what they always drew:
   //   `slots`     — the palette's slots for this kind (`{ field: { mapping,
@@ -1005,6 +1014,7 @@ export function mountTaskFields(host, {
     ? `${_escHtml(KIND_WORDS[curTaskType] || 'Prompt')} step. Done here, then Save above.`
     : isTrigger ? 'When it runs. Done here, then Save above.' : '';
   const namePlaceholder = isNode ? _escHtml(KIND_WORDS[curTaskType] || 'Step') : (existing?.id ? '' : 'Auto-generated if blank');
+  const more = !isNode && !isTrigger && !existing?.id && Array.isArray(moreKinds) ? moreKinds : [];
   const saveWord = isNode || isTrigger ? 'Done' : (existing?.id ? 'Save' : 'Create');
   const sections = {
     head: `
@@ -1296,17 +1306,52 @@ ${(isNode && taskType === 'research') ? '' : `
     }
   }
 
-  if (typeToggle && !isNode) typeToggle.addEventListener('click', (e) => {
-    const btn = e.target.closest('.task-toggle-btn');
-    if (!btn) return;
-    taskType = btn.dataset.val;
-    typeToggle.querySelectorAll('.task-toggle-btn').forEach(b => b.classList.toggle('active', b.dataset.val === taskType));
+  // `B3021`. The kinds that are not this form's own fields.
+  const formEl = host.querySelector('.task-form');
+  let moreView = null;
+  let moreHost = null;
+  const leaveMore = () => {
+    if (moreView) { try { moreView.destroy(); } catch (_) { /* gone */ } }
+    moreView = null;
+    if (moreHost) { moreHost.remove(); moreHost = null; }
+    if (formEl) delete formEl.dataset.more;
+  };
+  const showMore = (kind) => {
+    leaveMore();
+    if (!formEl) return;
+    formEl.dataset.more = kind.val;
+    moreHost = document.createElement('div');
+    moreHost.className = 'task-form-more';
+    typeToggle.parentNode.insertBefore(moreHost, typeToggle.nextSibling || null);
+    moreView = kind.mount(moreHost) || null;
+  };
+  if (typeToggle && more.length) {
+    typeToggle.classList.add('task-form-kinds');
+    const label = $('task-form-type-label');
+    if (label) { label.classList.add('task-form-kinds-label'); label.textContent = 'What should run'; }
+    typeToggle.insertAdjacentHTML('beforeend', more.map((k) =>
+      `<button type="button" class="task-toggle-btn" data-val="${_escHtml(k.val)}" style="position:relative;top:-4px;">${k.icon || ''}${_escHtml(k.label)}</button>`).join(''));
+  }
+
+  const pickKind = (val) => {
+    typeToggle.querySelectorAll('.task-toggle-btn').forEach(b => b.classList.toggle('active', b.dataset.val === val));
+    const other = more.find((k) => k.val === val);
+    if (other) { showMore(other); return; }
+    const back = !!moreHost && taskType === val;
+    leaveMore();
+    if (back) return;   // back to this form's own fields, as they were left
+    taskType = val;
     renderTypeOpts();
     // `B671`. What an event hands the task depends on the type — only a Prompt
     // is given it — so the sentence under the event picker is read again.
     $('task-form-event')?.dispatchEvent(new Event('change'));
+  };
+  if (typeToggle && !isNode) typeToggle.addEventListener('click', (e) => {
+    const btn = e.target.closest('.task-toggle-btn');
+    if (btn) pickKind(btn.dataset.val);
   });
   renderTypeOpts();
+  if (typeToggle && more.some((k) => k.val === startKind)) pickKind(startKind);
 
   // `P22-16` (wf-canvas). The caller's section under a step's fields.
   let extraView = null;
@@ -2086,6 +2131,7 @@ ${(isNode && taskType === 'research') ? '' : `
 
   const view = {
     destroy() {
+      leaveMore();
       if (!alive) return;
       for (const h of Object.values(nodeHandles)) { try { if (h && h.destroy) h.destroy(); } catch (_) { /* gone */ } }
       if (extraView && typeof extraView.destroy === 'function') { try { extraView.destroy(); } catch (_) { /* gone */ } }
