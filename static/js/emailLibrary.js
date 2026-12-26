@@ -5012,7 +5012,7 @@ async function _loadScheduled(grid, sp) {
     const card = document.createElement('div');
     card.className = 'doclib-card memory-item';
 
-    const sendDate = new Date(it.send_at);
+    const sendDate = new Date(`${it.send_at}Z`);   // stored as UTC with no suffix
     const dateStr = sendDate.toLocaleString([], {
       month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
     });

@@ -1411,17 +1411,19 @@ def _read_agent_email_confirm_setting() -> bool:
 
 
 def _stash_agent_draft(*, to, subject, body, in_reply_to=None, references=None,
-                      cc=None, bcc=None, account=None) -> dict:
+                      cc=None, bcc=None, account=None, send_at=None, held=True) -> dict:
     """Insert the composed email into scheduled_emails with status
-    'agent_draft' and a far-future send_at so the scheduled-send poller
-    never picks it up. Returns the pending payload the model surfaces to
-    the user (and that the chat UI can render as an approval card)."""
+    'agent_draft', which the scheduled-send poller never picks up. Returns the
+    pending payload the model surfaces to the user (and that the chat UI can
+    render as an approval card). *send_at* is the time it was written for, kept
+    for when it is approved. Not *held*, it is in the queue for that time as
+    the person's own scheduled mail is."""
     try:
         from src.constants import SCHEDULED_EMAILS_DB
+        from src.mail_schedule import WHEN_APPROVED
     except Exception:
         return {"success": False, "error": "Pending-email storage unavailable"}
     pending_id = uuid.uuid4().hex[:16]
-    far_future = "9999-12-31T00:00:00"
     now = utcnow_naive().isoformat()
     try:
         conn = sqlite3.connect(SCHEDULED_EMAILS_DB)
@@ -1451,7 +1453,7 @@ def _stash_agent_draft(*, to, subject, body, in_reply_to=None, references=None,
             INSERT INTO scheduled_emails
             (id, to_addr, cc, bcc, subject, body, in_reply_to, references_hdr,
              attachments, send_at, created_at, status, account_id, pantheon_kind, owner)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'agent_draft', ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             pending_id,
             to if isinstance(to, str) else ", ".join(to),
@@ -1462,20 +1464,25 @@ def _stash_agent_draft(*, to, subject, body, in_reply_to=None, references=None,
             in_reply_to or None,
             references if isinstance(references, str) else (" ".join(references) if references else None),
             "[]",
-            far_future,
+            send_at or WHEN_APPROVED,
             now,
+            "agent_draft" if held else "pending",
             account or None,
-            "agent_draft",
+            "agent_draft" if held else "scheduled",
             _current_owner(),
         ))
         conn.commit()
         conn.close()
     except Exception as e:
         return {"success": False, "error": f"Failed to stash draft: {e}"}
+    if not held:
+        return {"success": True, "scheduled": True, "send_at": send_at,
+                "to": to if isinstance(to, str) else ", ".join(to), "subject": subject or ""}
     return {
         "success": True,
         "pending": True,
         "pending_id": pending_id,
+        "send_at": send_at,
         "to": to if isinstance(to, str) else ", ".join(to),
         "subject": subject or "",
         "body": body or "",
@@ -1487,15 +1494,26 @@ def _stash_agent_draft(*, to, subject, body, in_reply_to=None, references=None,
     }
 
 
-def _send_email(to, subject, body, in_reply_to=None, references=None, cc=None, bcc=None, account=None):
+def _send_email(to, subject, body, in_reply_to=None, references=None, cc=None, bcc=None, account=None,
+                send_at=None):
     """Send an email via SMTP. Returns dict with status.
 
     When the `agent_email_confirm` setting is on (the default), the email
     is NOT SMTPed — instead it lands in scheduled_emails as an
     `agent_draft` row and the user reviews + approves it from the chat
     UI. This closes the auto-send hole that let earlier models invent
-    signatures and ship them to real recipients without confirmation."""
-    if _read_agent_email_confirm_setting():
+    signatures and ship them to real recipients without confirmation.
+
+    *send_at* (ISO 8601 with its offset) is when it should go: a held one keeps
+    it for when it is approved, and with the setting off it is scheduled."""
+    if send_at:
+        from src.mail_schedule import stored_send_time
+        try:
+            send_at = stored_send_time(send_at, offset_required=True)
+        except ValueError as e:
+            return {"error": str(e)}
+    held = _read_agent_email_confirm_setting()
+    if held or send_at:
         # Even confirmation-first sends must resolve the selected account now.
         # Otherwise a caller could stage a pending draft against another
         # owner's account selector before browser approval handles it.
@@ -1504,6 +1522,7 @@ def _send_email(to, subject, body, in_reply_to=None, references=None, cc=None, b
             to=to, subject=subject, body=body,
             in_reply_to=in_reply_to, references=references,
             cc=cc, bcc=bcc, account=cfg.get("account_id") or account,
+            send_at=send_at or None, held=held,
         )
     send_account, cfg = _resolve_send_config(account)
     msg = EmailMessage()
@@ -1903,7 +1922,21 @@ async def _ai_draft_reply_to_email(uid, folder="INBOX", reply_all=False, account
     )
 
 
-def _reply_to_email(uid, body, folder="INBOX", reply_all=False, account=None):
+def _waiting_text(result) -> str | None:
+    """What the model is told of a mail that did not go now, or None for one
+    that did."""
+    at = f"{result['send_at']}Z" if result.get("send_at") else None
+    if result.get("pending"):
+        return (f"Draft staged for approval (pending id: {result.get('pending_id')}). "
+                "Nothing has been sent yet. Review and approve it in Pantheon before delivery."
+                + (f" Once approved, it goes at {at}." if at else ""))
+    if result.get("scheduled"):
+        return (f"Scheduled the email to {result['to']} with subject '{result['subject']}' for {at}. "
+                "It is listed under Scheduled in the Email window, where it can be cancelled until then.")
+    return None
+
+
+def _reply_to_email(uid, body, folder="INBOX", reply_all=False, account=None, send_at=None):
     """Reply to an existing email by UID. Threads via In-Reply-To/References."""
     conn = None
     try:
@@ -1947,6 +1980,7 @@ def _reply_to_email(uid, body, folder="INBOX", reply_all=False, account=None):
         references=new_references,
         cc=cc,
         account=account,
+        send_at=send_at,
     )
 
 
@@ -2513,17 +2547,13 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 cc=arguments.get("cc"),
                 bcc=arguments.get("bcc"),
                 account=acct,
+                send_at=arguments.get("send_at"),
             )
             if "error" in result:
                 return [TextContent(type="text", text=f"Error: {result['error']}")]
-            if result.get("pending"):
-                return [TextContent(
-                    type="text",
-                    text=(
-                        f"Draft staged for approval (pending id: {result.get('pending_id')}). "
-                        "Nothing has been sent yet. Review and approve it in Pantheon before delivery."
-                    ),
-                )]
+            waiting = _waiting_text(result)
+            if waiting:
+                return [TextContent(type="text", text=waiting)]
             acct_note = f" (from {result['account']})" if result.get("account") else ""
             return [TextContent(type="text", text=f"Sent email to {result['to']} with subject '{result['subject']}'{acct_note}.")]
 
@@ -2563,6 +2593,7 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 folder=arguments.get("folder", "INBOX"),
                 reply_all=bool(arguments.get("reply_all", False)),
                 account=acct,
+                send_at=arguments.get("send_at"),
             )
             if "error" in result:
                 return [TextContent(type="text", text=f"Error: {result['error']}")]
@@ -2571,6 +2602,9 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 _set_flag(uid, arguments.get("folder", "INBOX"), "\\Answered", add=True, account=acct)
             except Exception:
                 pass
+            waiting = _waiting_text(result)
+            if waiting:
+                return [TextContent(type="text", text=waiting)]
             return [TextContent(type="text", text=f"Replied to UID {uid}: '{result['subject']}' → {result['to']}")]
 
         elif name == "draft_email_reply":

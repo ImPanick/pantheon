@@ -1877,7 +1877,7 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
         if _match_path.startswith("/api/email/pending"):
             return {"error": "A message I wrote is waiting for you to read it, so sending or discarding it is yours, from the Email window. I can't answer for you.", "exit_code": 1}
         if _match_path.startswith(("/api/email/send", "/api/email/schedule")):
-            return {"error": "This route sends mail as you, without the check you set on mail I write. Use the `send_email` tool, or `reply_to_email` for a reply: it sends, or holds the message for you to approve, as Settings → Email says.", "exit_code": 1}
+            return {"error": "This route sends mail as you, without the check you set on mail I write. Use the `send_email` tool, or `reply_to_email` for a reply, with `send_at` to send it later: it sends, or holds the message for you to approve, as Settings → Email says.", "exit_code": 1}
         if _match_path.startswith("/api/apollo/agents/review"):
             return {"error": "A drafted agent is approved, edited or refused by an admin who has read what it may do. Only a person can, in Apollo.", "exit_code": 1}
         if _match_path.startswith("/api/boards"):

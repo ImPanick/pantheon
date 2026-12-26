@@ -48,6 +48,7 @@ from src import mail_reach as _mail_reach  # `B2102`: which servers an account m
 from src.llm_core import llm_call_async
 from src.upload_limits import read_upload_limited, resolve_byte_limit
 from src.file_names import display_name as _file_display_name  # `B1000`
+from src.mail_schedule import WHEN_APPROVED, stored_send_time
 
 from routes.email_helpers import (
     _strip_think, _extract_reply, _extract_translation, _apply_email_style_mechanics,
@@ -4830,28 +4831,12 @@ def setup_email_routes():
             _acct = req.get("account_id")
             if _acct:
                 _assert_owns_account(_acct, owner)
-            # Validate parseable + reject past times (the poller fires
-            # anything in the past immediately on the next tick — a
-            # 1970-dated schedule would deliver right now).
-            from datetime import datetime as _dt, timezone as _tz
+            # A past time is refused (the poller fires anything in the past on
+            # its next tick), and the rest is stored as the poller compares it.
             try:
-                parsed_at = _dt.fromisoformat(send_at.replace("Z", "+00:00"))
-            except ValueError:
-                return {"success": False, "error": "send_at must be ISO8601"}
-            now_utc = _dt.now(_tz.utc) if parsed_at.tzinfo else utcnow_naive()
-            # Tiny 30s grace so a user clicking Send right at the chosen
-            # minute doesn't trip the past-time guard.
-            if parsed_at < now_utc:
-                return {"success": False, "error": "send_at must be in the future"}
-            # Normalize to naive UTC before storing: the poller selects due
-            # rows with a lexicographic string compare against a naive
-            # datetime.utcnow().isoformat(), so storing the raw client string
-            # makes "+02:00" schedules fire hours late, negative offsets fire
-            # hours early, and a "Z" suffix compares after the fractional
-            # seconds of the poller timestamp.
-            if parsed_at.tzinfo:
-                parsed_at = parsed_at.astimezone(_tz.utc).replace(tzinfo=None)
-            send_at = parsed_at.isoformat()
+                send_at = stored_send_time(send_at)
+            except ValueError as e:
+                return {"success": False, "error": str(e)}
 
             sid = _uuid.uuid4().hex[:16]
             conn = sqlite3.connect(SCHEDULED_DB)
@@ -4958,11 +4943,10 @@ def setup_email_routes():
 
     # ── Agent send-confirm: list/approve/cancel ──────────────────────────
     # When `agent_email_confirm` is on, the MCP send_email tool drops the
-    # composed email into scheduled_emails with status='agent_draft' (a
-    # far-future send_at so the poller never picks it up). These endpoints
-    # let the chat UI surface them for the user and either approve (flip
-    # to status='pending' with send_at=now so the poller delivers it) or
-    # cancel (status='cancelled').
+    # composed email into scheduled_emails with status='agent_draft', which
+    # the poller never picks up. These endpoints let the chat UI surface them
+    # for the user and either approve (flip to status='pending', due now or at
+    # the time it was written for) or cancel (status='cancelled').
     @router.get("/pending")
     async def list_pending_agent_drafts(owner: str = Depends(require_owner)):
         """Every agent-composed email waiting for a decision (`H01`).
@@ -4983,7 +4967,7 @@ def setup_email_routes():
             conn = sqlite3.connect(SCHEDULED_DB)
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
-                """SELECT id, to_addr, cc, bcc, subject, body, created_at, account_id
+                """SELECT id, to_addr, cc, bcc, subject, body, created_at, account_id, send_at
                    FROM scheduled_emails
                    WHERE status = 'agent_draft' AND owner = ?
                    ORDER BY created_at DESC""",
@@ -4995,6 +4979,8 @@ def setup_email_routes():
             for row in pending:
                 age = _draft_age_seconds(row.get("created_at"))
                 row["age_seconds"] = age
+                if row["send_at"] >= WHEN_APPROVED:
+                    row["send_at"] = None       # it goes when it is approved
                 if age is not None and (oldest is None or age > oldest):
                     oldest = age
             return {"pending": pending, "count": len(pending),
@@ -5047,17 +5033,19 @@ def setup_email_routes():
 
     @router.post("/pending/{sid}/approve", dependencies=[Depends(_a_person)])
     async def approve_agent_draft(sid: str, owner: str = Depends(require_owner)):
-        """Approve a draft staged by the agent: flip status → pending and
-        backdate send_at so the scheduled-send poller picks it up
-        immediately."""
+        """Approve a draft staged by the agent: flip status → pending. One
+        written for a time still to come waits in the scheduled queue for it;
+        any other goes at the poller's next look."""
         import sqlite3
+        now = utcnow_naive().isoformat()
         try:
             conn = sqlite3.connect(SCHEDULED_DB)
             cur = conn.execute(
                 """UPDATE scheduled_emails
-                   SET status = 'pending', send_at = ?
+                   SET status = 'pending',
+                       send_at = CASE WHEN send_at < ? THEN max(send_at, ?) ELSE ? END
                    WHERE id = ? AND status = 'agent_draft' AND owner = ?""",
-                (utcnow_naive().isoformat(), sid, owner or ""),
+                (WHEN_APPROVED, now, now, sid, owner or ""),
             )
             conn.commit()
             affected = cur.rowcount
