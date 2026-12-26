@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2129 | 78 | 0 | **1883** |
-| **Total** | | **2624** | **95** | **3** | **2358** |
+| Backlog | Bugs and hardening found in flight | 2132 | 78 | 0 | **1886** |
+| **Total** | | **2627** | **95** | **3** | **2361** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### A page closes when you want it to (2026-12-26)
+
+**2627 tracked, 2361 done.** `B3000`–`B3002`. The owner, 2026-12-26: *"There's no easy way to close the network builder. Clicking around just refreshes the network builder and opens whatever side tile you opened behind the network builder. Check *ALL* routing, make sure controls are easy, super user friendly, close when the user wants to close them, lines delete when they should be deleted etc..."*. Network, Boards and Code are full pages, and each came down only when the browser said that its address had changed, which most of the side tiles never cause. One rule for all three now: pressing anything else leaves the page, and *Close*, Escape, its own tile and Back take it down. What is drawn is taken off by the × on it or by Delete, and Undo is always the last thing done. Each page against every tile, on a desktop and on a phone, in a real browser. Branch `claude/pages-close`, into dev.
 
 ### Apollo as an operator: switches with only a command line (2026-12-26)
 
@@ -25403,3 +25407,6 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2917** **A plan's step that needs root failed for want of one word.** Models leave `sudo` out. Where the person gave the machine that right, the step says it before the card is drawn, so what is approved is what runs.
 - [x] **B2918** **"Is it all right?" took a small model eight questions, and it stopped at two.** `health` (`netagent/diag.py`): services, filesystems, pools, arrays, disks, memory errors, load, clock, backups and a restart that is due, and only what is wrong is told. A machine answers 79 questions.
 - [x] **B2919** **A model copied the maker's example, key and all, and then asked the person for the key.** Measured: the same firewall rule was refused five times over a login that goes in by itself. A stand-in where a login goes is left out (`infra_request.meant`), what is sent may stand after the path, a `curl` line is answered with the step that does the same, and a question that names no service, container or port is told which there are. `tests/test_a_request_is_read_for_what_it_means.py`.
+- [x] **B3000** **A full page stayed up over whatever was opened next, and had no way to close.** The owner, 2026-12-26 (quoted in the progress entry). Network, Boards and Code each took themselves down on `hashchange`. A window has a path and keeps the `#hash`; a new chat rewrites the address with `replaceState`, which fires nothing; Documents opens in the column a page hides; so each of those opened over or behind a page that was still there, and pressing the page's own tile read it again. `static/js/pages.js` is the one rule: another tile, its *Close*, Escape, its own tile, or any other address (`pantheon:address`, said by `static/js/backStack.js` whoever wrote it) takes a page down. Back is the page again, and Close leaves nothing of it to go back to. What was typed and not saved is asked about first, also on Back and on a reload; a thing half named on the drawing and half a message to Apollo are kept. On a phone a Document no longer lies over a page. `tests/test_a_page_is_left_when_you_go_somewhere_else_in_a_browser.py` presses every tile over each page, on a desktop and on a phone.
+- [x] **B3001** **On the drawing only a thing could be deleted, only with the keyboard, and Undo skipped half of what was done.** Delete on a line, a zone or a line between zones did nothing, a line between zones could not be chosen at all, and taking a zone off, or moving anything, had no way back. The × on what is chosen and the Delete key take any of them off (`static/js/infraMap.js`); Undo is the last thing done, moves and zones among them (`static/js/infraSurface.js`), and a zone comes back with its range, lines and how it is kept. The dot a line is pulled from wins over a line that leaves by it. A line between zones taken off is a drawing that is not in place yet: nothing reaches a machine before the person's Go. `tests/test_the_drawing_is_taken_apart_and_put_back_in_a_browser.py`.
+- [x] **B3002** **A reload or a link lost the Network page as soon as there was a chat to restore.** Three modules each kept their own list of the pages' addresses and none had `#/network`, so the last chat's address was written over it. One list, `backStack.isPageHash`.

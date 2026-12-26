@@ -80,7 +80,7 @@ export function hashLinkClick() {
 }
 """
 
-_SESSIONS = _cut(SESSIONS_JS, "function chatSwitchIsAnEntry(", "function _writeChatUrl(",
+_SESSIONS = _cut(SESSIONS_JS, "function _writeNoChatUrl(", "function chatSwitchIsAnEntry(", "function _writeChatUrl(",
                  "function _onHashChange(", "function _welcomeFromHistory(",
                  "function _deselectCurrentSession(", "function _syncAttachmentsToSession(")
 

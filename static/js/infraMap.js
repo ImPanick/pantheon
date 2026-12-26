@@ -99,7 +99,8 @@ const ARROW = () => _s('defs', {}, [_s('marker', { id: 'infra-arrow', viewBox: '
  * Draw into `host`. `on` hears what the hand did:
  *   select(id | null) · selectLine(a, b) · moved({id: [x, y]}) ·
  *   putInside(id, parentId | '', [x, y]) · connected(a, b) · addAt({x, y}, prefix) ·
- *   edit(id) · remove(id) · connectedNowhere(id, {x, y}, pointer event), optional ·
+ *   edit(id) · remove(id) · removeLine(a, b) · removeZone(zone) ·
+ *   selectZoneLine(line) · removeZoneLine(line) (`B3001`) · connectedNowhere(id, {x, y}, pointer event), optional ·
  *   selectZone(zone) · zoneMoved(name, [x, y]) · zoneLine(a, b) ·
  *   putInZone(id, name, [x, y]) (`B2787`)
  * `wheel`: a plain wheel zooms (a page of its own), not only with Ctrl.
@@ -110,13 +111,14 @@ export function mountMap(host, on, { wheel = false } = {}) {
   let byId = new Map();     // the map's nodes by id
   let map = layoutMap([]);
   let view = null;
-  let chosen = null;        // an entry's id, or "a b" for a line
+  let chosen = null;        // an entry's id, "a b" for a line, `n:` a zone, `z:a>b` a line between two
   let hand = null;          // what the pointer is doing
   const fingers = new Map();
   const nodeEls = new Map();
   const lineEls = new Map();
   const labelEls = new Map();
   const zoneEls = new Map();
+  const zoneLineEls = new Map();
 
   const world = _s('g');
   const svg = _s('svg', { class: 'infra-svg', role: 'group', 'aria-label': 'Your infrastructure, drawn' }, [world]);
@@ -199,7 +201,8 @@ export function mountMap(host, on, { wheel = false } = {}) {
     return _s('g', { class: 'infra-labels', 'aria-hidden': 'true' }, map.links.filter((l) => l.label).map((l) => {
       const p = linePath(node(l.a), node(l.b));
       const text = fitText(l.label, 130, 10);
-      const g = _s('g', { transform: `translate(${p.x} ${p.y})` }, [
+      // Pressing the words is pressing the line they are on.
+      const g = _s('g', { transform: `translate(${p.x} ${p.y})`, 'data-line': `${l.a} ${l.b}` }, [
         _s('rect', { class: 'infra-label-back', x: -text.length * 3.1 - 5, y: -8, width: text.length * 6.2 + 10, height: 16, rx: 5 }),
         _s('text', { class: 'infra-label', y: 3.5 }, [text])]);
       labelEls.set(`${l.a} ${l.b}`, g);
@@ -209,15 +212,17 @@ export function mountMap(host, on, { wheel = false } = {}) {
 
   function redraw() {
     const held = document.activeElement && world.contains(document.activeElement)
-      ? document.activeElement.getAttribute('data-id') || document.activeElement.getAttribute('data-line') : null;
+      ? ['data-id', 'data-line', 'data-zone', 'data-zone-line'].map((k) => document.activeElement.getAttribute(k)).find(Boolean) : null;
     nodeEls.clear();
     lineEls.clear();
     zoneEls.clear();
+    zoneLineEls.clear();
     const zones = map.zones.map(_zone);
     // Lines over the boxes they leave and under nothing: a line to something
     // inside a box would be hidden by the box.
     world.replaceChildren(ARROW(), ...zones, ..._zoneLines(), ...map.nodes.map(_node), ...map.links.map(_line), _labels());
-    if (held) (nodeEls.get(held) || lineEls.get(held) || zoneEls.get(held))?.focus({ preventScroll: true });
+    if (held) (nodeEls.get(held) || lineEls.get(held) || zoneEls.get(held) || zoneLineEls.get(held))?.focus({ preventScroll: true });
+    _cross();
   }
 
   /** `B2787`. A zone: its edge, its name and how it is kept, what is in it but
@@ -245,16 +250,50 @@ export function mountMap(host, on, { wheel = false } = {}) {
     return g;
   }
 
+  /** `B3001`. What takes a chosen part off, and where on the drawing its × goes. */
+  function _removal(key) {
+    const n = node(key);
+    if (n) return n.e.ghost ? null : { word: `Remove ${n.e.name}`, x: n.x + n.w, y: n.y, run: () => on.remove(key) };
+    const l = lineEls.get(key)?._l;
+    if (l) {
+      if (node(l.a).e.ghost || node(l.b).e.ghost) return null;
+      const p = linePath(node(l.a), node(l.b));
+      const aside = l.label ? fitText(l.label, 130, 10).length * 3.1 + 18 : 0;
+      return { word: `Remove the line between ${node(l.a).e.name} and ${node(l.b).e.name}`, x: p.x + aside, y: p.y, run: () => on.removeLine?.(l.a, l.b) };
+    }
+    const zl = map.zoneLines.find((k) => _zoneLineKey(k) === key);
+    if (zl) {
+      const p = linePath(_drawnZone(zl.a), _drawnZone(zl.b));
+      return { word: `Remove the line from ${zl.a} to ${zl.b}`, x: p.x, y: p.y, run: () => on.removeZoneLine?.(zl) };
+    }
+    const z = map.zones.find((k) => k.key === key);
+    return z && z.yours && on.removeZone ? { word: `Remove the zone ${z.name}`, x: z.x + z.w, y: z.y, run: () => on.removeZone(z) } : null;
+  }
+
+  /** The × on what is chosen. Delete does the same. */
+  function _cross() {
+    world.querySelector('.infra-x')?.remove();
+    const r = chosen && _removal(chosen);
+    if (!r) return;
+    world.appendChild(_s('g', { class: 'infra-x', 'data-remove': chosen, transform: `translate(${r.x} ${r.y})`, role: 'button', 'aria-label': r.word }, [
+      _s('circle', { r: 16, class: 'infra-x-reach' }), _s('circle', { r: 9.5 }), _s('path', { d: 'M-3.4-3.4l6.8 6.8M3.4-3.4l-6.8 6.8' }),
+      _s('title', {}, [`${r.word} (Delete)`])]));
+  }
+
+  const _zoneLineKey = (l) => `z:${l.a}>${l.b}`;
   const _drawnZone = (name) => map.zones.find((z) => z.declared && z.name === name);
 
   function _zoneLines() {
     return map.zoneLines.map((l) => {
       const p = linePath(_drawnZone(l.a), _drawnZone(l.b));
-      const g = _s('g', { class: 'infra-zone-line', 'data-zone-line': `n:${l.a}` }, [
+      const key = _zoneLineKey(l);
+      const g = _s('g', { class: `infra-zone-line${chosen === key ? ' infra-chosen' : ''}`, 'data-zone-line': key, tabindex: 0, role: 'button',
+        'aria-label': `${l.a} may start connections to ${l.b}${l.both ? ', and back' : ''}` }, [
         _s('path', { class: 'infra-line-reach', d: p.d }),
         _s('path', { class: 'infra-line', d: p.d, 'marker-end': 'url(#infra-arrow)', 'marker-start': l.both ? 'url(#infra-arrow)' : null }),
         _s('title', {}, [`${l.a} may start connections to ${l.b}${l.both ? ', and back' : ''}`])]);
       g._l = l;
+      zoneLineEls.set(key, g);
       return g;
     });
   }
@@ -269,7 +308,8 @@ export function mountMap(host, on, { wheel = false } = {}) {
 
   function choose(id) {
     chosen = id;
-    for (const [key, g] of [...nodeEls, ...lineEls, ...zoneEls]) g.classList.toggle('infra-chosen', key === id);
+    for (const [key, g] of [...nodeEls, ...lineEls, ...zoneEls, ...zoneLineEls]) g.classList.toggle('infra-chosen', key === id);
+    _cross();
   }
 
   /** Everything outermost where it stands now, so that moving one thing for
@@ -289,6 +329,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
   }
 
   function _shift(carried, dx, dy) {
+    world.querySelector('.infra-x')?.remove();       // back once it is let go
     for (const n of carried.nodes) {
       n.x += dx;
       n.y += dy;
@@ -345,7 +386,15 @@ export function mountMap(host, on, { wheel = false } = {}) {
       hand = { kind: 'pinch', apart: _apart() };
       return;
     }
-    const handle = ev.target.closest('[data-handle]');
+    const cross = ev.target.closest('[data-remove]');
+    if (cross && !box_) { hand = { kind: 'remove', key: cross.getAttribute('data-remove') }; svg.setPointerCapture?.(ev.pointerId); return; }
+    const p = at(ev);
+    // The dot a line is pulled from wins over a line that leaves by it.
+    const onLine = ev.target.closest('[data-line], [data-zone-line]');
+    const near = (x, y) => onLine && Math.hypot(p.x - x, p.y - y) <= 12;
+    const dot = map.nodes.find((n) => !n.e.ghost && near(n.x + n.w, n.y + Math.min(n.h, HEAD_H) / 2));
+    const zoneDot = map.zones.find((z) => z.yours && z.trust !== 'out-of-band' && near(z.x + z.w, z.y + z.h / 2));
+    const handle = ev.target.closest('[data-handle]') || (dot && nodeEls.get(dot.id).querySelector('[data-handle]'));
     const box = ev.target.closest('[data-id]');
     const line = ev.target.closest('[data-line]');
     const area = ev.target.closest('[data-zone]');
@@ -357,8 +406,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
       svg.setPointerCapture?.(ev.pointerId);
       return;
     }
-    const pull = ev.target.closest('[data-zone-handle]');
-    const p = at(ev);
+    const pull = ev.target.closest('[data-zone-handle]') || (zoneDot && !dot && zoneEls.get(zoneDot.key).querySelector('[data-zone-handle]'));
     if (pull) {
       const draft = _s('path', { class: 'infra-line infra-line-draft', 'marker-end': 'url(#infra-arrow)' });
       world.appendChild(draft);
@@ -373,9 +421,10 @@ export function mountMap(host, on, { wheel = false } = {}) {
     else {
       const z = area && map.zones.find((k) => k.key === area.getAttribute('data-zone'));
       const path = ev.target.closest('[data-zone-line]');
+      if (path) { hand = { kind: 'zone-join', id: path.getAttribute('data-zone-line') }; svg.setPointerCapture?.(ev.pointerId); return; }
       // Its name moves a zone with all that is in it; the rest of it is the map.
       if (z && z.yours && (z.empty || p.y <= z.y + ZONE_HEAD + 8)) hand = { kind: 'zone', z, last: p, x0: ev.clientX, y0: ev.clientY };
-      else hand = { kind: 'pan', x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY, zone: z ? z.key : path ? path.getAttribute('data-zone-line') : null };
+      else hand = { kind: 'pan', x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY, zone: z ? z.key : null };
     }
     svg.setPointerCapture?.(ev.pointerId);
   });
@@ -491,7 +540,14 @@ export function mountMap(host, on, { wheel = false } = {}) {
       done({ x: Math.round(Math.min(a.x, b.x)), y: Math.round(Math.min(a.y, b.y)), things: boxed(map.nodes, a, b) });
       return;
     }
-    if (did.kind === 'zone-line') {
+    if (did.kind === 'remove') {
+      // Let go on it, as any button.
+      if (document.elementFromPoint(ev.clientX, ev.clientY)?.closest?.('[data-remove]')) _removal(did.key)?.run();
+    } else if (did.kind === 'zone-join') {
+      choose(did.id);
+      zoneLineEls.get(did.id)?.focus({ preventScroll: true });
+      on.selectZoneLine?.(zoneLineEls.get(did.id)._l);
+    } else if (did.kind === 'zone-line') {
       did.draft.remove();
       if (did.over) on.zoneLine?.(did.name, did.over);
       else if (!did.moved) _zonePressed(_drawnZone(did.name));
@@ -510,6 +566,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
       on.select(null);
     } else if (did.kind === 'join') {
       choose(did.id);
+      lineEls.get(did.id)?.focus({ preventScroll: true });
       on.selectLine(...did.id.split(' '));
     } else if (did.kind === 'pan') {
       const z = did.zone && map.zones.find((k) => k.key === did.zone);
@@ -537,6 +594,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
   let zoneSoon = 0;
   function _zonePressed(z) {
     choose(z.key);
+    zoneEls.get(z.key)?.focus({ preventScroll: true });
     clearTimeout(zoneSoon);
     zoneSoon = setTimeout(() => on.selectZone?.(z), 260);
   }
@@ -553,7 +611,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
     const box = ev.target.closest('[data-id]');
     if (box && node(box.getAttribute('data-id')).e.ghost) return;
     if (box) { on.edit(box.getAttribute('data-id')); return; }
-    if (ev.target.closest('[data-line]')) return;
+    if (ev.target.closest('[data-line], [data-zone-line], [data-remove]')) return;
     const p = at(ev);
     on.addAt({ x: Math.round(p.x), y: Math.round(p.y) }, prefixAt(map, p));
   });
@@ -572,6 +630,13 @@ export function mountMap(host, on, { wheel = false } = {}) {
   svg.addEventListener('keydown', (ev) => {
     const id = ev.target.getAttribute?.('data-id');
     const line = ev.target.getAttribute?.('data-line');
+    const across = zoneLineEls.get(ev.target.getAttribute?.('data-zone-line'))?._l;
+    if (across && (ev.key === 'Enter' || ev.key === ' ')) {
+      ev.preventDefault();
+      choose(_zoneLineKey(across));
+      on.selectZoneLine?.(across);
+      return;
+    }
     const z = map.zones.find((k) => k.key === ev.target.getAttribute?.('data-zone'));
     if (z && on.selectZone && (ev.key === 'Enter' || ev.key === ' ')) {
       ev.preventDefault();
@@ -586,7 +651,11 @@ export function mountMap(host, on, { wheel = false } = {}) {
       if (id) on.select(id); else on.selectLine(...line.split(' '));
       return;
     }
-    if (id && (ev.key === 'Delete' || ev.key === 'Backspace')) { ev.preventDefault(); on.remove(id); return; }
+    if (ev.key === 'Delete' || ev.key === 'Backspace') {
+      const gone = _removal(id || line || (across && _zoneLineKey(across)) || (z && z.key));
+      if (gone) { ev.preventDefault(); gone.run(); }
+      return;
+    }
     if (id && ev.key === 'F2') { ev.preventDefault(); on.edit(id); return; }
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
     if (!step || !id || node(id).depth) return;
@@ -610,7 +679,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
       }
     });
     choose(was);
-    copy.querySelectorAll('.infra-handle, .infra-line-reach').forEach((el) => el.remove());
+    copy.querySelectorAll('.infra-handle, .infra-line-reach, .infra-x').forEach((el) => el.remove());
     copy.removeAttribute('transform');
     const b = map.bounds;
     const [w, h] = [b.w + 48, b.h + 48];
@@ -668,7 +737,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
     return z ? [Math.round(z.x + ZONE_PAD), Math.round(z.empty ? z.y + ZONE_PAD + ZONE_HEAD : z.y + z.h - ZONE_PAD + GAP)] : null;
   };
 
-  return { inZone, drawBox, busy: () => !!hand, draw, choose, fit, zoomBy, picture, hover, screen, reveal, middle: () => {
+  return { inZone, drawBox, zoneLineKey: _zoneLineKey, removeChosen: () => { const r = chosen && _removal(chosen); if (r) r.run(); return !!r; }, busy: () => !!hand, draw, choose, fit, zoomBy, picture, hover, screen, reveal, middle: () => {
     const r = svg.getBoundingClientRect();
     return at({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
   } };

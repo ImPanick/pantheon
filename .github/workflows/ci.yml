@@ -809,6 +809,22 @@ jobs:
           path: ${{ runner.temp }}/network
           if-no-files-found: ignore
           retention-days: 7
+      # `B3000`, `B3001`. Every tile over every full page, on a desktop and on a
+      # phone, and the drawing taken apart and put back.
+      - run: >-
+          python -m pytest -q -rs
+          tests/test_a_page_is_left_when_you_go_somewhere_else_in_a_browser.py
+          tests/test_the_drawing_is_taken_apart_and_put_back_in_a_browser.py
+        env:
+          PANTHEON_REQUIRE_BROWSER: "1"
+          PANTHEON_SHOTS: ${{ runner.temp }}/pages
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: page-pictures
+          path: ${{ runner.temp }}/pages
+          if-no-files-found: ignore
+          retention-days: 7
       - run: mkdir -p data
       - run: python -m pytest -q -rs -s tests/test_the_code_page_in_a_browser.py tests/test_the_shell_keeps_up_in_a_browser.py
         env:

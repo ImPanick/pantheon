@@ -3,6 +3,7 @@
 // ES6 module — extracted from index.html inline scripts
 
 import Storage from './storage.js';
+import { isPageHash } from './backStack.js';
 import { getAuthStatus } from './appConfig.js';   // `B1228`
 
 function markComposerUserEdited() {
@@ -21,7 +22,7 @@ function clearFreshComposerRestore() {
   const hash = window.location.hash || '';
   const isEntityHash = /^#(?:document|note|image|email|event|task|skill|research)-/.test(hash)
     || /^#open=notes&note=/.test(hash)
-    || /^#\/(code|boards)(\/|$)/.test(hash)   // the Code and Boards pages, not a chat
+    || isPageHash(hash)   // a full page, not a chat
     || hash === '#/workstation'   // the VM's window (`workstationScreen.js`), over the page as it is
     || /^#\/(documents|research|workflows)\//.test(hash);   // `B2557`: a shared thing's link
   const hasSessionTarget = !!(hash && !isEntityHash);

@@ -232,7 +232,6 @@ const IDS = JSON.parse(IDS_JSON);
 
   // An older board first: nothing of the plan on it.
   await board('HOME');
-  await page.keyboard.press('Escape');
   out.old = { now: await page.locator('.bd-now').count(), cards: await page.locator('.bd-card').count(),
               chips: await page.locator('.bd-epic-chip').count(), stage: await page.locator('.bd-seg-b[data-v="stage"]:visible').count() };
   await shot('0-older-board');

@@ -67,6 +67,8 @@ export const backStack = {
   top: () => stackTop.id,
   isTracked: (id) => ['memory-modal', 'tasks-modal', 'settings-modal', 'calendar-modal', 'doclib-modal'].includes(id),
 };
+/** The full pages (`pages.js`, `B3000`): `up` is the one that shows. */
+export const pages = { up: null, escaped: 0, shownPage: () => pages.up, escapePage: () => { pages.escaped += 1; } };
 export const toolWindowZ = (el) => parseInt((el.style && el.style.zIndex) || '0', 10);
 globalThis.getComputedStyle = (el) => ({
   zIndex: (el.style && el.style.zIndex) || '0',
@@ -105,7 +107,7 @@ export const isOpen = (id) => !document.getElementById(id)._classes().includes('
 """
 
 _PREAMBLE = (
-    "import { document, Node, closed, Modals, backStack, stackTop, toolWindowZ, makeWindow, field, isOpen }"
+    "import { document, Node, closed, Modals, backStack, pages, stackTop, toolWindowZ, makeWindow, field, isOpen }"
     " from './shim.js';\n"
     "import { dismissTopMenu, registerMenuDismiss, _openMenuCount } from './escMenuStack.js';\n"
     "%s\n"
@@ -280,6 +282,23 @@ def test_a_dialog_that_answers_its_own_escape_keeps_it(box):
     assert o["offBox"] == {"stopped": True, "prevented": True} and o["backdrop"] == 1
     assert o["r2"] == {"stopped": False, "prevented": False}
     assert o["brain"] is True and o["closed"] == []
+
+
+def test_a_full_page_goes_after_the_windows_and_before_the_document_it_hides(box):
+    """`B3000`. A window over the page first, then the page (which puts away what
+    is open on it by itself), and never the document pane underneath."""
+    o = _case(box, """
+        pages.up = { key: 'network' };
+        const calls = [];
+        window.documentModule = { isPanelOpen: () => true, closePanel: (d) => calls.push(d) };
+        makeWindow('calendar-modal', 1001);
+        escape();
+        const first = { closed: closed.slice(), escaped: pages.escaped };
+        const second = escape();
+        out({ first, second, escaped: pages.escaped, calls });
+    """)
+    assert o["first"] == {"closed": ["calendar-modal"], "escaped": 0}
+    assert o["second"]["stopped"] is True and o["escaped"] == 1 and o["calls"] == []
 
 
 def test_with_no_window_the_drawer_then_the_document_pane(box):

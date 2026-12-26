@@ -159,7 +159,7 @@ export function zoneForm({ name = '', range = '', kept = 'apart', choices = KEPT
   return form;
 }
 
-/** One zone's details. `api`: `took(answer, {undo})`, `edit()`, `pick(id)`, `gone()`. */
+/** One zone's details. `api`: `took(answer, {undo})`, `edit()`, `pick(id)`, `remove()`. */
 export function zoneDetails(net, data, api) {
   const box = _el('div', 'infra-details infra-zone-details');
   box.setAttribute('role', 'region');
@@ -239,10 +239,7 @@ export function zoneDetails(net, data, api) {
     }));
   }
   if (net.yours) {
-    acts.append(_btn('Edit', api.edit), _btn('Remove', async () => {
-      if (oob && !await sure('out-of-band', 'open', net.name)) return;
-      if (api.took(await Store.ask('POST', '/api/infrastructure/zones/remove', { zone: net.name }))) api.gone();
-    }, 'infra-remove'));
+    acts.append(_btn('Edit', api.edit), _btn('Remove', api.remove, 'infra-remove'));
   }
   box.append(acts, found);
   if (net.apart || oob) box.appendChild(_el('p', 'infra-hint', data.walls));
