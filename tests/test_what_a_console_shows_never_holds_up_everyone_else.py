@@ -53,8 +53,8 @@ def test_what_nobody_reads_waits_at_the_far_end():
                 await asyncio.sleep(0.3)
                 assert wire._waiting <= W.WAITING_MAX + 65536
             assert len(await wire.read(1)) >= W.WAITING_MAX
-            while sent == before:           # it goes on once somebody reads what the line still holds
-                await wire.read(1)
+            while sent == before:           # how much the system itself keeps on the way differs
+                assert await wire.read(1), "it goes on once somebody reads"
         finally:
             await wire.close()
             server.close()
