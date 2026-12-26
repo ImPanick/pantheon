@@ -616,11 +616,9 @@ class EncryptedJSON(EncryptedText):
         return super().process_bind_param(json.dumps(value), dialect)
 
     def process_result_value(self, value, dialect):
-        # A database other than SQLite gives the object itself until the
-        # column is changed at startup.
-        opened = super().process_result_value(value, dialect) if isinstance(value, str) else value
+        opened = super().process_result_value(value, dialect)
         try:
-            return json.loads(opened) if isinstance(opened, str) else opened
+            return opened if opened is None else json.loads(opened)
         except ValueError:
             return {}   # a key that is not here opens nothing; the endpoint's own is asked again
 
@@ -651,7 +649,11 @@ class Session(TimestampMixin, Base):
     
     # Headers stored as JSON
     # The provider's key goes with the model the chat is on (`B2945`: sealed).
-    headers = Column(EncryptedJSON, default=dict)
+    headers = Column("headers_sealed", EncryptedJSON, default=dict)
+    # Where it stood before, always empty now. It stays because an older
+    # Pantheon started on this database reads it: such a chat asks for its model
+    # again, where a sealed value there would keep every chat from opening.
+    headers_in_plain = Column("headers", JSON, default=dict)
     
     # Timestamps are provided by TimestampMixin
     last_accessed = Column(DateTime, default=func.now(), onupdate=func.now())
@@ -3952,47 +3954,42 @@ class Memory(Base):
         Index('ix_memories_session', 'session_id', 'timestamp'),  # Composite for session-based queries
     )
 
-def _migrate_add_session_apollo_space():
+def _migrate_add_session_apollo_space(bind=None):
     """`B2944`. Say on each chat which Apollo space it was held in: the space's
     own chat, its tasks' chats, and its earlier conversations, which nothing
     tied to it but their name (`src/apollo/conversations._file_as_earlier`:
-    "Apollo · <space>, Dec 3, 2026")."""
-    import sqlite3
-    db_path = DATABASE_URL.replace("sqlite:///", "")
-    if not os.path.exists(db_path):
-        return
-    conn = None
+    "Apollo · <space>, Dec 3, 2026"). On any database, once: when the column
+    is not there yet."""
+    bind = bind or engine
+    log = logging.getLogger(__name__)
     try:
-        conn = sqlite3.connect(db_path)
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        columns = [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]
-        if "sessions" not in tables or "apollo_space_id" in columns:
-            return
-        conn.execute("ALTER TABLE sessions ADD COLUMN apollo_space_id VARCHAR")
-        conn.execute("CREATE INDEX IF NOT EXISTS ix_sessions_apollo_space_id ON sessions(apollo_space_id)")
-        if "apollo_spaces" in tables:
-            conn.execute("UPDATE sessions SET apollo_space_id = "
-                         "(SELECT s.id FROM apollo_spaces s WHERE s.session_id = sessions.id) "
-                         "WHERE id IN (SELECT session_id FROM apollo_spaces WHERE session_id IS NOT NULL)")
-            for space_id, owner, name in conn.execute("SELECT id, owner, name FROM apollo_spaces").fetchall():
-                conn.execute("UPDATE sessions SET apollo_space_id = ? WHERE apollo_space_id IS NULL "
-                             "AND owner = ? AND folder = 'Apollo · earlier' AND instr(name, ?) > 0",
-                             (space_id, owner, f" · {name}, "))
-        if "apollo_tasks" in tables:
-            links = ["SELECT t.space_id FROM apollo_tasks t WHERE t.session_id = sessions.id"]
-            if "agent_hire_tasks" in tables:       # the chat a goal's lead writes its runs into
-                links.append("SELECT t.space_id FROM apollo_tasks t JOIN agent_hire_tasks h ON h.hire_id = t.hire_id "
-                             "JOIN scheduled_tasks r ON r.id = h.task_id WHERE r.session_id = sessions.id")
-            for link in links:
-                conn.execute(f"UPDATE sessions SET apollo_space_id = ({link} AND t.space_id IS NOT NULL LIMIT 1) "
-                             "WHERE apollo_space_id IS NULL")
-        conn.commit()
-        logging.getLogger(__name__).info("Migrated: added 'apollo_space_id' to sessions")
+        with bind.begin() as conn:
+            tables = set(inspect(conn).get_table_names())
+            if "sessions" not in tables or "apollo_space_id" in {c["name"] for c in inspect(conn).get_columns("sessions")}:
+                return
+            conn.execute(text("ALTER TABLE sessions ADD COLUMN apollo_space_id VARCHAR"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sessions_apollo_space_id ON sessions (apollo_space_id)"))
+            links = []
+            if "apollo_spaces" in tables:
+                spaces = conn.execute(text("SELECT id, owner, name, session_id FROM apollo_spaces")).fetchall()
+                links += [(chat, space) for space, _, _, chat in spaces]
+                for chat, owner, name in conn.execute(text(
+                        "SELECT id, owner, name FROM sessions WHERE folder = 'Apollo · earlier'")).fetchall():
+                    links += [(chat, space) for space, whose, called, _ in spaces
+                              if whose == owner and f" · {called}, " in (name or "")]
+            if "apollo_tasks" in tables:
+                links += conn.execute(text("SELECT session_id, space_id FROM apollo_tasks")).fetchall()
+                if {"agent_hire_tasks", "scheduled_tasks"} <= tables:   # the chat a goal's lead writes its runs into
+                    links += conn.execute(text(
+                        "SELECT r.session_id, t.space_id FROM apollo_tasks t JOIN agent_hire_tasks h ON h.hire_id = t.hire_id "
+                        "JOIN scheduled_tasks r ON r.id = h.task_id")).fetchall()
+            for chat, space in links:
+                if chat and space:
+                    conn.execute(text("UPDATE sessions SET apollo_space_id = :s WHERE id = :c AND apollo_space_id IS NULL"),
+                                 {"s": space, "c": chat})
+        log.info("Migrated: added 'apollo_space_id' to sessions")
     except Exception as e:
-        logging.getLogger(__name__).warning(f"sessions.apollo_space_id migration failed: {e}")
-    finally:
-        if conn is not None:
-            conn.close()
+        log.warning(f"sessions.apollo_space_id migration failed: {e}")
 
 
 def _migrate_add_apollo_space_columns():
@@ -6077,6 +6074,7 @@ def init_db():
     """
     _migrate_model_endpoints()
     Base.metadata.create_all(bind=engine)
+    _migrate_add_session_apollo_space()          # `B2944`: before the next adds the column bare
     _migrate_add_missing_columns()               # `B2458`: Postgres, before any read
     # `B2411`. First, before anything below reads a session through the ORM,
     # whose SELECT names these columns.
@@ -6152,7 +6150,6 @@ def init_db():
     _migrate_add_last_message_at_column()
     _migrate_add_events_name_column()
     _migrate_add_apollo_space_columns()          # Apollo phase 3, Spaces
-    _migrate_add_session_apollo_space()          # `B2944`
     _migrate_add_reasoning_cache_model_columns() # B2242, B2241's model-swap columns
     _migrate_add_telemetry_source_options()      # B2629, a non-Prometheus source's options
     _migrate_tool_allow_rule_effects()           # `B2328`, code-ide P8: deny, ask, per project
@@ -6211,7 +6208,8 @@ def _migrate_add_label_columns(bind=None):
     log = logging.getLogger(__name__)
     wanted = {
         "sessions": (("label_set", "VARCHAR"), ("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),
-                     ("compartment", "VARCHAR")),                          # `B2427`
+                     ("compartment", "VARCHAR"),                           # `B2427`
+                     ("headers_sealed", "TEXT")),                          # `B2945`
         "chat_messages": (("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),),
         "chat_tags": (("sealed_display", "TEXT"),),
         "chat_tag_events": (("sealed_detail", "TEXT"),),
@@ -6845,27 +6843,25 @@ def _migrate_encrypt_endpoint_keys():
         logger.warning(f"Endpoint-key encryption migration skipped: {e}")
 
 
-def _migrate_seal_chat_keys():
-    """`B2945`. Seal the provider keys the chats' rows still hold in plain text.
-    A row already sealed, or with no key, is left alone. On SQLite the pages the
-    keys stood on are wiped too, and so is the write-ahead log, or the file would
-    go on holding them."""
+def _migrate_seal_chat_keys(bind=None):
+    """`B2945`. Move the provider keys the chats' rows hold in plain text to the
+    sealed column. Asked at every start, since an older Pantheon run on the same
+    database in between writes the plain one. On SQLite the pages the keys stood
+    on are wiped too, and so is the write-ahead log, or the file would go on
+    holding them."""
+    bind = bind or engine
     try:
-        from src.secret_storage import encrypt, is_encrypted
-        with engine.connect() as conn:
+        from src.secret_storage import encrypt
+        with bind.connect() as conn:
             sqlite = conn.dialect.name == "sqlite"
             if sqlite:
                 conn.execute(text("PRAGMA secure_delete=ON"))
-            else:
-                kind = next((c["type"] for c in inspect(conn).get_columns("sessions") if c["name"] == "headers"), None)
-                if isinstance(kind, JSON):
-                    conn.execute(text("ALTER TABLE sessions ALTER COLUMN headers TYPE TEXT USING headers::text"))
-            rows = conn.execute(text("SELECT id, headers FROM sessions WHERE headers IS NOT NULL "
-                                     "AND headers NOT IN ('{}', 'null', '') AND headers NOT LIKE 'enc:%'")).fetchall()
+            rows = conn.execute(text("SELECT id, CAST(headers AS TEXT) FROM sessions WHERE headers IS NOT NULL "
+                                     "AND CAST(headers AS TEXT) NOT IN ('{}', 'null', '')")).fetchall()
             for sid, headers in rows:
-                if not is_encrypted(headers):
-                    conn.execute(text("UPDATE sessions SET headers = :h WHERE id = :id AND headers = :was"),
-                                 {"h": encrypt(headers), "id": sid, "was": headers})
+                conn.execute(text("UPDATE sessions SET headers_sealed = :h, headers = '{}' "
+                                  "WHERE id = :id AND CAST(headers AS TEXT) = :was"),
+                             {"h": encrypt(headers), "id": sid, "was": headers})
             conn.commit()
             if rows:
                 if sqlite:

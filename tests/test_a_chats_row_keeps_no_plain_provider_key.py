@@ -56,7 +56,7 @@ def held(factory, sid="c1"):
 def plain(tmp_path, rows):
     """Rows as a build before this one wrote them."""
     con = sqlite3.connect(tmp_path / "app.db")
-    con.executemany("UPDATE sessions SET headers = ? WHERE id = ?", rows)
+    con.executemany("UPDATE sessions SET headers = ? WHERE id = ?", rows)      # its column, and the only one it knows
     con.commit()
     con.close()
 
@@ -86,7 +86,6 @@ def test_the_keys_already_there_are_sealed_and_leave_nothing_behind(store, tmp_p
     add(store, "none", {})
     plain(tmp_path, [('{"Authorization": "Bearer ' + KEY + '"}', sid) for sid in many])
     assert KEY.encode() in on_disk(tmp_path), "control: an older build's rows"
-    assert held(store) == HEADERS, "an older row reads as it did"
     cdb._migrate_seal_chat_keys()
     assert KEY.encode() not in on_disk(tmp_path)
     assert all(held(store, sid) == HEADERS for sid in many) and held(store, "none") == {}
@@ -95,13 +94,37 @@ def test_the_keys_already_there_are_sealed_and_leave_nothing_behind(store, tmp_p
     assert on_disk(tmp_path) == before, "a second start sealed them again"
 
 
+def test_an_older_build_can_be_run_on_it_and_left_again(store, tmp_path):
+    """It reads `headers` as plain JSON: an empty one costs that chat its model's
+    key, and a sealed value there would keep every chat from opening."""
+    add(store)
+    con = sqlite3.connect(tmp_path / "app.db")
+    assert con.execute("SELECT headers FROM sessions").fetchone() == ("{}",)
+    con.close()
+    plain(tmp_path, [('{"Authorization": "Bearer newer"}', "c1")])
+    cdb._migrate_seal_chat_keys()
+    assert held(store) == {"Authorization": "Bearer newer"} and b"Bearer newer" not in on_disk(tmp_path)
+
+
+def test_a_database_without_the_column_gets_it(store, tmp_path):
+    add(store, headers={})
+    plain(tmp_path, [('{"Authorization": "Bearer ' + KEY + '"}', "c1")])
+    con = sqlite3.connect(tmp_path / "app.db")
+    con.execute("ALTER TABLE sessions DROP COLUMN headers_sealed")
+    con.commit()
+    con.close()
+    cdb._migrate_add_label_columns()        # before the first read of a chat, as at a start
+    cdb._migrate_seal_chat_keys()
+    assert held(store) == HEADERS and KEY.encode() not in on_disk(tmp_path)
+
+
 def test_the_seal_is_aes_256_and_a_rotation_moves_it(store, tmp_path):
     from src import key_rotation
     add(store)
     with store() as db:
-        stored = db.execute(text("SELECT headers FROM sessions")).scalar()
+        stored = db.execute(text("SELECT headers_sealed FROM sessions")).scalar()
     assert stored.startswith("enc:v2:")
-    assert ("sessions", "headers") in {(t.name, c) for t, c in key_rotation._sealed_columns()}
+    assert ("sessions", "headers_sealed") in {(t.name, c) for t, c in key_rotation._sealed_columns()}
 
 
 def test_without_its_key_a_chat_has_no_provider_key_rather_than_an_error(store, tmp_path):

@@ -2685,8 +2685,9 @@ too, and it proposes the fix.
 
 **Fixes: "Error detected".** A fix is a card, in the chat or Apollo's pane
 and as a push: *Error detected on r430: /var at 94%, full in about 6 hours*,
-the exact commands in order, each marked reversible or destructive, and the
-check that proves it worked. **Approve** (or **Resolve all**, for several
+the exact commands in order, each marked reversible or destructive (a script,
+or a program Pantheon doesn't know, counts as destructive), and the check that
+proves it worked. **Approve** (or **Resolve all**, for several
 steps) runs exactly those commands, once; **Edit** sends the lead your
 corrected steps and it comes back as a new card; **Dismiss** runs nothing.
 Every fix asks, every time: no earlier yes, Auto, Computer Use or Apollo's

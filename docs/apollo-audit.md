@@ -237,7 +237,7 @@ Found by the same reviewers and left as it is, each for the owner to call:
 7. **Watching.** No live thumbnail in the pane, no browser card, and no screen in the activity view (rows 3.11, 3.13, 3.15, 5.5, 5.6, 5.14).
 8. **"Just do it" cannot be earned from the New goal form.** An offer is earned per kind of work, and a goal from the form has no kind (rows 5.21, 7.6, 8.22).
 9. **The quality bar, what remains.** The pane waits for all twelve of its reads before it draws and rebuilds an open select (row 5.33); the deck and the pane poll in a hidden tab (row 4.24); the workstation is listed under Computer and under Devices (row 5.34). And while a lead that has asked is still on its last words, the board offers Run again, which is refused in words, and no Stop.
-10. **Spaces.** Memory extraction and Brain recall still cross a sealed space's edge, and a space has no files of its own (rows 6.8, 6.11).
+10. **Spaces.** A space has no files of its own (row 6.8). Memory extraction, Brain recall and chat search keep to an airgapped space's edge since `B2944`; between spaces that are not airgapped they are still shared (row 6.7).
 
 ## Calls that are the owner's
 
@@ -1577,11 +1577,11 @@ Notes from the trace of this area: 1) The pane and the deck draw ApolloTask rows
 | 6.4 | Each space has its own tasks and goals | Wired | Wired |  | read |
 | 6.5 | A space goal's one line back (Done / Needs you / run stopped / 'You told the lead') in that space's Apollo chat | Half-wired | Fixed | yes | run |
 | 6.6 | Each space has its own notebook | Wired | Wired |  | read |
-| 6.7 | Each space has its own memory scope | Half-wired | Open |  | read |
+| 6.7 | Each space has its own memory scope | Half-wired | Partly |  | read |
 | 6.8 | Each space has its own files | Missing | Open |  | read |
 | 6.9 | local_only enforced when a goal's lead starts (runs.prepare) and on a delegate run | Wired | Wired |  | read |
-| 6.10 | local_only enforced on a chat turn (the space's chat, a task's chat) | Half-wired | Open |  | read |
-| 6.11 | Airgap: a sealed space shares nothing in or out | Half-wired | Partly |  | read |
+| 6.10 | local_only enforced on a chat turn (the space's chat, a task's chat) | Half-wired | Partly |  | read |
+| 6.11 | Airgap: a sealed space shares nothing in or out | Half-wired | Fixed |  | read |
 | 6.12 | Grants: give read-only memory or outcomes from another space; revoke | Wired | Wired |  | read |
 | 6.13 | Grants: the uses log | Half-wired | Open |  | read |
 | 6.14 | The space of a chat session scopes the apollo tool and the frame Apollo is told | Wired | Wired |  | read |
@@ -1655,7 +1655,7 @@ Notes from the trace of this area: 1) The pane and the deck draw ApolloTask rows
 - Back to the board: static/js/apolloPane.js:874
 - Gap: The scope is honoured only by Apollo's own readers. Nothing outside src/apollo knows the apollo_space key: generic Brain recall loads every entry of the owner into every turn (src/chat_processor.py:365, on by default routes/chat_helpers.py:1043), so space A's lines reach space B's chat and plain Chat; and auto memory extraction (routes/chat_helpers.py:1749 -> services/memory/memory_extractor.py:819) writes facts from any space's chat, airgapped ones included, into the general Brain with no space key. A lead's run gets no space memory at all (runs.py:255-273).
 - Fix the trace proposed: In routes/chat_routes.py, when frame.apollo_session_for(session) is found, pass no_memory=True to build_chat_context and allow_background_extraction=False to run_post_response_tasks (the frame already carries the scoped lines); or filter entries carrying apollo_space in ChatProcessor.
-- Now: Open.
+- Now: Partly. An airgapped space's chats give nothing to the shared memory and take nothing from it (`B2944`). Spaces that are not airgapped share the general Brain.
 
 **6.8 Each space has its own files** (missing)
 
@@ -1683,7 +1683,7 @@ Notes from the trace of this area: 1) The pane and the deck draw ApolloTask rows
 - Back to the board: HTTP 409 with the LOCAL_ONLY sentence
 - Gap: Only the selected model is checked. Not covered: (1) side jobs after the turn (title, memory, skill extraction) run on the Background Tasks / Utility model if an admin set one, which may be paid (src/task_endpoint.py:25-39 via routes/chat_helpers.py:1757); (2) fallback candidates are not filtered (routes/chat_routes.py:3053, :3793; off by default); (3) an earlier conversation of the space loses the pin, since only the space's current chat or a task chat matches (spaces.py:463-468) and its composer still works; (4) the check fails open on any error (chat_routes.py:2753) and is skipped in Nobody mode (:2734).
 - Fix the trace proposed: Return the pin from the check and use it for the whole turn: drop billed candidates in build_foreground_model_candidates and skip/redirect side jobs in run_post_response_tasks; keep the earlier chats linked to the space (a space_id on the filed session) so local_only_for_session still finds them.
-- Now: Open.
+- Now: Partly. An earlier conversation of the space keeps the pin (`B2944`). Side jobs and fallbacks are as described.
 
 **6.11 Airgap: a sealed space shares nothing in or out** (half-wired)
 
@@ -1693,7 +1693,7 @@ Notes from the trace of this area: 1) The pane and the deck draw ApolloTask rows
 - Back to the board: lock icon static/js/apolloSpaces.js:155; pane static/js/apolloPane.js:564
 - Gap: Holds for Apollo's own records (tasks, notes, lines, grants, frame, All view). Leaks around it: run result lines and task-chat lines go to the top chat (chat.py:107); auto memory extraction copies the sealed chat's facts to the general Brain and generic recall brings general Brain in (chat_helpers.py:1749, chat_processor.py:365); a lead's fleet propose_agent sends need/why out to the gap builder and admin review (fleet_tool.py:93-96, gaps.py has no space check); search_chats/read_chat from any other chat can read the sealed chat.
 - Fix the trace proposed: Fix the post_line and memory rows above; refuse propose_agent in fleet_tool._do when spaces.edge_of the task's space is set.
-- Now: Partly. Apollo's lines no longer cross the edge. Memory extraction and Brain recall still do.
+- Now: Fixed (`B2944`). Memory extraction, recall, skills, search, reading other chats, sharing, forks, scheduled runs and `propose_agent` ask for the edge. What a person asks to be saved to their notes, calendar or documents goes where they said.
 
 **6.12 Grants: give read-only memory or outcomes from another space; revoke** (wired)
 

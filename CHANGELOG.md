@@ -442,6 +442,12 @@ the next one is cut.
 
 ### Changed — read this before upgrading
 
+- **A step that deletes or overwrites something asks first, in every chat** (2026-12-26, `B2942`). In
+  Manual and in Auto, whether or not the chat has read anything from outside. *Allow for this chat*
+  answers it for the rest of a chat, and a hired agent you allowed to delete doesn't ask.
+- **Chats' provider keys are sealed at the first start** (2026-12-26, `B2945`). Nothing to do. Going back
+  to an older version after that means picking the model again in each chat.
+
 - **A scheduled `pantheon-backup snapshot` needs a passphrase now** (2026-12-25, `B2451`). Without one
   it writes nothing and exits with an error, so give your cron job `--passphrase-file` (or
   `PANTHEON_BACKUP_PASSPHRASE`), or `--plain` for the old tarball. The host's own `python3` may lack
@@ -855,6 +861,16 @@ the next one is cut.
   arming that a non-empty memory store did on its own.
 
 ### Fixed
+
+- **Editing a synced event keeps its guests, organizer and alarms** (2026-12-26, `B2943`). Only what you
+  changed is changed on the calendar server. A repeating event opened from one of its later days no
+  longer starts there once saved.
+- **An airgapped space keeps to itself in all of Pantheon** (2026-12-26, `B2944`): memory, skills, search,
+  sharing, forks and scheduled runs.
+- **"Reversible" on a card means it** (2026-12-26, `B2941`). A script, or a program Pantheon doesn't know,
+  is marked destructive.
+- **Check-ins and goals made from an alert or an issue ask as a chat does** once other people's words are in
+  them (2026-12-26, `B2940`).
 
 - **Going to another board as a card closed could leave you on the old one.** The card's
   drawer says it closed a moment after it does, and the page then wrote the old board's

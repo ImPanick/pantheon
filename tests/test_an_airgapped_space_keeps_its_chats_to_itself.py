@@ -16,6 +16,7 @@ import sqlite3
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import create_engine
 
 import core.database as database
 from src import nobody_mode, session_search
@@ -256,7 +257,7 @@ def test_a_run_of_a_goal_there_keeps_to_the_space(db, sealed, monkeypatch):
 # ── what was there before ──
 
 
-def test_a_database_from_before_says_which_space_each_chat_was_in(tmp_path, monkeypatch):
+def test_a_database_from_before_says_which_space_each_chat_was_in(tmp_path):
     path = tmp_path / "old.db"
     con = sqlite3.connect(path)
     con.executescript("""
@@ -276,9 +277,10 @@ def test_a_database_from_before_says_which_space_each_chat_was_in(tmp_path, monk
     """)
     con.commit()
     con.close()
-    monkeypatch.setattr(database, "DATABASE_URL", f"sqlite:///{path}")
-    database._migrate_add_session_apollo_space()
-    database._migrate_add_session_apollo_space()
+    engine = create_engine(f"sqlite:///{path}")
+    database._migrate_add_session_apollo_space(engine)
+    database._migrate_add_session_apollo_space(engine)
+    engine.dispose()
     con = sqlite3.connect(path)
     assert dict(con.execute("SELECT id, apollo_space_id FROM sessions")) == {
         "now": "s1", "before": "s1", "goal": "s1", "run": "s1", "hers": None, "plain": None}
