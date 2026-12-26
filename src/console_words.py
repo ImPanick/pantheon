@@ -62,7 +62,7 @@ def plain(line: object) -> str:
 # ── looks ────────────────────────────────────────────────────────────────────
 
 #: After a `|`, what only narrows what is shown. Never what writes it somewhere.
-_FILTERS = ("include", "exclude", "begin", "section", "grep", "match", "except", "find", "count", "last", "no-more")
+_FILTERS = ("display", "include", "exclude", "begin", "section", "grep", "match", "except", "find", "count", "last", "no-more")
 _FILTER_ARGS = re.compile(r"^[\w .:/,^*\[\]()\"'+@#%=-]*$")
 #: What could carry a second command or a place to write to, on any of them.
 _JOINS = re.compile(r"[;&<>`$\\{}!]")
@@ -329,8 +329,8 @@ def where(text: str, family: str = "show") -> Dict[str, str]:
     return {"at": "unknown", "last": last.strip()[-200:]}
 
 
-_ERRORS = re.compile(r"^\s*(?:%\s*(?!\s*(?:info|note|warning))\S.*|.*\binvalid (?:input|command|syntax)\b.*|"
-                     r"syntax error.*|unknown command.*|.*: (?:command )?not found|"
+_ERRORS = re.compile(r"^\s*(?:%\s*(?!\s*(?:info|note|warning)|[A-Z][A-Z0-9_]*-\d-)\S.*|.*\binvalid (?:input|command|syntax)\b.*|"
+                     r"syntax error.*|unknown command.*|error:.*|missing argument.*|.*: (?:command )?not found|"
                      r"(?:sudo|sh|bash|ip|systemctl)[:\s].*(?:failed|error|denied|cannot|no such).*|\^\s*)$", re.I)
 
 
@@ -401,7 +401,7 @@ _FACTS: Dict[str, Tuple[str, ...]] = {
               r"^cisco (\S+) .*processor", r"(?:hardware|system description)\s*[:=]\s*(\S.*)"),
     "version": (r"software image version\s*:\s*(\S+)", r"(?:software|os|system software|operating system)[^\n]{0,60}?version\s*[:=]?\s*([\w.()-]+)",
                 r"^version\s*:\s*\S+ (v\d[\w.()-]*)",
-                r"^\s*version\s*[:=]?\s*([\w.()-]+)", r"\bversion\s+([\w.()-]+)", r"firmware version\s*=\s*(\S+)",
+                r"^\s*junos:\s*(\S+)", r"^\s*version\s*[:=]?\s*([\w.()-]+)", r"\bversion\s+([\w.()-]+)", r"firmware version\s*=\s*(\S+)",
                 r"^linux \S+ (\S+)"),
 }
 

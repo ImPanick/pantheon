@@ -234,6 +234,20 @@ admin and then a person allowed it, the login and the session are readable on th
 the device; over an older SSH key exchange a recording may be read one day. A person at the console can do anything the
 login can, and is warned and logged, never stopped.
 
+**A switch's own command line (`B2910`–`B2914`, `D-2026-12-26-03`).** On an ordinary network, never the out-of-band one or
+one marked untrusted. The adversary is again whoever wrote something the model read, and also what a port's description or a
+log line says once it is shown. An admin at a screen sets it up; a token or a tool can't. The model gives lines and never the
+session: how it is gone into, kept, saved and left is Pantheon's own, per maker (`src/cli_dialects.py`). A look is on the same
+allow-list as a console's. In a change, a line that erases, restarts, updates, runs a file, or touches accounts, keys, sign-in
+or the way in is refused before there is a card, and again before it is typed. Where a maker has a timer that puts a change
+back, it is running before the first line; where there is none, the card says so. What is left: a change inside the allowed lines can
+still be a bad one, and for up to three minutes the network is as it says; on a device without a timer, until someone reaches
+it. Kept copies of its
+configuration (`B2916`) hold password hashes and keys: they are sealed at rest under the install's key, go whole only to an
+admin at a screen, with that in the audit, and reach a model only as lines that differ, secrets taken out by pattern. A maker's
+way of writing a secret that no pattern here knows would be shown. The login has whatever rights the device gives it. With an older key exchange, allowed on one device by a person, a
+recording may be read one day.
+
 **Zones a person draws (`B2797`–`B2799`, `B2786`–`B2789`, `D-2026-12-25-22`).** A zone kept apart has lines for what may start connections
 into and out of it. Every step and way back of a plan is read against them, and with one drawn, a change to a filter, a
 route, a tunnel, a link or a VLAN, to a device those stand on, or by a command that hides what it runs, happens only in a plan

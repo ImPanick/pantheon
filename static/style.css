@@ -55461,7 +55461,10 @@ textarea.cde-design-input { min-height: 56px; resize: vertical; }
 /* `B2794`, `B2795`. A thing's console, and a person at it. */
 .infra-console { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .infra-console > .infra-acts, .infra-console > p { flex: 1 1 100%; margin: 0; }
-.infra-console > p:empty { display: none; }
+.infra-console > p:empty, .infra-copies:empty { display: none; }
+.infra-copies { flex: 1 1 100%; display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.infra-copies li { display: flex; align-items: center; gap: 8px; }
+.infra-copies > button { align-self: flex-start; }
 .infra-console .hosts-check { margin: 2px 0; font-size: 12px; align-items: flex-start; }
 .infra-console-open[open] { display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; width: min(860px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 16px; color: var(--fg); background: var(--panel); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
 .infra-console-open::backdrop { background: rgba(0, 0, 0, 0.35); }

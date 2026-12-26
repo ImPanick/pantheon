@@ -44,9 +44,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from typing import Any, Dict, Optional, Tuple
 
 TOOL_NAME = "host"
+logger = logging.getLogger(__name__)
+
 ACTIONS = ("hosts", "verbs", "diagnose", "fix", "playbooks", "play")
 CHANGES = ("fix", "play")
 MAX_STEPS = 8
@@ -243,6 +246,11 @@ def early(content: Any, owner: Optional[str]) -> Optional[str]:
             return problem
     if not H.may_change(host, owner, admin=admin):
         return NOT_THEIRS.format(name=host["name"])
+    if host.get("backend") in ("ssh", "tailscale"):         # `B2917`
+        better = [H.as_root(s) for s in args.get("steps") or []]
+        if better != (args.get("steps") or []):
+            return (f"The account Pantheon signs in to “{host['name']}” with is not root, and that needs root. Write “steps” as: "
+                    + json.dumps(better, ensure_ascii=False))
     return None
 
 
@@ -321,6 +329,70 @@ def _admin(owner: Optional[str]) -> bool:
     return bool(owner) and _owner_is_admin(owner)
 
 
+#: What says which ones there are, for a question that needs one.
+_SAYS_WHICH = {"unit": ("failed", "What failed there"), "container": ("containers", "The containers there"), "interface": ("interfaces", "The interfaces there"),
+               "address:port": ("listening", "What listens there")}
+
+
+async def _which_one(host: Dict[str, Any], args: Dict[str, Any]) -> str:
+    """`B2915`, `B2919`. What there is to ask about, where a question about one named none:
+    a small model asked “service” five times over and was told five times it needs a name."""
+    from netagent import diag as D
+    from src import hosts as H
+    asked = D.VERBS.get(D.named(args["verb"]))
+    if asked is None or args.get("arg") or not asked.arg_required:
+        return ""
+    if asked.arg in _SAYS_WHICH and asked.name != "connects":
+        verb, lead = ("certificates", "The certificates it serves") if asked.name == "certificate" else _SAYS_WHICH[asked.arg]
+        got = await H.diagnose(host, verb)
+        said = str(got.get("output") or "").strip()
+        return f" {lead} (`{verb}`):\n{said[:2000]}" if said and not got.get("error") else ""
+    if asked.arg != "disk":
+        return ""
+    got = await H.diagnose(host, "disks")
+    rows = [ln.split() for ln in str(got.get("output") or "").splitlines() if ln[:1].isalnum()]
+    disks = [r[0] for r in rows if "disk" in r[1:4]]
+    return f" It has {', '.join(disks[:24])}: ask for each." if disks else ""
+
+
+async def _ask_next(host: Dict[str, Any], verb: str, result: Dict[str, Any], owner: Optional[str], admin: bool) -> str:
+    """`B2915`. The one question that goes with an answer that is true and not the whole
+    of it: how full a pool is says nothing of its health, and a guest is backed up by
+    what it runs in."""
+    from netagent import diag as D
+    said, named = str(result.get("output") or ""), D.named(verb)
+    if named == "disk" and any(" zfs " in f" {' '.join(ln.split())} " for ln in said.splitlines()):
+        return "\n(This is how full they are. Whether a ZFS pool is healthy is `pools`.)"
+    if named in ("proxmox", "guests", "cluster") and (result.get("exit_code") not in (0, None) or not said.strip()):
+        around = await asyncio.to_thread(_what_it_runs_in, host["name"], owner, admin)
+        if around:
+            return f"\n(It runs in “{around}” itself: what is about it as a guest, its disks and snapshots too, is asked and changed on “{around}”.)"
+    if named == "backups" and said.startswith("no backup runs are known"):
+        around = await asyncio.to_thread(_what_it_runs_in, host["name"], owner, admin)
+        if around:
+            return f"\n(It runs in “{around}”, and a guest is often backed up there: ask “{around}” `backups` too.)"
+    return ""
+
+
+def _what_it_runs_in(host: str, owner: Optional[str], admin: bool) -> str:
+    from core.database import SessionLocal
+    from src import infra as I
+    db = SessionLocal()
+    try:
+        entries = {e["id"]: e for e in I.entries(db, owner, admin=admin)}
+    except Exception:  # noqa: BLE001 — no map to read is nothing to add
+        logger.debug("the map was not read for what a host runs in", exc_info=True)
+        return ""
+    finally:
+        db.close()
+    at = next((e for e in entries.values() if e.get("host") == host), None)
+    while at:
+        at = entries.get(at.get("inside"))
+        if at and at.get("host") and at["host"] != host:
+            return at["name"]
+    return ""
+
+
 async def run_host(content: Any, *, owner: Optional[str],
                    agent_id: Optional[str] = None) -> Dict[str, Any]:
     from src import hosts as H
@@ -357,10 +429,16 @@ async def run_host(content: Any, *, owner: Optional[str],
         if result.get("error"):
             return {"error": f"“{host['name']}”: {result['error']}", "exit_code": 1}
         return {"output": verbs_text(host["name"], result.get("verbs")), "exit_code": 0}
+    from netagent import diag as D
+    asked = D.VERBS.get(D.named(args["verb"]))
+    if asked is not None and asked.arg is None:
+        args = {**args, "arg": ""}      # `B2919`: “pools tank”. It tells of all of them, tank among them.
     result = await H.diagnose(host, args["verb"], args.get("arg", ""))
     if result.get("error"):
-        return {"error": f"“{host['name']}”: {result['error']}", "exit_code": 1}
-    return {"output": answer_text(host["name"], args["verb"], args.get("arg", ""), result),
+        there = await _which_one(host, args)
+        return {"error": f"“{host['name']}”: {result['error']}{there}", "exit_code": 1}
+    return {"output": answer_text(host["name"], args["verb"], args.get("arg", ""), result)
+            + await _ask_next(host, args["verb"], result, owner, admin),
             "exit_code": 0, "host": host["name"]}
 
 

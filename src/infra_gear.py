@@ -53,7 +53,9 @@ def says(entry: Dict[str, Any]) -> List[str]:
     """Where to read what a thing is, best first: the person's own words, then the
     title its page showed when it was checked."""
     seen = re.search(r"titled “([^”]{1,120})”", str((entry.get("seen") or {}).get("said") or ""))
-    return [_words(entry.get("kind")), _words(entry.get("notes")), _words(entry.get("name")), _words(seen.group(1) if seen else "")]
+    cli = entry.get("cli") or {}
+    line = _words(f"command line {cli.get('maker') or ''}") if cli.get("tested_at") and cli["apollo"] != "nothing" else _words("")     # `B2911`
+    return [line, _words(entry.get("kind")), _words(entry.get("notes")), _words(entry.get("name")), _words(seen.group(1) if seen else "")]
 
 
 def _sheets(owner: Optional[str]) -> List[Dict[str, Any]]:
@@ -78,19 +80,21 @@ def _shipped() -> Tuple[Tuple[str, Tuple[str, ...]], ...]:
 def gear(entry: Dict[str, Any]) -> List[str]:
     """The names of the shipped sheets this thing fits, best first: what decides how it
     signs in and what only looks."""
+    entry = {**entry, "cli": None}      # its web API's, whatever its command line is
     return [s["name"] for s in sheets_for(entry, None, [{"name": n, "fits": f} for n, f in _shipped()])]
 
 
 def sheets_for(entry: Dict[str, Any], owner: Optional[str], sheets: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """The sheets that fit this thing, the one its words name first at the front."""
-    found: List[Tuple[int, int, str, Dict[str, Any]]] = []
+    found: List[Tuple[Tuple[int, int], str, Dict[str, Any]]] = []
     places = says(entry)
     for sheet in _sheets(owner) if sheets is None else sheets:
         at = [(n, text.index(_words(word))) for n, text in enumerate(places) for word in sheet["fits"] if _words(word).strip() and _words(word) in text]
         if at:
-            n, where = min(at)
-            found.append((n, where, sheet["name"], sheet))
-    return [s for *_, s in sorted(found, key=lambda f: f[:3])]
+            found.append((min(at), sheet["name"], sheet))
+    out = [s for *_, s in sorted(found, key=lambda f: f[:2])]
+    # One with a command line and no web address is spoken to in one way.
+    return out[:1] if places[0].strip() and not entry.get("url") else out
 
 
 def of(entries: List[Dict[str, Any]], owner: Optional[str], most: int = SHEETS_MOST) -> List[Dict[str, Any]]:

@@ -2584,6 +2584,40 @@ class InfraConsole(TimestampMixin, Base):
     tested_at = Column(DateTime, nullable=True)
 
 
+class InfraCommandLine(TimestampMixin, Base):
+    """`B2911`. The command line of one thing on a person's map, over SSH on an
+    ordinary network (`src/command_lines.py`): the key a person compared, what
+    answered, and what Apollo may do there. No secret: the login is the one linked
+    to the thing. New table: `create_all` is its migration."""
+    __tablename__ = "infra_command_lines"
+
+    entry_id = Column(String, primary_key=True)            # infra_entries.id
+    account = Column(String, nullable=False, index=True)
+    way = Column(Text, nullable=False)                     # JSON: {at, port, host_key, classical}
+    family = Column(String, nullable=False, default="show")     # console_words.FAMILIES, as its prompt says
+    apollo = Column(String, nullable=False, default="look")     # consoles.APOLLO: nothing | look | change
+    facts = Column(Text, nullable=False, default="{}")     # name, model, version, os (cli_dialects), timer
+    tested_at = Column(DateTime, nullable=True)
+
+
+class InfraConfigCopy(TimestampMixin, Base):
+    """`B2916`. One kept copy of a switch's, router's or firewall's configuration
+    (`src/config_copies.py`). It holds password hashes and keys, so it is sealed at rest;
+    an admin at a screen may read it whole, and a model never. New table: `create_all`
+    is its migration."""
+    __tablename__ = "infra_config_copies"
+
+    id = Column(String, primary_key=True)
+    account = Column(String, nullable=False, index=True)
+    entry_id = Column(String, nullable=False, index=True)      # infra_entries.id
+    taken_at = Column(DateTime, nullable=False)
+    seen_at = Column(DateTime, nullable=False)                 # last looked at and still this
+    why = Column(String, nullable=False)                       # config_copies.WHY
+    digest = Column(String, nullable=False)
+    lines = Column(Integer, nullable=False, default=0)
+    sealed = Column(EncryptedText, nullable=False)
+
+
 class InfraRehearsal(TimestampMixin, Base):
     """`B2796`. One rehearsal Pantheon ran on a spare (`src/console_trials.py`):
     the exact lines, on which device, and how each part ended. A change to the

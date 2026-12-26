@@ -26,7 +26,7 @@ import { STATES, iconPath, mountMap, spoken, where } from './infraMap.js';
 import { inside } from './infraLayout.js';
 import { certificate, isMachine, wayInForm } from './infraWayIn.js';
 import { changeZone, drawZone, keptOf, mayKeep, putInZone, zoneDetails, zoneForm, zoneLine } from './infraZones.js';
-import { consoleFact } from './infraConsole.js';
+import { consoleFact, hasLine, lineFact } from './infraConsole.js';
 import * as Store from './infraStore.js';
 
 const KIND_WORDS = ['internet', 'cloud', 'site', 'firewall', 'router', 'switch', 'wifi', 'server', 'hypervisor',
@@ -208,6 +208,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
     fact(box, 'Login', _loginFact(e));
     if (e.login && e.login.here && e.url.startsWith('https:')) fact(box, 'Certificate', _certFact(e));
     if (e.host || isMachine(e)) fact(box, 'Apollo', _apolloFact(e));
+    if (hasLine(e, _data)) fact(box, 'Command line', lineFact(e, _data, { took: _took, cancel: () => _render(), when }));
     if (e.console || (_data.consoles && _data.consoles.marked)) fact(box, 'Console', consoleFact(e, _data, { took: _took, cancel: () => _render(), when }));
     fact(box, 'Connected to', _linksFact(e));
     const acts = el('div', 'infra-acts');

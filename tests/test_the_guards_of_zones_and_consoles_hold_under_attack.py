@@ -269,9 +269,10 @@ def test_a_stop_while_typing_never_says_put_back_when_it_was_not(ready, monkeypa
     assert last["state"] == "failed" and "was put back" not in last["said"] and "not what it was" in json.dumps(last), last
 
 
-def test_a_look_at_a_console_no_step_types_on_is_no_check():
+def test_a_look_at_a_console_no_step_types_on_is_no_check(ready):  # noqa: F811
+    stray = P.parse(plan(check=[{"on": "Switch", "say": "show vlan", "expect": "x"}, {"on": "Spare", "say": "show vlan", "expect": "x"}]))
     with pytest.raises(P.PlanRefused, match="no spare to rehearse"):
-        P.parse(plan(check=[{"on": "Switch", "say": "show vlan", "expect": "x"}, {"on": "Storage", "say": "show vlan", "expect": "x"}]))
+        P.shown(stray, "ada")
 
 
 def test_a_rehearsal_that_breaks_off_puts_the_spare_back(ready, monkeypatch):  # noqa: F811

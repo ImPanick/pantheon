@@ -873,7 +873,9 @@ FUNCTION_TOOL_SCHEMAS = [
                               "description": "addresses: machines each network must hold, like [\"office 100\", \"50\"]."},
                     "title": {"type": "string", "description": "change: what it gets the person."},
                     "say": {"type": "string",
-                            "description": "read: one line that only looks, on the thing's console."},
+                            "description": "read: one line that only looks, on its command line or console, like show vlan."},
+                    "changed_since": {"type": "string",
+                                      "description": "read: what is different in a switch's configuration, since last, 7d or 2026-12-20."},
                     "drawing": {"type": "array", "items": {"type": "string"},
                                 "description": "change: the zones it puts in place."},
                     "by_hand": {"type": "array", "items": {"type": "string"},
@@ -896,7 +898,7 @@ FUNCTION_TOOL_SCHEMAS = [
                             "undo": {"description": "The command or request that puts it back. A firewall, route, "
                                                     "interface or SSH needs one."},
                             "type": {"type": "array", "items": {"type": "string"},
-                                     "description": "Lines typed on its console, rehearsed on a spare first (rehearse)."},
+                                     "description": "Or lines for a switch's or router's command line, with undo the lines that put them back."},
                             "moves": {"type": "object", "properties": {"on": {"type": "string"}, "address": {"type": "string"}},
                                       "description": "What has another address after this step."},
                             "why": {"type": "string"},
@@ -907,8 +909,9 @@ FUNCTION_TOOL_SCHEMAS = [
                                 "name": {"type": "string"}, "inside": {"type": "string"},
                                 "address": {"type": "string"}, "port": {"type": "integer"},
                                 "kind": {"type": "string"}}, "required": ["name"]}},
-                    "check": {"type": "array", "items": {"type": "string"},
-                              "description": "change: names that must be up after, or it is put back."},
+                    "check": {"type": "array", "items": {},
+                              "description": "change: names that must be up after, or it is put back. After type: "
+                                             "{\"on\": name, \"say\": a look, \"expect\": words in its answer}."},
                 },
                 "required": ["action"]
             }
@@ -922,7 +925,7 @@ FUNCTION_TOOL_SCHEMAS = [
             "description": (
                 "Ask one of the person's own machines how it is, and propose a fix. hosts lists "
                 "the hosts you may reach; verbs lists the questions a host answers; diagnose asks "
-                "one: a verb and at most one arg; it only reads. Verbs: disk, biggest, memory, load, "
+                "one: a verb and at most one arg; it only reads. Verbs: health (is it all right: all of it at once, ask this first), disk, biggest, memory, load, "
                 "failed, service, journal, errors, log_search, updates, certificates, backups, time, "
                 "timers, config, sign_ins, containers, container_logs, guests, cluster, proxmox, pods, "
                 "pools, raid, smart, mounts, interfaces, links, nic, routes, neighbours, lldp, firewall, "

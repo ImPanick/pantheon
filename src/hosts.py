@@ -498,6 +498,9 @@ def pick(name: Optional[str], user: Optional[str], *, admin: bool, look: bool = 
     as its card did."""
     hosts = list_hosts(user, admin=admin, include_disabled=False)
     if not hosts:
+        entry = _on_map(name, user, admin=admin) if name and user else None
+        if entry and (entry.get("cli") or entry.get("url") and entry.get("login")):
+            raise HostError(_other_way(entry))
         raise HostError("No host is set up for you. An admin, or a host's owner, adds one in "
                         "Settings → Host access.")
     wanted = str(name or "").strip().lower()
@@ -508,17 +511,21 @@ def pick(name: Optional[str], user: Optional[str], *, admin: bool, look: bool = 
     for h in hosts:
         if h["name"].lower() == wanted:
             return load(h["id"])
-    on_map = _by_map_name(name, user, hosts, admin=admin)
+    entry = _on_map(name, user, admin=admin)
+    on_map = next((h for h in hosts if entry and h["name"] == entry.get("host")), None)
     if on_map is not None and look:
         return load(on_map["id"])
+    if entry and not entry.get("host"):
+        raise HostError(_other_way(entry))
     raise HostError(f"No host you may reach is called “{name}”. "
                     + (f"On the map that is the machine whose host name is “{on_map['name']}”: use that name." if on_map is not None
                        else "Yours are " + ", ".join(f"“{h['name']}”" for h in hosts) + "."))
 
 
-def _by_map_name(name: Any, user: Optional[str], hosts: List[Dict[str, Any]], *, admin: bool) -> Optional[Dict[str, Any]]:
-    """`B2902`. The host a name on the person's map stands for: the machine it is,
-    or the one it runs in. A person has one name for a machine, whichever tool asks."""
+def _on_map(name: Any, user: Optional[str], *, admin: bool) -> Optional[Dict[str, Any]]:
+    """`B2902`. The thing a name on the person's map stands for, whose `host` is the
+    machine it is or the one it runs in. A person has one name for a machine, whichever
+    tool asks."""
     from src import infra as I
     if not user:
         return None
@@ -526,13 +533,21 @@ def _by_map_name(name: Any, user: Optional[str], hosts: List[Dict[str, Any]], *,
         from core.database import SessionLocal
         db = SessionLocal()
         try:
-            entry = I.pick(I.entries(db, user, admin=admin), name)
+            return I.pick(I.entries(db, user, admin=admin), name)
         finally:
             db.close()
     except Exception:  # noqa: BLE001 — no map to read is no name found on it
         logger.debug("the map was not read for a host's name", exc_info=True)
         return None
-    return next((h for h in hosts if entry and h["name"] == entry.get("host")), None)
+
+
+def _other_way(entry: Dict[str, Any]) -> str:
+    """`B2915`. A switch asked for as a machine: what it is asked with instead."""
+    from src.infra_plan import way_in
+    asked = {"type": "“say”: a line that looks", "request": "“request”: like GET /api/status"}.get(way_in(entry))
+    return f"“{entry['name']}” is not a machine these questions reach. " + (
+        f"Ask it with `infra` read, its name and {asked}." if asked else
+        "Nothing is set up to sign in to it yet: the person does that on it, on the Network page.")
 
 
 def fix_host(summary: Optional[Dict[str, Any]], owner: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -965,6 +980,47 @@ def warnings(host: Dict[str, Any]) -> List[str]:
                    "Pantheon, is all that keeps a diagnose call from changing this host. Give the change "
                    "tier its own account.")
     return out
+
+
+#: `B2917`. What only root can do on any Unix machine, by the program and what it is asked.
+_NEEDS_ROOT = re.compile(
+    r"(?:systemctl\s+(?:-\S+\s+)*(?:start|stop|restart|reload|try-restart|reload-or-restart|enable|disable|mask|unmask|daemon-reload|reset-failed)\b"
+    r"|service\s+\S+\s+(?:start|stop|restart|reload)\b"
+    r"|(?:apt|apt-get|dnf|yum|zypper|apk|pkg|freebsd-update)\s+(?:-\S+\s+)*(?:update|upgrade|dist-upgrade|full-upgrade|install|remove|purge|autoremove|"
+    r"reinstall|clean|autoclean|add|del|patch|refresh)\b|pacman\s+-[SRU]"
+    r"|journalctl\s+(?:\S+\s+)*--(?:vacuum-\w+|rotate|flush)|timedatectl\s+set-|hostnamectl\s+(?:set-|hostname\s+\S)|localectl\s+set-"
+    r"|qm\s|pct\s|pvesh\s+(?:create|set|delete)\b|pvesm\s|pvecm\s|vzdump\s|qmrestore\s|ha-manager\s"
+    r"|zpool\s+(?!status|list|get|history|iostat)\w|zfs\s+(?!list|get|diff)\w|mdadm\s|(?:lv|vg|pv)(?:create|extend|resize|remove|reduce|change|move)\s"
+    r"|resize2fs\s|xfs_growfs\s|(?:u?mount)\s+\S|swapo(?:n|ff)\s|fstrim\s|mkfs\S*\s"
+    r"|ufw\s+(?!status)\w|nft\s+(?!list)\w|ip6?tables(?:-restore)?\s+(?!-L|-S|--list)\S|firewall-cmd\s+(?:\S+\s+)*--(?:add|remove|reload|set|permanent|runtime-to-permanent)"
+    r"|netplan\s+apply|ifreload\s|ifup\s|ifdown\s|ip\s+(?:-\S+\s+)*(?:addr|address|link|route|rule|neigh)\s+(?:add|del|set|change|replace|flush)\b"
+    r"|sysctl\s+(?:-w|-p|--system)|modprobe\s|(?:user|group)(?:add|del|mod)\s|certbot\s+(?:renew|certonly|delete)|update-ca-certificates\b)")
+
+
+def as_root(command: str) -> str:
+    """`command` with `sudo -n` before each part that only root can do, where nothing in
+    it says how it becomes root. What stood in the way of half the right plans two local
+    models wrote was that one word, and a person had said yes to them by then."""
+    if re.search(r"\b(?:sudo|doas|su|pkexec)\b", command):
+        return command
+    parts, part, quote = [], "", ""
+    for i, ch in enumerate(command):
+        quote = "" if ch == quote else ch if not quote and ch in "'\"`" else quote
+        if not quote and ch in ";&|" and part[-1:] not in (">", "\\"):
+            parts += [part, ch]
+            part = ""
+        else:
+            part += ch
+    parts.append(part)
+    if quote:       # it does not end as a shell would read it: left as it is
+        return command
+    out = []
+    for p in parts:
+        lead = re.match(r"\s*", p).group(0)
+        named = re.match(r"(?:[A-Z_][A-Z0-9_]*=\S*\s+)*", p[len(lead):]).group(0)
+        needs = _NEEDS_ROOT.match(re.sub(r"^/(?:usr/)?(?:local/)?s?bin/", "", p[len(lead) + len(named):]) + " ")
+        out.append(f"{lead}sudo -n {p[len(lead):]}" if needs else p)
+    return "".join(out)
 
 
 async def change(host: Dict[str, Any], command: str, *, root: bool = False, planned: str = "") -> Dict[str, Any]:

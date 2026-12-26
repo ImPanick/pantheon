@@ -87,7 +87,7 @@ def _say(name: str, who: str, said: str, classical: bool) -> str:
             return (f"“{name}” offers only key exchanges that are broken or unknown ({', '.join(theirs)[:200]}), so Pantheon "
                     "does not sign in to it over SSH. Newer firmware may bring a better one; a serial cable works meanwhile.")
         return (f"“{name}” has no post-quantum key exchange, so Pantheon did not sign in. A person can let this one use a "
-                "classical one, in Settings → Networks and then in its Console on the Network page.")
+                "classical one, in Settings → Networks under “Old gear”, and then in its settings on the Network page.")
     if "no matching host key" in low:
         return f"“{name}” has only a host key type that is broken today (SHA-1). Give it a new key or newer firmware."
     if "no matching cipher" in low or "no matching mac" in low:

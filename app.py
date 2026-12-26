@@ -2314,6 +2314,9 @@ async def _startup_event():
     # when one stops being kept the way they drew it.
     from src.zones import watch_loop as _zone_watch_loop
     _as_leader(_zone_watch_loop)
+    # `B2916`: a nightly copy of each switch's configuration, where a person set that up.
+    from src.config_copies import night_loop as _config_copies_loop
+    _as_leader(_config_copies_loop)
 
     # Nightly skill audit — at ~02:00 local, test + judge a batch of the
     # least-recently-checked skills, auto-fixing/escalating weak ones (never

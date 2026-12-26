@@ -4982,3 +4982,25 @@ what it signs in with.
 
 The sheets were read in the documents and tried against stand-ins that answer as those say. A real box can differ by
 version. A sheet names the version it was read in so that a wrong answer can be traced.
+
+---
+
+## D-2026-12-26-03 — A switch's command line is worked by Pantheon, and the model writes only the lines
+
+*Rows `B2910`, `B2911`, `B2916`. The owner, 2026-12-25: "Give Apollo ALL of the tools and skills necessary for full DcOps/NetOps etc..."; on boundaries: "They shouldnt be auto-piloted."*
+
+**Decided:** a plan names the lines to type and the lines that undo them. Signing in, entering configuration, the device's own put-back timer, proving the way in still works, keeping the change and saving it are `src/command_lines.py`, one dialect each in `src/cli_dialects.py`. Erasing, restarting, firmware, accounts, keys, and the way Pantheon signs in are refused whatever the plan says. A thing in an out-of-band network is not reached this way at all.
+
+### Why
+
+The lines that cut a person off from a switch are ordinary ones, and the order of the lines around them (timer first, save last) is what makes them survivable. A small model gets that order wrong some of the time, and once is enough. The makers' timers put a change back even when Pantheon is the thing that was cut off.
+
+### What was weighed
+
+- **A library that speaks to every maker.** It carries its own sign-in and its own idea of what is safe, and the guards on consoles would have to be written a second time around it.
+- **Letting the model type, as on a console.** Every line would need its own yes, and a change half typed is the worst state a switch can be in.
+- **Allowing old key exchanges because many switches have no other.** The owner asked for post-quantum or hybrid. It stays refused until he says otherwise twice: *Old gear*, and a tick on that one device.
+
+### What stays
+
+NX-OS and anything that only talks like a Cisco have no timer. The card says so, and the change is typed back if a check fails. None of it has met a real switch.

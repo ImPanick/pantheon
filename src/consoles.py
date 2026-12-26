@@ -324,20 +324,30 @@ class Session:
         self.typed = False              # whether a line was entered on the device
         self.screen = ""                # for a person watching
         self.used = self.read_at = time.monotonic()
+        self.silent = SILENT_SECONDS    # how long an answer may pause
+        self.brisk = False              # a network and not a cable: what is awaited is done when it is there
         self.lock = asyncio.Lock()
 
     # -- opening and closing
 
-    async def open(self, owner: Optional[str], *, agent: Optional[str] = None, session_id: Optional[str] = None) -> None:
-        c = self.c
-        refused = await asyncio.to_thread(may, owner)
+    def _gate(self, owner: Optional[str]) -> None:
+        """`ConsoleRefused` where this may not be opened now. Blocking."""
+        refused = may(owner)
         if refused:
             raise ConsoleRefused(refused, 409)
-        await asyncio.to_thread(old_way, c.way)
-        if c.way["way"] != "serial":
-            if c.via is None:
-                raise ConsoleRefused(f"What the console of “{c.name}” goes through is not on the map any more.")
-            await asyncio.to_thread(closed_way, c.via)
+        old_way(self.c.way)
+        if self.c.way["way"] != "serial":
+            if self.c.via is None:
+                raise ConsoleRefused(f"What the console of “{self.c.name}” goes through is not on the map any more.")
+            closed_way(self.c.via)
+
+    def _stopped(self) -> bool:
+        """Whether a person stopped everything this is part of. Blocking."""
+        return oob.stopped()
+
+    async def open(self, owner: Optional[str], *, agent: Optional[str] = None, session_id: Optional[str] = None) -> None:
+        c = self.c
+        await asyncio.to_thread(self._gate, owner)
         if c.port_key in _open:
             raise ConsoleRefused(f"{_open[c.port_key]} is on that console now. One at a time.", 409)
         _open[c.port_key], self.held = self.who, True
@@ -363,7 +373,7 @@ class Session:
     async def close(self) -> None:
         """Sign out of what was signed in to here, and let go. Never raises."""
         try:
-            if self.ours and self.wire is not None and not self.wire.gone and not oob.stopped():
+            if self.ours and self.wire is not None and not self.wire.gone and not self._stopped():
                 if self.at["at"] == "prompt" and self.at.get("mode"):
                     await self._leave("end")
                 if self.enabled and not self.signed_in:
@@ -386,7 +396,7 @@ class Session:
     # -- reading and typing
 
     async def _type(self, data: bytes) -> None:
-        if await asyncio.to_thread(oob.stopped):
+        if await asyncio.to_thread(self._stopped):
             raise ConsoleRefused(oob.STOPPED, 409, typed=self.typed)
         self.used = time.monotonic()
         try:
@@ -394,7 +404,7 @@ class Session:
         except W.WireRefused as e:
             raise ConsoleRefused(str(e), 502, typed=self.typed) from None
 
-    async def _listen(self, *, quiet: float = 0.8, most: float = 15.0, till_prompt: bool = False) -> str:
+    async def _listen(self, *, quiet: float = 0.8, most: float = 15.0, till_prompt: bool = False, echo: str = "") -> str:
         """What it shows until it is quiet. With `till_prompt`, a pause in the
         middle of a long answer is not the end of it: it goes on until it waits
         for something, or says nothing for `SILENT_SECONDS`."""
@@ -410,16 +420,18 @@ class Session:
             if got:
                 raw += got
                 last = time.monotonic()
+                if self.brisk and echo and _echoed(CW.clean(raw), echo):
+                    break
                 continue
             now = CW.where(CW.clean(raw), self.c.family)["at"]
             if not till_prompt:
                 if now in ("login", "password", "prompt") or time.monotonic() - last >= quiet:
                     break
                 continue
-            if now == "more" and not await asyncio.to_thread(oob.stopped):
+            if now == "more" and not await asyncio.to_thread(self._stopped):
                 await self.wire.write(b" ")
                 last = time.monotonic()
-            elif now not in ("nothing", "unknown") or time.monotonic() - last > SILENT_SECONDS:
+            elif now not in ("nothing", "unknown") or time.monotonic() - last > self.silent:
                 break
         self._show(raw)
         return CW.clean(raw)
@@ -543,7 +555,7 @@ class Session:
             raise ConsoleRefused(f"“{self.c.name}” is not at a prompt, so nothing was typed.", typed=self.typed)
         before = dict(self.at)
         await self._type(text.encode())
-        echo = await self._listen(quiet=0.4, most=6)
+        echo = await self._listen(quiet=0.4, most=6, echo=text)
         if not _echoed(echo, text):
             echo += await self._listen(quiet=1.5, most=4)
         if not _echoed(echo, text):
@@ -553,7 +565,7 @@ class Session:
                                  typed=self.typed)
         self.typed = True
         await self._type(b"\r")
-        said = await self._wait(quiet=0.6, most=LINE_SECONDS, till_prompt=True)
+        said = await self._wait(quiet=0.2 if self.brisk else 0.6, most=LINE_SECONDS, till_prompt=True)
         body = _body(said)
         if self.at["at"] == "question":
             asks = self.at.get("asks", "")
@@ -567,10 +579,13 @@ class Session:
                                  f"known. The last it said: “{self.scrubbed(body[-200:].strip())}”.", typed=True)
         return body
 
+    #: The look whose answer is the whole configuration.
+    whole = CW.STATE
+
     async def state(self) -> List[str]:
         """The whole configuration, as two looks at it can be compared. It holds
         what `scrubbed` takes out, so it stays in this process."""
-        return CW.state_lines(await self._line(CW.STATE))
+        return CW.state_lines(await self._line(self.whole))
 
     async def look(self, text: str) -> str:
         if not CW.look(self.c.family, text):

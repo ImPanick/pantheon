@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2084 | 81 | 0 | **1835** |
-| **Total** | | **2579** | **98** | **3** | **2310** |
+| Backlog | Bugs and hardening found in flight | 2094 | 81 | 0 | **1845** |
+| **Total** | | **2589** | **98** | **3** | **2320** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Apollo as an operator: switches with only a command line (2026-12-26)
+
+**2589 tracked, 2320 done.** `B2910`–`B2919`, the second of four phases. The scores of the first said what stopped two local models most: gear nobody could sign in to, a step that needs root and didn't say so, and a refusal that told them what was wrong and not what to write. A switch, router or firewall is now looked at and changed over its own SSH on an ordinary network, seven command lines in all: the model writes only the lines, and the device's own timer puts them back where it has one. A copy of its configuration is kept each night and around each change. Tested on stand-ins that speak each command line; none of it has met a real switch.
 
 ### Apollo as an operator: looking, on any gear (2026-12-26)
 
@@ -25346,3 +25350,13 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2905** **"Which rules on Quarry gateway…" was read as "on a computer called Quarry" and offered the coding tools in place of the ones that reach it.** One small model then installed updates on the machine it ran on, and not on the one it was asked about. A thing named on the map brings `infra` and `host` and is never a computer to write code on; words that are only a network's or a server room's do the same; and beside them "server" is Forge's only where a model is spoken of. 23 of the 30 jobs were offered a tool that can do them, and now all 30, with 7 to 11 tools where there were up to 20. `tests/test_words_about_machines_reach_the_tools_that_can_ask_them.py`.
 - [x] **B2906** **How to run a job was left to the model.** Twelve playbooks for any maker's gear: an outage, a safe network change, a patch round, a restore test, certificates, an address plan, a connection that breaks, what runs out first, taking stock, a new server, a failing part, what is exposed. They come by the words they are filed under. `tests/test_the_operations_playbooks_ship_and_are_picked.py`.
 - [x] **B2907** **A plan that could never run was put in front of the person, and their yes was answered with what was wrong with it.** Three of the first twelve changes two small models wrote. What could not run is now said to the model before a card exists, and it puts it right (`infra_plan.early`, `hosts_tools.early`, `tool_execution.cannot_run`); a plan with no title is called by what it does. `tests/test_a_plan_that_cannot_run_goes_back_to_the_model.py`.
+- [x] **B2910** **A switch with only a command line was out of Apollo's reach.** The scores of `B2900` said it: most of what both local models missed was on one. `src/cli_dialects.py`: how Arista EOS, Cisco IOS and IOS XE, Cisco NX-OS, Aruba CX, Juniper Junos and H3C or HPE Comware show, change, undo, keep and save, each from its maker's own documents, and a plain one for anything that talks like them. Where the maker has a timer that puts a change back by itself, it is used; where there is none the card says so. `tests/test_a_switch_with_only_a_command_line_is_changed_safely.py`, on stand-ins that speak each dialect. Not on real gear.
+- [x] **B2911** **A change to a switch can cut off the way in that would undo it.** `src/command_lines.py`: the model writes only the lines. Pantheon reads the state, starts the device's timer, types, signs in a second time as proof, keeps the change, runs the plan's checks and saves last. It stops if somebody else is changing the device or left changes unsaved, and refuses erasing, restarting, firmware, accounts, keys and the way in itself. Post-quantum key exchange or none, unless *Old gear* and a tick on that one device say otherwise. `D-2026-12-26-03`.
+- [x] **B2912** **Setting it up is one row on the Network page.** *Command line* on a thing with a linked login: compare the key, *Save and try it* (`static/js/infraConsole.js`, `routes/infra_routes.py`). `tests/test_the_network_page_in_a_browser.py`.
+- [x] **B2913** **A wrong command on a switch is worse than none.** Seven sheets, one for each dialect, read in the makers' current documents with the version and the day; every line in them is driven through the parser that decides what is a look and what is a change. `tests/test_each_command_line_sheet_is_made_of_lines_that_work.py`.
+- [x] **B2914** **The jobs that score Apollo on switches stood on switches that didn't answer.** `scripts/ops_switches.py`: the two in the made-up data center now do, down to ports, VLANs, neighbors, a routing session and a revert timer. `tests/test_apollo_works_the_switches_of_the_made_up_data_center.py`.
+- [x] **B2915** **A refusal told a small model what was wrong and not what to write.** It gave up, or sent the same thing again. A plan that doesn't parse is answered with one that would, on the thing it named; a name that is no host is answered with the way that thing is reached; a disk that isn't there with the ones that are.
+- [x] **B2916** **Nothing kept what a switch was before somebody changed it.** `src/config_copies.py`: a copy each night and before and after each change, sealed on disk, only where it differs. *"What changed since last week?"* is answered with passwords and keys taken out; the file itself only an admin can save.
+- [x] **B2917** **A plan's step that needs root failed for want of one word.** Models leave `sudo` out. Where the person gave the machine that right, the step says it before the card is drawn, so what is approved is what runs.
+- [x] **B2918** **"Is it all right?" took a small model eight questions, and it stopped at two.** `health` (`netagent/diag.py`): services, filesystems, pools, arrays, disks, memory errors, load, clock, backups and a restart that is due, and only what is wrong is told. A machine answers 79 questions.
+- [x] **B2919** **A model copied the maker's example, key and all, and then asked the person for the key.** Measured: the same firewall rule was refused five times over a login that goes in by itself. A stand-in where a login goes is left out (`infra_request.meant`), what is sent may stand after the path, a `curl` line is answered with the step that does the same, and a question that names no service, container or port is told which there are. `tests/test_a_request_is_read_for_what_it_means.py`.
