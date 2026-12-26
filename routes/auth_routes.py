@@ -1694,7 +1694,8 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 sso.link(auth_manager, user, subject)
                 await _audit("sso_link", actor=user, detail={"kind": kind})
                 return RedirectResponse(f"{cfg['public_url']}/?sso=linked", status_code=303)
-            username, made = sso.resolve(auth_manager, cfg, subject, claims, kind)
+            username, made = await asyncio.to_thread(sso.resolve, auth_manager, cfg, subject, claims, kind,
+                                                      request.app.state)
         except sso.SSOError as e:
             await _audit("login", outcome="error", detail={"via": kind, "reason": str(e)[:120]})
             return _sso_refusal(str(e))

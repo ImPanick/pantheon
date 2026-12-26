@@ -172,6 +172,18 @@ def test_an_unlinked_identity_signs_nobody_in_even_when_the_name_matches(am, idp
     assert "pantheon_session" not in r.cookies
 
 
+def test_a_sign_in_never_makes_an_account_over_an_earlier_ones_data(am, idp):
+    import core.database as cdb
+    from core.database import Note
+    with cdb.SessionLocal() as db:
+        db.add(Note(id="n1", owner="carol"))
+        db.commit()
+    _turn_on_oidc(am, auto_create=True)
+    _, r = _oidc_round(am, idp, sub="u-carol")
+    assert r.status_code == 400 and "earlier account" in r.text
+    assert "carol" not in am.users and "carol" in am.held_names
+
+
 def test_a_person_links_their_account_then_signs_in_with_it(am, idp):
     _turn_on_oidc(am)
     c = _browser(am)

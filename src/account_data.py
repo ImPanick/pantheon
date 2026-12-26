@@ -37,6 +37,9 @@ from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
 
+#: How a store that could not be read is named: unknown, not known to hold.
+_UNCHECKED = "(could not be checked)"
+
 #: Tables whose person column is `account` rather than `owner`. `ledger_entries`
 #: has an `account` too, but that one is a bank account, not a person.
 ACCOUNT_TABLES = ("person_networks", "infra_entries", "infra_changes", "infra_plans", "git_identities", "git_credentials",
@@ -1004,14 +1007,19 @@ def _export_avatar(zf, app_state, name):
 def held_or_owned(username: str, auth_manager: Any, app_state: Any = None, *,
                   for_account: Optional[str] = None) -> Optional[str]:
     """Why a new account can't take *username* now, or None when it can.
-    *for_account* is the account being renamed to it, by id."""
+    *for_account* is the account being renamed to it, by id. A name found with
+    data under it that nobody had held is held from then on, so it is listed
+    under *Left behind* with its Erase."""
     name = (username or "").strip().lower()
     held = getattr(auth_manager, "held_names", {}) or {}
     if for_account and (held.get(name) or {}).get("id") == for_account:
         return None     # held for the account that left it, which is taking it back
     if name in held:
         return "That name still has an earlier account's data under it and can't be used yet."
-    if name_has_data(name, app_state=app_state):
+    left = name_has_data(name, app_state=app_state)
+    if left:
+        if not all(store.endswith(_UNCHECKED) for store in left):
+            auth_manager.hold_name(name, account_id=None, left=left)
         return "That name belonged to a deleted account whose data is still here. An admin can erase it first."
     return None
 

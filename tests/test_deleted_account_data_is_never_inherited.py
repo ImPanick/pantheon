@@ -190,6 +190,13 @@ def test_data_left_under_a_name_with_no_account_blocks_it(db, am):
     assert held_or_owned("nobody-yet", am) is None
 
 
+def test_a_store_that_could_not_be_read_refuses_a_name_and_holds_nothing(am, monkeypatch):
+    from src import account_data
+    monkeypatch.setattr(account_data, "name_has_data", lambda *a, **k: ["database (could not be checked)"])
+    assert account_data.held_or_owned("fred", am)
+    assert "fred" not in am.held_names
+
+
 # ── erase ───────────────────────────────────────────────────────────────────
 
 def test_erasing_a_name_takes_everything_of_theirs_and_nothing_else(db):
@@ -259,6 +266,8 @@ def test_an_admin_cant_hand_a_ghosts_name_out_and_can_erase_it(db, am, monkeypat
     c = _client(am, "root")
     r = c.post("/api/auth/users", json={"username": "ghost", "password": "password2"})
     assert r.status_code == 409 and "deleted account" in r.json()["detail"]
+    # Refusing the name lists it with what is there, which is where Erase is.
+    assert "notes" in c.get("/api/auth/held-names").json()["held"]["ghost"]["left"]
     r = c.post("/api/auth/held-names/ghost/erase")
     assert r.status_code == 200 and r.json()["released"] is True
     r = c.post("/api/auth/users", json={"username": "ghost", "password": "password2"})
