@@ -63,9 +63,9 @@ _SECRET_NAME = re.compile(r"(pass(word|phrase|wd)?|secret|token|ticket|csrf|api[
 #: taken whole (`++`), so a long word that is no name costs its length.
 _ENV_SECRET = re.compile(r"\b(?=[A-Z0-9_]*(?:PASS|SECRET|TOKEN|API_?KEY|CREDENTIAL|PRIVATE_?KEY))([A-Z0-9_]++[=:]\s*)[^\s\"',;]+")
 _HEADER = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,60}\Z")
-#: Not a caller's: what frames the request, and what makes one method another.
+#: Not a caller's: what frames the request, and what makes one method or path another.
 _NOT_HEADERS = {"host", "content-length", "transfer-encoding", "connection", "proxy-authorization", "te", "upgrade",
-                "x-http-method-override", "x-http-method", "x-method-override"}
+                "x-http-method-override", "x-http-method", "x-method-override", "x-original-url", "x-rewrite-url"}
 #: Where a service looks for a login. Any other header (a browser's name, the
 #: page before) is one that gets written to logs.
 _AUTH_HEADER = re.compile(r"auth|token|key|secret|passw|credential|session|cookie", re.I)
