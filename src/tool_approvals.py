@@ -473,6 +473,9 @@ class PendingToolApproval:
     # chat, a notice and the Network page draw this one, and the run is held to
     # its `targets`, so a yes is for what was read. Server-made, never a caller's.
     shown: dict | None = None
+    # `B3044`. Not empty when the card asks for a tool a switch of the person's keeps off:
+    # every name the switches held then, so the run that goes on is held to the same.
+    switched_off: frozenset = frozenset()
 
     def default_reason(self) -> str:
         """`P4-04`. The card's own sentence when its producer wrote none.
@@ -517,7 +520,23 @@ class PendingToolApproval:
                 {"label": "Dismiss", "value": DENY_APPROVAL_DECISION,
                  "description": "Run none of them."},
             ]
+        elif self.switched_off:
+            question, says = self.switch_words()
+            payload.update(question=question, description=says, asks_for="switch", options=[
+                {"label": "Allow", "value": ONCE_APPROVAL_DECISION, "description": says},
+                {"label": "Not now", "value": DENY_APPROVAL_DECISION, "description": "It stays off, and this is not done."},
+            ])
         return payload
+
+    def switch_words(self) -> tuple[str, str]:
+        """`B3044`. The question and the sentence under it, for a tool that is switched off."""
+        from src.tool_policy import switch_of
+        name, _ = switch_of(self.tool_name)
+        if name:
+            return (f"{name} is off in this chat. Turn it on until this answer is done?",
+                    f"It needs {name} for what is below. Your {name} switch stays as you set it, so the next message has it off again.")
+        return (f"“{self.tool_name}” was left out of this message. Let this answer use it?",
+                "It needs it for what is below. Your next message starts as usual.")
 
     def _payload(self, *, reason: str | None = None) -> dict[str, Any]:
         return {
@@ -885,6 +904,7 @@ class ToolApprovalStore:
         ttl_seconds: Any = None,
         held_by_run: bool = False,
         agent_id: Any = None,
+        switched_off: Any = (),
     ) -> PendingToolApproval:
         """`gate_decision` and `taint_trail` are display-only (`P7-07`,
         `P7-08`). Both default to nothing so the producers that have no run
@@ -959,6 +979,7 @@ class ToolApprovalStore:
             runs_in=runs_in if isinstance(runs_in, str) else "",
             continuation_turn=continuation_turn,
             held_by_run=held_by_run is True,
+            switched_off=frozenset(str(n) for n in switched_off or ()),
             shown=card_summary(payload["tool_name"], payload["content"], payload["owner"], str(agent_id) if agent_id else None)
             if payload["tool_name"] in ("infra", "host") else None,
         )

@@ -42,7 +42,8 @@ def _approval_box_source() -> str:
     """The shipped `approvalBox` declaration, without its `export`."""
     from tests.helpers.js_source import js_definition
     src = APPROVAL_BOX_JS.read_text(encoding="utf-8")
-    return js_definition(src, src.index("function approvalBox("))
+    # The skill test asks for no access, so that module (`B3040`) is left out.
+    return "const accessAsk = () => null, givenFirst = async () => true;\n" + js_definition(src, src.index("function approvalBox("))
 
 pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="node binary not on PATH")
 

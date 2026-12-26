@@ -34,6 +34,7 @@ import * as Modals from '../modalManager.js?v=20261009census';
 import { makeWindowDraggable } from '../windowDrag.js';
 import * as Api from './agentsApi.js';
 import * as Lens from './agentsLens.js';
+import { accessAsk, givenFirst } from '../accessAsk.js';
 
 export const MODAL_ID = 'agents-modal';
 
@@ -1383,8 +1384,10 @@ function _waitingRow(q) {
     row.appendChild(_el('p', 'agents-small', 'This question cannot be answered any more; the run will end.'));
     return row;
   }
+  const more = accessAsk(card.approval_id, card.summary, 'agents');     // `B3040`
+  if (more) row.appendChild(more.el);
   const bar = _el('div', 'agents-actions');
-  const answer = (decision) => _act(() => Api.answer(q.task_id, q.run_id, card.approval_id, decision),
+  const answer = async (decision) => (await givenFirst(more, decision)) && _act(() => Api.answer(q.task_id, q.run_id, card.approval_id, decision),
     { sentence: (d) => (d && d.sentence) || (decision === 'deny' ? 'Denied.' : 'Allowed once.') });
   bar.appendChild(_button('agents-primary', 'Allow once', () => answer('approve_task')));
   bar.appendChild(_button('agents-btn', 'Deny', () => answer('deny')));

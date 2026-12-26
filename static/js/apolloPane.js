@@ -33,6 +33,7 @@ import uiModule from './ui.js';
 import * as M from './apolloPaneModel.js';
 import { approvalWords, fixWords, planTicks, pressOnce, runWords, runningNow, tokensUsed } from './apolloDeckModel.js';
 import { isPlan, planCard } from './infraPlan.js';   // `B2727`
+import { accessAsk, givenFirst } from './accessAsk.js';   // `B3040`
 import * as Sp from './apolloSpaces.js';
 import * as Orb from './apolloOrb.js';
 import { labelBadges } from './chatLabels.js';   // `B2429`
@@ -253,10 +254,13 @@ function _fixRow(a) {
   });
   row.appendChild(list);
   if (f.check) row.appendChild(_el('p', 'apo-card-line', f.check));
+  const more = accessAsk(a.approval_id, a.summary, 'pane');
+  if (more) row.appendChild(more.el);
   const acts = _el('div', 'apo-acts');
   const pair = [];
   const answer = (decision, said) => () => pressOnce(pair, async () => {
     try {
+      if (!await givenFirst(more, decision)) return;
       await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
         method: 'POST', body: { approval_id: a.approval_id, decision },
       });
@@ -303,11 +307,14 @@ function _approvalRow(a) {
   if (plan) row.appendChild(planCard({ card: a.summary }));
   else if (w.detail) row.appendChild(_el('pre', 'apo-need-what', w.detail));
   if (w.why) row.appendChild(_el('p', 'apo-card-line', w.why));
+  const more = accessAsk(a.approval_id, a.summary, 'pane');
+  if (more) row.appendChild(more.el);
   const acts = _el('div', 'apo-acts');
   // One answer per card: Allow and Deny both wait while either is on its way.
   const pair = [];
   const answer = (decision, said) => () => pressOnce(pair, async () => {
     try {
+      if (!await givenFirst(more, decision)) return;
       await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
         method: 'POST', body: { approval_id: a.approval_id, decision },
       });

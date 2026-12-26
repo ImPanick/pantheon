@@ -539,6 +539,125 @@ finish(async () => {
 """
 
 
+_ASK = _HEAD + r"""
+finish(async () => {
+  const page = await start();
+  const ASK = __ASK__;
+  const card = { kind: 'infra_plan', title: 'Bring the quarry machine up to date', approve_label: 'Allow and go', logins: [], adds: [], asks: [ASK],
+    steps: [{ on: 'Quarry machine', id: 'n3', why: 'Its updates', command: ASK.commands[0][0], undo: '', where: 'as root', note: '', tag: 'reversible' }],
+    checks: ['Quarry machine is up'], back: "If a step or a check fails, the steps before it are put back. Step 1 can't be: no way was given." };
+  const chat = [
+    { role: 'user', content: 'Update the quarry machine and tell me if it worked' },
+    { role: 'assistant', content: 'Here is the plan. It needs root on that machine, so it asks for that too.', metadata: { tool_events: [{ ask_user: { kind: 'tool_approval', approval_id: 'p1',
+      question: card.title, options: [{ label: 'Allow and go', value: 'approve_task' }, { label: 'Not now', value: 'deny' }], summary: card } }] } }];
+  const entry = { id: 'n3', name: 'Quarry machine', address: '172.16.9.4', at: '172.16.9.4', port: null, kind: 'server', shown_kind: 'server', inside: null, inside_names: [],
+    links: [], x: 240, y: 200, login: { id: 'v1', label: 'Quarry login', how: 'linked', here: true }, network: null, notes: '', url: null, host: 'quarry', host_changes: true,
+    seen: { state: 'up', said: 'It answers.', at: new Date().toISOString() } };
+  let plans = [{ id: 'p1', title: card.title, state: 'waiting', session_id: 's1', card, results: [], said: '', can_put_back: false, at: new Date().toISOString() }];
+  const whole = () => ({ entries: [entry], plans, suggestions: [], changes: [], logins: [{ id: 'v1', label: 'Quarry login' }], vault_locked: false, networks: [], learn: true });
+  await page.route('**/api/infrastructure', (r) => r.fulfill({ json: whole() }));
+  await page.route('**/api/infrastructure/plans', (r) => r.fulfill({ json: { plans } }));
+  await page.route('**/api/vault/mine', (r) => r.fulfill({ json: { items: [{ id: 'v1', label: 'Quarry login', kind: 'login' }, { id: 'v2', label: 'Spare key', kind: 'key' }, { id: 'v3', label: 'A note', kind: 'note' }] } }));
+  await page.route('**/api/assistant/session', (r) => r.fulfill({ json: { session_id: 's1' } }));
+  await page.route('**/api/history/s1**', (r) => r.fulfill({ json: { history: chat } }));
+  const given = [];
+  await page.route('**/api/access/**', (r) => {
+    given.push([decodeURIComponent(r.request().url().split('/api/access/')[1]), r.request().postDataJSON()]);
+    const no = given.length === 1;
+    r.fulfill({ status: no ? 400 : 200, json: no ? { detail: '“Quarry machine” did not take that login for “ops”.' } : { ok: true } });
+  });
+  const answers = [];
+  await page.route('**/api/chat_stream', (r) => { answers.push((r.request().postData() || '').match(/name="tool_approval_decision"\s+(\w+)/)?.[1]);
+    r.fulfill({ contentType: 'text/event-stream', body: 'data: {"delta": "It is up to date."}\n\ndata: [DONE]\n\n' }); });
+  const shot = async (name, of = null) => { if (SHOTS) await (of || page).screenshot({ path: `${SHOTS}/${name}.png` }); };
+
+  // On the Network page: asked on the plan itself, and a no from the machine keeps the plan.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await ready(page, '#/network');
+  await page.waitForSelector('.net-plan .access-ask');
+  const form = page.locator('.net-plan .access-ask');
+  out.says = await form.innerText();
+  out.logins = await form.locator('select option').allTextContents();
+  out.picked = await form.locator('select').inputValue();
+  out.always = await form.locator('input[type=checkbox]').isChecked();
+  await page.waitForTimeout(500);
+  await shot('ask-network-dark');
+  await form.locator('select').selectOption('');
+  await form.locator('input[type=password]').fill('Not-the-right-one-1');
+  await form.locator('input[type=text]').fill('ops');
+  await page.click('.net-plan-go');
+  await page.waitForSelector('.net-plan .access-ask-no');
+  out.no = await form.locator('.access-ask-say').textContent();
+  out.kept = [await form.locator('input[type=password]').inputValue(), answers.length, await page.isEnabled('.net-plan-go')];
+  await form.locator('input[type=password]').fill('The-right-one-22');
+  await page.click('.net-plan-go');
+  await page.waitForFunction(() => !document.querySelector('.net-plan .access-ask'));
+  await page.waitForTimeout(300);
+  out.given = given.map(([id, body]) => [id, body]);
+  out.answers = [...answers];
+
+  // Putting it back asks for the root it gave up.
+  plans = [{ ...plans[0], state: 'done', can_put_back: true, said: 'Every step ran.', results: [{ step: 1, ok: true, state: 'done', said: 'done', undo: 'x' }] }];
+  let backs = 0;
+  await page.route('**/api/infrastructure/plans/*/back', (r) => { backs += 1;
+    if (backs === 1) return r.fulfill({ status: 409, json: { detail: 'This needs more access than Apollo has now. Say yes to it here, and it goes on.', key: 'back:p1', asks: [{ ...ASK, always: '' }] } });
+    plans = [{ ...plans[0], state: 'put_back', can_put_back: false }];
+    return r.fulfill({ json: { ...whole(), done: 'What was done was put back.' } }); });
+  await ready(page, '#/network');
+  await page.waitForSelector('.net-plan, .infra-suggestion');
+  if (!(await page.isVisible('.net-plan button:has-text("Put it back")'))) await page.click('button:has-text("Show")');
+  await page.click('.net-plan button:has-text("Put it back")');
+  await page.waitForSelector('.net-plan .access-ask');
+  await shot('ask-put-back');
+  await page.click('.net-plan button:has-text("Allow and put it back")');
+  await page.waitForSelector('.net-plan-put_back');
+  out.back = [backs, given[given.length - 1][0], given[given.length - 1][1]];
+
+  // In a chat, on the card that has the plan; and on a phone.
+  const width = [];
+  for (const [name, size, scheme] of [['ask-chat-light', { width: 1280, height: 900 }, 'light'], ['ask-chat-phone', { width: 390, height: 844 }, 'dark']]) {
+    await page.setViewportSize(size);
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.evaluate(async (payload) => {
+      const url = performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/chatRenderer.js'));     // the page's own copy
+      const { renderAskUserCard } = await import(url || '/static/js/chatRenderer.js');
+      document.getElementById('ask-shot')?.remove();
+      const root = Object.assign(document.createElement('div'), { id: 'ask-shot' });
+      root.style.cssText = 'position:fixed;inset:12px;z-index:99999;overflow:auto;background:var(--bg);padding:12px';
+      document.body.append(root);
+      window.__said = [];
+      renderAskUserCard(payload, { root, onSubmit: (d) => { window.__said.push(d.decision); return true; } });
+    }, chat[1].metadata.tool_events[0].ask_user);
+    await page.waitForSelector('#ask-shot .access-ask select option:nth-child(3)', { state: 'attached' });
+    width.push(await page.evaluate(() => { const b = document.querySelector('#ask-shot .access-ask'); return b.scrollWidth <= b.clientWidth + 1; }));
+    await shot(name);
+  }
+  out.fits = width;
+  await page.click('#ask-shot button[data-decision="approve_task"]');
+  await page.waitForFunction(() => window.__said.length);
+  out.chat = [await page.evaluate(() => window.__said), given[given.length - 1][0], given[given.length - 1][1]];
+});
+"""
+
+
+def test_a_plan_asks_for_the_access_it_lacks_where_it_is_answered(world, tmp_path):  # noqa: F811
+    """`B3040`. The ask is the server's own, made as a card makes it."""
+    from src.access_asks import _root
+    line = "sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get -y full-upgrade"
+    ask = _root({"name": "quarry", "id": "h" * 32}, "Quarry machine", {"login": {"id": "v1", "label": "Quarry login"}}, [{"do": line}], ())
+    out = _drive(world, tmp_path, _ASK.replace("__ASK__", json.dumps(ask)))
+    for words in (ask["wants"], ask["allows"], ask["always"], "Apollo never sees the login"):
+        assert words in out["says"], words
+    assert out["logins"] == ["Quarry login", "Type one, used once and not kept", "Spare key"] and out["picked"] == "v1"
+    assert out["always"] is False, "for good is never ticked for them"
+    assert "did not take that login" in out["no"] and out["kept"] == ["", 0, True], "the plan waits, the password is gone"
+    typed = {"username": "ops", "secret": "The-right-one-22"}
+    assert out["given"][1] == ["p1", {"machines": {"Quarry machine": typed}}] and out["answers"] == ["approve_task"]
+    linked = {"machines": {"Quarry machine": {"item": "v1"}}}
+    assert out["back"] == [2, "back:p1", linked] and out["fits"] == [True, True]
+    assert out["chat"] == [["approve_task"], "p1", linked]
+
+
 def test_a_switch_is_given_its_command_line_in_three_presses(world, tmp_path):  # noqa: F811
     """`B2912`. A port, what Apollo may do and the nightly copy have an answer already, and there is a key to
     compare; nothing else is asked."""

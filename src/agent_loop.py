@@ -82,9 +82,11 @@ from src.tool_policy import (
     WITHHELD_BY_POLICY,
     WITHHELD_BY_PRIVILEGE,
     WITHHELD_BY_STEP_TOOLS,
+    WITHHELD_BY_SWITCH,
     WITHHELD_BY_TURN,
     WITHHELD_BY_VM_ASK,
     WITHHELD_BY_WORKSTATION,
+    switch_of,
     turn_tool_access,
 )
 from src.tool_capabilities import (
@@ -6194,7 +6196,8 @@ def _switched_off_here(disabled) -> str:
     from src.tool_policy import WITHHELD_BY_POLICY
     try:
         off = [n for n in ("computer", "bash", "web_search")
-               if WITHHELD_BY_POLICY in set(disabled.reasons_for(n))]
+               if WITHHELD_BY_POLICY in set(disabled.reasons_for(n)) or disabled.askable(n)]
+        give = [n for n in off if disabled.askable(n)]
     except Exception:
         return ""
     if not off:
@@ -6204,6 +6207,9 @@ def _switched_off_here(disabled) -> str:
         how.append("Shell (also governs the workstation desktop)")
     if "web_search" in off:
         how.append("Web search")
+    if give == off:       # `B3044`
+        return ("- Switched off for this chat: " + ", ".join(off) + ". If the job needs one, load it with `find_tools` and "
+                "call it: the person is asked on a card, and on their yes you go on.")
     return ("- Switched off for this chat: " + ", ".join(off)
             + " — ask the person to turn on " + " and ".join(how) + ".")
 
@@ -8405,9 +8411,23 @@ async def stream_agent_loop(
     requested_endpoint_cost_tracked = requested_route.get("endpoint_cost_tracked")
     if not isinstance(requested_endpoint_cost_tracked, bool):
         requested_endpoint_cost_tracked = None
+    _asked_switch = getattr(getattr(exact_approval, "pending", None), "switched_off", None)
+    if _asked_switch:
+        # `B3044`. The person said yes to a tool a switch kept off. The run that goes on is
+        # held to what was off when it asked, less that switch, whatever this request says;
+        # a name that something else withholds now stays withheld for that.
+        disabled_tools.withhold(_asked_switch, because=WITHHELD_BY_SWITCH)
+        _, _given_names = switch_of(exact_approval.pending.tool_name)
+        disabled_tools.give(_given_names)
+        if tool_policy is not None:
+            tool_policy = tool_policy.without(_given_names)
     if tool_policy:
-        disabled_tools.withhold(tool_policy.all_disabled_names(),
-                                because=WITHHELD_BY_POLICY)
+        # A name the person can give here keeps that as its one reason (`B3044`), unless the
+        # policy has a reason of its own: a guide-only turn, a step's own list.
+        disabled_tools.withhold(
+            (n for n in tool_policy.all_disabled_names()
+             if not (disabled_tools.askable(n) and tool_policy.reason_for(n) in GENERIC_REFUSALS)),
+            because=WITHHELD_BY_POLICY)
         if tool_policy.disable_mcp:
             mcp_mgr = None
     guide_only = bool(tool_policy and tool_policy.mode == "guide_only")
@@ -12986,6 +13006,14 @@ async def stream_agent_loop(
             blocked_by_disabled_tools = disabled_tools.blocks(block.tool_type)
             _plan_not_in_vm = (_vm.firm and not plan_mode   # `B2760`
                                and _vmr.does_unwatched(block.tool_type, block.content))
+            # `B3044`. Off by a switch of the person's own: they are asked, on a card, and
+            # not told afterwards that it was refused. A policy with a reason of its own
+            # still answers first, and so does a run nobody is watching.
+            _switched_off = (
+                disabled_tools.askable(block.tool_type) and not approval_held_by_run and not _plan_not_in_vm
+                and not (blocked_by_tool_policy and tool_policy.refusal_for(policy_names, called=block.tool_type) not in GENERIC_REFUSALS))
+            if _switched_off:
+                blocked_by_tool_policy = blocked_by_disabled_tools = False
             if (
                 (blocked_by_tool_policy or blocked_by_disabled_tools or _plan_not_in_vm)
                 and not _pan_clamped_tool_allowed
@@ -13116,7 +13144,7 @@ async def stream_agent_loop(
                     })
                     + "\n\n"
                 )
-            elif not security_decision.allowed:
+            elif not security_decision.allowed or _switched_off:
                 approval_document = (
                     # `B1599`: the document this turn has in hand — a hired
                     # run's is the one it read, never the person's editor's.
@@ -13159,7 +13187,7 @@ async def stream_agent_loop(
                     )
                     approval_selected_tools.add(block.tool_type)
                     approval_selected_tools = disabled_tools.allowed_among(
-                        approval_selected_tools)
+                        approval_selected_tools) | ({block.tool_type} if _switched_off else set())
                     pending_approval = tool_approval_store.create(
                         owner=owner,
                         session_id=session_id,
@@ -13238,6 +13266,7 @@ async def stream_agent_loop(
                         held_by_run=approval_held_by_run,
                         # `B3043`: whose access the card asks for.
                         agent_id=getattr(tool_policy, "agent_id", None),
+                        switched_off=disabled_tools.switched_off() if _switched_off else (),
                     )
                     desc = f"{block.tool_type}: APPROVAL REQUIRED"
                     result = {
@@ -13423,6 +13452,16 @@ async def stream_agent_loop(
                     _already = [n for n in _found if _relevant_tools is None or n in _relevant_tools]
                     _loaded = [n for n in _found if n in _may and n not in _already]
                     _refused = [n for n in _found if n not in _may and n not in _already]
+                    # `B3044`: one only a switch keeps off is loaded too, and asks when it is used.
+                    _asks = [n for n in _refused if n in _within_allowed(set(_refused) & _pool) and disabled_tools.offer(n)]
+                    if _asks:
+                        _refused = [n for n in _refused if n not in _asks]
+                        if tool_policy is not None:
+                            tool_policy = tool_policy.without(disabled_tools.switched_off())
+                        if _relevant_tools is not None:
+                            _relevant_tools.update(_asks)
+                        if _base_relevant_tools is not None:
+                            _base_relevant_tools.update(_asks)
                     if _loaded and _relevant_tools is not None:
                         _relevant_tools.update(_loaded)
                         if _base_relevant_tools is not None:
@@ -13442,6 +13481,10 @@ async def stream_agent_loop(
                             _sec = TOOL_SECTIONS.get(_n, "")
                             _one = _sec.strip() if _sec and _sec.lstrip().startswith("- ") else ""
                             _parts.append(_one or f"- {_n} — {_descs.get(_n, '')}")
+                    if _asks:
+                        _parts.append("Switched off here, and the person may allow it. Callable from your next step: call it with what "
+                                      "the job needs, and they are asked. Don't ask them in words first.")
+                        _parts += [(TOOL_SECTIONS.get(_n) or f"- {_n} — {_descs.get(_n, '')}").strip() for _n in _asks]
                     if _already:
                         _parts.append("Already in your list: " + ", ".join(_already) + ".")
                     if _refused:

@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""`B3044`: a tool only a switch of the person's own keeps off asks them when a job needs it.
+
+The owner, 2026-12-26: *"When Apollo needs elevated permissions or privilege.. It should ask
+for it. Not be outright denied."* With Shell or Web search off, the assistant was refused and
+told the person to find the switch and say it all again.
+
+Driven through the real loop, dispatcher, approval store and the route's own denylist; only
+the model is scripted. A name that something else withholds too (an account's rights, an
+admin's setting, a label, Nobody mode, a step's list, guide-only words) is refused as before.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from src.agent_loop import _find_tools_refusal, _switched_off_here
+from src.tool_approvals import tool_approval_store
+from src.tool_policy import (
+    GENERIC_REFUSALS, WITHHELD_BY_FEATURE, WITHHELD_BY_PLAN_MODE, WITHHELD_BY_POLICY, WITHHELD_BY_PRIVILEGE,
+    WITHHELD_BY_SWITCH, WITHHELD_BY_VM_ASK, RouteWithholds, build_effective_tool_policy,
+)
+from test_the_assistant_cannot_give_itself_more_reach import _cards, _drive
+
+SHELL = {"bash", "host_shell", "computer", "shell_with_login", "python", "debug"}
+WEB = {"web_search", "web_fetch"}
+
+
+def _off(*more, message="go", web=False):
+    """What the chat route hands the loop with Shell off: its denylist and its policy."""
+    kept = RouteWithholds().deny(SHELL | (WEB if web else set()), WITHHELD_BY_SWITCH)
+    for names, why in more:
+        kept.deny(names, why)
+    policy = build_effective_tool_policy(disabled_tools=kept.names(), last_user_message=message)
+    return kept.finish(policy.all_disabled_names()), policy
+
+
+def _run(monkeypatch, tmp_path, rounds, *, off=None, session="b3044", grant=None, message="go", **kw):
+    ran = []
+    loop = _drive(monkeypatch, rounds=rounds)
+    import src.tool_execution as TE
+    real = TE._execute_tool_block_impl
+
+    async def seen(block, *args, **kwargs):
+        got = await real(block, *args, **kwargs)
+        ran.append((block.tool_type, block.content, got[1].get("exit_code")))
+        return got
+    monkeypatch.setattr(TE, "_execute_tool_block_impl", seen)
+    monkeypatch.setattr(TE, "_owner_is_admin", lambda owner: True)
+    denied, policy = off or _off(message=message)
+
+    async def go():
+        out = []
+        async for chunk in loop.stream_agent_loop(
+                "http://127.0.0.1:9/v1", "small-local-model", [{"role": "user", "content": message}], max_rounds=len(rounds) + 1,
+                relevant_tools={"find_tools", "bash"}, owner="alice", session_id=session, exact_approval=grant,
+                disabled_tools=denied, tool_policy=policy, workspace=str(tmp_path), **kw):
+            if chunk.startswith("data: {"):
+                out.append(json.loads(chunk[6:]))
+        return out
+    return asyncio.run(go()), ran
+
+
+def _yes(card, session="b3044"):
+    return tool_approval_store.consume(card["approval_id"], decision="approve_once", owner="alice", session_id=session)
+
+
+def _bash(path):
+    return f"```bash\necho made > {path}\n```"
+
+
+def test_shell_off_asks_and_the_same_job_goes_on(monkeypatch, tmp_path):
+    first, second = tmp_path / "one", tmp_path / "two"
+    events, ran = _run(monkeypatch, tmp_path, [_bash(first), "Done."])
+    assert not first.exists() and not ran
+    assert not [e for e in events if e.get("type") == "tool_blocked"], "asked, not refused"
+    card, = _cards(events)
+    assert card["question"] == "Shell is off in this chat. Turn it on until this answer is done?" and card["asks_for"] == "switch"
+    assert [o["value"] for o in card["options"]] == ["approve_once", "deny"] and str(first) in card["action"]["content"]
+    assert "Your Shell switch stays as you set it" in card["description"]
+
+    events, ran = _run(monkeypatch, tmp_path, [_bash(second), "Done."], grant=_yes(card))
+    assert first.exists(), [e for e in events if e.get("type") == "tool_output"]
+    # The switch is not asked about again. What its first command printed is outside data, and
+    # the gate asks about that as it does with Shell on.
+    assert [c.get("asks_for") for c in _cards(events)] == [None] and [r[0] for r in ran] == ["bash"] and not second.exists()
+    # The next message starts with the switch as it was.
+    events, _ = _run(monkeypatch, tmp_path, [_bash(tmp_path / "three"), "Done."])
+    assert len(_cards(events)) == 1 and not (tmp_path / "three").exists()
+
+
+def test_a_yes_to_shell_is_not_one_to_the_web(monkeypatch, tmp_path):
+    events, _ = _run(monkeypatch, tmp_path, [_bash(tmp_path / "one"), "Done."], off=_off(web=True))
+    grant = _yes(_cards(events)[0])
+    # What goes on is held to what was off when it asked, even if this request says it is on.
+    events, ran = _run(monkeypatch, tmp_path, ["```web_search\nquarry opening hours\n```", "Done."], grant=grant, off=(None, None))
+    card, = _cards(events)
+    assert card["question"].startswith("Web search is off in this chat.") and [r[0] for r in ran] == ["bash"]
+
+
+def test_no_is_no(monkeypatch, tmp_path):
+    events, _ = _run(monkeypatch, tmp_path, [_bash(tmp_path / "one"), "Done."])
+    card, = _cards(events)
+    tool_approval_store.consume(card["approval_id"], decision="deny", owner="alice", session_id="b3044")
+    assert _yes(card) is None and not (tmp_path / "one").exists()
+
+
+@pytest.mark.parametrize("why", [WITHHELD_BY_PRIVILEGE, WITHHELD_BY_FEATURE, WITHHELD_BY_POLICY, WITHHELD_BY_PLAN_MODE, WITHHELD_BY_VM_ASK])
+def test_what_is_not_this_persons_to_give_is_refused_and_never_asked(monkeypatch, tmp_path, why):
+    events, ran = _run(monkeypatch, tmp_path, [_bash(tmp_path / "one"), "Done."], off=_off(({"bash"}, why)))
+    assert not _cards(events) and not ran
+    assert [e["tool"] for e in events if e.get("type") == "tool_blocked"] == ["bash"]
+
+
+def test_a_right_taken_away_while_the_card_waited_holds(monkeypatch, tmp_path):
+    events, _ = _run(monkeypatch, tmp_path, [_bash(tmp_path / "one"), "Done."])
+    grant = _yes(_cards(events)[0])
+    events, _ = _run(monkeypatch, tmp_path, ["Done."], grant=grant, off=_off(({"bash"}, WITHHELD_BY_PRIVILEGE)))
+    assert not (tmp_path / "one").exists()
+
+
+def test_words_that_ask_for_no_tools_still_mean_none(monkeypatch, tmp_path):
+    words = "Do not use any tools. How would I list a folder?"
+    off = _off(message=words)
+    assert off[1].mode == "guide_only"
+    events, _ = _run(monkeypatch, tmp_path, [_bash(tmp_path / "one"), "Done."], off=off, message=words)
+    assert not _cards(events) and not (tmp_path / "one").exists()
+
+
+def test_a_run_nobody_watches_and_a_turn_with_nobody_to_ask_refuse(monkeypatch, tmp_path):
+    events, _ = _run(monkeypatch, tmp_path, [_bash(tmp_path / "one"), "Done."], approval_held_by_run=True)
+    assert not _cards(events) and not (tmp_path / "one").exists()
+    kept = RouteWithholds().deny(SHELL, WITHHELD_BY_SWITCH).deny({"bash"}, WITHHELD_BY_PRIVILEGE).nobody_to_ask()
+    assert kept.reasons_for("python") == {WITHHELD_BY_POLICY} and kept.reasons_for("bash") == {WITHHELD_BY_POLICY, WITHHELD_BY_PRIVILEGE}
+
+
+def test_a_model_that_looks_for_the_tool_is_told_to_use_it(monkeypatch, tmp_path):
+    """Its own line says what is off and what to do, and `find_tools` loads it."""
+    denied, _ = _off()
+    line = _switched_off_here(denied)
+    assert "bash" in line and "the person is asked on a card" in line and "turn on" not in line
+    events, _ = _run(monkeypatch, tmp_path, ['```find_tools\n{"names": ["bash"]}\n```', _bash(tmp_path / "one"), "Done."])
+    said = [str(e.get("output") or "") for e in events if e.get("type") == "tool_output" and e.get("tool") == "find_tools"]
+    assert said and "the person may allow it" in said[0], events
+    assert len(_cards(events)) == 1 and not (tmp_path / "one").exists()
+
+
+def test_the_names_beside_a_switch_keep_their_words():
+    denied, policy = _off(({"bash"}, WITHHELD_BY_PRIVILEGE))
+    assert not denied.askable("bash") and denied.askable("python") and not denied.offer("bash") and denied.blocks("bash")
+    assert "admin" in _find_tools_refusal("bash", denied)
+    assert denied.offer("python") and not denied.blocks("python") and denied.askable("python"), "on offer, and still asked"
+    assert denied.lift({"host_shell"}) == set(), "no clamp gives it"
+    assert denied.copy().askable("python")
+    assert denied.give({"host_shell", "bash"}) == {"host_shell"} and denied.blocks("bash") and not denied.askable("host_shell")
+    assert policy.reason_for("host_shell") in GENERIC_REFUSALS and not policy.without({"host_shell"}).blocks("host_shell")

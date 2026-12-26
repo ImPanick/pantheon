@@ -27,6 +27,7 @@ import { forkIcon } from './icons.js';
 import replyQuotes from './replyQuotes.js';   // `B2262` reply-to quotes
 import reactionsModule from './reactions.js';   // `B1736`
 import { isPlan, planCard } from './infraPlan.js';   // `B2727`
+import { accessAsk, asksOf, givenFirst } from './accessAsk.js';   // `B3040`
 import { buildReplyError } from './chatStreamErrors.js';   // `B1200`
 import { memoryConfidencePill } from './memoryFacts.js';
 import { applyAgentThreadNode, verifierCardOptions, approvalOutcome,
@@ -3741,7 +3742,7 @@ export function approvalExpiryLine(expiresAt) {
 export function approvalTitle(aq) {
   const q = aq || {};
   const lead = typeof q.effect_label === 'string' ? q.effect_label.trim() : '';
-  if (q.kind !== 'tool_approval' || !lead) return String(q.question || '');
+  if (q.kind !== 'tool_approval' || !lead || q.asks_for) return String(q.question || '');
   const words = lead.split(/\s+/);
   let verb = words[0];
   if (/^can$/i.test(verb) && words.length > 1) { words.shift(); verb = words[0]; }
@@ -3910,7 +3911,7 @@ export function renderAskUserCard(payload, options) {
   const multi = !!aq.multi;
   const isToolApproval = aq.kind === 'tool_approval' && !!aq.approval_id;
   card.dataset.askUserKind = isToolApproval ? 'tool_approval' : 'question';
-  if (isToolApproval && renderOptions.brief) {
+  if (isToolApproval && renderOptions.brief && !asksOf(aq.summary).length) {       // what is asked for is read whole
     return mountQuestionCard(fillBriefApproval(card, aq, onSubmit), chatBox,
       { ...renderOptions, scroll: false });
   }
@@ -4023,8 +4024,10 @@ export function renderAskUserCard(payload, options) {
   // they press one. `null` on every build that has no rule store — see
   // `buildAllowRuleChooser`.
   // A host fix and a plan offer no standing rule: each is its own card (`B2672`).
-  const allowRule = isToolApproval && aq.action && !fix && !plan ? buildAllowRuleChooser(aq) : null;
+  const allowRule = isToolApproval && aq.action && !fix && !plan && !aq.asks_for ? buildAllowRuleChooser(aq) : null;
   if (allowRule) card.appendChild(allowRule);
+  const more = isToolApproval ? accessAsk(aq.approval_id, aq.summary) : null;
+  if (more) card.appendChild(more.el);
 
   const list = document.createElement('div');
   list.className = 'ask-user-options';
@@ -4077,7 +4080,14 @@ export function renderAskUserCard(payload, options) {
     if (!multi) {
       row.type = 'button';
       if (isToolApproval) row.dataset.decision = String((opt && opt.value) || '').toLowerCase();
-      row.addEventListener('click', () => {
+      row.addEventListener('click', async () => {
+        if (isToolApproval && more) {      // `B3040`: the access first; a no to it keeps the card
+          const all = card.querySelectorAll('.ask-user-options button');
+          all.forEach((b) => { b.disabled = true; });
+          const ok = await givenFirst(more, String((opt && opt.value) || '').toLowerCase());
+          all.forEach((b) => { b.disabled = false; });
+          if (!ok) return;
+        }
         if (isToolApproval) {
           const detail = {
             approval_id: aq.approval_id,

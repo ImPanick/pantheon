@@ -140,7 +140,7 @@ def test_every_reason_the_route_names_is_in_the_vocabulary():
     assert used, "the route names no reasons at all; the walk is wrong"
     allowed = {f"WITHHELD_BY_{n.upper()}" for n in
                ("policy", "privilege", "feature", "plan_mode", "caller",
-                "workstation", "step_tools", "turn")}
+                "workstation", "step_tools", "turn", "switch")}
     assert used <= allowed, f"unknown reason constant(s): {sorted(used - allowed)}"
     # And the one that must NOT appear: attributing a deliberate set to the
     # bucket that is liftable is the defect this row is about.
@@ -179,8 +179,9 @@ def test_the_deliberate_restrictions_are_each_attributed():
         "mcp__email__send_email": "WITHHELD_BY_POLICY",
         # chat-mode compare — the collision that made this row
         "manage_tasks": "WITHHELD_BY_POLICY",
-        # the shell toggle, which governs three tools at once (`P17-11`)
-        "host_shell": "WITHHELD_BY_POLICY",
+        # the shell toggle, which governs three tools at once (`P17-11`), and which
+        # its own person may lift for one answer (`B3044`)
+        "host_shell": "WITHHELD_BY_SWITCH",
         # a privilege switch
         "generate_image": "WITHHELD_BY_PRIVILEGE",
     }

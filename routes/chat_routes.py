@@ -119,6 +119,7 @@ from src.tool_policy import (
     WITHHELD_BY_PLAN_MODE,
     WITHHELD_BY_POLICY,
     WITHHELD_BY_PRIVILEGE,
+    WITHHELD_BY_SWITCH,
     RouteWithholds,
     build_effective_tool_policy,
     is_web_search_explicitly_denied,
@@ -2727,6 +2728,9 @@ def setup_chat_routes(
         from src import vm_request as _vmr
         _asked_for = ({"computer"} if isinstance(message, str) and await asyncio.to_thread(
             _vmr.asked_for_this_turn, session, owner, message) else set())
+        # `B3044`. What this chat's own switches, and this route's guess at what a message
+        # needs, take away is the person's to give (`WITHHELD_BY_SWITCH`): a call to it asks
+        # them. `nobody_to_ask`, below, for a turn without someone who may give it.
         # Only disable bash when the caller *explicitly* set it to a falsy
         # value. When unset (None), defer to per-user privilege checks below.
         # Web search is per-turn opt-in: either the chat pre-search setting
@@ -2755,10 +2759,10 @@ def setup_chat_routes(
             # it, so it is a way to run commands as well.
             _withholds.deny({"bash", "host_shell", "computer", "shell_with_login", "python",
                              "debug"} - _asked_for,
-                            WITHHELD_BY_POLICY)
+                            WITHHELD_BY_SWITCH)
         _explicit_web_intent = _explicit_web_intent or bool(_tool_intent and _tool_intent.category == "web")
         if is_web_search_explicitly_denied(allow_web_search) or not _search_enabled:
-            _withholds.deny(WEB_TOOL_NAMES, WITHHELD_BY_POLICY)
+            _withholds.deny(WEB_TOOL_NAMES, WITHHELD_BY_SWITCH)
         if _explicit_web_intent:
             # A direct lookup/search request should not drift into personal
             # tools or shell fallbacks. It can only use web_search/web_fetch
@@ -2784,8 +2788,8 @@ def setup_chat_routes(
                 "manage_workflows",   # `B1878`
                 "api_call",
                 "apollo",             # Apollo's tasks and notebook are personal
-                "fleet",              # so is an Apollo lead's team
-            } - _asked_for, WITHHELD_BY_POLICY)
+            } - _asked_for, WITHHELD_BY_SWITCH)
+            _withholds.deny({"fleet"}, WITHHELD_BY_POLICY)      # so is an Apollo lead's team
             # Apollo. In the person's own Apollo chat a goal is how work
             # starts, and a goal about the web ("find the latest prices",
             # "search for a venue today") is still a goal. This list took
@@ -2815,7 +2819,7 @@ def setup_chat_routes(
             if _search_enabled:
                 _withholds.allow(WEB_TOOL_NAMES)
             else:
-                _withholds.deny(WEB_TOOL_NAMES, WITHHELD_BY_POLICY)
+                _withholds.deny(WEB_TOOL_NAMES, WITHHELD_BY_SWITCH)
         elif _search_enabled:
             _withholds.allow(WEB_TOOL_NAMES)
 
@@ -2961,10 +2965,10 @@ def setup_chat_routes(
             shell_granted=_escalation_shell_granted,
         )
         # What the light promotion deliberately did not grant. A decision this
-        # route made, so `policy`: a later clamp must not hand back the shell a
-        # promotion withheld on purpose.
+        # route made, so no later clamp may hand back the shell a promotion
+        # withheld on purpose; the person may (`B3044`).
         _escalation_withheld = [n for n in _escalation_withheld if n not in _asked_for]   # `B2760`
-        _withholds.deny(_escalation_withheld, WITHHELD_BY_POLICY)
+        _withholds.deny(_escalation_withheld, WITHHELD_BY_SWITCH)
         # `P4-18`. Built once, here, where both halves are known: the reasons
         # the six promotion sites recorded and the tools the promotion took
         # away. Streamed below and saved with the message, so a reloaded thread
@@ -3098,6 +3102,8 @@ def setup_chat_routes(
         # product — so `finish` attributes them and keeps the route's own
         # reasons. What comes out is a `TurnToolAccess` the loop uses as it
         # stands, rather than a bare set it re-tags `caller`.
+        if _delegated_credential or _guest_turn or compare_mode:
+            _withholds.nobody_to_ask()
         disabled_tools = _withholds.finish(tool_policy.all_disabled_names())
         research_blocked_by_policy = bool(
             tool_policy.blocks("trigger_research")

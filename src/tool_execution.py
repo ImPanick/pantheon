@@ -1459,10 +1459,11 @@ async def execute_tool_block(
         # that one case, and it lives beside the gate too.
         if (
             not isinstance(security_context, ToolRunSecurityContext)
-            or not security_context.asks_for(
-                getattr(block, "tool_type", None),
-                getattr(block, "content", None),
-            )
+            or not (exact_approval.pending.switched_off      # `B3044`: asked for a switch, not by the gate
+                    or security_context.asks_for(
+                        getattr(block, "tool_type", None),
+                        getattr(block, "content", None),
+                    ))
         ):
             return _refused(
                 block,

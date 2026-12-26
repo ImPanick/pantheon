@@ -415,6 +415,9 @@ async def give(key: str, asks: List[Dict[str, Any]], *, owner: str, by: str, adm
     `AccessRefused` with what it did taken back. `body` holds, for each machine by its name on
     the card: `item` (a login in their vault) or `username` and `secret`, used once and not kept;
     `always`; and for a new machine `key` and `port`."""
+    with _lock:
+        if key in _given and not _given[key].used:      # pressed again: it is given
+            return _given[key]
     access = Access(key=key, owner=owner, by=by, logins=frozenset(a["item"] for a in asks if a["kind"] == "login"))
     if any(a["kind"] == "login" for a in asks) and by.casefold() != owner.casefold():
         raise AccessRefused("Only the person whose login it is lets another agent use it.", 403)
