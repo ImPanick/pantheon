@@ -43,7 +43,7 @@ _UNCHECKED = "(could not be checked)"
 #: Tables whose person column is `account` rather than `owner`. `ledger_entries`
 #: has an `account` too, but that one is a bank account, not a person.
 ACCOUNT_TABLES = ("person_networks", "infra_entries", "infra_changes", "infra_plans", "infra_consoles",
-                  "infra_rehearsals", "git_identities", "git_credentials",
+                  "infra_rehearsals", "infra_zones", "git_identities", "git_credentials",
                   "design_systems", "vault_keys", "vault_items")
 
 #: Rows that are about the person but kept when they are erased: the
@@ -151,6 +151,8 @@ def rename_references(db, old: str, new: str) -> None:
         for spelled, becomes in spellings:
             (db.query(model).filter(func.lower(model.account) == spelled.lower())
              .update({"account": becomes}, synchronize_session=False))
+    from src.zones import renamed
+    renamed(db, old, new)
 
 
 def _reference_models():

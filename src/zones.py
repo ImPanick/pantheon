@@ -845,6 +845,16 @@ def _keep_state(db, key: str, **fields: Any) -> None:
     db.commit()
 
 
+def renamed(db, old: str, new: str) -> None:
+    """A person who checked zones, their own or the install's, has another name:
+    they are still who `watch` tries them again as. In the caller's transaction."""
+    from core.database import InfraZones
+    for row in db.query(InfraZones).all():
+        found = _state(db, row.account)["found"]
+        if str(found.get("by") or "").lower() == old:
+            row.found = json.dumps({**found, "by": new})
+
+
 def _policy(n: N.Network, nets: List[N.Network]) -> Dict[str, Any]:
     """What a zone asks of the network it is drawn on."""
     ends = [o for o in nets if o.name != n.name] + [None]
