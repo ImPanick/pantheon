@@ -301,7 +301,7 @@ def _opnsense(w: World, thing, method, path, query, headers, data):
     rules = w.fw["rules"]
     parts = path.strip("/").split("/")
     what = parts[3] if parts[:3] == ["api", "firewall", "filter"] and len(parts) > 3 else ""
-    what = {"search_rule": "searchRule", "add_rule": "addRule", "del_rule": "delRule", "set_rule": "setRule", "get_rule": "getRule"}.get(what, what)
+    what = {"search_rule": "searchRule", "add_rule": "addRule", "del_rule": "delRule", "set_rule": "setRule", "get_rule": "getRule", "toggle_rule": "toggleRule", "cancel_rollback": "cancelRollback"}.get(what, what)
     if what == "searchRule":
         phrase = str(query.get("searchPhrase") or (data or {}).get("searchPhrase") or "").lower()
         rows = [{"uuid": k, **v} for k, v in rules.items() if phrase in json.dumps(v).lower()]

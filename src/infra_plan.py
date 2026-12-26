@@ -174,6 +174,11 @@ def _act(raw: Any, what: str, known: Any = ()) -> Dict[str, Any]:
         raise PlanRefused(f"{what}: {e}") from None
 
 
+#: What only makes live what other steps wrote down (`infra_gear.live_by`): with them
+#: undone, it is asked again.
+LIVE_PATHS = re.compile(r"/api/firewall/(?:filter/apply|alias/reconfigure)|/api/unbound/service/reconfigure")
+
+
 def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
     """The plan in one shape, or `PlanRefused` with the sentence that fixes it."""
     title = _said(raw.get("title") or raw.get("goal") or raw.get("what"))
@@ -225,13 +230,13 @@ def parse(raw: Dict[str, Any]) -> Dict[str, Any]:
             if not act.get("undo"):
                 raise PlanRefused(f"Step {n} gives “{act['moves']['on']}” another address, so it needs “undo”: exactly how it gets "
                                   "the old one back.")
-        if not act.get("undo") and _risky(act):
+        if not act.get("undo") and _risky(act) and not LIVE_PATHS.fullmatch((act.get("request") or {}).get("path", "").split("?")[0].rstrip("/")):
             raise PlanRefused(f"Step {n} touches the network or the way in, so it needs “undo”: exactly how to put it "
                               "back if Pantheon can't get in after it.")
         out["steps"].append(act)
     typed = [s for s in out["steps"] if s.get("type") or (s.get("undo") or {}).get("type")]
     for n, s in enumerate(out["steps"], 1):
-        if s in typed and not (s.get("type") and (s.get("undo") or {}).get("type")):
+        if s in typed and (s.get("undo") or not s.get("type")) and not (s.get("type") and (s.get("undo") or {}).get("type")):
             raise PlanRefused(f"Step {n} types on “{s['on']}”, so it needs “undo”: the lines that put it back, such as `no vlan 30`.")
     adds = raw.get("add") or raw.get("adds") or []
     if isinstance(adds, dict):
@@ -397,6 +402,10 @@ Fit = Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]
 _ROOT = re.compile(r"\bsudo\b")
 
 
+#: What only the machine around a guest has.
+_GUEST = re.compile(r"\s*(?:sudo\s+(?:-n\s+)?)?(?:/usr/s?bin/)?(?:qm|pct|virsh|vzdump|qmrestore|pvesh|pvesm|pveum|xe|lxc|incus)\s")
+
+
 def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool = False) -> Fit:
     """`(new things, each step with what it runs on, each check)` or
     `PlanRefused`, saying what is there instead. Reads only the map: the card and
@@ -427,6 +436,10 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool =
         ways["commands"] = _now(ways["commands"])
         out = {**act, "entry": entry}
         if act.get("do"):
+            around = by_id.get(entry.get("inside")) if (entry.get("shown_kind") or entry["kind"]) in ("vm", "container") else None
+            if around and _GUEST.match(act["do"]) and around["name"] != entry["name"]:
+                raise PlanRefused(f"{what} runs `{act['do'][:60]}` on “{entry['name']}”, which is the guest. That is a command of the machine it "
+                                  f"runs in: write “on”: “{around['name']}” there.")
             if ways["commands"] is None:
                 raise PlanRefused(_no_commands(entry, what, act["do"] if ways["login"] else ""))
             out["machine"] = ways["commands"]
@@ -435,7 +448,12 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool =
                 out["do"] = as_root(act["do"])
             out["root"] = bool(ways["commands"].get("host_root") and _ROOT.search(out["do"]))
         elif act.get("type") or act.get("say"):
+            from src import cli_dialects
             out.update(_lines(act, entry, what))
+            if out.get("type") and "undo" not in act and what.startswith("Step"):      # with the undo most such lines have
+                raise PlanRefused(f"{what} types on “{act['on']}”, so it needs “undo”: the lines that put it back. If nothing of it was there "
+                                  "before, that is " + json.dumps(cli_dialects.backwards(out["type"], (entry.get("cli") or entry["console"])["family"]),
+                                                                  ensure_ascii=False) + ". What was there before is put back by its own line.")
         elif act.get("request"):
             from src import infra_gear as G
             shut = G.never_changed(entry, act["request"])       # `B2904`: a server's own controller is only looked at
@@ -466,6 +484,8 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool =
             s["timer"] = s["timer"] or bool(s["moves"]["itself"])
             moved[s["moves"]["from"]] = s["moves"]["to"]
         steps.append(s)
+    if not going_back:
+        _made_live(steps)
     consoles = {s["entry"]["id"] for s in steps if s.get("over") == "console"}
     checks = [_on({**c, "over": "console"} if c.get("say") and (I.pick(everything, c["on"]) or {}).get("id") in consoles else c,
                   f"Check {n}") for n, c in enumerate(plan["check"], 1)]
@@ -477,6 +497,17 @@ def fit(plan: Dict[str, Any], whole: List[Dict[str, Any]], *, going_back: bool =
             raise PlanRefused(f"Check {n} only looks, and {c['request']['method']} {c['request']['path'][:80]} can change something on "
                               f"“{c['entry']['name']}”. Its request is a GET, or what its maker asks with.")
     return new, steps, checks
+
+
+def _made_live(steps: List[Dict[str, Any]]) -> None:
+    """A change that its gear only writes down needs the request that makes it live after
+    it, or a plan ends well and nothing is different."""
+    from src import infra_gear as G
+    for n, s in enumerate(steps, 1):
+        path = G.live_by(s["entry"], s.get("request"))
+        if path and not any(o["entry"]["id"] == s["entry"]["id"] and o.get("request") and o["request"]["path"].split("?")[0].rstrip("/") == path for o in steps[n:]):
+            raise PlanRefused(f"Step {n} is only written down on “{s['entry']['name']}” until another request makes it live. Add this as the step after: "
+                              + json.dumps({"on": s["entry"]["name"], "request": f"POST {path}"}, ensure_ascii=False) + ". It needs no undo of its own.")
 
 
 def _lines(act: Dict[str, Any], entry: Dict[str, Any], what: str) -> Dict[str, Any]:
@@ -1007,7 +1038,7 @@ class _Run:
                 self.saved[f"state:{n}"] = before
                 self.saved.setdefault(f"clean:{thing}", "yes" if saved else "no")
                 await asyncio.to_thread(_keep, self.plan_id, saved=_plain(self))
-            got = await L.apply(c, act["type"], first=first, **who)
+            got = await L.apply(c, act["type"], first=first, undo=(act.get("undo") or {}).get("type"), **who)
             if got["ok"]:
                 self.saved[f"after:{n}"] = got["after"]
                 if not got["ran"]:
@@ -1419,12 +1450,17 @@ def _plain(run: _Run) -> Dict[str, str]:
 async def _undo(run: _Run, steps, results, note) -> Tuple[bool, str]:
     """Put back what was done, last first: whether an undo failed, and how it
     stands now in a sentence."""
+    from src import infra_gear as G
     stuck, without, back = [], [], 0
+    again: Dict[str, Dict[str, Any]] = {}       # what makes the undo live, once all of it is written down
     unknown = [str(r["step"]) for r in results if r.get("step") and r.get("state") == "unknown"]
     for row in reversed([r for r in results if _to_undo(r)]):
         s = steps[row["step"] - 1]
+        if G.makes_live(s["entry"], s.get("request")):
+            again[s["entry"]["id"] + s["request"]["path"]] = {**s, "n": row["step"], "back": True}
         if not s.get("undo"):
-            without.append(str(row["step"]))
+            if not G.makes_live(s["entry"], s.get("request")):
+                without.append(str(row["step"]))
             continue
         move = s.get("moves") or {}
         got = await run.act({**s["undo"], "n": row["step"], "back": True, **({"lands": move["from"]} if move.get("itself") else {})},
@@ -1437,6 +1473,10 @@ async def _undo(run: _Run, steps, results, note) -> Tuple[bool, str]:
         if not got["ok"]:
             stuck.append(f"step {row['step']} ({got['said'][:200]})")
         await note()
+    for s in again.values() if back else ():
+        got = await run.act({k: v for k, v in s.items() if k != "undo"})
+        if not got["ok"]:
+            stuck.append(f"it is written down on “{s['entry']['name']}” and not live yet ({got['said'][:200]})")
     said = "What was done was put back." if back else "" if stuck or without or unknown else "Nothing needed putting back."
     if without:
         said += (f" Step{'s' if len(without) > 1 else ''} {', '.join(sorted(without, key=int))} ran and "

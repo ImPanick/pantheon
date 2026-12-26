@@ -99,6 +99,15 @@ def _opened(owner: Optional[str], entry_id: str, *, copy_id: str = "", before: O
     return plain.split("\n"), at
 
 
+def as_it_was(owner: Optional[str], entry_id: str, digest: str) -> Optional[List[str]]:
+    """The copy that is the state with this digest, or None. Blocking."""
+    with C._db() as db:
+        for row in _rows(db, I.account(owner), entry_id):
+            if row.sealed and L.digest(row.sealed.split("\n")) == digest:
+                return row.sealed.split("\n")
+    return None
+
+
 def forget(db, account: str, entry_id: str) -> None:
     from core.database import InfraConfigCopy as Row
     db.query(Row).filter(Row.account == account, Row.entry_id == entry_id).delete()

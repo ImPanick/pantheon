@@ -432,6 +432,24 @@ def never_changed(entry: Dict[str, Any], req: Optional[Dict[str, Any]]) -> Optio
     return next((LOOKED_AT_ONLY[name].format(name=entry["name"]) for name in gear(entry) if name in LOOKED_AT_ONLY), None)
 
 
+#: Where a change is only written down until a second request makes it live, by the name
+#: of the sheet: the path of a change, and the path that does. In the maker's documents.
+_LIVE_BY = {"opnsense": ((re.compile(r"/api/firewall/(?:filter|source_nat|d_nat|one_to_one|npt)/(?:add|set|del|toggle|move)_?\w*(?:/|$)", re.I), "/api/firewall/filter/apply"),
+                         (re.compile(r"/api/firewall/alias/(?:add|set|del|toggle|import)_?\w*(?:/|$)", re.I), "/api/firewall/alias/reconfigure"),
+                         (re.compile(r"/api/unbound/settings/(?:add|set|del|toggle)_?\w*(?:/|$)", re.I), "/api/unbound/service/reconfigure"))}
+
+
+def live_by(entry: Dict[str, Any], req: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The path that makes this change live on its gear, or None where it is at once."""
+    if not req or req["method"] == "GET":
+        return None
+    return next((path for name in gear(entry) for changes, path in _LIVE_BY.get(name, ()) if changes.match(req["path"])), None)
+
+
+def makes_live(entry: Dict[str, Any], req: Optional[Dict[str, Any]]) -> bool:
+    return bool(req) and any(req["path"].split("?")[0].rstrip("/") == path for name in gear(entry) for _, path in _LIVE_BY.get(name, ()))
+
+
 # ── whether it worked ────────────────────────────────────────────────────────
 
 def failed_inside(body: str) -> Optional[str]:
@@ -454,4 +472,4 @@ def failed_inside(body: str) -> Optional[str]:
     return None
 
 
-__all__ = ["ALWAYS", "LOOKS", "SENDING", "SIGN_INS", "SignIn", "dressed", "failed_inside", "gear", "never_changed", "of", "only_looks", "sheets_for", "sign_in", "words_of"]
+__all__ = ["ALWAYS", "LOOKS", "SENDING", "SIGN_INS", "SignIn", "dressed", "failed_inside", "gear", "live_by", "makes_live", "never_changed", "of", "only_looks", "sheets_for", "sign_in", "words_of"]

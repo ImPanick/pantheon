@@ -415,3 +415,54 @@ def test_only_the_newest_copies_stay(rack, monkeypatch):  # noqa: F811
     assert not K.keep("ada", rack.id, ["hostname x", "vlan 4"], "night")
     kept = K.listing("ada", rack.id)
     assert len(kept) == 3 and "vlan 4" in K.text("ada", rack.id, kept[0]["id"])[0]
+
+
+# ── `B2911`, 2026-12-26: an undo that takes away what was there before the change
+
+THERE = {"Ethernet1": ["description uplink"], "Ethernet5": ["description old"], "vlan 30": ["name storage"]}
+
+
+@pytest.mark.parametrize("kind", ("eos", "ios", "nxos", "plain", "aoscx", "comware"))
+def test_an_undo_that_would_remove_what_was_there_is_not_begun(rack, kind):  # noqa: F811
+    """VLAN 30 is in use. The change renames it, and its undo would remove it whole."""
+    rack.be(kind, config=THERE).tried()
+    got = rack.go(plan(kind, expect="doorbells"))
+    assert not got["ok"] and "was there before" in got["text"] and "name storage" in got["text"], got["text"]
+    assert rack.now["config"] == THERE and rack.now["pending"] is None
+    assert not [ln for ln in rack.entered if "cameras" in ln]
+
+
+def test_nor_with_set_lines(rack):  # noqa: F811
+    flat = ["set vlans cameras vlan-id 20", "set vlans cameras description doors"]
+    rack.be("junos", flat=flat).tried()
+    got = rack.go(plan("junos", expect="doorbells"))
+    assert not got["ok"] and "was there before" in got["text"], got["text"]
+    assert rack.now["flat"] == flat
+
+
+@pytest.mark.parametrize("kind", ("eos", "nxos"))
+def test_what_a_change_replaced_is_put_back_though_its_undo_forgot_it(rack, kind):  # noqa: F811
+    rack.be(kind, config=THERE).tried()
+    port = [{"on": "Core switch", "type": ["interface Ethernet5", "description camera"], "undo": ["interface Ethernet5", "no description camera"]}]
+    got = rack.go(plan(kind, steps=port, expect="doorbells"))
+    assert not got["ok"] and rack.now["config"] == THERE, (got["text"], rack.now["config"])
+    assert "What was done was put back" in got["text"]
+
+
+@pytest.mark.parametrize("undo, says", [
+    (["no vlan 30"], "vlan 30"), (["no vlan 20,30-31"], "vlan 30"), (["default interface Eth5"], "description old"),
+    (["interface Ethernet 5", "no description"], "description old"), (["interface range Ethernet4-6", "no description"], "description old"),
+    (["no ntp server 192.0.2.9"], "ntp server"), (["no int Ethernet5"], "interface Ethernet5")])
+def test_an_undo_is_read_against_how_it_was(undo, says):
+    was = ["hostname core", "ntp server 192.0.2.9", "interface Ethernet1", "   description uplink", "interface Ethernet5", "   description old",
+           "   switchport access vlan 3", "vlan 30", "   name storage"]
+    assert says in (D.takes_away(D.BY_NAME["eos"], undo, was) or "")
+
+
+@pytest.mark.parametrize("undo", [
+    ["no vlan 3"], ["no vlan 300"], ["interface Ethernet5", "no switchport trunk allowed vlan"], ["interface Ethernet6", "no description"],
+    ["interface Ethernet5", "no description", "description old"], ["interface Ethernet5", "description old"], ["no ntp server 192.0.2.90"],
+    ["no vlan 30", "vlan 30", "name storage"], ["interface Ethernet50", "no description"], ["no description"]])
+def test_an_undo_that_keeps_what_was_there_is_taken(undo):
+    was = ["hostname core", "ntp server 192.0.2.9", "interface Ethernet5", "   description old", "   switchport access vlan 3", "vlan 30", "   name storage"]
+    assert D.takes_away(D.BY_NAME["eos"], undo, was) is None

@@ -194,6 +194,152 @@ def clean_lines(d: Dialect, raw: Any, what: str, most: int = 40) -> List[str]:
     return out
 
 
+# ── an undo, against how it was ──────────────────────────────────────────────
+
+_NOT = re.compile(r"(?:no|undo|default)\s+(\S.*)", re.I)
+_OPENS = re.compile(r"(?:interface|int|vlan|router|bgp|ospf|vrf|line|policy-map|class-map|route-map|ip(?:v4|v6)? access-list|access-list|acl)\b", re.I)
+
+
+def _words(line: str) -> List[str]:
+    """`Gi 1/0/7` and `Gi1/0/7` are one thing."""
+    return re.sub(r"\b([a-z][a-z-]*) (?=\d+(?:/\d+)+|\d+$)", lambda m: m[0] if m[1] == "vlan" else m[1], " ".join(line.lower().split())).split()
+
+
+def _numbers(word: str) -> set:
+    """`20,30-31` as the numbers it names; none where it is not such a list."""
+    if not re.fullmatch(r"\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*", word):
+        return set()
+    out: set = set()
+    for part in word.split(","):
+        a, _, b = part.partition("-")
+        if int(b or a) - int(a) < 5000:
+            out.update(range(int(a), int(b or a) + 1))
+    return out
+
+
+def _word_is(typed: str, kept: str) -> bool:
+    """Whether a device reads `typed` as `kept`: the word, or a beginning of its letters."""
+    if typed == kept or _numbers(typed) & _numbers(kept):
+        return True
+    a, b = re.fullmatch(r"([a-z-]+)([\d/.:]*)", typed), re.fullmatch(r"([a-z-]+)([\d/.:]*)", kept)
+    return bool(a and b and a[2] == b[2] and len(a[1]) > 1 and b[1].startswith(a[1]))
+
+
+def _line_is(typed: List[str], kept: str) -> bool:
+    """Whether `kept` is what `typed` names, whole or by how it begins."""
+    have = _words(kept)
+    return 0 < len(typed) <= len(have) and all(map(_word_is, typed, have))
+
+
+def _headed(line: str, head: str) -> bool:
+    """Whether `line` goes into the part headed `head`, a range of ports included."""
+    words = _words(line)
+    if len(words) > 2 and words[1] == "range":
+        have = re.fullmatch(r"([a-z-]+)([\d/]*?)(\d+)", (_words(head) + ["", ""])[1])
+        kind = ""
+        for part in "".join(words[2:]).split(","):
+            m = re.fullmatch(r"([a-z-]*)([\d/]*?)(\d+)(?:-(?:[a-z-]*[\d/]*?)(\d+))?", part)
+            kind = m[1] or kind if m else kind
+            if m and have and have[1].startswith(kind) and have[2] == m[2] and int(m[3]) <= int(have[3]) <= int(m[4] or m[3]):
+                return True
+        return False
+    return _line_is(words, head)
+
+
+def parts(lines: List[str]) -> List[Tuple[Tuple[str, ...], str]]:
+    """Each line of a configuration with the lines it stands under."""
+    out: List[Tuple[Tuple[str, ...], str]] = []
+    above: List[Tuple[int, str]] = []
+    for ln in lines:
+        text, deep = ln.strip(), len(ln) - len(ln.lstrip())
+        if not text or text in ("#", "!", "end", "return", "exit"):
+            continue
+        while above and above[-1][0] >= deep:
+            above.pop()
+        out.append((tuple(a for _, a in above), text))
+        above.append((deep, text))
+    return out
+
+
+def backwards(lines: List[str], family: str = "show") -> List[str]:
+    """The undo most changes have, for a refusal to offer: into the same part, each line
+    taken back. What it replaced, `takes_away` and `command_lines.take_back` see to."""
+    if all(re.match(r"(?:set|delete) ", ln, re.I) for ln in lines):
+        return [re.sub(r"^set ", "delete ", ln, flags=re.I) for ln in lines if ln.lower().startswith("set ")]
+    word, out = "undo" if family == "display" else "no", []
+    for ln in lines:
+        off = _NOT.match(ln)
+        if re.match(r"vlan \d", ln, re.I):
+            out.append(f"{word} {ln}")
+        elif _OPENS.match(ln) and not re.match(r"ip ", ln, re.I):
+            out.append(ln)
+        elif not (out and out[-1].lower().startswith(f"{word} vlan ")):     # what stands in a VLAN goes with it
+            out.append(off[1] if off else f"{word} {ln}")
+    return out
+
+
+def takes_away(d: Dialect, undo: List[str], was: List[str]) -> Optional[str]:
+    """Why these undo lines would not put back how it `was`, or None: one of them removes
+    something that was there before the change, and none after it brings that back. `no
+    vlan 30` is a right undo only where VLAN 30 was new."""
+    have, here = ([((), ln) for ln in was] if d.set_lines else parts(was)), ""
+    for n, line in enumerate(undo):
+        off = re.match(r"delete\s+(\S.*)", line, re.I) if d.set_lines else _NOT.match(line)
+        if not off:
+            if _OPENS.match(line) or any(_headed(line, p[-1]) for p, _ in have if p):
+                here = line
+            continue
+        words = _words(("set " if d.set_lines else "") + off[1])
+        lost: List[str] = []
+        for path, ln in have:
+            if not path and _line_is(words, ln) or path and here and _headed(here, path[-1]) and _line_is(words, ln):
+                lost += [ln, *(x for p, x in have if p[:len(path) + 1] == (*path, ln))]
+        later = [_words(x) for x in undo[n + 1:]]
+        gone = [ln for ln in dict.fromkeys(lost) if not any(len(x) == len(_words(ln)) and _line_is(x, ln) for x in later)]
+        if gone:
+            said = "; ".join(f"“{CW.hide_secrets(ln)}”" for ln in gone[:4]) + (f" and {len(gone) - 4} more" if len(gone) > 4 else "")
+            return (f"Its undo has “{line}”, which would take away what was there before: {said}. Write an undo that leaves that, or puts it back "
+                    "after, and ask again.")
+    return None
+
+
+def already(d: Dialect, lines: List[str], was: List[str]) -> bool:
+    """Whether every line of a change is there as it stands."""
+    if d.set_lines:
+        return all(" ".join(ln.split()) in was for ln in lines)
+    have, here = parts(was), ""
+    for line in lines:
+        words = _words(line)
+        if _NOT.match(line) or not words:
+            return False
+        if any(not p and _headed(line, ln) and len(_words(ln)) == len(words) for p, ln in have) and _OPENS.match(line):
+            here = line
+        elif not any(len(_words(ln)) == len(words) and _line_is(words, ln) and (_headed(here, p[-1]) if p and here else not p) for p, ln in have):
+            return False
+    return True
+
+
+def missing(d: Dialect, was: List[str], now: List[str], most: int = 60) -> Tuple[List[str], int]:
+    """The lines that bring back what `was` there and is not `now`, each under its own
+    part, and how many only a person may type."""
+    if d.set_lines:
+        gone = [((), ln) for ln in was if ln not in set(now)]
+    else:
+        there = set(parts(now))
+        gone = [p for p in parts(was) if p not in there]
+    out: List[str] = []
+    left, under = 0, None
+    for path, ln in gone[:most]:
+        if never(d, ln) or CW.look(d.family, ln):
+            left += 1
+            continue
+        if path and path != under and out[-1:] != [path[-1]]:
+            out += path
+        under = path
+        out.append(ln)
+    return out, left + max(0, len(gone) - most)
+
+
 # ── two looks at a configuration ─────────────────────────────────────────────
 
 #: What a saved configuration writes another way than the running one: how much room
@@ -205,4 +351,4 @@ def as_saved(lines: List[str]) -> List[str]:
     return [re.sub(r"\s+nvram:\S+$", "", ln) for ln in lines if not _ONLY_SAVED.match(ln)]
 
 
-__all__ = ["BY_NAME", "DIALECTS", "Dialect", "MINUTES", "PLAIN", "Timer", "as_saved", "clean_lines", "families", "never", "of"]
+__all__ = ["BY_NAME", "DIALECTS", "Dialect", "MINUTES", "PLAIN", "Timer", "already", "as_saved", "backwards", "clean_lines", "families", "missing", "never", "of", "parts", "takes_away"]

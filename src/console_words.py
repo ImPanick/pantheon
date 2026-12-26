@@ -111,7 +111,9 @@ def look(family: str, line: str) -> bool:
     words = first.split()
     if words[0].lower() not in _LOOKS_WITH[family] or len(words) < 2 or not re.fullmatch(r"[\w ./:,-]+", first):
         return False
-    # Two words after `show` that some of them act on, or run a line under it.
+    # Words after `show` that some of them act on, write a file with, or run a line under.
+    if _means(words[1], "diagnostic-information", 4) and len(words) > 2:
+        return False
     if _means(words[1], "tech-support") and len(words) > 2 or any(_means(w, "redirect") for w in words[2:]):
         return False
     for part in pipes:
@@ -361,6 +363,15 @@ _HIDE = re.compile(
     r"sha\d*|shared-key|token|hash|auth|priv)\b(?:[ \t]*[:=][ \t]*|[ \t]+)(?:(?:encrypted|enc|cipher|irreversible-cipher|simple|hash|sha\d+|md5|\d{1,2}|0x\w{1,2}|type|auth|"
     r"priv|ro|rw|aes(?:-?\d+)?|des)[ \t]+)*)(?P<value>\"[^\"\n]+\"|\S+)", re.I)
 _CRYPT = re.compile(r"\$(?:\d{1,2}|sha\d*|y|2[aby])\$[^\s\"']+|\b[0-9A-F]{24,}\b", re.I)
+#: Words that say only how a secret is written, with the secret after them, and the rest
+#: a switch keeps one behind (H3C, HPE, Aruba CX, MACsec, key chains).
+_WRITTEN = re.compile(r"(?P<keep>\b(?:cipher(?:text)?|plaintext|authentication-mode[ \t]+simple|key[ \t]+\w+[ \t]+simple|key-octet-string|auth-pass|priv-pass|pmk)[ \t]+"
+                      r"(?:(?:\d|cipher(?:text)?|plaintext|simple)[ \t]+)*)(?!(?:aes|3?des|chacha|suite)[\w-]*)(?P<value>\"[^\"\n]+\"|\S+)"
+                      r"|(?P<user>\bsnmpv3[ \t]+user[ \t]+\S+[ \t]+)(?:auth|priv)\b.*", re.I)
+#: A key's own lines, where the first and last of them are not beside them.
+_BLOB = re.compile(r"(?<![\w+/=-])(?=[\w+/]*[A-Z])(?=[\w+/]*[a-z])(?=[\w+/]*\d)[A-Za-z0-9+/]{48,}={0,2}(?![\w+/=-])")
+#: FortiOS calls a community a name.
+_NAMED = re.compile(r"(?P<head>config system snmp community\b)(?P<rest>.*?)(?=\n(?:end|config )|\Z)", re.S | re.I)
 _PEM = re.compile(r"-----BEGIN [^-\n]+-----.*?(?:-----END [^-\n]+-----|\Z)", re.S)
 HIDDEN = "[hidden]"
 
@@ -376,11 +387,12 @@ def hide_secrets(text: str) -> str:
     """What a device showed, without the values a configuration keeps secret. By
     the words beside them: a value named nothing at all is not caught, and the
     reader is told a console may hold some."""
-    text = _PEM.sub(HIDDEN, text)
+    text = _NAMED.sub(lambda m: m["head"] + re.sub(r"(?m)^(\s*set name ).*", r"\1" + HIDDEN, m["rest"]), _PEM.sub(HIDDEN, text))
+    text = _WRITTEN.sub(lambda m: (m["keep"] or m["user"]) + HIDDEN, text)
     text = _BESIDE.sub(lambda m: m["keep"] + HIDDEN, text)
     text = "\n".join(_SPEAKS.sub(_unsaid, ln, count=1) for ln in text.split("\n"))
     text = _HIDE.sub(lambda m: m["keep"] + HIDDEN, text)
-    return _CRYPT.sub(HIDDEN, text)
+    return _BLOB.sub(HIDDEN, _CRYPT.sub(HIDDEN, text))
 
 
 # ── which device it is ───────────────────────────────────────────────────────

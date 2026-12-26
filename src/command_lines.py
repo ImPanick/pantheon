@@ -458,10 +458,11 @@ def changed(before: List[str], after: List[str]) -> str:
 
 
 async def apply(c: Line, lines: List[str], *, owner: str, agent: Optional[str] = None, session_id: Optional[str] = None,
-                first: Callable[[str, bool], Awaitable[None]], going_back: str = "") -> Dict[str, Any]:
+                first: Callable[[str, bool], Awaitable[None]], undo: Optional[List[str]] = None, going_back: str = "") -> Dict[str, Any]:
     """Type a change, sign in again and keep it: `{ok, said, ran?, put_back?, unknown?,
     after?}`. Never raises for what a device does. `first` is given a digest of how it was
-    and whether that was saved, before anything is typed. `going_back` is the digest an
+    and whether that was saved, before anything is typed. `undo` is held against how it
+    was: one that would remove what was there is said, and nothing is typed. `going_back` is the digest an
     undo is to end at: every line is typed whatever is said to one, and none where it is
     there already."""
     from src.config_copies import kept
@@ -475,9 +476,15 @@ async def apply(c: Line, lines: List[str], *, owner: str, agent: Optional[str] =
             await s.same()
             await s.raise_rights()
             before = await s.state()
+            no = D.takes_away(d, undo, before) if undo else None
+            if no and D.already(d, lines, before):
+                await first(digest(before), await s.is_saved(before) is True)
+                return {"ok": True, "said": f"“{c.name}” was already so, and nothing changed there.", "ran": False, "after": digest(before), "now": before}
+            if no:
+                return {"ok": False, "said": f"Nothing was typed on “{c.name}”. {no}"}
             await first(digest(before), await s.is_saved(before) is True)
             if digest(before) == going_back:        # the device's own timer was there first
-                return {"ok": True, "said": "", "ran": False, "after": going_back}
+                return {"ok": True, "said": "", "ran": False, "after": going_back, "now": before}
             no = await s.own(timer.enter if timer else d.enter, tag)
             if no:
                 if timer:       # it may have started: it ends by itself, or was never taken
@@ -509,8 +516,8 @@ async def apply(c: Line, lines: List[str], *, owner: str, agent: Optional[str] =
         return await _broken_off(c, before, lost, armed, who)
     await kept(c, after, "after", owner)
     if before == after:
-        return {"ok": True, "said": f"“{c.name}” was already so, and nothing changed there.", "ran": False, "after": digest(after)}
-    return {"ok": True, "said": f"Now different on “{c.name}”: {changed(before, after)}.", "ran": True, "after": digest(after)}
+        return {"ok": True, "said": f"“{c.name}” was already so, and nothing changed there.", "ran": False, "after": digest(after), "now": after}
+    return {"ok": True, "said": f"Now different on “{c.name}”: {changed(before, after)}.", "ran": True, "after": digest(after), "now": after}
 
 
 async def saw(c: Line, line: str, expect: str, *, owner: str, agent: Optional[str] = None, session_id: Optional[str] = None) -> Dict[str, Any]:
@@ -590,9 +597,15 @@ async def _broken_off(c: Line, before: List[str], why: str, armed: bool, who: Di
                                                       "brings its old configuration back."}
 
 
+async def _nothing(_state: str, _saved: bool) -> None:
+    """Whose work was unsaved there was asked once, before the undo."""
+
+
 async def take_back(c: Line, lines: List[str], before: str, after: str, *, save_it: bool, owner: str, agent: Optional[str] = None,
                     session_id: Optional[str] = None) -> Dict[str, Any]:
-    """Type the undo the same way, and see whether the device is as it was."""
+    """Type the undo the same way, and see whether the device is as it was. What the change
+    replaced and its undo forgot is typed back from the copy kept before it."""
+    from src import config_copies as copies
     now: Dict[str, Any] = {}
 
     async def first(state: str, saved: bool) -> None:
@@ -603,9 +616,16 @@ async def take_back(c: Line, lines: List[str], before: str, after: str, *, save_
     if after and now["state"] not in (after, before):
         said, ok = "The undo was entered. Somebody changed other things there since, so it can't be held against how it was.", True
     else:
-        ok = got["after"] == before
+        ok, more = got["after"] == before, ""
+        was = None if ok else await asyncio.to_thread(copies.as_it_was, owner, c.id, before)
+        if was:
+            lines, left = D.missing(c.dialect, was, got["now"])
+            again = await apply(c, lines, owner=owner, agent=agent, session_id=session_id, first=_nothing, going_back=before) if lines else {"ok": False}
+            if again["ok"]:
+                got, ok = again, again["after"] == before
+            more = f" {left} of the lines that are missing are a person's to type: they hold a secret, or who may sign in." if left else ""
         said = "It is as it was, line by line." if ok else (
-            f"The undo was entered, and the configuration of “{c.name}” is not what it was before. Now different: {got['said']} Look at it there.")
+            f"The undo was entered, and the configuration of “{c.name}” is not what it was before. Now different: {got['said']} Look at it there.{more}")
     if ok and save_it:
         said += " " + (await keep_for_good(c, now["saved"], owner=owner, agent=agent, session_id=session_id))["said"]
     return {"ok": ok, "said": said}
