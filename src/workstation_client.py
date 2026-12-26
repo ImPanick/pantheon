@@ -80,6 +80,12 @@ _TIMEOUT = 30.0
 # connect in milliseconds, so three seconds of silence is "not there". The
 # answer itself keeps the call's own timeout (an exec, a VM starting up).
 _CONNECT_S = 3.0
+# `B2762`: and one short second try. The three seconds run on this process's own
+# clock, so a Pantheon that was held up itself (a busy host, a long collection)
+# called a workstation that had answered "not there". A connection that was
+# never made has carried nothing, so asking again repeats nothing, and a
+# workstation that is there answers it in milliseconds.
+_CONNECT_AGAIN_S = 1.0
 # An exec's answer can take as long as the command; the daemon enforces the
 # command's own timeout and this only has to outlast it.
 _EXEC_GRACE_S = 15.0
@@ -87,10 +93,19 @@ _EXEC_GRACE_S = 15.0
 account_for = P.account_name
 
 
-def _timeouts(total: float):
-    """`P23-07`: `total` for the answer, at most `_CONNECT_S` for the connection."""
+def _timeouts(total: float, connect: Optional[float] = None):
+    """`P23-07`: `total` for the answer, at most `connect` (`_CONNECT_S`) for the connection."""
     import httpx
-    return httpx.Timeout(total, connect=min(_CONNECT_S, total))
+    return httpx.Timeout(total, connect=min(_CONNECT_S if connect is None else connect, total))
+
+
+async def _connected(send: Callable[[Any], Awaitable[Any]], total: float) -> Any:
+    """`send(timeouts)`, once more when the connection was not made in time."""
+    import httpx
+    try:
+        return await send(_timeouts(total))
+    except httpx.ConnectTimeout:
+        return await send(_timeouts(total, _CONNECT_AGAIN_S))
 
 
 # ── `code-ide` P25 (`B2439`): one kept connection pool per workstation ─────────
@@ -754,12 +769,12 @@ class WorkstationClient:
         wait = (timeout or self.timeout) + self._grace(name, account)
         try:
             from src import paced_http
-            kwargs: Dict[str, Any] = {"headers": headers, "authenticated": True,
-                                      "request_timeout": _timeouts(wait)}
+            kwargs: Dict[str, Any] = {"headers": headers, "authenticated": True}
             if method == "POST":
                 kwargs["json"] = body or {}
             http = self._http(verify)   # `B2439`
-            response = await paced_http.request(method, url, client=http, **kwargs)
+            response = await _connected(lambda t: paced_http.request(
+                method, url, client=http, request_timeout=t, **kwargs), wait)
         except WorkstationError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -826,6 +841,16 @@ class WorkstationClient:
         backend's calls are given anyway (`_grace`)."""
         return await self._call("restart", account, timeout=240.0)
 
+    async def power(self, account: str, action: str = "status", *, by: str = "agent") -> Dict:
+        """`protocol.ROUTES["power"]`: whether the account's own VM is on and
+        what is open in it, or it turned on, off or restarted. `status` starts
+        nothing, so it gets no machine's boot in its wait. A daemon older than
+        the route answers `not_found`."""
+        if action not in P.POWER_ACTIONS:
+            raise WorkstationError("bad_request", f"“{action}” is not one of {', '.join(P.POWER_ACTIONS)}.")
+        return await self._call("power", account, {"action": action, "by": by},
+                                timeout=_TIMEOUT if action == "status" else 240.0)
+
     async def starting_point(self, account: str, action: str = "status") -> Dict:
         """`B1733`. `{"account", "saved", "at", "scope"}`: the account's
         starting point — asked, saved or forgotten
@@ -885,8 +910,10 @@ class WorkstationClient:
         result: Optional[Dict] = None
         try:
             client = self._http(verify)   # `B2439`: the kept pool, as `_call`
-            async with client.stream(method, url, json=body, headers=self._headers(),
-                                     timeout=_timeouts(wait)) as r:
+            headers = self._headers()
+            async with contextlib.aclosing(await _connected(lambda t: client.send(
+                    client.build_request(method, url, json=body, headers=headers, timeout=t),
+                    stream=True), wait)) as r:
                 _observe(host, r)
                 if r.status_code != 200:
                     await r.aread()

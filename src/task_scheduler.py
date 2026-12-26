@@ -6134,6 +6134,7 @@ class TaskScheduler:
             _agent_slot = self._state_for(run_id)
             _agent_slot["allowed_tools"] = list(agent_plan.tools)
             _agent_slot["suppress_skills"] = True
+            _agent_slot["vm_asked"] = agent_plan.vm_asked   # `B2761`
             _agent_slot["context_messages"] = (list(_agent_slot.get("context_messages") or ())
                                                + list(agent_plan.context_messages))
             _agent_slot["agent"] = {"hire_id": agent_plan.hire_id, "agent_id": agent_plan.agent_id,
@@ -7030,6 +7031,18 @@ class TaskScheduler:
                    if _agent else {}))
         if _slot.get("suppress_skills"):
             _loop_extra["suppress_skills"] = True
+        # `B2761`. A goal asked for in the VM is worked on its screen; any other
+        # job is read by its own prompt.
+        from src import vm_request as _vmr
+        if _slot.get("vm_asked"):
+            _loop_extra["vm_hold"] = _vmr.Hold.FIRM
+        elif _slot.get("agent"):
+            _loop_extra["vm_hold"] = _vmr.Hold.NONE
+        else:
+            from src.approval_mode import workstation_lift_for as _lift_for
+            _said = task.prompt or user_content
+            _loop_extra["vm_hold"] = _vmr.run_hold(_said, computer_use=(
+                _vmr.names_the_vm(_said) and await asyncio.to_thread(_lift_for, task.owner or None)))
         if pinned_tools:
             # `B1372`. Kept in the loop's own suite plan, which this run's
             # tools now come from (`relevant_tools` is a hired agent's only).

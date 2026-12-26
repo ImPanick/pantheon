@@ -826,6 +826,19 @@ jobs:
           path: ${{ runner.temp }}/boards
           if-no-files-found: ignore
           retention-days: 7
+      # `B2760`, `B2762`. A job asked for in the VM: its screen comes up beside
+      # the chat, and the VM is turned off and on from its window.
+      - run: python -m pytest -q -rs tests/test_a_job_in_the_vm_is_watched_in_a_browser.py
+        env:
+          PANTHEON_REQUIRE_BROWSER: "1"
+          PANTHEON_SHOTS: ${{ runner.temp }}/vm-watch
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: vm-watch-pictures
+          path: ${{ runner.temp }}/vm-watch
+          if-no-files-found: ignore
+          retention-days: 7
 
   # `B2458`. More than one copy of the app shares one database, and that is
   # Postgres. `DATABASE_URL` always took one and no job ran it: this starts a
