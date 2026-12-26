@@ -149,6 +149,9 @@ def _token_upload_gate(request, file_owner: Optional[str] = None, *,
 _SVG_VERDICT_MAX = 512
 _svg_verdicts: "OrderedDict[tuple, Optional[str]]" = OrderedDict()
 _svg_verdicts_lock = threading.Lock()
+# A picture is opened to all its pixels to make a small one, up to some 700 MB
+# of them: two at a time, in a worker thread.
+_making_thumbnails = threading.BoundedSemaphore(2)
 
 
 def _svg_version_key(path: str, st) -> tuple:
@@ -921,27 +924,39 @@ def setup_upload_routes(upload_handler):
         # `P21-03`: asked of both names, so a readable name can only widen the
         # SVG gate — `x.svg` is SVG however its ASCII fold came out.
         if is_svg(original_name, mime) or is_svg(display, mime):
-            return _svg_response(path, bool(thumb))
+            return await asyncio.to_thread(_svg_response, path, bool(thumb))
         # Downscaled thumbnail for image previews — generated once and cached.
         if thumb and mime.startswith("image/"):
-            try:
+            def _thumbnail() -> str:
                 from PIL import Image, ImageOps
                 thumb_dir = os.path.join(_upload_root(), ".thumbs")
                 os.makedirs(thumb_dir, exist_ok=True)
                 thumb_path = os.path.join(thumb_dir, file_id + ".jpg")
                 if (not os.path.exists(thumb_path)
                         or os.path.getmtime(thumb_path) < os.path.getmtime(path)):
-                    im = Image.open(path)
-                    # iPhone / camera JPEGs encode rotation in EXIF rather than
-                    # the pixel data. Browsers honour that on the original via
-                    # image-orientation:from-image, but PIL strips EXIF when it
-                    # saves the JPEG thumb, leaving the pixels sideways. Bake
-                    # the rotation into the pixels before thumbnailing.
-                    im = ImageOps.exif_transpose(im)
-                    im.thumbnail((320, 320))
-                    if im.mode not in ("RGB", "L"):
-                        im = im.convert("RGB")
-                    im.save(thumb_path, "JPEG", quality=80)
+                    with _making_thumbnails:
+                        im = Image.open(path)
+                        # iPhone / camera JPEGs encode rotation in EXIF rather than
+                        # the pixel data. Browsers honour that on the original via
+                        # image-orientation:from-image, but PIL strips EXIF when it
+                        # saves the JPEG thumb, leaving the pixels sideways. Bake
+                        # the rotation into the pixels before thumbnailing.
+                        im = ImageOps.exif_transpose(im)
+                        im.thumbnail((320, 320))
+                        if im.mode not in ("RGB", "L"):
+                            im = im.convert("RGB")
+                        # Whole or not there: another request may be reading it.
+                        made = f"{thumb_path}.{uuid.uuid4().hex}.tmp"
+                        try:
+                            im.save(made, "JPEG", quality=80)
+                            os.replace(made, thumb_path)
+                        finally:
+                            if os.path.exists(made):
+                                os.remove(made)
+                return thumb_path
+
+            try:
+                thumb_path = await asyncio.to_thread(_thumbnail)
                 return FileResponse(thumb_path, media_type="image/jpeg", headers=UPLOAD_RESPONSE_HEADERS)
             except Exception as e:
                 logger.warning(f"Thumbnail generation failed for {file_id}: {e}")
@@ -1124,8 +1139,8 @@ def setup_upload_routes(upload_handler):
             except Exception as e:
                 logger.warning(f"Vision cache read failed for {file_id}: {e}")
         if markup:
-            return _svg_caption_response(path, file_id, info,
-                                         file_owner or current_user, cache_path)
+            return await asyncio.to_thread(_svg_caption_response, path, file_id, info,
+                                           file_owner or current_user, cache_path)
         from src.document_processor import analyze_image_with_vl
         try:
             # `B1588`. A synchronous model call — the endpoint table read, then

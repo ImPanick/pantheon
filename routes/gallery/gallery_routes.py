@@ -8,6 +8,7 @@ import hashlib
 import io
 import logging
 import re
+import threading
 import uuid
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -43,6 +44,10 @@ _GROUNDING_STATE: Dict[str, Any] = {}
 _SEARCH_MAX_WORDS = 16
 
 
+# A small file can hold some 700 MB of pixels, so two are opened at a time.
+_opening_pictures = threading.BoundedSemaphore(2)
+
+
 def _b64_to_pil_image(image_b64: str, *, mode: str = "RGBA"):
     if not image_b64:
         raise HTTPException(400, "Missing image")
@@ -55,7 +60,8 @@ def _b64_to_pil_image(image_b64: str, *, mode: str = "RGBA"):
         from PIL import Image
 
         raw = base64.b64decode(image_b64)
-        return Image.open(io.BytesIO(raw)).convert(mode)
+        with _opening_pictures:
+            return Image.open(io.BytesIO(raw)).convert(mode)
     except HTTPException:
         raise
     except Exception as exc:
@@ -1756,7 +1762,7 @@ def setup_gallery_routes() -> APIRouter:
         import base64, io
 
         # `B2008`: no picture, or one that cannot be read, is a 400.
-        img = _b64_to_pil_image(image_b64, mode="RGB")
+        img = await asyncio.to_thread(_b64_to_pil_image, image_b64, mode="RGB")
 
         # Unsharp mask: radius=2, percent=amount*200, threshold=3
         sharpened = img.filter(ImageFilter.UnsharpMask(radius=2, percent=percent, threshold=3))
@@ -1789,7 +1795,7 @@ def setup_gallery_routes() -> APIRouter:
             raise HTTPException(500, "Server missing a required dependency")
         # Decode source image (RGB; Real-ESRGAN doesn't preserve alpha).
         # `B2008`: one that cannot be read is a 400, not a 500.
-        src = _b64_to_pil_image(image_b64, mode="RGB")
+        src = await asyncio.to_thread(_b64_to_pil_image, image_b64, mode="RGB")
         try:
             patch_realesrgan_torchvision_compat()
             from realesrgan import RealESRGANer
@@ -1843,7 +1849,7 @@ def setup_gallery_routes() -> APIRouter:
             import numpy as np
         except ImportError:
             raise HTTPException(500, "Server missing a required dependency")
-        src = _b64_to_pil_image(image_b64, mode="RGB")   # `B2008`: a 400, not a 500
+        src = await asyncio.to_thread(_b64_to_pil_image, image_b64, mode="RGB")   # `B2008`: a 400, not a 500
         try:
             patch_realesrgan_torchvision_compat()
             from basicsr.archs.rrdbnet_arch import RRDBNet
@@ -2032,7 +2038,7 @@ def setup_gallery_routes() -> APIRouter:
         import base64, io
 
         # `B2008`: no picture, or one that cannot be read, is a 400.
-        img = _b64_to_pil_image(image_b64)
+        img = await asyncio.to_thread(_b64_to_pil_image, image_b64)
         W, H = img.size
 
         hint = None
@@ -2132,7 +2138,7 @@ def setup_gallery_routes() -> APIRouter:
         from PIL import Image, ImageFilter, ImageEnhance
         import numpy as np
 
-        img = _b64_to_pil_image(image_b64, mode="RGB")   # `B2008`: a 400, not a 500
+        img = await asyncio.to_thread(_b64_to_pil_image, image_b64, mode="RGB")   # `B2008`: a 400, not a 500
 
         # Try GFPGAN first (AI face restoration)
         def _restore():
