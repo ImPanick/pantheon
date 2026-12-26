@@ -57,6 +57,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Dict
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse, FileResponse
@@ -1918,9 +1919,21 @@ async def runtime_info() -> Dict[str, object]:
 
 # ========= LIFECYCLE =========
 
+#: How many pieces of blocking work (a file read, a query, a page fetched for
+#: a chat) run side by side in worker threads. Python's own number follows the
+#: processors, eight on a small machine, and most of these only wait: a few slow
+#: addresses would hold up everybody's files and queries. What is heavy, like a
+#: picture opened to all its pixels, keeps a smaller limit of its own.
+WORKER_THREADS = 64
+
+
 @asynccontextmanager
 async def _lifespan(app):
     """Modern lifespan context manager replacing deprecated @app.on_event."""
+    # The loop keeps this for `asyncio.to_thread`, and waits for its threads
+    # and lets them go when the loop itself closes, after the shutdown below.
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(WORKER_THREADS, thread_name_prefix="pantheon-work"))
     # ── STARTUP ──
     await _startup_event()
     yield
