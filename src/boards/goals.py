@@ -25,11 +25,14 @@ A sealed goal's question is its owner's alone to answer.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.boards import planning as P
 from src.boards import service as S
 from src.boards.errors import BoardRefused
+
+logger = logging.getLogger(__name__)
 
 #: Goal state → (column kind to move to, or None to stay; the card's flag).
 FOLLOW = {
@@ -130,6 +133,31 @@ def _goal(db, card):
     return db.query(ApolloTask).filter(ApolloTask.id == card.goal_id).first()
 
 
+def ask_ahead(db, owner: str, model: Any = None, endpoint_url: Any = None) -> None:
+    """Have the model server that a start on this board needs listed before the
+    board is held. A listing is stored, and one that failed isn't asked for again
+    for a while (`relist_endpoint`), so the start itself reads what is known and
+    the board is never held while a server answers."""
+    try:
+        if not model:
+            from src.task_endpoint import resolve_task_endpoint
+            resolve_task_endpoint(owner=owner)
+            return
+        from src.apollo import runs
+        from src.endpoint_resolver import usable_model_problem
+        url = str(endpoint_url or "").strip() or runs._listed_at(db, owner, str(model).strip())
+        if url:
+            usable_model_problem(url, str(model).strip(), owner=owner, db=db)
+    except Exception as err:    # the start asks again and says what is wrong
+        logger.debug("boards: no listing ahead of a start on %s: %s", model or "the task model", err)
+
+
+def proposed_model(card) -> Tuple[Optional[str], Optional[str]]:
+    """`(model, endpoint_url)` the card's proposal runs on, or `(None, None)`."""
+    got = json.loads(card.proposal) if card.proposal else {}
+    return (got.get("model"), got.get("endpoint_url")) if got.get("model") else (None, None)
+
+
 def delegate(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: Any = None,
              start: bool = True, model: Any = None, endpoint_url: Any = None,
              auth_manager: Any = None, pick=None) -> Dict[str, Any]:
@@ -141,6 +169,8 @@ def delegate(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: 
     only on a board set to Auto; on Suggest it proposes (`propose`) and a
     person starts it with one press."""
     from src.apollo import tasks as T
+    card, board = S.card_for(db, actor, card_id, need="editor", hold=False)
+    ask_ahead(db, actor.person, *((model, endpoint_url) if model else proposed_model(card)))
     card, board = S.card_for(db, actor, card_id, need="editor")
     if actor.is_agent:
         if not actor.is_apollo:
@@ -242,10 +272,15 @@ def propose(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: A
 def answer(db, actor: S.Actor, card_id: Any, words: Any, *, auth_manager: Any = None) -> Dict[str, Any]:
     """The person answers the card's question, which is its goal's. The goal
     goes back to work and its lead runs again with the answer."""
+    from core.database import ApolloTask
     from src.apollo import progress as P
     from src.apollo import runs
     from src.apollo import tasks as T
     S._no_agents(actor, "answers a card's question")
+    card, _board = S.card_for(db, actor, card_id, need="editor", hold=False)
+    asked = db.query(ApolloTask.owner, ApolloTask.model).filter(ApolloTask.id == card.goal_id).first()
+    if asked is not None and not asked.model:
+        ask_ahead(db, asked.owner)
     card, board = S.card_for(db, actor, card_id, need="editor")
     goal = _goal(db, card)
     if goal is None or goal.state != "needs_you":

@@ -6841,14 +6841,15 @@ class TaskScheduler:
 
         A run started here that had been put off for room takes the
         scheduler's retry of it with it (`apollo.runs.disarm`)."""
+        from src.apollo import runs as _apollo_runs
         from src.interactive_gate import STARTED_BY_PERSON
+        await asyncio.to_thread(_apollo_runs.say_what_unloads, task_id)
         if task_id in self._executing or self._apollo_run_in_line(task_id) is not None:
             return True
         started = bool(await self.run_task_now(task_id, force=True, started_by=STARTED_BY_PERSON,
                                                run_id=str(uuid.uuid4())))
         if started:
             from core.database import SessionLocal
-            from src.apollo import runs as _apollo_runs
             db = SessionLocal()
             try:
                 if _apollo_runs.disarm(db, [task_id]):

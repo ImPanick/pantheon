@@ -40,6 +40,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.boards import service as S
@@ -263,13 +264,14 @@ def due(db, board) -> List[Any]:
     return out
 
 
-def check(db, board, card) -> Dict[str, Any]:
+def check(db, board, card, seen: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Note the builder's limits and keep its hand-off on the card, once per
-    goal. Answers the note's data."""
+    goal. Answers the note's data. `seen` is what `limits` said, for a caller
+    that asked before it took the board."""
     goal = _goal(db, card)
     if goal is None:
         raise BoardRefused("That card has no goal, so there's no builder to check.", 409)
-    seen = limits(db, board.owner, goal)
+    seen = seen or limits(db, board.owner, goal)
     doc = handoff(db, card, board, goal)
     data = {"goal": goal.id, "model": seen["model"], "sees": seen["sees"], "words": seen["words"],
             "handoff": doc}
@@ -316,14 +318,38 @@ def view(db, card) -> Optional[Dict[str, Any]]:
             "room": _handed(db, card).get("room") or "" if qa_card is not None else ""}
 
 
-def hand(db, actor: S.Actor, card_id: Any) -> Dict[str, Any]:
-    """File the QA sub-card for a model that can see, with the hand-off as
-    its brief and the vision model picked for its goal. It lands in Ready
-    (Backlog when Ready is full) with the lead proposed, so a board on Auto
-    starts it in its next round and a person starts it with one press.
-    Answers `{"card", "qa_card", "model", "why"}`; `qa_card` is None and
-    `why` says so when no model that can see is set up."""
-    card, board = S.card_for(db, actor, card_id, need="editor")
+@dataclass
+class Ahead:
+    """What the model servers said about one card's QA, asked before the board
+    is held: the goal it is about, its builder's limits (None when they are on
+    the card already) and the tester (None when nobody needs one)."""
+    goal: Any
+    seen: Optional[Dict[str, Any]] = None
+    pick: Optional[Tuple[Optional[str], Optional[str], str]] = None
+    room: str = ""
+
+
+def _ask_ahead(db, board, card, *, tester: bool) -> Ahead:
+    out = Ahead(card.goal_id)
+    got = noted(db, card)
+    if got is None:
+        got = out.seen = limits(db, board.owner, _goal(db, card))
+    if tester or (got["sees"] is not True and board.autopilot in ("suggest", "auto")):
+        out.pick = vision_pick(db, board.owner)
+        if out.pick[1]:
+            out.room = room_line(out.pick[0], out.pick[1])
+    return out
+
+
+def look_ahead(db, board) -> Dict[str, Ahead]:
+    """What the pulse's QA round needs from the model servers, by card."""
+    return {card.id: _ask_ahead(db, board, card, tester=False)
+            for card in due(db, board)[:CHECKS_PER_PULSE]}
+
+
+def _may_hand(db, actor: S.Actor, card, board) -> Optional[Dict[str, Any]]:
+    """Refuse a hand-off that can't be made; else the card's limits note, or
+    None when its builder is still to be checked."""
     if actor.is_agent and not actor.is_apollo:
         raise BoardRefused("Apollo hands QA to a tester; say so on the card instead.", 403)
     if card.source == SOURCE:
@@ -332,16 +358,34 @@ def hand(db, actor: S.Actor, card_id: Any) -> Dict[str, Any]:
     if have is not None:
         raise BoardRefused(f"{board.key}-{have.number} is already testing this card.", 409)
     got = noted(db, card)
-    if got is None:
-        if card.goal_id and getattr(_goal(db, card), "state", None) == "done":
-            got = check(db, board, card)
-        else:
-            raise BoardRefused("QA starts once the card's goal is done and the card is in Review.", 409)
-    url, model, why = vision_pick(db, board.owner)
+    if got is None and not (card.goal_id and getattr(_goal(db, card), "state", None) == "done"):
+        raise BoardRefused("QA starts once the card's goal is done and the card is in Review.", 409)
+    return got
+
+
+def hand(db, actor: S.Actor, card_id: Any, ahead: Optional[Ahead] = None) -> Dict[str, Any]:
+    """File the QA sub-card for a model that can see, with the hand-off as
+    its brief and the vision model picked for its goal. It lands in Ready
+    (Backlog when Ready is full) with the lead proposed, so a board on Auto
+    starts it in its next round and a person starts it with one press.
+    Answers `{"card", "qa_card", "model", "why"}`; `qa_card` is None and
+    `why` says so when no model that can see is set up.
+
+    The model servers are asked first (or were: `ahead`), then the board is
+    held and the card read again, so nobody waits on a server for the board."""
+    if ahead is None:
+        card, board = S.card_for(db, actor, card_id, need="editor", hold=False)
+        _may_hand(db, actor, card, board)
+        ahead = _ask_ahead(db, board, card, tester=True)
+    card, board = S.card_for(db, actor, card_id, need="editor")
+    if card.goal_id != ahead.goal:
+        raise BoardRefused("This card was handed on again just now. Look at it again.", 409)
+    got = _may_hand(db, actor, card, board) or check(db, board, card, ahead.seen)
+    url, model, why = ahead.pick
     if not model:
         S.record(db, board, card, HANDED_EVENT, actor, goal=got.get("goal"), model=None, words=why)
         return {"card": card, "qa_card": None, "model": None, "why": why}
-    room = room_line(url, model)
+    room = ahead.room
     body = got.get("handoff") or ""
     if room:
         body = f"{body}\n\nBefore the tester loads: {room}".strip()
@@ -412,18 +456,26 @@ def result(db, card) -> Dict[str, Any]:
     return {"verdict": None, "by": None, "ref": None, "report": "", "why": "QA hasn't run on this card."}
 
 
-def pass_board(db, board) -> Dict[str, List[str]]:
+def pass_board(db, board, seen: Dict[str, Ahead]) -> Dict[str, List[str]]:
     """The pulse's QA round on one board: note each finished card's builder,
-    and on Suggest and Auto boards hand QA on when the builder can't see."""
+    and on Suggest and Auto boards hand QA on when the builder can't see.
+    `seen` is `look_ahead`'s answer; a card that came due since waits for the
+    next round."""
     out: Dict[str, List[str]] = {"checked": [], "handed": []}
-    for card in due(db, board)[:CHECKS_PER_PULSE]:
-        got = check(db, board, card)
+    if not seen:
+        return out
+    S._hold(db, board)
+    for card in due(db, board):
+        ahead = seen.get(card.id)
+        if ahead is None or ahead.goal != card.goal_id:
+            continue
+        got = check(db, board, card, ahead.seen)
         out["checked"].append(card.id)
-        if got["sees"] is True or board.autopilot not in ("suggest", "auto"):
+        if ahead.pick is None or board.autopilot not in ("suggest", "auto"):
             continue
         try:
             with db.begin_nested():
-                done = hand(db, S.Actor(person=board.owner, agent="apollo"), card.id)
+                done = hand(db, S.Actor(person=board.owner, agent="apollo"), card.id, ahead)
         except BoardRefused as refused:
             logger.info("board qa: %s-%s not handed on: %s", board.key, card.number, refused)
             continue

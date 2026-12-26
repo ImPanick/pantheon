@@ -317,10 +317,13 @@ def _hold(db, board, *read) -> None:
             db.refresh(row)
 
 
-def board_for(db, actor: Actor, board_id: Any, *, need: str = "viewer", read: tuple = ()):
+def board_for(db, actor: Actor, board_id: Any, *, need: str = "viewer", read: tuple = (),
+              hold: bool = True):
     """The board, if the actor's person may `need` on it; else "not found"
     (no access) or a refusal naming the role it needs. To change it is to hold it
-    (`_hold`), with what was `read` of it already."""
+    (`_hold`), with what was `read` of it already. `hold=False` asks only whether
+    they may, for a caller that waits on a server before it changes anything and
+    then asks again, holding."""
     from core.database import Board
     board = db.query(Board).filter(Board.id == str(board_id or "")).first()
     role = role_of(board, actor.person) if board is not None else None
@@ -330,7 +333,7 @@ def board_for(db, actor: Actor, board_id: Any, *, need: str = "viewer", read: tu
         words = {"commenter": "comment on it", "editor": "edit it", "admin": "change its settings",
                  "owner": "do that"}[need]
         raise BoardRefused(f"You can see this board but not {words}; its owner can share more.", 403)
-    if need != "viewer":
+    if need != "viewer" and hold:
         _hold(db, board, *read)
     return board
 
@@ -373,8 +376,9 @@ def column_for(db, board, which: Any, *, default: Optional[str] = None):
     raise BoardRefused(f"This board has no column “{want}”.", 404)
 
 
-def card_for(db, actor: Actor, card_id: Any, *, need: str = "viewer"):
-    """A card by id, or by its number (`PAN-42`) on a board the actor sees."""
+def card_for(db, actor: Actor, card_id: Any, *, need: str = "viewer", hold: bool = True):
+    """A card by id, or by its number (`PAN-42`) on a board the actor sees
+    (`hold`: `board_for`)."""
     from core.database import Board, Card
     ref = str(card_id or "").strip()
     card = db.query(Card).filter(Card.id == ref).first()
@@ -389,7 +393,7 @@ def card_for(db, actor: Actor, card_id: Any, *, need: str = "viewer"):
                         break
     if card is None:
         raise BoardRefused("That card isn't on one of your boards.", 404)
-    board = board_for(db, actor, card.board_id, need=need, read=(card,))
+    board = board_for(db, actor, card.board_id, need=need, read=(card,), hold=hold)
     return card, board
 
 
