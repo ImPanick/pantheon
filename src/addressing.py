@@ -132,15 +132,15 @@ _ADDRESS = re.compile(r"(?<![\w.:])(\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{0,4}(?::
 
 
 def addresses_in(text: Any, net: Net) -> List[Any]:
-    out = []
+    out: Dict[Any, None] = {}
     for word in _ADDRESS.findall(str(text or "")):
         try:
             ip = ipaddress.ip_address(word)
         except ValueError:
             continue
-        if ip.version == net.version and ip in net and ip not in out:
-            out.append(ip)
-    return out
+        if ip.version == net.version and ip in net:
+            out[ip] = None
+    return list(out)
 
 
 def _holds(net: Net, address: Any) -> bool:

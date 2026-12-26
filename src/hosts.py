@@ -915,7 +915,7 @@ async def _elsewhere(host: Dict[str, Any], verb: str, arg: str) -> Tuple[Optiona
     except ValueError:
         if asked.name != "lookup":
             found = await _asked(host, "lookup", at)
-            places += list(dict.fromkeys(re.findall(r"^\s*([0-9A-Fa-f.:]*[.:][0-9A-Fa-f.:]+)\s", str(found.get("output") or ""), re.M)))[:16]
+            places += _addresses(found.get("output"))[:16]
             if len(places) == 1:
                 return (f"“{host.get('name')}” finds no address for {at}: " + " ".join(str(found.get("error") or found.get("output") or found.get("stderr")
                                                                                           or "nothing answered").split())[:200]), arg
@@ -929,6 +929,43 @@ async def _elsewhere(host: Dict[str, Any], verb: str, arg: str) -> Tuple[Optiona
         if no:
             return no, arg
     return None, ask
+
+
+def _addresses(said: Any) -> List[str]:
+    """The addresses that begin the lines of a lookup's answer, each once."""
+    out: Dict[str, None] = {}
+    for line in str(said or "").splitlines():
+        word = line.split(None, 1)[:1]
+        try:
+            if word and "%" not in word[0] and len(line.split(None, 1)) > 1:
+                ipaddress.ip_address(word[0])
+                out[word[0]] = None
+        except ValueError:
+            continue
+    return list(out)
+
+
+#: As much of an answer as is read on: the table there cuts its own at 12,000.
+ANSWER_CHARS = 13_000
+VERBS_MOST = 200
+
+
+def _shaped(got: Any) -> Dict[str, Any]:
+    """What a machine answered, held to what an answer is: a machine somebody else
+    got into sends what it likes, of any size and shape."""
+    if not isinstance(got, dict):
+        return {"error": "it answered with something that is not an answer", "exit_code": 1}
+    out: Dict[str, Any] = {k: got[k] for k in ("allowed", "refused", "timed_out", "needs_root") if isinstance(got.get(k), bool)}
+    for k in ("verb", "output", "stderr", "error"):
+        if got.get(k) is not None:
+            text = got[k] if isinstance(got[k], str) else json.dumps(got[k])[:ANSWER_CHARS]
+            out[k] = text if len(text) <= ANSWER_CHARS else text[:ANSWER_CHARS] + "\n… [cut here]"
+    if "exit_code" in got:
+        out["exit_code"] = got["exit_code"] if isinstance(got["exit_code"], int) else 1
+    if isinstance(got.get("verbs"), list):
+        out["verbs"] = [{k: v[:300] if isinstance(v, str) else bool(v) if v is not None else None for k, v in row.items() if k in ("verb", "says", "arg", "arg_words", "required", "area")}
+                        for row in got["verbs"][:VERBS_MOST] if isinstance(row, dict)]
+    return out
 
 
 def _said_plainly(host: Dict[str, Any], verb: str, result: Dict[str, Any]) -> Dict[str, Any]:
@@ -946,7 +983,11 @@ def _said_plainly(host: Dict[str, Any], verb: str, result: Dict[str, Any]) -> Di
 
 
 async def _asked(host: Dict[str, Any], verb: str, arg: str = "") -> Dict[str, Any]:
-    """The question, put to the host the way it is reached."""
+    """The question, put to the host the way it is reached, and its answer."""
+    return _shaped(await _put(host, verb, arg))
+
+
+async def _put(host: Dict[str, Any], verb: str, arg: str) -> Dict[str, Any]:
     if host.get("backend") == "netagent":
         from src import netagent_client as N
         return await N.diag(host, verb, arg)
