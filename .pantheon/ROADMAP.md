@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2054 | 81 | 0 | **1805** |
-| **Total** | | **2549** | **98** | **3** | **2280** |
+| Backlog | Bugs and hardening found in flight | 2058 | 81 | 0 | **1809** |
+| **Total** | | **2553** | **98** | **3** | **2284** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### What somebody else wrote stays words, and the settings answer names nobody (2026-12-26)
+
+**2553 tracked, 2284 done.** `B2800`–`B2803`. The owner, 2026-12-25: *"Do we have any issues, socket issues, header issues, XSS issues, racing conditions etc? Can we deep scan for these and fix as needed?"* The first part of that scan, ahead of the rest because it matters most: markup in a mail, a message or a document's history is drawn without the app's own names, a diagram only draws and links, an upload is never served as a script, and the settings answer tells each caller what is theirs. Branch `claude/security-first`, into dev.
 
 ### A network built by dragging, and changed by Apollo (2026-12-25)
 
@@ -25300,3 +25304,7 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2729** **Reaching a machine at all meant copying a script to it and running it as root.** *Let Apollo in* on a machine (`src/host_way_in.py`, `static/js/infraWayIn.js`): the person sees its key, says yes, picks a login, and Pantheon signs in once over post-quantum key exchange and runs that same script. The login is used that once. A self-signed certificate is shown and pinned the same way. `D-2026-12-25-08`.
 - [x] **B2730** **What a model was told of the map was a tree of symbols, and small models misread it.** `scripts/network_map_suite.py` asks any OpenAI-compatible model questions with one right answer over the same map in five forms, and has it draft plans the real parser and map accept or refuse. The map is now told in sentences with each fact worked out (`infra_tools.about`), a name is found the way a person says it when only one fits (`infra.pick`), and a refusal says what to write instead. Five models of 1.5B to 8B got 15 to 22 of 22 right from what a turn is told now, and 7 to 10 from the tree it was. `D-2026-12-25-08`.
 - [x] **B2731** **A plan could run as root only the commands listed for a host, so any setup nobody had listed stopped before it began.** The owner, 2026-12-25, choosing between that list and any command on hosts he picks: *"Any root command"*. A switch on each host, off by default, in *Let Apollo in* and Settings → Host access (`any_root`, `src/hosts.py`): steps of an approved plan that say `sudo` run from an account of their own (`pantheon-root`, `src/host_ssh.py`), marked on the card, which says the look at it is the only check. A fix, a playbook and Autopilot keep the list; a card from before the switch does not count; off, no certificate is made for that account. Only a person turns it on, and both presses are in the access audit. What the guard refuses everywhere is now said before the card (`src/infra_plan.py`). `D-2026-12-25-09`. `tests/test_apollo_carries_out_a_plan_on_the_infrastructure.py::test_a_plan_runs_any_command_as_root_only_where_its_person_said_so`, `::test_a_fix_and_a_step_that_hides_sudo_never_get_the_root_account`.
+- [x] **B2800** **Markup somebody else wrote was drawn with the names the page finds its own parts by.** Both sanitisers took scripts and handlers out and left the rest. One list now says what a mail, a reply, a shared message or a draft keeps (`static/js/util/outsideHtml.js`, read by `emailLibrary/utils.js` and `markdown.js`): what says how text looks, and nothing that names, layers or loads. A picture on another site waits for its press however a text gives its address, and its *Load image* button shows as a button again. Verify: `tests/test_outside_markup_keeps_none_of_the_apps_own_names.py`, `tests/test_a_raw_fragment_brings_words_and_no_controls_js.py`, `tests/test_a_remote_picture_waits_for_a_press_however_its_address_is_written.py`. — agent:`security-scan`
+- [x] **B2801** **The settings answer carried more than its caller needed.** `GET /api/auth/settings` answers a caller with no session with nothing, leaves each person's own mail settings to the mail routes that ask whose they are, and tells a member no collector's headers and not where the operator's reminders go (`routes/auth_routes.py`, `src/settings.py`, `src/settings_scrub.py`). Nothing stored changes, and a backup still carries all of it. Verify: `tests/test_the_settings_answer_holds_nothing_that_is_somebody_elses.py`. — agent:`security-scan`
+- [x] **B2802** **A diagram could do more on the page than draw.** Mermaid runs at its strict level (`static/js/markdown/mermaidTheme.js`); labels keep their formatting and links still open, in a new tab. Verify: `tests/test_a_diagram_calls_nothing_on_the_page_js.py`. — agent:`security-scan`
+- [x] **B2803** **Two answers were not read as the words they are: a document's version line, and an uploaded script.** The version line is drawn as text (`static/js/document.js`), and an upload of a script type is served as plain text under its own name (`routes/upload_routes.py`). Verify: `tests/test_a_document_version_line_is_drawn_as_words.py`, `tests/test_an_uploaded_script_is_served_as_text.py`. — agent:`security-scan`
