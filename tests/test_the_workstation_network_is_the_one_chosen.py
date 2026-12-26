@@ -268,8 +268,14 @@ class FakeNft:
         self.inputs: List[str] = []
         self.refuse = False
         self.lie: Optional[str] = None
+        self.closed: Optional[str] = None       # `B2791`: the closed ranges' own table
 
     def __call__(self, argv, stdin=None):
+        if argv[1:] == ["-f", "-"] and N.CLOSED_TABLE in stdin and not self.refuse:
+            self.closed = stdin if "chain" in stdin else None
+            return 0, "", ""
+        if argv[1:] == ["list", "table", "inet", N.CLOSED_TABLE]:
+            return (0, self.closed, "") if self.closed else (1, "", "Error: No such file or directory")
         if argv[1:] == ["-f", "-"]:
             if self.refuse:
                 return 1, "", "Error: Could not process rule: Operation not permitted"

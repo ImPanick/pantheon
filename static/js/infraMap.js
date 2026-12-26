@@ -16,7 +16,7 @@
 
 import { clampZoom, fitView } from './workbench/graphLayout.js';
 import { KEY_STEP, MOVE_THRESHOLD } from './windowDrag.js';
-import { HEAD_H, fitText, inside, layoutMap, linePath, nodeAt, prefixAt } from './infraLayout.js';
+import { GAP, HEAD_H, ZONE_HEAD, ZONE_PAD, fitText, inside, boxed, keptWords, layoutMap, linePath, nodeAt, prefixAt, zoneAt, zoneOf } from './infraLayout.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -52,6 +52,9 @@ export const STATES = {
   down: { word: 'down', mark: 'M-2.500-2.500l5 5M2.500-2.500l-5 5' },
   blocked: { word: 'not checked', mark: 'M-3 0h6' },
 };
+
+/** A zone: an edge, and what is in it. */
+export const ZONE = 'M3 7V4h3M10 4h4M18 4h3v3M21 11v3M21 18v3h-3M14 21h-4M6 21H3v-3M3 14v-3M9 9.500h6v5H9Z';
 
 /** A saved login is linked to it. */
 export const KEY = 'M11 12a4 4 0 1 0-8 0a4 4 0 0 0 8 0h10v4M17 12v3';
@@ -89,15 +92,21 @@ export function statusDot(e, x, y) {
     [_s('circle', { r: 6.5 }), st ? _s('path', { d: st.mark }) : null]);
 }
 
+const ARROW = () => _s('defs', {}, [_s('marker', { id: 'infra-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+  [_s('path', { class: 'infra-arrow', d: 'M0 0L10 5L0 10Z' })])]);
+
 /**
  * Draw into `host`. `on` hears what the hand did:
  *   select(id | null) · selectLine(a, b) · moved({id: [x, y]}) ·
  *   putInside(id, parentId | '', [x, y]) · connected(a, b) · addAt({x, y}, prefix) ·
- *   edit(id) · remove(id) · connectedNowhere(id, {x, y}, pointer event), optional
+ *   edit(id) · remove(id) · connectedNowhere(id, {x, y}, pointer event), optional ·
+ *   selectZone(zone) · zoneMoved(name, [x, y]) · zoneLine(a, b) ·
+ *   putInZone(id, name, [x, y]) (`B2787`)
  * `wheel`: a plain wheel zooms (a page of its own), not only with Ctrl.
  */
 export function mountMap(host, on, { wheel = false } = {}) {
   let entries = [];
+  let networks = [];
   let byId = new Map();     // the map's nodes by id
   let map = layoutMap([]);
   let view = null;
@@ -107,6 +116,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
   const nodeEls = new Map();
   const lineEls = new Map();
   const labelEls = new Map();
+  const zoneEls = new Map();
 
   const world = _s('g');
   const svg = _s('svg', { class: 'infra-svg', role: 'group', 'aria-label': 'Your infrastructure, drawn' }, [world]);
@@ -118,7 +128,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
   };
   const show = () => world.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.zoom})`);
   const node = (id) => byId.get(id);
-  const lay = () => { map = layoutMap(entries); byId = new Map(map.nodes.map((n) => [n.id, n])); };
+  const lay = () => { map = layoutMap(entries, { networks }); byId = new Map(map.nodes.map((n) => [n.id, n])); };
 
   // One piece of work a frame, the latest: `soon(fn)` drops the one before it.
   let due = null;
@@ -144,9 +154,12 @@ export function mountMap(host, on, { wheel = false } = {}) {
   function _node(n) {
     const { e } = n;
     const text = _s('text', { x: 42, y: 22, class: 'infra-name' }, [fitText(e.name, n.w - 72, 12.5)]);
-    const sub = where(e) || e.shown_kind;
+    // In another zone than the machine it is drawn in: said on it.
+    const top = n.depth ? node(n.root).e.network : null;
+    const apart = n.depth && e.network && (!top || top.name !== e.network.name) ? ` · in ${e.network.name}` : '';
+    const sub = e.drawn ? (e.network ? `still in ${e.network.name}` : 'not there yet') : (where(e) || e.shown_kind) + apart;
     const g = _s('g', {
-      class: `infra-node${n.box ? ' infra-box' : ''}${chosen === n.id ? ' infra-chosen' : ''}${e.ghost ? ' infra-ghost' : ''}${e.touch ? ` infra-touched${e.touch_state ? ` infra-touched-${e.touch_state}` : ''}` : ''}`,
+      class: `infra-node${n.box ? ' infra-box' : ''}${chosen === n.id ? ' infra-chosen' : ''}${e.ghost ? ' infra-ghost' : ''}${e.drawn ? ' infra-not-there' : ''}${e.touch ? ` infra-touched${e.touch_state ? ` infra-touched-${e.touch_state}` : ''}` : ''}`,
       transform: `translate(${n.x} ${n.y})`, tabindex: 0, role: 'button', 'aria-label': spoken(e), 'data-id': n.id,
     }, [
       _s('rect', { class: 'infra-card', width: n.w, height: n.h, rx: 9 }),
@@ -199,18 +212,56 @@ export function mountMap(host, on, { wheel = false } = {}) {
       ? document.activeElement.getAttribute('data-id') || document.activeElement.getAttribute('data-line') : null;
     nodeEls.clear();
     lineEls.clear();
-    const zones = map.zones.map((z) => _s('g', { class: `infra-zone${z.declared ? '' : ' infra-zone-guess'}${z.trust === 'untrusted' ? ' infra-zone-untrusted' : ''}` }, [
-      _s('rect', { x: z.x, y: z.y, width: z.w, height: z.h, rx: 16 }),
-      _s('text', { x: z.x + 14, y: z.y + 20 }, [fitText(z.trust === 'untrusted' ? `${z.name} (untrusted)` : z.name, z.w - 24, 11.5)]),
-    ]));
+    zoneEls.clear();
+    const zones = map.zones.map(_zone);
     // Lines over the boxes they leave and under nothing: a line to something
     // inside a box would be hidden by the box.
-    world.replaceChildren(...zones, ...map.nodes.map(_node), ...map.links.map(_line), _labels());
-    if (held) (nodeEls.get(held) || lineEls.get(held))?.focus({ preventScroll: true });
+    world.replaceChildren(ARROW(), ...zones, ..._zoneLines(), ...map.nodes.map(_node), ...map.links.map(_line), _labels());
+    if (held) (nodeEls.get(held) || lineEls.get(held) || zoneEls.get(held))?.focus({ preventScroll: true });
   }
 
-  function draw(next, { refit = false } = {}) {
+  /** `B2787`. A zone: its edge, its name and how it is kept, what is in it but
+   *  drawn elsewhere, and the dot a line to another is pulled from. */
+  function _zone(z) {
+    const kept = keptWords(z);
+    const name = fitText(z.trust === 'untrusted' ? `${z.name} (untrusted)` : z.name, z.w - 24, 11.5);
+    const room = z.w - 34 - name.length * 6.7;
+    const g = _s('g', {
+      class: `infra-zone${z.declared ? '' : ' infra-zone-guess'}${z.trust === 'untrusted' ? ' infra-zone-untrusted' : ''}${z.apart ? ' infra-zone-apart' : ''}${z.trust === 'out-of-band' ? ' infra-zone-oob' : ''}${z.stand ? ` infra-zone-${z.stand}` : ''}${chosen === z.key ? ' infra-chosen' : ''}`,
+      'data-zone': z.key, tabindex: 0, role: 'button',
+      'aria-label': `${z.declared ? `The zone ${z.name}${kept ? `, ${kept}` : ''}` : `${z.name}, not named yet`}`,
+    }, [
+      _s('rect', { x: z.x, y: z.y, width: z.w, height: z.h, rx: 16 }),
+      _s('text', { x: z.x + 14, y: z.y + 20 }, [name]),
+      kept && kept !== 'untrusted' && room > 40
+        ? _s('text', { class: 'infra-zone-kept', x: z.x + z.w - 14, y: z.y + 20 }, [fitText(kept, room, 10.5)]) : null,
+      z.empty ? _s('text', { class: 'infra-zone-note', x: z.x + z.w / 2, y: z.y + z.h / 2 + 8 }, [
+        fitText(z.within && z.within.length ? `${z.within.join(', ')} (inside other machines)` : 'Drop things in here', z.w - 24, 10.5)]) : null,
+      z.yours && z.trust !== 'out-of-band' ? _s('g', { class: 'infra-handle', 'data-zone-handle': z.name, transform: `translate(${z.x + z.w} ${z.y + z.h / 2})` },
+        [_s('circle', { r: 12, class: 'infra-handle-reach' }), _s('circle', { r: 5 }),
+          _s('title', {}, ['Drag to a zone it may start connections to'])]) : null,
+    ]);
+    zoneEls.set(z.key, g);
+    return g;
+  }
+
+  const _drawnZone = (name) => map.zones.find((z) => z.declared && z.name === name);
+
+  function _zoneLines() {
+    return map.zoneLines.map((l) => {
+      const p = linePath(_drawnZone(l.a), _drawnZone(l.b));
+      const g = _s('g', { class: 'infra-zone-line', 'data-zone-line': `n:${l.a}` }, [
+        _s('path', { class: 'infra-line-reach', d: p.d }),
+        _s('path', { class: 'infra-line', d: p.d, 'marker-end': 'url(#infra-arrow)', 'marker-start': l.both ? 'url(#infra-arrow)' : null }),
+        _s('title', {}, [`${l.a} may start connections to ${l.b}${l.both ? ', and back' : ''}`])]);
+      g._l = l;
+      return g;
+    });
+  }
+
+  function draw(next, { refit = false, zones = networks } = {}) {
     entries = next;
+    networks = zones;
     lay();
     if (!view || refit) fit();
     redraw();
@@ -218,7 +269,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
 
   function choose(id) {
     chosen = id;
-    for (const [key, g] of [...nodeEls, ...lineEls]) g.classList.toggle('infra-chosen', key === id);
+    for (const [key, g] of [...nodeEls, ...lineEls, ...zoneEls]) g.classList.toggle('infra-chosen', key === id);
   }
 
   /** Everything outermost where it stands now, so that moving one thing for
@@ -250,6 +301,31 @@ export function mountMap(host, on, { wheel = false } = {}) {
     }
   }
 
+  let box_ = null;          // who hears of a box being drawn round things
+  /** The next drag draws a box round things (`B2788`); `then({x, y, things})`
+   *  hears it, and null stops waiting for one. */
+  function drawBox(then) {
+    box_ = then;
+    svg.classList.toggle('infra-boxing-on', !!then);
+  }
+
+  let dropZone = null;
+  /** Mark the zone something is held over, and say which it is. */
+  const _overZone = (z) => {
+    const key = z && z.declared ? z.key : null;
+    if (dropZone !== key) {
+      zoneEls.get(dropZone)?.classList.remove('infra-zone-drop');
+      zoneEls.get(key)?.classList.add('infra-zone-drop');
+      dropZone = key;
+    }
+    return key ? z : null;
+  };
+  const _landsIn = (p, id) => {
+    const z = zoneAt(map.zones, p);
+    const now = zoneOf(node(id).e);
+    return z && z.yours && z.trust !== 'untrusted' && !(now && now.key === z.key) ? z : null;
+  };
+
   let dropOn = null;
   const _drop = (id) => {
     if (dropOn === id) return;
@@ -272,15 +348,35 @@ export function mountMap(host, on, { wheel = false } = {}) {
     const handle = ev.target.closest('[data-handle]');
     const box = ev.target.closest('[data-id]');
     const line = ev.target.closest('[data-line]');
+    const area = ev.target.closest('[data-zone]');
+    if (box_) {
+      const [x, y] = [at(ev).x, at(ev).y];
+      const draft = _s('rect', { class: 'infra-boxing', x, y, width: 0, height: 0, rx: 16 });
+      world.appendChild(draft);
+      hand = { kind: 'box', draft, start: { x, y }, end: { x, y } };
+      svg.setPointerCapture?.(ev.pointerId);
+      return;
+    }
+    const pull = ev.target.closest('[data-zone-handle]');
     const p = at(ev);
-    if (handle) {
+    if (pull) {
+      const draft = _s('path', { class: 'infra-line infra-line-draft', 'marker-end': 'url(#infra-arrow)' });
+      world.appendChild(draft);
+      hand = { kind: 'zone-line', name: pull.getAttribute('data-zone-handle'), draft, start: p };
+    } else if (handle) {
       const draft = _s('path', { class: 'infra-line infra-line-draft' });
       world.appendChild(draft);
       hand = { kind: 'line', id: handle.getAttribute('data-handle'), draft, start: p };
     } else if (box && node(box.getAttribute('data-id')).e.ghost) hand = { kind: 'ghost', id: box.getAttribute('data-id') };
     else if (box) hand = { kind: 'node', id: box.getAttribute('data-id'), last: p, x0: ev.clientX, y0: ev.clientY };
     else if (line) hand = { kind: 'join', id: line.getAttribute('data-line') };
-    else hand = { kind: 'pan', x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY };
+    else {
+      const z = area && map.zones.find((k) => k.key === area.getAttribute('data-zone'));
+      const path = ev.target.closest('[data-zone-line]');
+      // Its name moves a zone with all that is in it; the rest of it is the map.
+      if (z && z.yours && (z.empty || p.y <= z.y + ZONE_HEAD + 8)) hand = { kind: 'zone', z, last: p, x0: ev.clientX, y0: ev.clientY };
+      else hand = { kind: 'pan', x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY, zone: z ? z.key : path ? path.getAttribute('data-zone-line') : null };
+    }
     svg.setPointerCapture?.(ev.pointerId);
   });
 
@@ -316,12 +412,44 @@ export function mountMap(host, on, { wheel = false } = {}) {
       return;
     }
     const p = at(ev);
+    if (hand.kind === 'box') {
+      hand.end = p;
+      const [x, y] = [Math.min(hand.start.x, p.x), Math.min(hand.start.y, p.y)];
+      for (const [k, v] of Object.entries({ x, y, width: Math.abs(p.x - hand.start.x), height: Math.abs(p.y - hand.start.y) })) hand.draft.setAttribute(k, v);
+      const held = new Set(boxed(map.nodes, hand.start, p));
+      for (const [id, g] of nodeEls) g.classList.toggle('infra-drop', held.has(id));
+      return;
+    }
     if (hand.kind === 'line') {
       hand.moved = true;
       const over = nodeAt(map.nodes, p);
       hand.over = over && !over.e.ghost && over.id !== hand.id ? over.id : null;
       _drop(hand.over);
       hand.draft.setAttribute('d', `M${hand.start.x} ${hand.start.y}L${p.x} ${p.y}`);
+    } else if (hand.kind === 'zone-line') {
+      hand.moved = true;
+      const net = nodeAt(map.nodes, p);
+      const z = zoneAt(map.zones, p);
+      hand.over = net && net.e.shown_kind === 'internet' ? 'internet' : (_overZone(z && z.name !== hand.name ? z : null) || {}).name || null;
+      hand.draft.setAttribute('d', `M${hand.start.x} ${hand.start.y}L${p.x} ${p.y}`);
+    } else if (hand.kind === 'zone') {
+      if (!hand.moved) {
+        if (Math.hypot(ev.clientX - hand.x0, ev.clientY - hand.y0) < MOVE_THRESHOLD) return;
+        hand.moved = true;
+        const carried = hand.z.roots.map(_carried);
+        hand.with = { nodes: carried.flatMap((c) => c.nodes), lines: [...new Map(carried.flatMap((c) => c.lines))] };
+        hand.by = { x: 0, y: 0 };
+      }
+      const [dx, dy] = [p.x - hand.last.x, p.y - hand.last.y];
+      _shift(hand.with, dx, dy);
+      hand.by = { x: hand.by.x + dx, y: hand.by.y + dy };
+      hand.last = p;
+      zoneEls.get(hand.z.key).setAttribute('transform', `translate(${hand.by.x} ${hand.by.y})`);
+      for (const g of world.querySelectorAll('.infra-zone-line')) {
+        const [a, b] = [g._l.a, g._l.b].map((n) => { const z = _drawnZone(n); return z.key === hand.z.key ? { ...z, x: z.x + hand.by.x, y: z.y + hand.by.y } : z; });
+        const d = linePath(a, b).d;
+        for (const path of g.querySelectorAll('path')) path.setAttribute('d', d);
+      }
     } else if (hand.kind === 'node') {
       if (!hand.moved) {
         if (Math.hypot(ev.clientX - hand.x0, ev.clientY - hand.y0) < MOVE_THRESHOLD) return;
@@ -340,6 +468,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
       const over = nodeAt(hand.others, p);
       hand.over = over ? over.id : null;
       _drop(hand.over && hand.over !== node(hand.id).e.inside ? hand.over : null);
+      _overZone(hand.over ? null : _landsIn(p, hand.id));
     }
   }
 
@@ -347,11 +476,31 @@ export function mountMap(host, on, { wheel = false } = {}) {
     now();
     fingers.delete(ev.pointerId);
     const did = hand;
+    clearTimeout(zoneSoon);
     if (did && did.kind === 'pinch') { if (!fingers.size) hand = null; return; }
     hand = null;
     if (!did) return;
     _drop(null);
-    if (did.kind === 'line') {
+    _overZone(null);
+    if (did.kind === 'box') {
+      did.draft.remove();
+      nodeEls.forEach((g) => g.classList.remove('infra-drop'));
+      const done = box_;
+      drawBox(null);
+      const [a, b] = [did.start, did.end];
+      done({ x: Math.round(Math.min(a.x, b.x)), y: Math.round(Math.min(a.y, b.y)), things: boxed(map.nodes, a, b) });
+      return;
+    }
+    if (did.kind === 'zone-line') {
+      did.draft.remove();
+      if (did.over) on.zoneLine?.(did.name, did.over);
+      else if (!did.moved) _zonePressed(_drawnZone(did.name));
+    } else if (did.kind === 'zone') {
+      const z = did.z;
+      if (!did.moved) _zonePressed(z);
+      else if (z.empty) on.zoneMoved?.(z.name, [Math.round(z.x + did.by.x), Math.round(z.y + did.by.y)]);
+      else on.moved(Object.assign(_places(z.roots[0]), Object.fromEntries(z.roots.map((id) => [id, [Math.round(node(id).x), Math.round(node(id).y)]]))));
+    } else if (did.kind === 'line') {
       did.draft.remove();
       if (did.over) on.connected(did.id, did.over);
       else if (!did.moved) on.select(did.id);
@@ -363,7 +512,9 @@ export function mountMap(host, on, { wheel = false } = {}) {
       choose(did.id);
       on.selectLine(...did.id.split(' '));
     } else if (did.kind === 'pan') {
-      if (!did.moved) { choose(null); on.select(null); }
+      const z = did.zone && map.zones.find((k) => k.key === did.zone);
+      if (!did.moved && z && on.selectZone) _zonePressed(z);
+      else if (!did.moved) { choose(null); on.select(null); }
     } else if (!did.moved) {
       choose(did.id);
       nodeEls.get(did.id)?.focus({ preventScroll: true });
@@ -372,12 +523,23 @@ export function mountMap(host, on, { wheel = false } = {}) {
       const n = node(did.id);
       const spot = [Math.round(n.x), Math.round(n.y)];
       const parent = n.e.inside || '';
-      if ((did.over || '') !== parent) on.putInside(did.id, did.over || '', spot);
+      const z = did.over || !on.putInZone ? null : _landsIn(did.last, did.id);
+      if (z) on.putInZone(did.id, z.name, spot);
+      else if ((did.over || '') !== parent) on.putInside(did.id, did.over || '', spot);
       else if (parent) { lay(); redraw(); }      // back in its row
       else on.moved(_places(did.id));
     }
   }
   svg.addEventListener('pointerup', _up);
+
+  // Its details come once a second press would have: they take room from the
+  // drawing, and a double press adds a thing where the pointer is.
+  let zoneSoon = 0;
+  function _zonePressed(z) {
+    choose(z.key);
+    clearTimeout(zoneSoon);
+    zoneSoon = setTimeout(() => on.selectZone?.(z), 260);
+  }
   svg.addEventListener('pointercancel', (ev) => {
     now();
     fingers.delete(ev.pointerId);
@@ -387,6 +549,7 @@ export function mountMap(host, on, { wheel = false } = {}) {
   });
 
   svg.addEventListener('dblclick', (ev) => {
+    clearTimeout(zoneSoon);
     const box = ev.target.closest('[data-id]');
     if (box && node(box.getAttribute('data-id')).e.ghost) return;
     if (box) { on.edit(box.getAttribute('data-id')); return; }
@@ -409,6 +572,13 @@ export function mountMap(host, on, { wheel = false } = {}) {
   svg.addEventListener('keydown', (ev) => {
     const id = ev.target.getAttribute?.('data-id');
     const line = ev.target.getAttribute?.('data-line');
+    const z = map.zones.find((k) => k.key === ev.target.getAttribute?.('data-zone'));
+    if (z && on.selectZone && (ev.key === 'Enter' || ev.key === ' ')) {
+      ev.preventDefault();
+      choose(z.key);
+      on.selectZone(z);
+      return;
+    }
     if (ev.key === 'Enter' || ev.key === ' ') {
       if (!id && !line) return;
       ev.preventDefault();
@@ -465,11 +635,12 @@ export function mountMap(host, on, { wheel = false } = {}) {
    *  thing under it is marked, as when a box is dragged; `hover(null)` ends it. */
   function hover(ev) {
     const r = ev && svg.getBoundingClientRect();
-    if (!r || ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) { _drop(null); return null; }
+    if (!r || ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) { _drop(null); _overZone(null); return null; }
     const p = at(ev);
     const over = nodeAt(map.nodes.filter((n) => !n.e.ghost), p);
     _drop(over ? over.id : null);
-    return { x: Math.round(p.x), y: Math.round(p.y), over: over ? over.id : null, prefix: prefixAt(map, p) };
+    const z = _overZone(over ? null : zoneAt(map.zones, p));
+    return { x: Math.round(p.x), y: Math.round(p.y), over: over ? over.id : null, prefix: prefixAt(map, p), zone: z && z.yours ? z.name : null };
   }
 
   /** Where a point of the map is on the screen. */
@@ -490,7 +661,14 @@ export function mountMap(host, on, { wheel = false } = {}) {
     show();
   }
 
-  return { draw, choose, fit, zoomBy, picture, hover, screen, reveal, middle: () => {
+  /** Where something put in a zone without the pointer goes: in it, under what
+   *  is there. */
+  const inZone = (name) => {
+    const z = _drawnZone(name);
+    return z ? [Math.round(z.x + ZONE_PAD), Math.round(z.empty ? z.y + ZONE_PAD + ZONE_HEAD : z.y + z.h - ZONE_PAD + GAP)] : null;
+  };
+
+  return { inZone, drawBox, busy: () => !!hand, draw, choose, fit, zoomBy, picture, hover, screen, reveal, middle: () => {
     const r = svg.getBoundingClientRect();
     return at({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
   } };

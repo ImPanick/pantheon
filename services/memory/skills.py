@@ -63,7 +63,7 @@ _VERSION_LABEL_UNSAFE_RE = re.compile(r"[^A-Za-z0-9._-]")
 # a history recording them is a history with the real edit buried in it.
 _SUBSTANTIVE_FIELDS = (
     "name", "description", "category", "tags", "platforms",
-    "requires_toolsets", "fallback_for_toolsets",
+    "requires_toolsets", "fallback_for_toolsets", "fits",
     "when_to_use", "procedure", "pitfalls", "verification", "body_extra",
 )
 
@@ -282,6 +282,15 @@ def arrives_when_matched(s: Dict) -> bool:
     pasted whole when the turn's words match it."""
     return (s.get("library") == FIRST_PARTY_LIBRARY
             and s.get("category") == CORE_CATEGORY
+            and bool(s.get("bundled")))
+
+
+def _only_by_its_tags(s: Dict) -> bool:
+    """`B2906`. The playbooks for running machines are full of everyday words (what,
+    page, today, write), so one shared with a request about a poem or a calendar
+    pasted a whole procedure into it. They come by the words they are filed under."""
+    return (s.get("library") == FIRST_PARTY_LIBRARY
+            and s.get("category") == "operations"
             and bool(s.get("bundled")))
 
 
@@ -558,6 +567,11 @@ def skill_gate(s: Dict, *, active_toolsets: Optional[List[str]] = None,
         on = [t for t in fb if t in active_toolsets]
         if on:
             return {"gate": "fallback", "tools": on}
+    # `B2904`. A sheet for one kind of gear is not in every prompt: it comes with
+    # the thing on the person's map that it fits (`src/infra_gear.py`), and
+    # `use_skill` opens it by name.
+    if s.get("fits"):
+        return {"gate": "fits", "tools": list(s["fits"])}
     return None
 
 
@@ -608,6 +622,9 @@ def describe_skill_gate(verdict: Optional[Dict]) -> str:
                 + " on: it is set to be used only when "
                 + ("that tool is" if len(tools) == 1 else "those tools are")
                 + " unavailable.")
+    if gate == "fits":
+        return (f"A sheet for one kind of gear. The model is given it when it works on something of yours that is {_ticked(v.get('tools'))}, "
+                "and not before.")
     if gate == "vendored":
         return "Part of the vendored library, which the model is not shown."
     return ""
@@ -1947,7 +1964,7 @@ class SkillsManager:
             if "status" in updates:
                 sk.status = normalize_status(sk.status)   # `BRAIN-M-2`
             list_keys = ("tags", "procedure", "pitfalls", "verification",
-                         "platforms", "requires_toolsets", "fallback_for_toolsets")
+                         "platforms", "requires_toolsets", "fallback_for_toolsets", "fits")
             for k in list_keys:
                 if k in updates:
                     setattr(sk, k, list(updates[k] or []))
@@ -2334,12 +2351,16 @@ class SkillsManager:
             # smaller one — see its docstring for why that is the shape of
             # the fix and not a hedge.
             score = _relevance(query_tokens, query_aim, _tokenize(text))
+            tagged = False
             for tag in sk.get("tags", []) or []:
                 # Match tags as whole tokens, not substrings: `tag in query`
                 # boosted e.g. a "ai" tag for any query containing "email".
                 tag_tokens = _tokenize(tag)
                 if tag_tokens and tag_tokens <= query_tokens:
                     score = max(score, 0.3) * 1.3
+                    tagged = True
+            if not tagged and _only_by_its_tags(sk):
+                continue
             if query.lower() in (sk.get("description") or "").lower():
                 score = max(score, 0.6)
             score *= 1.0 + _to_float(sk.get("confidence"), 0.5) * 0.1
@@ -2390,7 +2411,9 @@ class SkillsManager:
         if not orig:
             return []
         syn = _find_tokens(query, expand=True) - orig
-        offered = self.injectable_skills(owner=owner, active_toolsets=active_toolsets)
+        # `B2904`: a gear sheet is in no catalogue, and is found here like the rest.
+        offered = [s for s in self.load_active(owner=owner)
+                   if (skill_gate(s, active_toolsets=active_toolsets) or {"gate": "fits"})["gate"] == "fits"]
         offered_names = {s.get("name") for s in offered}
         library = [s for s in self.load_active(owner=owner)
                    if s.get("library") == VENDORED_LIBRARY

@@ -647,14 +647,18 @@ services:
   # back — and is powered off after PANTHEON_WORKSTATION_VM_IDLE_MIN minutes
   # unused (`B979`).
   #
-  # Not privileged, no Docker socket, no capability added, no published port:
-  # one device-cgroup rule for /dev/kvm alone (QEMU's emulator when the host has
+  # Not privileged, no Docker socket, no published port: NET_ADMIN, in its own
+  # network namespace alone, so a network an admin marks out-of-band is closed
+  # to every machine where root in one can't reach the rule (`B2791`), one
+  # device-cgroup rule for /dev/kvm alone (QEMU's emulator when the host has
   # none — the panel says which), its own volume, the pairing volume, and the
   # projects folder (`B1427`: each person's machine sees its own folder in it).
   # The browser does NOT need it: Pantheon has one of its own, and uses it
   # whenever the workstation cannot answer yet.
   workstation-vm:
     image: ghcr.io/impanick/pantheon-workstation-vm:${PANTHEON_VERSION:-0.2.0}
+    cap_add:
+      - NET_ADMIN
     build:
       context: ./workstation
       dockerfile: vm.Dockerfile

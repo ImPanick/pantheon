@@ -74,7 +74,23 @@ logger = logging.getLogger(__name__)
 # from "trusted", so a choice the operator made changed nothing (`B1447`). It
 # reads as "trusted" -- exactly what it always did -- and is refused on write
 # with a sentence saying so.
-TRUST_LEVELS = ("untrusted", "trusted")
+#
+#   * out-of-band -- `B2790`. Where consoles and management controllers answer:
+#                  the way back in when everything else is broken, and so the
+#                  highest privilege there is. Closed to every ordinary door as
+#                  untrusted is; its one way in is a console a person set up
+#                  (`src/consoles.py`). What else closes it is `src/oob.py`.
+OOB = "out-of-band"
+TRUST_LEVELS = ("untrusted", "trusted", OOB)
+#: `B2797`. ANY OF THEM CAN BE KEPT APART: a zone, whatever the person calls it
+#: (a DMZ, a lab, a guest network). Nothing crosses its edge but where a line is
+#: drawn: `to` names the networks it may start a connection to, `from` those that
+#: may start one to it, and `OUTSIDE` stands for everywhere else. `apollo` lets
+#: Pantheon's own connections and the workstation's commands in; without it the
+#: zone is closed to them as an untrusted network is. `src/zones.py` holds plans
+#: and changes to the lines.
+#: The levels nothing ordinary connects to.
+CLOSED_TRUST = ("untrusted", OOB)
 DEFAULT_TRUST = "trusted"
 RETIRED_TRUST = {"limited": "trusted"}
 
@@ -100,11 +116,13 @@ class NetworkScopeViolation(Exception):
 class Network:
     """One named segment: what is in it, how far it is trusted."""
 
-    __slots__ = ("name", "hosts", "cidrs", "trust", "enabled", "notes", "person")
+    __slots__ = ("name", "hosts", "cidrs", "trust", "enabled", "notes", "person", "apart", "to", "of", "apollo",
+                 "things", "at")
 
     def __init__(self, name: str, hosts: Sequence[str] = (),
                  cidrs: Sequence[str] = (), trust: str = DEFAULT_TRUST,
-                 enabled: bool = True, notes: str = "", person: bool = False) -> None:
+                 enabled: bool = True, notes: str = "", person: bool = False, apart: bool = False, to: Sequence[str] = (),
+                 of: Sequence[str] = (), apollo: bool = False, things: Sequence[str] = (), at: Any = None) -> None:
         self.name = str(name).strip()
         self.hosts = [str(h).strip().lower() for h in hosts if str(h).strip()]
         self.cidrs = []
@@ -120,6 +138,20 @@ class Network:
         # `B1475`. The run's own person declared it (`src/person_networks.py`),
         # rather than an admin for everyone.
         self.person = bool(person)
+        # `B2797`. The zone: `of` is the stored `from`, a word Python keeps.
+        # `things` are entries of the map with no address yet, and `at` where an
+        # empty one was drawn.
+        self.apart = apart is True
+        self.to = [str(n).strip() for n in to or () if str(n).strip()]
+        self.of = [str(n).strip() for n in of or () if str(n).strip()]
+        self.apollo = apollo is True
+        self.things = [str(t) for t in things or ()]
+        self.at = at
+
+    @property
+    def closed(self) -> bool:
+        """Whether nothing ordinary of Pantheon's connects there."""
+        return self.trust in CLOSED_TRUST or (self.apart and not self.apollo)
 
     def contains(self, host: str) -> bool:
         host = (host or "").strip().lower().strip("[]")
@@ -140,7 +172,7 @@ class Network:
     def as_dict(self) -> Dict[str, Any]:
         return {"name": self.name, "hosts": list(self.hosts),
                 "cidrs": [str(c) for c in self.cidrs], "trust": self.trust,
-                "enabled": self.enabled, "notes": self.notes, "person": self.person}
+                "enabled": self.enabled, "notes": self.notes, "person": self.person, "apart": self.apart}
 
 
 def _raw_networks() -> List[Dict[str, Any]]:
@@ -181,18 +213,15 @@ def _person_raw(owner: Optional[str] = None) -> List[Dict[str, Any]]:
         return []
 
 
-def declared_networks(*, include_disabled: bool = False, person: bool = True,
-                      owner: Optional[str] = None) -> List[Network]:
-    """Every network the operator has named — and, inside a person's run with
-    per-person networks on, that person's own after them (`B1475`; the
-    install's first, so its names win a tie). Empty out of the box.
-    `person=False` is the install's list alone; `owner` names the person when
-    no run is bound (a route checking a task's scope as its owner sees it)."""
+def install_networks(*, include_disabled: bool = False) -> List[Network]:
+    """The networks an admin declared for everyone. Read from settings alone, so
+    it is safe to ask on the event loop."""
+    return _built(_raw_networks(), include_disabled)
+
+
+def _built(rows, include_disabled: bool, person: bool = False) -> List[Network]:
     out = []
-    sources = [(raw, False) for raw in _raw_networks()]
-    if person:
-        sources += [(raw, True) for raw in _person_raw(owner)]
-    for raw, mine in sources:
+    for raw in rows:
         if not isinstance(raw, dict) or not str(raw.get("name") or "").strip():
             continue
         net = Network(
@@ -202,11 +231,27 @@ def declared_networks(*, include_disabled: bool = False, person: bool = True,
             trust=raw.get("trust") or DEFAULT_TRUST,
             enabled=raw.get("enabled", True),
             notes=raw.get("notes") or "",
-            person=mine,
+            person=person,
+            **_zone_fields(raw),
         )
         if net.enabled or include_disabled:
             out.append(net)
     return out
+
+
+def declared_networks(*, include_disabled: bool = False, owner: Optional[str] = None) -> List[Network]:
+    """Every network the operator has named — and, inside a person's run with
+    per-person networks on, that person's own after them (`B1475`; the
+    install's first, so its names win a tie). Empty out of the box.
+    `install_networks` is the install's list alone; `owner` names the person when
+    no run is bound (a route checking a task's scope as its owner sees it)."""
+    return install_networks(include_disabled=include_disabled) + _built(_person_raw(owner), include_disabled, person=True)
+
+
+def _zone_fields(raw: Dict[str, Any]) -> Dict[str, Any]:
+    names = lambda v: v if isinstance(v, list) else []          # noqa: E731
+    return {"apart": raw.get("apart"), "to": names(raw.get("to")), "of": names(raw.get("from")),
+            "apollo": raw.get("apollo"), "things": names(raw.get("things")), "at": raw.get("at")}
 
 
 def network_for(host: str) -> Optional[str]:
@@ -224,12 +269,12 @@ def network_for(host: str) -> Optional[str]:
 
 
 def untrusted_network_of(*hosts: str) -> Optional[str]:
-    """The name of the untrusted declared network any of `hosts` is in, else
-    None. What Pantheon's own agent-side connections (`outbound_fetch`, the
+    """The name of the declared network any of `hosts` is in that is closed
+    (untrusted, or `B2790` out-of-band), else None. What Pantheon's own agent-side connections (`outbound_fetch`, the
     `network` tool) consult before opening one (`D-2026-10-25-03`). Pass the
     name and the addresses it resolved to, so a name that is not listed but
     lands in an untrusted CIDR is still caught."""
-    nets = [n for n in declared_networks() if n.trust == "untrusted"]
+    nets = [n for n in declared_networks() if n.closed]
     for host in hosts:
         for net in nets:
             if net.contains(str(host)):
@@ -237,20 +282,55 @@ def untrusted_network_of(*hosts: str) -> Optional[str]:
     return None
 
 
+def oob_networks() -> List[Network]:
+    """`B2790`. The out-of-band networks an admin declared. Never a person's
+    own: they close every shell on the install (`src/oob.py`)."""
+    return [n for n in install_networks() if n.trust == OOB]
+
+
+def closed_ranges() -> List[str]:
+    """`B2791`. Every range and listed address of the out-of-band networks and of
+    the zones Apollo is not let into (`B2797`), for the kernel to hold
+    (`workstation/netrules.clean_closed`). An admin's alone: the kernel holds
+    them for everyone."""
+    out: List[str] = []
+    for net in (n for n in install_networks() if n.trust == OOB or (n.apart and not n.apollo)):
+        out += [str(c) for c in net.cidrs]
+        for host in net.hosts:
+            with contextlib.suppress(ValueError):
+                out.append(str(ipaddress.ip_network(host.strip("[]"))))
+    from workstation.netrules import clean_closed
+    return clean_closed(out)
+
+
+def oob_network_of(*hosts: str) -> Optional[str]:
+    """The out-of-band network any of `hosts` is in, whatever other network
+    lists it first."""
+    nets = oob_networks()
+    return next((n.name for h in hosts for n in nets if n.contains(str(h))), None)
+
+
 def untrusted_ranges() -> List[Dict[str, Any]]:
-    """Every untrusted network's CIDRs, as `[{"name", "cidrs"}]` — what the
+    """Every closed network's CIDRs, as `[{"name", "cidrs"}]` — what the
     workstation's `reach` is handed as `deny`, so a name that resolves *there*
     into an untrusted range is refused before it connects."""
     return [{"name": n.name, "cidrs": [str(c) for c in n.cidrs]}
-            for n in declared_networks() if n.trust == "untrusted" and n.cidrs]
+            for n in declared_networks() if n.closed and n.cidrs]
 
 
 def untrusted_refusal(host: str, *addresses: str) -> Optional[str]:
     """A sentence when `host` (or what it resolved to) is in an untrusted
     network, else None."""
+    managed = oob_network_of(host, *addresses)
+    if managed:
+        return (f"{host} is in “{managed}”, an out-of-band network: consoles and management controllers, the "
+                "highest privilege here. Nothing connects there but a console a person set up on the Network page.")
     name = untrusted_network_of(host, *addresses)
     if not name:
         return None
+    if any(n.name == name and n.apart and n.trust not in CLOSED_TRUST for n in declared_networks()):
+        return (f"{host} is in “{name}”, a zone kept apart, and Apollo is not let in there. The person can let it in: "
+                f"choose “{name}” on the Network page and turn on “Apollo may go there”.")
     return (f"{host} is in network “{name}”, which is marked untrusted, so Pantheon doesn't "
             "open connections there for the agent. The person can change its trust in "
             "Settings → Networks.")
@@ -409,12 +489,53 @@ def hosts_in_scope() -> Optional[List[str]]:
     for net in nets:
         # `B1460`: an untrusted network is listed, never connected to — and
         # discovery's probe is a connection. Its hosts are not probed.
-        if net.trust == "untrusted":
+        if net.closed:
             continue
         for host in net.hosts:
             if host not in out:
                 out.append(host)
     return out
+
+
+def _zone_problems(where: str, name: str, raw: Dict[str, Any], cidrs: List[Any]) -> List[str]:
+    """`B2797`. What is wrong with a zone's own fields. A line to a network that
+    is not there is no problem: it lets nothing through."""
+    out = [f"{where}: {key} must be true or false." for key in ("apart", "apollo")
+           if key in raw and not isinstance(raw[key], bool)]
+    out += [f"{where}: {key} must be a list of names." for key in ("to", "from", "things")
+            if key in raw and not (isinstance(raw[key], list) and all(isinstance(n, str) for n in raw[key]))]
+    at = raw.get("at")
+    if at is not None and not (isinstance(at, list) and len(at) == 2 and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e7 for v in at)):
+        out.append(f"{where}: at is where it is drawn, two numbers.")
+    if raw.get("apart") is True and raw.get("trust") != OOB:
+        out += [f"{where}: {r} is too wide to keep apart: it holds nearly everything. Give the range the zone is in."
+                for r in _ranges(cidrs) if _too_wide(r)]
+    return out
+
+
+def _ranges(cidrs: Iterable[Any]) -> List[Any]:
+    out = []
+    for cidr in cidrs:
+        with contextlib.suppress(ValueError):
+            out.append(ipaddress.ip_network(str(cidr).strip(), strict=False))
+    return out
+
+
+def _too_wide(r: Any) -> bool:
+    return r.prefixlen < (8 if r.version == 4 else 32) or r.is_loopback or r.overlaps(
+        ipaddress.ip_network("127.0.0.0/8" if r.version == 4 else "::1/128"))
+
+
+def _oob_ranges_problems(where: str, cidrs: List[Any]) -> List[str]:
+    """`B2791`. An out-of-band network is closed in the kernel by its ranges, so
+    it names some, and none of them is where Pantheon itself lives."""
+    ranges = _ranges(cidrs)
+    if not ranges:
+        return [f"{where}: an out-of-band network needs its address range, such as 192.0.2.0/24. A name alone can't "
+                "be closed to every shell."]
+    return [f"{where}: {r} is too wide to be an out-of-band network. Give the range your consoles and management "
+            "controllers are in." for r in ranges if _too_wide(r)]
 
 
 def validate_networks(value: Any) -> List[str]:
@@ -482,7 +603,8 @@ def validate_networks(value: Any) -> List[str]:
         for host in hosts:
             if not str(host).strip():
                 problems.append(f"{where}: an empty host does nothing; remove it.")
-        if not cidrs and not hosts:
+        problems += _zone_problems(where, name, raw, cidrs)
+        if not cidrs and not hosts and "at" not in raw:         # one drawn on the map may be empty for now
             # An empty network is not an error the loader would notice, and it
             # matches nothing — so a run scoped to it refuses everything, which
             # looks exactly like a bug in whatever was being scoped.
@@ -491,6 +613,8 @@ def validate_networks(value: Any) -> List[str]:
                 f"a run scoped to it would refuse every address.")
 
         trust = raw.get("trust")
+        if trust == OOB:
+            problems += _oob_ranges_problems(where, cidrs)
         if trust in RETIRED_TRUST:
             problems.append(
                 f"{where}: trust {trust!r} was retired — it always behaved as "

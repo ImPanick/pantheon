@@ -778,6 +778,11 @@ _SELF_RESTRAINT_KEYS = frozenset({
     # `B2502`. Switched off, commands run on the machine that holds the
     # keys again: a wall the agent would be moving from inside.
     "agent_commands_only_in_workstation",
+    # `B2790`. The way in to the highest-privilege network there is, and the
+    # stop a person puts on it.
+    "consoles_enabled",
+    "consoles_stopped",
+    "consoles_old_gear",
 })
 #
 # `trust_rung` is NOT here, and the first version of this set had it.
@@ -855,6 +860,12 @@ _SELF_RESTRAINT_WHY = {
         "decides whether my shell and file tools run in the workstation",
     "agent_commands_only_in_workstation":
         "keeps my commands off the machine Pantheon runs on",
+    "consoles_enabled":
+        "opens consoles on your out-of-band network, the way back in to everything else",
+    "consoles_stopped":
+        "is the switch a person uses to stop everything on the out-of-band network",
+    "consoles_old_gear":
+        "decides whether a console's login may cross that network less protected",
     "workstation_url":
         "is where the workstation is, and whoever answers there gets my commands",
     "workstation_backend":
@@ -911,6 +922,9 @@ _SELF_RESTRAINT_WHERE = {
         "ws-route-tools"),
     "agent_commands_only_in_workstation": (
         "Workstation", "Agent commands only in a workstation", "ws-commands-only"),
+    "consoles_enabled": ("Networks", "Consoles on", "oob-enabled"),
+    "consoles_stopped": ("Networks", "Stop everything", "oob-stopped"),
+    "consoles_old_gear": ("Networks", "Old gear", "oob-old-gear"),
     "workstation_backend": None,
     "workstation_vm_placement": ("Workstation", "New people's machine", "ws-vm-placement"),
     "workstation_vm_placement_people": (

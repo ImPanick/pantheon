@@ -605,6 +605,16 @@ DEFAULT_SETTINGS = {
     # `bash`, `python`, `shell_with_login` or `git` call that would run on
     # this machine is refused, for admins too (`src/command_place.py`).
     "agent_commands_only_in_workstation": False,
+    # `B2790`. Consoles over SSH or a serial cable, on the network an admin marked
+    # out-of-band (`src/oob.py`, `src/consoles.py`). OFF by default: until an
+    # admin turns it on, no console can be set up or opened. `consoles_stopped`
+    # is the stop for everything there; anyone who may write settings can press
+    # it, and only a person can lift it (`oob.person_only`).
+    "consoles_enabled": False,
+    "consoles_stopped": False,
+    # How far to go for gear that can't do a post-quantum key exchange: "" not at
+    # all, "ssh" a classical one, "clear" that and Telnet (`src/oob.old_gear`).
+    "consoles_old_gear": "",
     # `P17-11`. **Your** list, beside the agent's. The agent's nuclear denylist
     # is compiled into it, on the host, and nothing here can widen it — that is
     # the boundary. These two narrow what Pantheon will even ASK for, and are

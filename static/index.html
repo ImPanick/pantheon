@@ -4712,6 +4712,41 @@
             <div id="networks-saved" class="networks-saved" hidden>Saved.</div>
           </div>
 
+          <!-- `B2790`. The out-of-band network: consoles and management
+               controllers. Drawn by `static/js/networks.js` from
+               `GET /api/networks/out-of-band`. -->
+          <div class="admin-card" id="oob-card" style="margin-top:12px;">
+            <h2>Out-of-band</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">Mark a network above as “out-of-band” to close it to everything but the consoles you set up. It is the way back in when everything else is down.</div>
+            <div class="admin-toggle-row">
+              <div>
+                <label class="admin-toggle-label" for="oob-enabled">Consoles on</label>
+                <div class="admin-toggle-sub" id="oob-enabled-why">Set one up on the Network page, over SSH or a serial cable. Apollo only looks there. A change is rehearsed on a spare first, then waits for your Go.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="oob-enabled" aria-describedby="oob-enabled-why"><span class="admin-slider"></span></label>
+            </div>
+            <div class="admin-toggle-row">
+              <div>
+                <label class="admin-toggle-label" for="oob-stopped">Stop everything</label>
+                <div class="admin-toggle-sub" id="oob-stopped-why">Closes every console now and lets none open until you switch this off.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="oob-stopped" aria-describedby="oob-stopped-why"><span class="admin-slider"></span></label>
+            </div>
+            <div class="admin-toggle-row">
+              <div>
+                <label class="admin-toggle-label" for="oob-old-gear">Old gear</label>
+                <div class="admin-toggle-sub" id="oob-old-gear-why"></div>
+              </div>
+              <select id="oob-old-gear" class="settings-select" aria-describedby="oob-old-gear-why">
+                <option value="">Refuse it</option>
+                <option value="ssh">Allow older SSH</option>
+                <option value="clear">Allow older SSH and Telnet</option>
+              </select>
+            </div>
+            <div id="oob-walls" class="settings-col"></div>
+            <div id="oob-result" class="networks-probe-result" role="status" hidden></div>
+          </div>
+
           <!-- `B1475` (`D-2026-10-25-04` §5). Each person's own networks: the
                switch, and every one of them, read-only. Of a linked vault
                login the server sends only that one is linked. Drawn by
@@ -5057,6 +5092,11 @@
                 <input id="hosts-change-login" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="pantheon-change"></label>
               <label class="git-settings-field"><span>Fixes may run as root (one per line)</span>
                 <textarea id="hosts-elevate" rows="3" spellcheck="false" autocomplete="off" placeholder="/usr/bin/systemctl restart nginx&#10;/usr/bin/journalctl --vacuum-time=7d"></textarea></label>
+            </div>
+            <!-- `B2902`. Per host: the questions only root can answer. -->
+            <div id="hosts-root-reads-row">
+              <label class="hosts-check"><input type="checkbox" id="hosts-root-reads" aria-describedby="hosts-root-reads-why"> <span>Questions may read what only root can</span></label>
+              <div class="admin-toggle-sub" id="hosts-root-reads-why">Firewall rules, disk health, memory slots, backup runs. Only the fixed questions, which never change anything. Run the setup script again after changing this.</div>
             </div>
             <!-- `B2731`. Per host: an approved plan may run anything as root. -->
             <div id="hosts-any-root-row">

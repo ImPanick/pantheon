@@ -86,7 +86,9 @@ async def look(owner: str, entry: Dict[str, Any], port: Any, *, admin: bool) -> 
         raise WayInRefused(str(e)) from None
     there = await asyncio.to_thread(_mine, owner, entry, admin)
     options = (there or {}).get("options") or {}
-    return {"keys": keys, "elevate": options.get("elevate") or [], "any_root": options.get("any_root") is True}
+    return {"keys": keys, "elevate": options.get("elevate") or [], "any_root": options.get("any_root") is True,
+            # A machine nobody set up yet: the page offers it ticked, in sight.
+            "root_reads": options.get("root_reads") is True if there else True}
 
 
 # The script arrives on standard input, by its length, and then the password on a
@@ -160,7 +162,7 @@ def _why(name: str, who: str, code: int, said: str, host: Dict[str, Any]) -> str
 
 
 async def open_up(owner: str, entry: Dict[str, Any], *, key: str, port: Any, login: Dict[str, str], elevate: List[str],
-                  origin: str, admin: bool, any_root: bool = False) -> Dict[str, Any]:
+                  origin: str, admin: bool, any_root: bool = False, root_reads: bool = False) -> Dict[str, Any]:
     """Set up `entry`'s machine with `login`, once: `{host, sentence}`, or
     `WayInRefused` with nothing left behind."""
     if not login.get("username") or not login.get("secret"):
@@ -176,9 +178,11 @@ async def open_up(owner: str, entry: Dict[str, Any], *, key: str, port: Any, log
                                 "host_key": there["options"].get("host_key"),
                                 "elevate": there["options"].get("elevate") or [],
                                 # Taking it back holds, whatever became of the setup.
-                                "any_root": any_root and there["options"].get("any_root") is True}
+                                "any_root": any_root and there["options"].get("any_root") is True,
+                                "root_reads": root_reads and there["options"].get("root_reads") is True}
     try:
-        data = {"backend": "ssh", "address": entry["at"], "port": port, "host_key": key, "elevate": elevate, "any_root": any_root}
+        data = {"backend": "ssh", "address": entry["at"], "port": port, "host_key": key, "elevate": elevate, "any_root": any_root,
+                "root_reads": root_reads}
         if made:
             taken = {h["name"] for h in await asyncio.to_thread(H.list_hosts, None, admin=True)}
             base, n = _named(entry["name"]), 2

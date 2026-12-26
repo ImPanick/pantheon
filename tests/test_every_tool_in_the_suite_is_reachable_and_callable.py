@@ -352,7 +352,10 @@ def test_the_inventory_separates_the_skills_stored_from_the_skills_indexed(scrat
             # the fourth, `probe-file-sweep`, names `ls` and `grep`, which have
             # no prompt section. The gate is the callable register now.
             assert "probe-file-sweep" in inventory.skills, inventory.skills
-            for name in set(inventory.skills_stored) - set(inventory.skills):
+            # `B2904`. A gear sheet comes with the thing it fits, never in the index.
+            from services.memory.skills import SkillsManager
+            sheets = {s["name"] for s in SkillsManager(world.data_dir).load_all() if s.get("fits")}
+            for name in set(inventory.skills_stored) - set(inventory.skills) - sheets:
                 requires = next(t for n, _c, t, _b in probe.PROBE_SKILLS if n == name)
                 assert probe.skill_toolset_blocker(requires), (
                     f"{name} is in the store, out of the index, and no gate "

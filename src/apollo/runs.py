@@ -556,11 +556,17 @@ HANDS_LINES = (
 HANDS_DOWN_LINES = (
     "{who}'s workstation is off right now, so a command or a file write has nowhere to run. If "
     "the goal needs it, say so in your report rather than trying another way.")
+#: `B2761`. In place of `HANDS_LINES` on a goal asked for in the VM.
+HANDS_VM_LINES = (
+    "{who} asked for this goal to be done in the VM, their own workstation, on its screen, where they "
+    "can watch. Work it with `computer`: look, do one thing, look again. If the VM is off, turn it on "
+    "with `computer` power_on. Hand a part on only when it needs no hands, and say in your report what "
+    "the last screenshot showed.")
 HAND_TOOLS = frozenset({"bash", "python", "write_file", "edit_file", "apply_patch", "computer"})
 
 
 def apollo_brief(task, manifest, *, owner: Optional[str], plans: bool = False,
-                 hands: Optional[bool] = None, again: bool = False) -> str:
+                 hands: Optional[bool] = None, again: bool = False, vm: bool = False) -> str:
     """The lead's system prompt for an Apollo goal: Apollo's brief over the
     agent's runbook, which says how it works rather than what to do.
 
@@ -568,7 +574,8 @@ def apollo_brief(task, manifest, *, owner: Optional[str], plans: bool = False,
     (the board draws it, `progress.set_plan`). `hands`: True when the run holds
     a tool that works in the person's workstation and that workstation is up,
     False when it holds one and it is down, None when it holds none. `again`:
-    an earlier run of this lead left a plan, which rides in its context."""
+    an earlier run of this lead left a plan, which rides in its context. `vm`:
+    the person asked for this goal in the VM (`vm_request.brief_asks`)."""
     from src.agents.runtime import CARRY_HEADING, REPORT_HEADING
     who = owner or "the person"
     lines = [
@@ -586,7 +593,9 @@ def apollo_brief(task, manifest, *, owner: Optional[str], plans: bool = False,
         lines += [PLAN_LINES.format(who=who), ""]
         if again:
             lines += [PLAN_AGAIN_LINES, ""]
-    if hands is not None:
+    if vm:
+        lines += [HANDS_VM_LINES.format(who=who), ""]
+    elif hands is not None:
         lines += [(HANDS_LINES if hands else HANDS_DOWN_LINES).format(who=who), ""]
     lines += [
         "When you are done, your last message is your answer, and it ends with these sections:",
@@ -705,14 +714,16 @@ def apollo_plan_parts(db, hire, manifest) -> Optional[Dict[str, Any]]:
         # was sent back to it rather than to the person (`keep_going`).
         context.append(own_context_message("Pantheon's note on why this run started", nudge))
     team = F.plan_parts(db, task)
+    from src import vm_request
+    vm = vm_request.brief_asks(task.title, body, *str(said or "").splitlines())
     prompt = apollo_brief(task, manifest, owner=hire.owner, plans=True,
-                          hands=_hands(db, hire.owner, task), again=bool(earlier))
+                          hands=_hands(db, hire.owner, task), again=bool(earlier), vm=vm)
     if team["lines"]:
         prompt = prompt.replace("\n# Runbook", "\n" + "\n\n".join(team["lines"]) + "\n\n# Runbook", 1)
     return {"system_prompt": prompt,
             "context_messages": context + team["context_messages"],
             "ceiling": team["ceiling"], "fleet": team["fleet"], "plans": True,
-            "handed": team["handed"], "card": _works_a_card(db, task.id)}
+            "handed": team["handed"], "vm_asked": vm, "card": _works_a_card(db, task.id)}
 
 
 def _works_a_card(db, task_id: Any) -> bool:

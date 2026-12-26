@@ -114,6 +114,22 @@ and the panel says that and how to recreate it. *Not covered*: a public address 
 router's own WAN address, a relay the owner runs), and DNS — under *internet* names still resolve through the
 resolver the container was given.
 
+**The power switch, in an agent's hands (`B2762`, `D-2026-12-25-10`).** An agent turns its person's own VM on, off
+and round with no card, and the person gets a notice each time. *The adversary* is a page or a mail the agent reads
+that tells it to cut the power. What bounds it: the account is the one the run is for, and nothing in the call names
+another; a machine several people share is never switched, only that person's desktop; it is refused while the person
+holds the screen, while a command runs, and while another chat, goal or background job of theirs works in the VM; open
+windows are named before they are closed; six switches an hour; a shutdown is a clean one and the disk is kept; and a
+VM whose image starts fresh at every boot is not switched by an agent at all, since that would erase it. *Not covered*:
+an unsaved document in a window the agent decided was done with. A person who wants a card for it sets *Ask* in their
+tool rules, or a rung that asks every time, and both still apply. The feature switched off by an admin is not "off" in
+this sense: an agent says so and never switches it on.
+
+**A job on the watched screen (`B2760`).** Asked for in the VM, a job is typed on a display its person, an admin and
+an invited pair can see. So the login tools that hand a command a vault secret (`shell_with_login`) are off for that job,
+no tool types a vault value on the screen, and the agent is told to stop at a password and have the person take over.
+Commands that delete or overwrite ask when they are typed on the screen as they do in a shell.
+
 **The backend switch and the host's Docker (`B1478`).** Where the operator added `docker/host-docker.yml` — the
 The Forge's opt-in, broad control of the host's Docker daemon — an admin's *Backend* choice also starts that backend's
 containers and stops the other's, and the panel starts, stops, restarts and reads the logs of each. The code that
@@ -187,10 +203,48 @@ Tailscale SSH no certificate forces the gate, so there it is every machine the t
 host it holds for every member the group lets change it. A login for a web API has whatever rights that API gives it, and Pantheon can't narrow them: link one
 that can do no more than you would let a plan do. A web API has no timer, so a request that cuts Pantheon off stays
 until someone undoes it at the machine, and the card says so. Which commands touch the network is judged by name
-(`NETWORK_WORDS`); one that hides it gets no timer. `infra read` sends GET or HEAD without a card, and a service that
-changes something on a GET would be changed by it. A step that fails is not undone itself, because its undo could take
+(`NETWORK_WORDS`); one that hides it gets no timer. `infra read` asks without a card, and what it may send is held in
+`src/infra_gear.py` (`only_looks`, `B2904`): for the makers read there, the shapes their documents give as a look (a GET on
+Palo Alto, Synology, Junos or Technitium can commit, delete or reboot, and a POST on Arista, NX-OS, Kea or Zabbix can only
+ask), and for anything else a GET whose path and query hold no word that does something. A service nobody here has read that
+changes something on an innocent GET would still be changed by it. The gate goes by the sheets that ship, never by one a
+person or a model wrote. A server's management controller is looked at and never changed. A step that fails is not undone itself, because its undo could take
 away what stood there before, and the outcome says which one it was, or that what it did is not known. What already runs
 under the person's own workstation account could watch the process that sends a login, as it could any of theirs.
+
+**The out-of-band network and its consoles (`B2790`–`B2796`, `D-2026-12-25-20`, `D-2026-12-25-21`).** An admin marks the
+network that holds consoles and management controllers. The adversary is whoever wrote something the model read, and what
+they want is the way in to everything. Three things hold them, in this order:
+
+- *The kernel.* In a workstation the marked ranges are refused to every process and nested guest, root included, before the
+  network mode opens anything (`src/workstation_gate.py`, `workstation/netrules.py`). Where a workstation can't hold it,
+  commands stop; on Pantheon's own machine none run while a network is marked.
+- *The call.* Every tool that could connect is read for an address there, in any spelling, JSON escapes included; so is
+  every change on a machine Apollo is let into, and a command under a rule may name one only to close it.
+- *The console.* The one way in: set up by an admin at a screen, off as shipped, stopped by one switch. Its login goes from the
+  vault to the wire and is taken out of what comes back. Lines that look are an allow-list; what can't be taken back is
+  never typed by Apollo; nothing is typed into someone else's session, a question or a boot loader. What a device prints
+  is text and causes nothing. A change needs a rehearsal on a spare that Pantheon saw pass, then a Go.
+
+*What is left.* A program beside Pantheon (an MCP server someone added) or a machine Apollo is let into can open a
+connection there that no text shows: a name only DNS knows, a script. The rule for the router that closes this is in
+Settings → Networks. A secret in a device's output is found by the words beside it, so one with no word beside it is
+shown. A spare shows what the lines do, not what they do to what is plugged into the real one. Over Telnet, where an
+admin and then a person allowed it, the login and the session are readable on that network and nobody is proven to be
+the device; over an older SSH key exchange a recording may be read one day. A person at the console can do anything the
+login can, and is warned and logged, never stopped.
+
+**Zones a person draws (`B2797`–`B2799`, `B2786`–`B2789`, `D-2026-12-25-22`).** A zone kept apart has lines for what may start connections
+into and out of it. Every step and way back of a plan is read against them, and with one drawn, a change to a filter, a
+route, a tunnel, a link or a VLAN, to a device those stand on, or by a command that hides what it runs, happens only in a plan
+the person said yes to on that card and for that drawing. Only a person draws, moves or removes one, puts another network
+over its range, or says that a firewall is not one.
+
+*What is left.* This reads commands, and a command can be written so that it can't be read: a script already on the
+machine, a program with its own way into the firewall (an MCP server), a connected browser on the firewall's page by
+another name, an automation on the firewall itself. In a plan, a shell on a host with *any command as root* does what its text
+says and what it hides. *Check it* tries from the machines Apollo is let into and says nothing of the rest. The wall
+is the person's own firewall, router and switches.
 
 **Let Apollo in (`B2729`, `D-2026-12-25-08`).** A person's own press signs in to a machine once with a login they choose
 and runs the Host Access setup script there. The machine's keys are read first and none is trusted until the person says
@@ -241,6 +295,17 @@ hash-chained access audit, which Settings → Host access shows per host (*Histo
 **Not covered.** A host's root user can read or replace the gate, the guard and the sudoers drop-in
 (the owner of the machine is trusted with it). Teleport is not a backend yet. SSH signatures are
 Ed25519 until OpenSSH ships a post-quantum signature; the CA has a rollover slot for that day.
+
+**Questions that look elsewhere, and questions asked as root (`B2901`, `B2902`, `D-2026-12-26-01`).** `ping`, `connects`,
+`certificate`, `trace` and `lookup` have a machine look at one other address. The adversary is a model told to feel its way
+round a network it may not reach. Pantheon judges the address first, as it judges its own connections: never into a network
+marked untrusted, never outside what the run may reach. A name is resolved on that machine, judged as the address it stands
+for, and asked by that address, so it can't come to mean another in between. Each is one connection to one port, opened and
+closed; there is no range and no list, so a sweep is as many calls as it has ports, each in the record. *Asked as root* is
+off for a host until a person turns it on, never a tool or a token. The sudoers file then names one program with one word,
+and that program, owned by root and run isolated (`-I`), answers only the questions marked for it, by the same table, the
+same fixed arguments and no shell. What is left: someone who can sign as Pantheon's certificate authority reads on that
+host what those questions read (firewall rules, disk serials, backup logs), and changes nothing by it.
 
 ## Prompt-Injection Hardening
 

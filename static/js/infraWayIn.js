@@ -56,7 +56,7 @@ export function wayInForm(e, logins, { took, cancel }) {
     ask(r.data);
   };
 
-  const ask = ({ keys, elevate: may, any_root: anyRoot }) => {
+  const ask = ({ keys, elevate: may, any_root: anyRoot, root_reads: rootReads }) => {
     const key = keys.find((k) => k.key.startsWith('ssh-ed25519')) || keys[0];
     const shown = _el('p', 'infra-way-in-key');
     shown.append('It showed this key: ', _el('code', '', key.fingerprint),
@@ -79,6 +79,10 @@ export function wayInForm(e, logins, { took, cancel }) {
     Object.assign(any, { type: 'checkbox', checked: anyRoot });
     const all = _el('label', 'hosts-check');
     all.append(any, _el('span', '', 'Any command, in a plan I approve'));
+    const reads = _el('input');
+    Object.assign(reads, { type: 'checkbox', checked: !!rootReads });
+    const seeAll = _el('label', 'hosts-check');
+    seeAll.append(reads, _el('span', '', 'Its questions may read what only root can (firewall rules, disk health). They never change anything.'));
     const more = _el('details', 'infra-more');
     more.open = anyRoot || !!may.length;
     more.append(_el('summary', '', 'What it may run as root'),
@@ -87,7 +91,7 @@ export function wayInForm(e, logins, { took, cancel }) {
     const go = _btn('This is my machine. Let Apollo in', async () => {
       go.disabled = true;
       say.textContent = `Signing in to ${e.name} once and setting it up. This takes up to a minute…`;
-      const body = { key: key.key, port: Number(port.value) || 22, any_root: any.checked, elevate: root.value.split('\n').map((l) => l.trim()).filter(Boolean) };
+      const body = { key: key.key, port: Number(port.value) || 22, any_root: any.checked, root_reads: reads.checked, elevate: root.value.split('\n').map((l) => l.trim()).filter(Boolean) };
       if (pick.value) body.item = pick.value;
       else Object.assign(body, { username: user.value.trim(), secret: secret.value });
       secret.value = '';
@@ -96,7 +100,7 @@ export function wayInForm(e, logins, { took, cancel }) {
       if (!r.ok) { say.textContent = r.sentence; return; }
       took(r);
     }, 'active');
-    next.replaceChildren(shown, _field('Sign in once with', pick), typed, more, go,
+    next.replaceChildren(shown, _field('Sign in once with', pick), typed, seeAll, more, go,
       _el('p', 'infra-hint', 'It makes two accounts for Pantheon there: one that only looks, one that runs a command you said yes to. After this Apollo never uses your login again: it comes in with a certificate made for each call.'));
   };
 

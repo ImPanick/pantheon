@@ -4679,6 +4679,46 @@ owner set it.
 
 ---
 
+## D-2026-12-25-10 — "Use the VM" means its screen, and its power switch needs no card
+
+*Rows `B2760`–`B2763`. The owner, 2026-12-25: "if the user requests the Agent to use the VM instead of any
+CLI... the LLM should do so. Thats one of the reasons we put it in. The user can watch the job get done", and
+"It should be able to power cycle the VM as well... It should notify the User, but ultimately it should be able
+to power on/off and reboot the VM as it needs to."*
+
+**Decided:** a person's plain ask for the VM is read from their own words by the server and held for that job: the
+tools that would do the work unseen are off, and `computer` is on. The VM's own power switch files a notice and raises
+no card.
+
+### Why the server holds it, and not a sentence in the prompt
+
+The prompt already said to use the desktop when the person asks to watch, two lines above a stronger rule to prefer the
+shell, and models followed the stronger one. A tool that is off can't be preferred. The refusal says why and what to do,
+so a model of any size gets there. Only the person's messages are read; a page that says "use the VM" moves nothing.
+
+### What was weighed
+
+- **Every mention of the VM is an ask.** "Install it on the VM" may be a target. Such a message is told to the model,
+  which judges, and nothing is withheld.
+- **Leave the ask to the composer's switches.** Chat mode sends Shell as off without showing it, and Shell governs the
+  desktop, so the plainest ask was refused with "turn Shell on". Words for this job beat a switch for every job, for the
+  screen alone: no shell comes back.
+- **A card for the power switch.** He asked for none. What a card would have caught is a restart under someone's work,
+  so that is what is checked instead: who holds the screen, what is running, what else of theirs is in there, what is open.
+- **Give the switch the feature's own on and off.** An admin's *off* is a decision about who may use a workstation, and
+  no agent reverses it.
+
+### What a restart does to the job that asked for it
+
+The step answers when the VM is back, with its screen, so the job goes on from the next round and nothing has to be
+resumed. A reboot typed inside the VM ends the machine and the host starts it again with its settings; the step in
+flight says so, and a click aimed at the screen that went away is not sent.
+
+**What would reopen it:** a person losing work to an agent's restart that the checks let through, or a hypervisor
+that can restart one person's part of a shared machine.
+
+---
+
 ## D-2026-12-25-07 — One plan, one yes, and what may put a network back
 
 *Rows `B2727`, `B2728`. The owner, 2026-12-25: "then apollo can access everything it needs ... and the
@@ -4788,3 +4828,157 @@ it". Only what a turn names is told in full, and past 40 things the list is one 
 - **Saving the first login for Apollo to sign in with.** It would work, and it would be root's password in use
   every day. The accounts the setup script makes have a list of what they may do.
 
+---
+
+## D-2026-12-25-20 — The out-of-band network is closed to everything but its consoles
+
+*Rows `B2790`–`B2795`. The owner, 2026-12-25: "inform Apollo that this network is one of the highest
+privilege networks... and MUST be safeguarded and protected"; "Plan for being platform agnostic tbh....
+so let's include as much as we can".*
+
+**Decided:** an out-of-band network is a mark an admin puts on a network. From then on nothing of the agent's
+goes there except through a console a person set up, and the kernel holds that where Pantheon runs the
+machine the command runs on. Consoles are off until they are turned on.
+
+### Why closed first and opened by one door
+
+A console is the way in to everything and has nothing of its own to protect it: no command has an exit code,
+whoever is signed in stays signed in, and a break at the wrong moment is a boot loader. A list of things Apollo
+must not do there would always miss one. So the network is closed to every tool, one added tomorrow
+included, and the one door knows what a console is.
+
+### What the door asks
+
+- A person at a screen sets a console up and says yes to its key. No tool, token or schedule can.
+- Lines that look are an allow-list, by the family of the command line and never by a brand.
+- What can't be taken back is never typed by Apollo at all, rehearsed or not.
+- Pantheon does not type into a session that is someone else's, a question, or a boot loader.
+
+### Old gear
+
+Post-quantum key exchange is asked for as everywhere. Much management gear can't. Refusing it all would leave a
+person with the vendor's own client and none of this; quietly allowing it would break the rule this
+product makes. So it is a choice, off as shipped: an admin sets how far (`consoles_old_gear`), then a person
+says so for each thing. An older SSH key exchange exposes a session someone records now to a computer that may
+exist later. Telnet exposes the login and the session today to anyone on that network, who can also type
+along, so Apollo changes nothing over it. SSH that only SHA-1 opens is refused either way.
+
+### What was weighed
+
+- **A serial break.** Not offered: on most gear it is the door to password recovery.
+- **IPMI.** Not offered: its login can be taken from it by anyone who can reach it.
+- **A list of products.** What a product is called says little about what its firmware does.
+
+---
+
+## D-2026-12-25-21 — A change on a console is rehearsed on a spare, or a person types it
+
+*Row `B2796`. The owner, 2026-12-25: "zero destructive commands unless backed up by tested blast radius, and
+other failsafes".*
+
+**Decided:** *tested* means Pantheon saw it happen on a device of the same model and version that a person
+marked as a spare. The evidence is tied to the exact lines, undo and checks, the device's serial number, model and
+version, and what the map says depends on it, and lapses after seven days. Without it nothing is typed.
+
+### What it does not show
+
+A spare is not the real one: what is plugged in, and configuration the two don't share, is not tested. The card says
+how many lines differ. A device with no spare, one the map shows nothing hanging on, and one the way back runs through
+are a person's to change; Apollo writes the lines out.
+
+### Why nothing is saved
+
+After a change the running configuration is new and the saved one is not. A restart brings the old one
+back, which is the last way out when everything else failed. Saving it is the person's.
+
+---
+
+## D-2026-12-25-22 — A drawn zone is what is wanted, and its edge moves only on a person's Go
+
+*Rows `B2797`–`B2799`, `B2786`–`B2789`. The owner, 2026-12-25: "The moment that gets drawn, Apollo should verify the change, and
+then make the change where applicable"; asked whether it waits or runs by itself, "Wait for my Go"; "these
+are protected and rule based boundaries. They shouldnt be auto-piloted."*
+
+**Decided:** drawing a zone, a line or a thing in a zone says what the network should be. Apollo looks at what is
+there, prepares one plan and waits. That plan is the only way an edge changes: not a fix, a playbook, a schedule,
+Autopilot, another agent, Auto mode, or a host where any command may run as root.
+
+### Why the plan is prepared without being asked for
+
+Finding out what is there and what would have to change costs nothing and changes nothing. The drawing has to rest for twenty
+seconds first, so a slip of the hand starts nothing.
+
+### What is said, and never more
+
+- A zone reads *not in place yet* until a plan ran or the person says it is so, and *holds* only when each try was held.
+- A card says *closes* only of a rule that can do nothing else. What can't be read says so.
+- An edge is on the person's firewall, router and switches. Pantheon holds Apollo to it and tries it; it is not the wall.
+
+### What reading a command can't hold
+
+A program beside Pantheon with its own way into the firewall (an MCP server somebody added), a script whose text
+doesn't show what it does, a name that only DNS turns into the firewall's address, and, in an approved plan, a shell
+that hides its command on a host with any command as root. `THREAT_MODEL.md` lists them.
+
+---
+
+## D-2026-12-26-01 — A question may be read as root, where a person ticks it, and by nothing else
+
+*Row `B2902`. The owner, 2026-12-25: "Give Apollo ALL of the tools and skills necessary for full DcOps/NetOps".*
+
+**Decided:** a host answers a fixed table of questions, and those marked in that table for it may run as root on
+a host whose person ticked *Questions may read what only root can*. The box is offered ticked when Apollo is let
+into a new machine, in sight, above the button that does it. On every host there already is, it is off.
+
+### Why
+
+Firewall rules, disk health, memory slots and backup logs answer only root, and they are most of what an operator
+looks at first. Without this, "is the disk failing?" came back as "permission denied", and the ways round it were
+worse: running the agent as root, or a card for a command that only looks.
+
+### What holds it
+
+The sudoers file names one program with one word and no wildcard. The program belongs to root, starts isolated from
+the folder and the environment it is called in, reads the question the way it always did, and answers only a marked
+one; there is no command in it to send and no path. The mark that lets it ask at all is a file the setup script makes
+and takes away with the box.
+
+### What was weighed
+
+- **Listing the commands in sudoers.** `smartctl *` as root writes to a disk; every program would need its own safe
+  form, kept in two places.
+- **Reading as root everywhere.** It grants something on machines whose people were asked about something else.
+- **The account a plan runs as root from.** It is for changes, behind a card. A look has no card, so it gets no door
+  a change could use.
+
+---
+
+## D-2026-12-26-02 — What a maker's gear takes, and what only looks there, is held in code, not told to a model
+
+*Row `B2904`. The owner, 2026-12-25: "include as much as we can"; 2026-12-24: "Dont use my examples as absolutes".*
+
+**Decided:** a sheet says how to work one maker's gear, and is text a model reads. How a login is used there and
+which requests only look are `src/infra_gear.py`, by the sheet's name, from the maker's own documents. What is not
+in it is signed in to as before, and looked at by a GET that holds no word that does something. The gate reads the
+sheets that ship and never one a person or a model wrote.
+
+### Why
+
+`read` runs without a card because it can't change anything, and that was not so: on a Palo Alto a GET commits, on a
+Synology it restarts the box, on Junos and Technitium it deletes. The other way round, an Arista, a Nexus, a Kea and a
+Zabbix answer no question without a POST, so a model that did as told got nowhere. Neither can be left to a sentence
+in a prompt. A session's token is made, carried and ended here for the same reason: a model that signs in itself sees
+what it signs in with.
+
+### What was weighed
+
+- **A plugin or a vendor's SDK for each.** Forty dependencies and their updates, some of them not free, to send
+  requests this product can already send.
+- **Sheets in every prompt.** 41 of them are 110,000 characters. Each comes with the thing it fits, when it is named:
+  two at most, under 3,000 characters each.
+- **Refusing every POST in `read`.** Safe, and it leaves the most common switches in data centers unreadable.
+
+### What stays
+
+The sheets were read in the documents and tried against stand-ins that answer as those say. A real box can differ by
+version. A sheet names the version it was read in so that a wrong answer can be traced.

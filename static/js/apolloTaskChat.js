@@ -109,7 +109,7 @@ export function createTaskChat(taskId, { onTitle } = {}) {
 /**
  * A chat at the side of something else: a task's, or Apollo's own beside the
  * Network page (`networkRoom.js`). `find()` answers `{session_id, lead?,
- * lead_agent?}`. Returns `{ el, refresh, destroy, focus, say, answer }`; `el`
+ * lead_agent?}`. Returns `{ el, refresh, destroy, focus, say, answer, session, idle }`; `el`
  * is kept across its host's redraws, so a half-typed message survives them.
  * `wording(words)` is what is sent for what was typed, `done()` hears the end of each answer, and `asked(approval | null)` what
  * waits for a yes: answering true keeps it from being drawn here too.
@@ -360,6 +360,8 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
     answer: (id, decision) => _answer({ id }, { decision }),
     /** The chat it is, once found: whose cards it can answer. */
     session: () => sid,
+    /** Whether something may be said for the person without getting in their way. */
+    idle: () => !!sid && !busy && !held && !input.value.trim(),
   };
 }
 

@@ -107,8 +107,11 @@ def setup_host_routes() -> APIRouter:
 
     def _any_root_by_a_person(request: Request, data: Dict[str, Any]) -> None:
         """`B2731`. Letting plans run anything as root is a person's own press,
-        never a tool's or a token's."""
+        never a tool's or a token's; so is letting questions read as root (`B2902`)."""
         from src.auth_helpers import request_is_a_person
+        if data.get("root_reads") is True and not request_is_a_person(request):
+            raise HTTPException(403, "Only a person lets questions read what only root can, in Settings → Host access or on "
+                                     "the Network page.")
         if data.get("any_root") is True and not request_is_a_person(request):
             raise HTTPException(403, "Only a person lets plans run any command as root, in Settings → Host access or on "
                                      "the Network page.")
