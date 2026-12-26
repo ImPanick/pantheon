@@ -355,18 +355,11 @@ small for that gets no room, and *Automatic* sizes the whole machine as before.
 
 ### Mobile Emulator
 
-Android runs **inside each user's own VM**, through the existing VM workstation
-backend. The shared container backend is refused for Android: Unix accounts,
-different ADB ports and turning sudo off do not isolate device ports; sudo would
-also expose other users' files. Select **VM** in Settings → Workstation. Nothing
-copies or wipes an existing container AVD when you switch backend. Preserve its
-home volume; moving old device data requires a separate, deliberate migration.
-Android eligibility is bound to the operator's configured VM endpoint, as well
-as the daemon's isolation metadata. A custom workstation URL needs an explicit
-**VM** backend choice; choosing VM without a configured VM host does not turn a
-container endpoint into one. The host operator and Pantheon configuration are
-trusted; root in a user's guest cannot change that configuration or read the VM
-host's token.
+Each person's phone is a VM of its own, run by the `android-vm` service **beside** their desktop
+and never inside it. A desktop is never an Android endpoint, whatever its backend, so the desktop's
+settings don't decide whether a phone can run. How the service is built, its network rules and its
+limits: [VM services](vm-services.md#the-android-vm-service). On a Mac the phone runs on a worker on
+the host instead: [Android host guide](android-host.md).
 
 The emulator runs generic Android 15 (Google APIs by default), as one of the
 device profiles: Google's Pixel 9, 9 Pro, 9 Pro XL,
@@ -383,31 +376,20 @@ phone in a window of its own. Either way it is drawn as the device, with its
 side keys working; the mouse is a finger (click to tap, drag to swipe, scroll
 to fling, right click for Back). The agent uses it exactly as you do: the same
 screen, taps, keys, rotate and fold, and the same device list (`computer` with
-`screen: phone`, `press`, `rotate`, `fold`, `open_url`, `use_device`), plus
-`adb` from its shell. The SDK, apps and account state are on that user's VM disk.
-They survive a VM power cycle. **Reset to clean** still replaces the whole VM,
-including its phone; do not use reset to troubleshoot a missing KVM device.
+`screen: phone`, `press`, `rotate`, `fold`, `open_url`, `use_device`). The SDK, apps
+and account state are kept in the `android-vm` service's own volume, one private folder per person,
+and survive a power cycle and a rebuild. **Reset to clean** on the desktop doesn't touch the phone.
+The phone has no camera, sound, SIM, or location and battery controls yet.
 
-Android needs hardware acceleration **inside that VM**, not merely on the host.
-The VM host must actually use KVM and the guest must open `/dev/kvm`; without
-both Android is refused. A guest device node under software emulation is not
-evidence of real acceleration. Give each VM at least the
-Android memory budget plus 1536 MiB; 10240 MiB, 4 vCPUs and adequate disk space
-are recommended for a desktop plus Android. *Automatic* memory does that on a
-host with 26 GB or more; otherwise choose it in **Settings → Workstation →
-Memory for each machine** (CPUs and disk: `PANTHEON_WORKSTATION_VM_CPUS`,
-`PANTHEON_WORKSTATION_VM_DISK_GIB`). A running machine powers off cleanly and
-starts with the new size on its next use; its disk is kept.
+Android needs KVM in the `android-vm` container: Linux, or Docker Desktop on WSL 2 with nested
+virtualization on. Without it the phone is refused and says why; it never falls back to software
+emulation. Each phone's memory is sized from the host unless
+`PANTHEON_ANDROID_VM_PHONE_MEMORY_MIB` sets it, with `PANTHEON_ANDROID_VM_PHONE_CPUS` (4) processors.
 
-**Nested virtualization is experimental here.** Google's
+Where Pantheon itself runs in a VM, WSL 2 included, the phone is nested one level down. Google's
 [acceleration documentation](https://developer.android.com/studio/run/emulator-acceleration)
-does not support a VM-accelerated emulator inside another VM. Do not infer support
-from a BIOS/Windows toggle or from host KVM. Before installing an SDK image, verify
-`/dev/kvm` actually opens in the user's VM; after an authorized SDK install, run
-`/opt/android-sdk/emulator/emulator -accel-check` there and perform a real cold-boot,
-stream, touch and file-transfer acceptance run. This host path has not passed that
-Android acceptance. The controlled development probe on 2026-11-08 found running
-Docker Desktop/WSL and a Windows hypervisor, but no usable Linux KVM device.
+doesn't support that arrangement. It has been run by hand under Docker Desktop on Windows: boot,
+taps, keys, file transfer and a model driving it.
 
 **Historical native Windows probes (2026-11-09).** The current independent worker
 and its Windows setup are documented in [Android host](android-host.md); its

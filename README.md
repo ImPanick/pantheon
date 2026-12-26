@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Your agent gets its own computer, and its own phone.</strong><br>
-  Pantheon is a self-hosted AI workspace. The agent works in a Linux desktop and on a real Android
+  Pantheon is a self-hosted AI workspace. The agent works in a Linux desktop and on an Android 15
   phone while you watch, and you can take either one back whenever you want. It runs on hardware
   you own, against the models you choose.
 </p>
@@ -95,7 +95,7 @@ runtime.
 
 ---
 
-## A real phone, not a mobile view
+## Real Android, not a mobile view
 
 When the agent needs a phone, Pantheon boots one. It's Google's Android Emulator running Android
 15 (API 35), accelerated by the host's own hypervisor: Hypervisor.Framework on macOS, WHPX on
@@ -122,12 +122,16 @@ device in somebody else's cloud.
 | Where it runs | Accelerator | State |
 |---|---|---|
 | macOS on Apple Silicon | Hypervisor.Framework | Accepted on real hardware: boot, image switching, live input, file transfer |
-| Windows | WHPX | Tested on real hardware |
-| Linux | KVM | Tested on a multi-node Proxmox cluster, in Debian LXC containers running Docker. Also runs inside a workstation VM with nested KVM |
+| Windows, Docker Desktop on WSL 2 | KVM inside WSL 2 | Tested on real hardware: boot, live input, file transfer, and a local 27B model driving it |
+| Windows, the host worker | WHPX | Google's emulator boots on it. Pantheon's worker isn't signed off there yet |
+| Linux | KVM | Pantheon is tested on a multi-node Proxmox cluster, in Debian LXC containers running Docker. The phone's own checklist isn't signed off there yet |
 | No hardware acceleration | none | No Android. You get a mobile browser view instead, and it says so |
 
-The phone runs on a small host worker outside Docker, because that's where the hypervisor is.
-Pantheon sets it up and starts it for you on launch: [Android host guide](docs/android-host.md).
+What this phone doesn't have yet: a camera, sound, a SIM, or controls for its location and battery.
+
+On Linux and Windows the phone is a Docker service of its own, `android-vm`, beside the desktop. On
+a Mac, Docker can't reach the hypervisor, so a small worker on the host runs it, and Pantheon sets
+that up and starts it for you: [Android host guide](docs/android-host.md).
 
 ---
 
@@ -138,15 +142,16 @@ Every memory shows where it came from and how often it's been used, and you can 
 rebuilt it around a local embedding model that ships in the image, so it needs no extra service and
 no network.
 
-On the retrieval test set, putting the right memory first went from an MRR of **0.319** with
-Odysseus's keyword search to **0.931**. That's nearly three times better, a 192% gain, and it
-matters because memories are injected into a limited number of slots: a right answer ranked fifth
-might as well not be there.
+CI scores it beside Odysseus's own code, each one the way it installs, with the same embedding model.
+They find the right memory equally often. What changes is what comes along with it: of the memories
+Pantheon puts in front of the model, 80% are the ones the question needed, against 62%, and it does
+that without a vector service to run.
 
-| Retrieval test set | MRR | recall@5 |
-|---|---|---|
-| Odysseus, keyword search (BM25) | 0.319 | 0.40 |
-| Pantheon, local embeddings | 0.931 | 1.00 |
+| Retrieval test set | MRR | recall@5 | Memories sent that were wanted |
+|---|---|---|---|
+| Odysseus, as it installs | 0.933 | 0.93 | 62% |
+| Pantheon, as it installs | 0.917 | 0.93 | 80% |
+| Odysseus with its vector service down | 0.633 | 0.63 | 79% |
 
 The test set is a fixture, not anyone's real memories, and the
 [proof ledger](LEDGER.md#memory-and-retrieval) says so next to the number. To score it on your own
@@ -320,11 +325,11 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2624 tracked tasks, 2358 done.** Over the last ten waves, done went **89.4% → 89.9%** and open
-went **269 → 266**: 87 rows filed against 90 closed, a file-to-close ratio of **0.967**. That's new
+**2627 tracked tasks, 2361 done.** Over the last ten waves, done went **89.4% → 89.9%** and open
+went **269 → 266**: 86 rows filed against 89 closed, a file-to-close ratio of **0.966**. That's new
 work held open until it's been tested by hand, not a pile of defects; on 2026-11-11 I closed 177 rows
 on CI evidence, every test each one names passing. Of the last 40 rows filed
-(`B2804`–`B2919`), **none** is on the ship line, the short list of things that would stop a
+(`B2807`–`B2992`), **none** is on the ship line, the short list of things that would stop a
 stranger relying on this repository ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so

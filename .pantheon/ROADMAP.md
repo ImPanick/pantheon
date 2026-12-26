@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2129 | 78 | 0 | **1883** |
-| **Total** | | **2624** | **95** | **3** | **2358** |
+| Backlog | Bugs and hardening found in flight | 2132 | 78 | 0 | **1886** |
+| **Total** | | **2627** | **95** | **3** | **2361** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### What the project says about itself, checked (2026-12-26)
+
+**2627 tracked, 2361 done.** `B2990`–`B2992`. The owner, 2026-12-26, on the claims a comparison with other platforms found wrong: *"make it truths."* The memory comparison runs Odysseus's own code, the phone's pages agree with each other and with what was tested, and the distance from upstream is counted again. Branch `claude/claims-made-true`, into dev.
 
 ### Apollo as an operator: switches with only a command line (2026-12-26)
 
@@ -25403,3 +25407,6 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2917** **A plan's step that needs root failed for want of one word.** Models leave `sudo` out. Where the person gave the machine that right, the step says it before the card is drawn, so what is approved is what runs.
 - [x] **B2918** **"Is it all right?" took a small model eight questions, and it stopped at two.** `health` (`netagent/diag.py`): services, filesystems, pools, arrays, disks, memory errors, load, clock, backups and a restart that is due, and only what is wrong is told. A machine answers 79 questions.
 - [x] **B2919** **A model copied the maker's example, key and all, and then asked the person for the key.** Measured: the same firewall rule was refused five times over a login that goes in by itself. A stand-in where a login goes is left out (`infra_request.meant`), what is sent may stand after the path, a `curl` line is answered with the step that does the same, and a question that names no service, container or port is told which there are. `tests/test_a_request_is_read_for_what_it_means.py`.
+- [x] **B2990** **The README's memory score compared Pantheon with something that wasn't Odysseus, using a model Pantheon doesn't install.** `0.319` was the word-overlap scorer `P13-14` deleted; `0.931` was `bge-small-en-v1.5`, fastembed's own default, where the image ships `all-MiniLM-L6-v2`. `.pantheon/retrieval_eval.py` now loads the shipped model everywhere, scores the product's own path in CI, and runs Odysseus's scorer unedited beside it (`.pantheon/fixtures/odysseus_scorer.py`). As each installs: recall@5 0.93 and 0.93, MRR 0.917 against 0.933, and 80% of what Pantheon returns was wanted against 62%. The front page's table is held to the ledger's. Verify: `tests/test_retrieval_eval_measures_something.py`; its four new tests fail on the tree before.
+- [x] **B2991** **The pages disagreed about where the phone runs and where it's been tested.** The README said a phone runs inside a desktop VM and that Windows was tested through WHPX; the setup guide still described the arrangement retired on 2026-11-16. Now: Windows is tested through Docker Desktop, where the phone runs on KVM inside WSL 2 (boot, taps, keys, USB folder, a local 27B model driving it, 2026-11-21); the WHPX worker and the phone on Linux aren't signed off; and what the phone lacks (a camera, sound, a SIM, location and battery controls) is said beside what it has. `README.md`, `docs/setup.md`, `docs/capabilities.md`, `docs/android-host.md`, `docs/deployment.md`.
+- [x] **B2992** **The ledger said upstream was twelve commits ahead. It was 1,162.** Counted again against `082ce7eb`: 948 have no patch-equivalent here, with what was read and ported since the fork said beside the number. The check compares with the tree it is run in rather than with `main`. Verify: `python3 .pantheon/check-ledger.py` on a clone with the `upstream` remote.
