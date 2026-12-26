@@ -955,6 +955,7 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
                  .first())
             if not v:
                 raise HTTPException(404, "Version not found")
+            take(db, note)
             before = note_snapshot(note)
             note.title = v.title or ""
             note.content = v.content

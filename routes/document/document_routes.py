@@ -251,6 +251,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                         old_uid, old_folder = _email_source_key(existing.current_content or "")
                         if old_uid != source_uid or old_folder != source_folder:
                             continue
+                        take(db, existing, "current_content", "version_count")
                         merged = _coerce_email_document_content(existing.current_content or "", req.content)
                         if existing.current_content != merged:
                             new_ver = (existing.version_count or 1) + 1
@@ -921,6 +922,13 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
 
             if not body_text:
                 return {"ok": True, "id": doc_id, "extracted": False, "reason": "No readable content"}
+
+            take(db, doc, "current_content", "version_count")
+            if (doc.current_content or "") != content:
+                # Someone wrote in it while the PDF was read: their text stays.
+                return {"ok": True, "id": doc_id, "extracted": False,
+                        "reason": "The document changed while its PDF was read",
+                        "document": _doc_to_dict(doc)}
 
             # Preserve everything up through the title (front-matter marker +
             # first H1) and replace the rest with the freshly extracted text.
