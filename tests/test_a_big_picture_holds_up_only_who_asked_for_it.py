@@ -14,6 +14,7 @@ import base64
 import io
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -124,3 +125,31 @@ def test_pictures_are_opened_two_at_a_time(uploaded, monkeypatch, tmp_path):
     answers = asyncio.run(all_at_once())
     assert {a.media_type for a in answers} == {"image/jpeg"}
     assert most == 2
+
+
+@pytest.mark.parametrize("fmt,mode", [("PNG", "RGB"), ("JPEG", "RGB"), ("TIFF", "RGB"), ("WEBP", "RGB"), ("GIF", "P")])
+@pytest.mark.parametrize("orientation", [None, 3, 6])
+def test_a_pictures_size_is_read_without_its_pixels(tmp_path, monkeypatch, fmt, mode, orientation):
+    """As it is shown, turned the way it was held, in Files and in the gallery."""
+    from PIL import ImageFile, ImageOps
+    from routes.gallery.gallery_helpers import _extract_exif
+    from src.upload_handler import UploadHandler
+    extra = {}
+    if orientation and fmt != "GIF":
+        extra["exif"] = Image.Exif()
+        extra["exif"][0x0112] = orientation
+    out = io.BytesIO()
+    Image.new(mode, (90, 60)).save(out, fmt, **extra)
+    with Image.open(io.BytesIO(out.getvalue())) as picture:
+        shown = ImageOps.exif_transpose(picture).size
+    handler = UploadHandler(str(tmp_path), str(tmp_path / "uploads"))
+
+    def no_pixels(*a, **k):
+        raise AssertionError("the pixels were decoded")
+    monkeypatch.setattr(ImageFile.ImageFile, "load", no_pixels)
+    name = f"p.{fmt.lower()}"
+    kept = handler.save_upload(SimpleNamespace(file=io.BytesIO(out.getvalue()), filename=name,
+                                               content_type=f"image/{fmt.lower()}"), "1.1.1.1", owner="ann")
+    assert (kept.get("width"), kept.get("height")) == shown
+    got = _extract_exif(out.getvalue())
+    assert (got["width"], got["height"]) == shown
