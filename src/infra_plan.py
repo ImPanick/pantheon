@@ -60,6 +60,7 @@ and Autopilot keep the list everywhere.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -67,11 +68,12 @@ import re
 import unicodedata
 import uuid
 from datetime import datetime, timedelta
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 from netagent import guard
 from src import infra as I
 from src import infra_request as R
+from src.background_tasks import spawn_tracked
 
 logger = logging.getLogger(__name__)
 
@@ -748,10 +750,36 @@ def _now() -> datetime:
     return utcnow_naive()
 
 
-#: Longer than any step may take between two notes, and since when this process
-#: could have been writing them.
+#: How long a plan says nothing before it is taken to have been cut off, how often
+#: one that runs says so however long its step takes (`_said_to_run`), and since when
+#: this process could have.
 _QUIET = timedelta(minutes=6)
+_SAYS_SECONDS = 60.0
 _BEGAN = _now()
+
+
+@contextlib.asynccontextmanager
+async def _said_to_run(plan_id: str) -> AsyncIterator[None]:
+    """A plan being carried out here, to this process and to every other copy of
+    Pantheon on the same database: none of them takes it for one that was cut off."""
+    from core.database import InfraPlan
+
+    def say_so(db) -> None:
+        db.query(InfraPlan).filter(InfraPlan.id == plan_id).update({"updated_at": _now()}, synchronize_session=False)
+        db.commit()
+
+    async def goes_on() -> None:
+        while True:
+            await asyncio.sleep(_SAYS_SECONDS)
+            with contextlib.suppress(Exception):        # said again in a minute
+                await asyncio.to_thread(_db, say_so)
+    _running[plan_id] = True
+    saying = spawn_tracked(goes_on())
+    try:
+        yield
+    finally:
+        saying.cancel()
+        _running.pop(plan_id, None)
 
 
 def _live(row: Any) -> bool:
@@ -1220,8 +1248,17 @@ async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, se
     problem = problem or await run.ready(steps, checks)
     if problem:
         return {"ok": False, "text": f"Nothing was changed. {problem}", "plan": None}
-    plan_id = await asyncio.to_thread(_begin, owner, session_id, plan, shown_now or card(plan, whole, owner=owner))
-    _running[plan_id], run.plan_id = True, plan_id
+    from src.consoles import kept_for
+    with kept_for(run.consoles.values(), "Apollo") as taken:
+        if taken:
+            return {"ok": False, "text": f"Nothing was changed. {taken}", "plan": None}
+        plan_id = await asyncio.to_thread(_begin, owner, session_id, plan, shown_now or card(plan, whole, owner=owner))
+        async with _said_to_run(plan_id):
+            return await _carried(run, plan, steps, checks, plan_id, zones)
+
+
+async def _carried(run: _Run, plan, steps, checks, plan_id: str, zones: Optional[List[str]]) -> Dict[str, Any]:
+    run.plan_id = plan_id
     results: List[Dict[str, Any]] = []
     try:
         return await _carry(run, plan, steps, checks, plan_id, results, zones)
@@ -1239,7 +1276,6 @@ async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, se
                                 said="Pantheon broke off partway. Nothing was put back.")
         raise
     finally:
-        _running.pop(plan_id, None)
         await run.close()
 
 
@@ -1525,8 +1561,17 @@ async def put_back(owner: Optional[str], plan_id: str) -> str:
         db.commit()
         if not took:
             raise I.InfraRefused("It is being put back already.", 409)
-        _running[plan_id] = True
-    await asyncio.to_thread(_db, take)
+    from src.consoles import kept_for
+    with kept_for(run.consoles.values(), "Apollo") as taken:
+        if taken:
+            raise I.InfraRefused(f"Nothing was changed. {taken}", 409)
+        await asyncio.to_thread(_db, take)
+        async with _said_to_run(plan_id):
+            return await _went_back(run, plan, plan_id, steps, results, shown_card, made)
+
+
+async def _went_back(run: _Run, plan, plan_id: str, steps, results, shown_card, made: List[str]) -> str:
+    owner = run.owner
     try:
         async def note(**more):
             await asyncio.to_thread(_keep, plan_id, results=results, **more)
@@ -1540,7 +1585,6 @@ async def put_back(owner: Optional[str], plan_id: str) -> str:
         await note(state="failed" if stuck else "put_back", said=said, made=[])
         return f"{said}{off}"
     finally:
-        _running.pop(plan_id, None)
         await run.close()
 
 

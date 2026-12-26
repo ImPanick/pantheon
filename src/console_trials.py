@@ -376,11 +376,21 @@ async def rehearse(title: str, steps: List[Dict[str, Any]], checks: List[Dict[st
     """The plan's lines on the spares, the checks, the undo, and the comparison;
     kept, passed or not. `{ok, text}`."""
     import asyncio
-    key = digest(steps, checks, whole)
     pairs = [(s, spare_for(s["entry"], whole)) for s in steps]
-    spares = {s["entry"]["id"]: spare for s, spare in pairs}
     loaded = {e["id"]: await asyncio.to_thread(C.load, owner, e["id"], agent=agent, for_agent=True)
               for e in [*(sp for _, sp in pairs), *(s["entry"] for s in steps)]}
+    with C.kept_for(loaded.values(), "A rehearsal") as taken:
+        if taken:
+            raise C.ConsoleRefused(f"Nothing was typed. {taken}", 409)
+        return await _rehearse(title, steps, checks, whole, pairs, loaded, owner=owner, agent=agent, session_id=session_id)
+
+
+async def _rehearse(title: str, steps: List[Dict[str, Any]], checks: List[Dict[str, Any]], whole: List[Dict[str, Any]],
+                    pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]], loaded: Dict[str, C.Console], *,
+                    owner: str, agent: Optional[str], session_id: Optional[str]) -> Dict[str, Any]:
+    import asyncio
+    key = digest(steps, checks, whole)
+    spares = {s["entry"]["id"]: spare for s, spare in pairs}
     who = {"owner": owner, "who": "A rehearsal", "agent": agent, "session_id": session_id}
     said: List[str] = []
     done: List[Tuple[Dict[str, Any], Dict[str, Any], str]] = []

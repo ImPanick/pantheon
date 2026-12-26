@@ -32,12 +32,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import logging
 import re
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from src import console_wire as W
 from src import console_words as CW
@@ -291,6 +292,36 @@ def _audit(action: str, owner: Optional[str], entry: Dict[str, Any], detail: Dic
 
 #: One session to a port at a time, in this Pantheon: `{port_key: who has it}`.
 _open: Dict[str, str] = {}
+#: Ports a plan has from its first session to its last, `{port_key: (it, who)}`:
+#: nobody else gets on between two of them, where the way back would not get in.
+_kept: Dict[str, Tuple[object, str]] = {}
+#: The plan this runs for, in the shape `_kept` holds.
+_work: "contextvars.ContextVar[Optional[object]]" = contextvars.ContextVar("pantheon_console_work", default=None)
+
+
+def _on(key: str) -> Optional[str]:
+    """Who else is on a port, or has it for a plan."""
+    it, who = _kept.get(key, (None, ""))
+    return _open.get(key) or (who if it is not None and it is not _work.get() else None)
+
+
+@contextlib.contextmanager
+def kept_for(consoles: Iterable[Console], who: str) -> Iterator[Optional[str]]:
+    """These consoles for one plan while it runs: None, or, with none of them kept,
+    the sentence that says who is on one."""
+    keys, it = {c.port_key for c in consoles}, object()
+    taken = next((on for key in keys for on in [_on(key)] if on), None)
+    if taken:
+        yield f"{taken} is on that console now. One at a time."
+        return
+    _kept.update(dict.fromkeys(keys, (it, who)))
+    was = _work.set(it)
+    try:
+        yield
+    finally:
+        _work.reset(was)
+        for key in keys:
+            _kept.pop(key, None)
 
 
 async def _login(owner: Optional[str], entry: Dict[str, Any], *, agent: Optional[str], session_id: Optional[str]
@@ -342,8 +373,9 @@ class Session:
             if c.via is None:
                 raise ConsoleRefused(f"What the console of “{c.name}” goes through is not on the map any more.")
             await asyncio.to_thread(closed_way, c.via)
-        if c.port_key in _open:
-            raise ConsoleRefused(f"{_open[c.port_key]} is on that console now. One at a time.", 409)
+        taken = _on(c.port_key)
+        if taken:
+            raise ConsoleRefused(f"{taken} is on that console now. One at a time.", 409)
         _open[c.port_key], self.held = self.who, True
         try:
             if c.way["way"] == "serial":
@@ -872,6 +904,6 @@ def on_now() -> List[Dict[str, str]]:
     return [{"console": s.c.name, "who": s.who} for s in _live.values()]
 
 
-__all__ = ["APOLLO", "Console", "ConsoleRefused", "Session", "another", "ask", "closed_way", "forget", "keys", "listing",
+__all__ = ["APOLLO", "Console", "ConsoleRefused", "Session", "another", "ask", "closed_way", "forget", "kept_for", "keys", "listing",
            "load", "may", "on_now", "page", "person_close", "person_is_there", "person_open", "person_read", "person_sign_in",
            "person_type", "save", "session", "try_it", "warns"]
