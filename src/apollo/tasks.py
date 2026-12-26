@@ -163,6 +163,8 @@ def create(db, owner: str, *, title: Any, brief: Any = None, kind: Any = None,
                       started_by=started_by, next_step=note)
     db.add(task)
     db.flush()
+    from src.apollo.passback import goal_made
+    goal_made(db, owner, task.id)     # `B3010`: taken back, the message takes this goal with it
     return task
 
 

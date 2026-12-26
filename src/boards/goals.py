@@ -269,6 +269,14 @@ def propose(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: A
     return card
 
 
+def asking_goal(db, actor: S.Actor, card_id: Any) -> Optional[str]:
+    """`B3010`. The id of the goal that waits on `actor` by this card, when it
+    is their own: another person's Apollo is not theirs to talk to."""
+    card, _board = S.card_for(db, actor, card_id, need="editor", hold=False)
+    goal = _goal(db, card)
+    return goal.id if goal is not None and goal.state == "needs_you" and goal.owner == actor.person else None
+
+
 def answer(db, actor: S.Actor, card_id: Any, words: Any, *, auth_manager: Any = None) -> Dict[str, Any]:
     """The person answers the card's question, which is its goal's. The goal
     goes back to work and its lead runs again with the answer."""

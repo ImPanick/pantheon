@@ -48515,6 +48515,27 @@ body.settings-sidebar-resize-active {
 }
 .vm-work-note[data-state="ended"] { border-left-color: var(--border); background: none; }
 .vm-work-note .agent-thread-ws-door { font-size: 11px; line-height: 20px; padding: 0 9px; }
+/* `B3011`: a message to an agent that was Apollo's says who has it now, with
+   the way to take it back or pass it on (`agentStops.js` `passbackNode`). */
+.apollo-passback-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent, var(--fg));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.apollo-passback-note[data-state="offered"],
+.apollo-passback-note[data-state="taken_back"] { border-left-color: var(--border); background: none; }
+.apollo-passback-note[data-state="not_sent"] { border-left-color: var(--warn); }
+.apollo-passback-note .agent-thread-ws-door { font-size: 11px; line-height: 20px; padding: 0 9px; }
+.apollo-passback-note .apollo-passback-why { flex-basis: 100%; color: var(--fg-muted); }
 /* `D-2026-10-31-01`: the live desktop. KasmVNC's client fills the stage and
    scales the screen inside itself, keeping its shape; the stage's border and
    the `--green` ring while the person holds it are the same as for pictures.

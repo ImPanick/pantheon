@@ -29,6 +29,7 @@ from src.agent_loop import (
     memories_sent,
     pan_qwen_route_temperature,
     pending_steers,
+    STEER_MAX_CHARS,
     stream_agent_loop,
     submit_steer,
 )
@@ -38,6 +39,7 @@ from src import message_reactions as _message_reactions   # `B1736`
 from src import nobody_mode as _nobody   # `B2097`
 from src import route_locality as _route_locality   # `B2400`
 from src import chat_participants as _participants   # `B2562`
+from src.apollo import passback as _passback   # `B3010`
 from src.model_context import estimate_tokens
 from src.context_compactor import (
     apply_compaction_state,
@@ -190,6 +192,33 @@ _STEER_REFUSAL_STATUS = {
     "too_long": 400,        # STEER_MAX_CHARS, likewise
     "empty": 400,
 }
+
+
+def _coding_agent(surface, name) -> tuple:
+    """`(name, job)` of whom a chat's words are said to: the agent named, or
+    the Code window's own when none was picked there."""
+    if name or surface != "code":
+        return str(name or ""), ""
+    return "the coding agent", "reads, writes and changes the code of the project open in the Code window"
+
+
+def _door_off_the_loop(request, owner, words, *, surface="", name="", **kw):
+    """`B3010`. `passback.at_the_door` for a message typed in a chat, read off
+    the event loop. None for a person whose Apollo is switched off."""
+    from src.tool_privileges import refuse_unless
+    try:
+        refuse_unless(request, "can_use_assistant")
+    except HTTPException:
+        return None
+    name, job = _coding_agent(surface, name)
+    db = SessionLocal()
+    try:
+        return _passback.at_the_door(db, owner, words, name=name, job=job, **kw)
+    except Exception:  # noqa: BLE001 — help, never a gate: the agent has it
+        logger.warning("A message to an agent was not looked at for Apollo", exc_info=True)
+        return None
+    finally:
+        db.close()
 
 
 def _stream_is_steerable(
@@ -2481,7 +2510,9 @@ def setup_chat_routes(
             not tool_approval_continuation
             and request_flag(use_research)  # `B97`
         )
-        read_the_mode = not do_research and not tool_approval_continuation
+        # `B3010`. A message passed on is not the answer to Research's question.
+        _arrived = _passback.arriving(request)
+        read_the_mode = not do_research and not tool_approval_continuation and _arrived is None
 
         # `B1580`: the gates count today's messages and read the endpoints,
         # and the mode is a row — in a worker thread, not on the event loop.
@@ -3075,6 +3106,12 @@ def setup_chat_routes(
             except Exception as _apollo_err:   # a frame is help, never a gate
                 logger.warning("Apollo frame skipped: %s", _apollo_err)
                 _apollo_frame = []
+        if _arrived is not None:
+            # `B3010`. Said to an agent, passed on to here: Apollo hears whom
+            # they said it to and what they had said there.
+            _arrived.message_id = (getattr(ctx.user_message, "metadata", None) or {}).get("_db_id")
+            from src.prompt_security import own_context_message as _own_words
+            _apollo_frame = [*_apollo_frame, _own_words("Where their newest message came from", _arrived.story)]
         # The owner's Code run, 2026-12-12: a chat whose agent holds plan
         # cards (`src/boards/plans.py`) keeps `board` in reach on every turn,
         # the workspace's coding turns included, and is told which cards.
@@ -3119,6 +3156,22 @@ def setup_chat_routes(
             # stalled every request while this waited.
             await asyncio.to_thread(set_session_mode, session, _effective_mode)
 
+        # `B3010`. A message typed to an agent may be for Apollo. Its words say
+        # whether to ask at all; who it is for is settled at the head of the
+        # stream (`_safe_stream`), before the agent reads it.
+        _door = None
+        if (isinstance(message, str) and _user and turn_policy.keeps_history
+                and not (tool_approval_continuation or compare_mode or _guest_turn or _delegated_credential
+                         or _arrived is not None or _passback.stays(request) or invoked_skill
+                         or effective_do_research or image_generation_session)
+                and _passback.may_be_for_apollo(message)):
+            _door = await asyncio.to_thread(
+                _door_off_the_loop, request, _user, message, session=session,
+                agent_id=_summoned.agent_id if _summoned else "", name=_summoned.name if _summoned else "",
+                surface=str(form_data.get("surface") or ""),
+                message_id=(getattr(ctx.user_message, "metadata", None) or {}).get("_db_id"),
+                how={"door": "turn", **{k: form_data.get(k) for k in _passback.SWITCHES if form_data.get(k)},
+                     **({"attachments": json.dumps(att_ids)} if att_ids else {})})
         # `B14`. Decided here, once, and read twice: `agent_runs.start` gates the
         # steer route on it, and the stream announces it so the composer can stop
         # guessing. Everything it depends on is settled by this line — `chat_mode`
@@ -3139,6 +3192,12 @@ def setup_chat_routes(
 
             # Register active stream for partial-save safety net
             _active_streams[session] = {"status": "streaming", "partial": "", "query": message, "is_research": effective_do_research, "mode": _effective_mode}
+            # `B3010`. Whom a word typed while this runs is said to, and with
+            # which switches on.
+            _active_streams[session].update(
+                agent_id=_summoned.agent_id if _summoned else "", agent=_summoned.name if _summoned else "",
+                surface=str(form_data.get("surface") or ""),
+                how={k: form_data.get(k) for k in _passback.SWITCHES if form_data.get(k)})
 
             # `B14`. First event on every stream, before any conditional yield,
             # because the composer has already drawn the steer bar by the time
@@ -3173,6 +3232,11 @@ def setup_chat_routes(
                 if _turn_project:
                     _saved_ev['project'] = _turn_project
                 yield f"data: {json.dumps(_saved_ev)}\n\n"
+
+            # `B3011`. Who has the message, before the first word about it.
+            _crossed = _arrived.note() if _arrived is not None else _door.note if _door is not None else None
+            if _crossed:
+                yield f"data: {json.dumps(_crossed)}\n\n"
 
             # The client sent a workspace the server refused to bind (deleted
             # folder, file path, sensitive dir, filesystem root). Tell it up
@@ -3359,6 +3423,10 @@ def setup_chat_routes(
                 from src.prompt_security import own_context_message as _own_context
                 messages = _plans.with_note(messages, _own_context(
                     "Board cards this chat holds", _plans.held_note(_held_cards)))
+            if _door is not None and _door.line:
+                from src.boards.plans import with_note as _with_note
+                from src.prompt_security import turn_note_message as _turn_note
+                messages = _with_note(messages, _turn_note(_door.line))   # `B3010`
 
             # Auto-compact notification
             if ctx.was_compacted:
@@ -3983,6 +4051,7 @@ def setup_chat_routes(
                                     auto_escalation=_auto_escalation_payload if auto_escalated else None,
                                     do_research=effective_do_research,
                                     incognito=incognito,
+                                    agent_notes=[_crossed] if _crossed else None,   # `B3011`
                                 )
                                 if _saved_id:
                                     yield f'data: {json.dumps({"type": "message_saved", "id": _saved_id})}\n\n'
@@ -4038,6 +4107,8 @@ def setup_chat_routes(
                 # `B915`: the notes the turn draws beside its reply, kept for the save.
                 from src.agent_stops import AgentNotes, merge_runs
                 _agent_notes = AgentNotes()
+                if _crossed:
+                    _agent_notes.observe(_crossed)   # `B3011`
                 # `B939`. The student's own record, kept for the save. A turn the
                 # teacher answered was saved from the teacher's record alone —
                 # the last `metrics` the route saw — so a reload drew the
@@ -4184,6 +4255,7 @@ def setup_chat_routes(
                         # Apollo's chat keeps its own tools in reach on every
                         # turn (`src/apollo/frame.TOOLS`): a goal names none.
                         pinned_tools=((set(_apollo.TOOLS) if _apollo_frame and not _summoned else set())
+                                      | ({"read_chat"} if _arrived is not None else set())
                                       | ({"board"} if _held_cards else set())) or None,
                         uploaded_files=ctx.uploaded_files,
                         defer_context_shaping=_foreground_policy.enabled,
@@ -4544,6 +4616,21 @@ def setup_chat_routes(
             return _label_scope.scope(_user, session,
                                       label_set=getattr(sess, "label_set", None) or None)
 
+        async def _passed_on() -> AsyncGenerator[str, None]:
+            """`B3010`. The agent's whole turn when the message was Apollo's:
+            one line that says so, with the way to take it back."""
+            line = _passback.passed_line(_door.note)
+            if _door.message_id:
+                yield f"data: {json.dumps({'type': 'user_message_saved', 'id': _door.message_id})}\n\n"
+            yield f"data: {json.dumps({'delta': line})}\n\n"
+            yield f"data: {json.dumps(_door.note)}\n\n"
+            saved = await asyncio.to_thread(
+                save_assistant_response, sess, session_manager, session, line, None,
+                character_name=ctx.preset.character_name, agent_notes=[_door.note])
+            if saved:
+                yield f"data: {json.dumps({'type': 'message_saved', 'id': saved})}\n\n"
+            yield "data: [DONE]\n\n"
+
         async def _safe_stream() -> AsyncGenerator[str, None]:
             """Wrapper that guarantees _active_streams cleanup even if stream_with_save
             raises before reaching a mode-specific finally block."""
@@ -4555,7 +4642,17 @@ def setup_chat_routes(
                         _message_reactions.turn_scope(_reactions_on), \
                         _nobody.turn_scope(turn_policy), \
                         _route_locality.guard_scope(_route_guard), \
-                        _apollo_run_scope():   # `B2097` / `B2400` / `B2429`
+                        _passback.making(_arrived), \
+                        _apollo_run_scope():   # `B2097` / `B2400` / `B2429` / `B3010`
+                    if _door is not None:
+                        # The page hears at once that the turn began: a look
+                        # on a slow local model takes a moment.
+                        yield ": looking\n\n"
+                        await _door.decide(_passback.ask_with(sess.endpoint_url, sess.model, sess.headers), request)
+                        if _door.gone:
+                            async for chunk in _passed_on():
+                                yield chunk
+                            return
                     async for chunk in stream_with_save():
                         if _reaction_filter is None:
                             yield chunk
@@ -4603,6 +4700,11 @@ def setup_chat_routes(
         # the affordance cannot disagree (`B14`, `Law 13`). `compare_mode` has
         # returned above, so the clause folded into `_turn_is_steerable` for the
         # announcement's sake changes nothing on this path.
+        if _arrived is not None:
+            # `B3010`. A turn the person started here meanwhile is not cut off
+            # by one that was passed on.
+            while agent_runs.is_active(session):
+                await asyncio.sleep(0.5)
         _detached_run = agent_runs.start(
             session,
             _safe_stream(),
@@ -4613,6 +4715,20 @@ def setup_chat_routes(
             media_type="text/event-stream",
             headers={"X-Pantheon-Run-Id": _detached_run.run_id},
         )
+
+    # `B3010`. The chat's own door, for a message passed on to Apollo and for
+    # one the person took back: this route itself, so every check it makes on
+    # a message typed there is made on these too.
+    async def _turn_door(request: Request, *, session: str, words: str, form: Dict[str, Any], **marks) -> Optional[str]:
+        answer = await chat_stream(_passback.request_like(
+            request, {**form, "message": words, "session": session}, **marks))
+        return answer.headers.get("X-Pantheon-Run-Id")
+
+    async def _steer_door(request: Request, *, session: str, words: str) -> bool:
+        await asyncio.to_thread(_verify_session_owner, request, session)
+        return bool(submit_steer(session, words).get("accepted"))
+
+    _passback.DOORS.update(turn=_turn_door, steer=_steer_door)
 
     # ------------------------------------------------------------------ #
     # GET /api/chat/resume — reconnect to a detached run that's still going
@@ -4666,6 +4782,28 @@ def setup_chat_routes(
     #   429  STEER_MAX_PENDING already waiting
     # 404/405/501 are absent by construction; see `_STEER_REFUSAL_STATUS`.
     # ------------------------------------------------------------------ #
+    async def _look_door(request: Request, *, owner: str, session: str):
+        """The model that is asked whom words are for: the chat's own, held to
+        what the chat's turns are held to. None when it may not be asked."""
+        sess = session_manager.get_session(session)
+        policy = await asyncio.to_thread(_nobody.session_policy, sess)
+        if not policy.keeps_history or not getattr(sess, "endpoint_url", "") or not getattr(sess, "model", ""):
+            return None
+        _, guard = await asyncio.to_thread(_turn_route_guard, owner, session)
+        try:
+            await asyncio.to_thread(_refuse_for_route, guard, sess.endpoint_url)
+        except HTTPException:
+            return None
+        await asyncio.to_thread(resolve_session_auth, sess, session, owner=owner)
+        ask = _passback.ask_with(sess.endpoint_url, sess.model, sess.headers)
+
+        async def _guarded(messages):
+            with _route_locality.guard_scope(guard):
+                return await ask(messages)
+        return _guarded
+
+    _passback.DOORS["look"] = _look_door
+
     @router.post("/api/chat/steer/{session_id}")
     async def chat_steer(request: Request, session_id: str) -> JSONResponse:
         # Decided before the body is read, so the probe below cannot become a
@@ -4741,8 +4879,28 @@ def setup_chat_routes(
         # `submit_steer` coerces with `str()` rather than typing its argument,
         # so a JSON object here would reach the model as its repr.
         text = body.get("text")
+        # `B3010`. A word to a working agent may be for Apollo too. Passed on,
+        # it never reaches the run; the page draws `handed` in place of the
+        # steer. Unsure, the run gets it and the page offers to pass it on.
+        crossed = None
+        if isinstance(text, str) and len(text) <= STEER_MAX_CHARS and _passback.may_be_for_apollo(text):
+            _run = _active_streams.get(session_id) or {}
+            _to = _coding_agent(_run.get("surface"), _run.get("agent"))
+            crossed = await _passback.typed(
+                request, effective_user(request), text, session=session_id, agent_id=_run.get("agent_id") or "",
+                name=_to[0], job=_to[1],
+                how={**{k: v for k, v in (_run.get("how") or {}).items() if k != "attachments"}, "door": "steer"})
+        if crossed is not None and crossed.gone:
+            return JSONResponse({"accepted": True, "handed": _passback.handed(crossed),
+                                 "pending": len(pending_steers(session_id))})
+        if not agent_runs.is_steerable(session_id):      # it ended while that was asked
+            return JSONResponse({"accepted": False, "reason": "no_active_run",
+                                 "pending": len(pending_steers(session_id))},
+                                status_code=_STEER_REFUSAL_STATUS["no_active_run"])
         verdict = submit_steer(session_id, text if isinstance(text, str) else "")
         if verdict.get("accepted"):
+            if crossed is not None and crossed.note:
+                verdict = {**verdict, "handed": _passback.handed(crossed)}
             return JSONResponse(verdict)
         return JSONResponse(
             verdict,

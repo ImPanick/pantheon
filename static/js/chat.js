@@ -2395,6 +2395,19 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       for (const it of landed) _removeQueuedRequest(it.id);
       try { queuePanel.refresh(); } catch (_) {}
     });
+    // `B3011`. A word to a working agent that was for Apollo: the person's
+    // words, who has them now and the way back, as a reload draws them. One
+    // that may have been is the steer it was, with the offer under it.
+    document.addEventListener('pantheon:handed', (ev) => {
+      const { words, handed, session } = (ev && ev.detail) || {};
+      if (!handed || (sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId() !== session)) return;
+      if (handed.gone) {
+        chatRenderer.addMessage('user', words);
+        chatRenderer.addMessage('assistant', handed.line);
+      }
+      renderAgentNote(document.getElementById('chat-history'), handed);
+      uiModule.scrollHistory();
+    });
     window.addEventListener('pantheon:chat-busy-change', (ev) => {
       if (ev && ev.detail && ev.detail.active) return;
       let any = false;
@@ -5640,6 +5653,16 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                 if (_rcNote && holder && holder.parentNode === _rcBox) _rcBox.insertBefore(_rcNote, holder);
                 uiModule.scrollHistory();
 
+              } else if (json.type === 'apollo_passback') {
+                if (_isBg) continue;
+                // `B3011`. Who has the message: above what is said about it, or
+                // under the agent's one line when Apollo has it whole.
+                const _pbBox = document.getElementById('chat-history');
+                const _pbNote = renderAgentNote(_pbBox, json);
+                const _pbStep = [roundHolder, holder].find((h) => h && h.parentNode === _pbBox);
+                if (_pbNote && _pbStep && json.round === 0) _pbBox.insertBefore(_pbNote, _pbStep);
+                uiModule.scrollHistory();
+
               } else if (json.type === 'vm_work') {
                 if (_isBg) continue;
                 // `B2760`. The person asked for this job in the VM: said above
@@ -7419,6 +7442,13 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
             // `B917`: the skill notes, by the live stream's builder.
             rich = true;
             if (renderAgentNote(box, json)) uiModule.scrollHistory();
+          } else if (json.type === 'apollo_passback') {
+            // `B3011`: as the live arm draws it.
+            rich = true;
+            const pbNote = renderAgentNote(box, json);
+            const pbStep = [roundHolder, holder].find((h) => h && h.parentNode === box);
+            if (pbNote && pbStep && json.round === 0) box.insertBefore(pbNote, pbStep);
+            uiModule.scrollHistory();
           } else if (json.type === 'vm_work') {
             // `B2760`: as the live arm draws it, above its step. The window is
             // not opened again: a person who came back may have closed it.

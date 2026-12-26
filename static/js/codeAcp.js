@@ -143,7 +143,7 @@ export function askPayload(ask, agentName) {
  * `onState(state)` when it starts or stops working.
  * Answers `{ node, use(agentId), send(text), cancel(), stop(), busy(), active() }`.
  */
-export function acpView({ api, project, status, filesChanged, drawCard, onState = () => {} }) {
+export function acpView({ api, project, status, filesChanged, drawCard, onState = () => {}, handed = () => {} }) {
   const node = _el('div', 'cde-acp');
   node.hidden = true;
   node.setAttribute('role', 'log');
@@ -292,7 +292,9 @@ export function acpView({ api, project, status, filesChanged, drawCard, onState 
       status(`No checkpoint for this message (${e.message}), so it cannot be undone from here.`, 'warn');
     }
     try {
-      await api('/api/code/acp/prompt', { method: 'POST', body: { session: _sid, text } });
+      const got = await api('/api/code/acp/prompt', { method: 'POST', body: { session: _sid, text } });
+      if (got && got.handed) handed(text, got.handed);     // `B3011`
+      if (got && got.handed && got.handed.gone) return true;
       _state = 'working';
       _said(_state);
     } catch (e) {

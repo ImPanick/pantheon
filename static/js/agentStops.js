@@ -141,7 +141,136 @@ export const AGENT_NOTE_TYPES = Object.freeze(['rounds_exhausted', 'budget_excee
   'reasoning_cache',
   // `B2760`. The job was asked for in the VM: it is worked on its screen, and
   // this is the way to watch it; or why it can't be done there.
-  'vm_work']);
+  'vm_work',
+  // `B3011`. A message typed to an agent that was for Apollo: who has it now,
+  // and the way to take it back or to pass it on.
+  'apollo_passback']);
+
+// ── `B3011` · a message passed on to Apollo ─────────────────────────────────
+//
+// One line for every place a person types to an agent: a turn of a chat, live
+// and after a reload; a word to a run that is working; a goal's own chat; an
+// answer box; the Code window. What it says is read from the server's record
+// (`GET /api/apollo/passbacks`), so a note drawn from an old reply says what is
+// true now, and its buttons go where that leaves them. No names are markup.
+
+/** What the line says, and the presses it offers. */
+export function passbackWords(event) {
+  const agent = String((event && event.agent) || 'the agent');
+  const part = event && event.part === 'part';
+  const state = String((event && event.state) || '');
+  if (event && event.side === 'apollo') {
+    return state === 'taken_back'
+      ? { text: `You took this back from Apollo. ${_cap(agent)} has it.`, acts: [] }
+      : { text: part ? `You said this to ${agent}, who passed Apollo's part on.` : `You said this to ${agent}, who passed it on.`, acts: ['back'] };
+  }
+  switch (state) {
+    case 'offered': return { text: 'Was this for Apollo?', acts: ['pass'] };
+    case 'waiting': return { text: part ? 'Apollo is busy and takes its part next.' : 'Apollo is busy and takes this next.', acts: ['back'] };
+    case 'with_apollo': return { text: part ? 'Apollo has its part of this.' : 'Passed on to Apollo.', acts: ['open', 'back'] };
+    case 'taken_back': return { text: part ? 'Taken back from Apollo.' : `Taken back. ${_cap(agent)} has it.`, acts: [] };
+    default: return { text: `Not passed on to Apollo. ${String((event && event.why) || '')}`.trim(), acts: ['pass'] };
+  }
+}
+
+function _cap(name) { return name.charAt(0).toUpperCase() + name.slice(1); }
+
+const PASSBACK_LABELS = { open: 'Open Apollo', back: 'Take it back', pass: 'Pass it on' };
+const PASSBACK_POLL_MS = 4000;
+let _passbackDue = null;      // notes drawn since the last ask, by id
+
+/** Build the line. `node` is the element to fill, when the caller has one. */
+export function passbackNode(doc, event, { node } = {}) {
+  const d = doc || (typeof document !== 'undefined' ? document : null);
+  if (!d || !event) return null;
+  const el = node || d.createElement('div');
+  el.setAttribute('role', 'note');
+  el.className = 'apollo-passback-note';
+  if (event.id) el.setAttribute('data-passback', String(event.id));
+  const draw = (now) => {
+    const { text, acts } = passbackWords(now);
+    el.setAttribute('data-state', String(now.state || ''));
+    el.textContent = '';
+    el.appendChild(textPart(d, 'span', text));
+    if (!now.id) return;
+    acts.forEach((act) => {
+      if (act === 'open' && !now.session) return;
+      const b = textPart(d, 'button', PASSBACK_LABELS[act], { cls: 'agent-thread-ws-door' });
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        if (act === 'open') { _passbackSay(d, 'open', now); return undefined; }
+        el.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+        return _passbackPress(now.id, act).then((out) => {
+          el._passback({ ...out, side: now.side });
+          _passbackSay(d, act, out);
+        }, (err) => {
+          draw(now);
+          el.appendChild(textPart(d, 'span', err.message, { cls: 'apollo-passback-why' }));
+        });
+      });
+      el.appendChild(b);
+    });
+    if (now.state === 'taken_back' && now.back === '' && now.why) {
+      el.appendChild(textPart(d, 'span', now.why, { cls: 'apollo-passback-why' }));
+    }
+  };
+  el._passback = (now) => { event = { ...event, ...now }; draw(event); _passbackWatch(el, event); };
+  el._passback({});
+  return el;
+}
+
+/** Draw what a route said about words typed in a box (`handed`): the line,
+ *  after `anchor`, in the place of the one before it. Null when it said
+ *  nothing, or when there is no page. */
+export function passbackAfter(anchor, handed) {
+  if (!anchor || !anchor.parentNode || !handed) return null;
+  const was = anchor.nextElementSibling;
+  if (was && was.classList.contains('apollo-passback-note')) was.remove();
+  const node = passbackNode(anchor.ownerDocument, handed);
+  anchor.after(node);
+  return node;
+}
+
+function _passbackPress(id, act) {
+  return fetch(`/api/apollo/passbacks/${encodeURIComponent(id)}/${act}`, { method: 'POST', credentials: 'same-origin' })
+    .then((res) => res.json().catch(() => ({})).then((data) => {
+      if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'That did not go through. Try again.');
+      return data;
+    }));
+}
+
+/** Tell the page: whoever shows one of the two chats draws it again. */
+function _passbackSay(d, act, detail) {
+  try { d.dispatchEvent(new CustomEvent('pantheon:passback', { detail: { ...detail, act } })); } catch (_) { /* no page */ }
+}
+
+/** Ask the server what became of the ones on the page, together, once each;
+ *  one that waits for Apollo is asked again until it is there. */
+function _passbackWatch(el, event) {
+  if (!event.id || typeof fetch !== 'function' || el._passbackAsked === event.state) return;
+  el._passbackAsked = event.state;
+  const ask = () => {
+    if (!_passbackDue) {
+      _passbackDue = new Map();
+      setTimeout(_passbackAsk, 60);
+    }
+    const id = String(event.id);
+    _passbackDue.set(id, (_passbackDue.get(id) || []).concat(el));
+  };
+  if (event.state === 'waiting') {
+    setTimeout(() => { el._passbackAsked = ''; if (el.isConnected) ask(); }, PASSBACK_POLL_MS);
+  } else ask();
+}
+
+function _passbackAsk() {
+  const due = _passbackDue;
+  _passbackDue = null;
+  if (!due || !due.size) return;
+  fetch(`/api/apollo/passbacks?ids=${encodeURIComponent([...due.keys()].join(','))}`, { credentials: 'same-origin' })
+    .then((res) => (res.ok ? res.json() : { passbacks: [] }))
+    .then((data) => (data.passbacks || []).forEach((now) => (due.get(now.id) || []).forEach((el) => el._passback(now))))
+    .catch(() => { /* drawn as it was saved */ });
+}
 
 /**
  * `P4-13` / `B921`. What a `compacted` event says, in the trim notice's words:
@@ -377,6 +506,8 @@ export function agentNoteNode(doc, event, opts = {}) {
         : '. Its tools are not in this chat; the Workbench\u2019s MCP & Integrations room shows it.'));
       return node;
     }
+    case 'apollo_passback':
+      return passbackNode(d, event, { node });
     case 'vm_work': {
       // `B2760`. The sentence is the server's (`vm_request.SAID`, or what stands
       // in the way). The button is a door like a card's: `workstationScreen.js`

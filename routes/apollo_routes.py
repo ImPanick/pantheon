@@ -14,6 +14,7 @@ budget sits under.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from typing import Any, Dict, Optional
 
@@ -74,6 +75,8 @@ class TaskPatch(BaseModel):
 
 class AnswerIn(BaseModel):
     answer: str
+    #: `B3010`. Steps edited on a fix's card: its lead's, whatever they say.
+    for_lead: bool = False
 
 
 class SaidIn(BaseModel):
@@ -510,9 +513,65 @@ def setup_apollo_routes() -> APIRouter:
     @router.post("/tasks/{task_id}/answer")
     async def answer_task(request: Request, task_id: str, body: AnswerIn):
         owner = _owner(request)
+        # `B3010`. What was typed in the answer box may be for Apollo: then
+        # the question stays open, and Apollo has the words.
+        from src.apollo import passback
+        door = None if body.for_lead else await passback.typed(
+            request, owner, body.answer, task_id=task_id, how={"door": "answer", "task_id": task_id})
+        if door is not None and door.gone:
+            out = await _call(lambda db: _shown(db, owner, tasks.get(db, owner, task_id)))
+            return {**out, "started": False, "handed": passback.handed(door)} if isinstance(out, dict) else out
+        out = await _answer(request, owner, task_id, body.answer)
+        if door is not None and door.note and isinstance(out, dict):
+            out["handed"] = passback.handed(door)
+        return out
+
+    async def _answer(request: Request, owner: str, task_id: str, words: str):
         # The answer goes on the task, then its lead runs again with it.
         return await _start(request, owner, task_id,
-                            before=lambda db: tasks.answer(db, owner, task_id, body.answer))
+                            before=lambda db: tasks.answer(db, owner, task_id, words))
+
+    async def _answer_door(request: Request, *, words: str, how: Dict[str, Any]) -> None:
+        out = await _answer(request, _owner(request), str(how.get("task_id") or ""), words)
+        if isinstance(out, JSONResponse):
+            raise ApolloRefused(json.loads(out.body).get("detail") or "The lead isn't waiting on that any more.")
+
+    from src.apollo import passback as _passback
+    _passback.DOORS["answer"] = _answer_door
+
+    # ── `B3010` · a message passed on to Apollo ─────────────────────────────
+
+    @router.get("/passbacks")
+    async def passbacks(request: Request, ids: str = ""):
+        """What became of messages passed on, for the notes on the page."""
+        owner = _owner(request)
+        return await _call(lambda db: {"passbacks": _passback.views(db, owner, [x for x in ids.split(",") if x])})
+
+    def _by_hand(request: Request) -> str:
+        """Only the person moves their own words: not a token, not an agent."""
+        from src.auth_helpers import only_a_person_can, request_is_a_person
+        owner = _owner(request)
+        if not request_is_a_person(request):
+            raise HTTPException(403, only_a_person_can("say who your words were for"))
+        return owner
+
+    @router.post("/passbacks/{pid}/pass")
+    async def passback_pass(request: Request, pid: str):
+        """*Pass it on*: the agent had kept it, or it could not go before."""
+        owner = _by_hand(request)
+        try:
+            return await _passback.pass_offered(request, owner, pid)
+        except ApolloRefused as err:
+            return _refused(err)
+
+    @router.post("/passbacks/{pid}/back")
+    async def passback_back(request: Request, pid: str):
+        """*Take it back*: Apollo drops it and the agent gets the words."""
+        owner = _by_hand(request)
+        try:
+            return await _passback.take_back(request, owner, pid)
+        except ApolloRefused as err:
+            return _refused(err)
 
     @router.get("/tasks/{task_id}/team")
     async def task_team(request: Request, task_id: str):

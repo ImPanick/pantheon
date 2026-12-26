@@ -53,7 +53,7 @@ import * as M from './codeChatModel.js';
 import { childStrip, REVIEW_MESSAGE } from './codeChildren.js';
 import { changedLine } from './codePending.js';
 import { acpView, acpOptions, isAcpValue, loadAcpAgents, ACP_PREFIX } from './codeAcp.js';
-import { compactionNoticeText } from './agentStops.js';
+import { compactionNoticeText, passbackNode } from './agentStops.js';
 import { createQuoteTray, createQuoteBar, afterTake, cleanQuote, withQuotes, splitQuotes, queueLabel, renderQuoteCards } from './replyQuotes.js';
 
 const CHATS_LS = 'pantheon-code-chats:';
@@ -232,6 +232,7 @@ export function createCodeChat(opts) {
     filesChanged: (paths) => opts.filesChanged(paths),
     drawCard: renderAskUserCard,   // Pantheon's own approval card, for the outside agent's questions too
     onState: (state) => { stopBtn.hidden = state !== 'working'; },
+    handed: (words, handed) => _drawHanded(words, handed),
   });
   node.append(head, route, log, outside.node, ask, planGate, changes, kids.node, queued, form, grip);  // last, so the positioned grip paints above the rest without a z-index
 
@@ -587,6 +588,7 @@ export function createCodeChat(opts) {
       const body = _el('div', 'cde-msg-t cde-md');
       body.innerHTML = markdownModule.mdToHtml(t.text || '');
       b.appendChild(body);
+      if (t.passback) b.appendChild(passbackNode(document, t.passback));   // `B3011`
     }
     return b;
   }
@@ -658,6 +660,7 @@ export function createCodeChat(opts) {
     const fd = new FormData();
     fd.append('session', _sid);
     fd.append('mode', 'agent');
+    fd.append('surface', 'code');   // `B3010`: whom these words are said to
     fd.append('workspace', _project);
     if (_plan) fd.append('plan_mode', 'true');
     const m = _route();
@@ -773,6 +776,7 @@ export function createCodeChat(opts) {
       approval = approvalOf(ev) || approval;
       if (ev.error && typeof ev.error === 'string' && !ev.type) failed = ev.error;
       if (ev.type === 'tool_start') end.tools += 1;
+      if (ev.type === 'apollo_passback') live.appendChild(passbackNode(document, ev));   // `B3011`
       if (ev.type === 'compacted') note(`${compactionNoticeText(ev)}; carrying on`);
       if (ev.type === 'rounds_exhausted') { end.stop = ev.type; note('Stopped at the step limit with work left', 'running'); }
       if (ev.type === 'budget_exceeded') { end.stop = ev.type; note('Stopped at the tool budget with work left', 'running'); }
@@ -940,6 +944,33 @@ export function createCodeChat(opts) {
     _send(next);
   }
 
+  /** `B3011`. Words typed while an agent works, that were or may have been
+   *  for Apollo: said where they were typed, with the way to change it. */
+  function _drawHanded(words, handed) {
+    const into = outside.active() ? outside.node : log;
+    if (handed.gone) into.appendChild(_el('p', 'cde-chat-note cde-chat-steered', `${words}\n${handed.line}`));
+    into.appendChild(passbackNode(document, handed));
+    into.scrollTop = into.scrollHeight;
+  }
+
+  // Taken back or passed on by hand: the chat is read again, and a turn the
+  // agent now does on it is picked up as one that went on without the page.
+  document.addEventListener('pantheon:passback', (ev) => {
+    const { act, from_session: from, back } = (ev && ev.detail) || {};
+    if (act === 'open' || !_sid || from !== _sid || _busy) return;
+    if (back === 'started') _pickUp(); else _reload();
+  });
+
+  async function _pickUp() {
+    _setBusy(true);
+    await _reload();
+    try {
+      _drawAsk(await _stream(null, { resume: true }));
+    } finally {
+      await _afterRun();
+    }
+  }
+
   async function _steer(words) {
     if (!_sid) return false;
     try {
@@ -950,6 +981,10 @@ export function createCodeChat(opts) {
       });
       if (!res.ok) return false;
       const out = await res.json().catch(() => ({}));
+      if (out && out.handed) {
+        _drawHanded(words, out.handed);
+        if (out.handed.gone) return 'handed';
+      }
       return !!(out && out.accepted);
     } catch (_) { return false; }
   }
@@ -1012,7 +1047,9 @@ export function createCodeChat(opts) {
       return _runCommand(intent);
     }
     if (_busy) {
-      if (await _steer(intent.text)) { _say(`The agent takes that at its next step: ${intent.text}`, 'cde-chat-steered'); return; }
+      const took = await _steer(intent.text);
+      if (took === 'handed') return;
+      if (took) { _say(`The agent takes that at its next step: ${intent.text}`, 'cde-chat-steered'); return; }
       _queue.push(intent.text);
       _paintQueue();
       return;

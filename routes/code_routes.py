@@ -2263,8 +2263,27 @@ def setup_code_routes() -> APIRouter:
         if not isinstance(text, str):
             raise HTTPException(400, "“text” is what the agent should do.")
         s = await _acp_call(_acp_session, account, sid)
+        # `B3010`. An agent from outside knows nothing of Apollo, so Pantheon
+        # reads for it whom the words are for.
+        from src.apollo import passback
+        door = None
+        if s.status == "idle":
+            door = await passback.typed(
+                request, require_user(request), text, how={"door": "outside", "session": sid},
+                talk=passback.Talk(agent_id="", name=s.agent.name, job="reads, writes and changes the code of the "
+                                   "project open in the Code window"), seconds=passback.LOOK_SECONDS)
+        if door is not None and door.gone:
+            return {"session": s.describe(), "handed": passback.handed(door)}
         await _acp_call(s.prompt, text)
-        return {"session": s.describe()}
+        return {"session": s.describe(), **({"handed": passback.handed(door)} if door and door.note else {})}
+
+    async def _outside_door(request: Request, *, words: str, how: Dict[str, Any]) -> None:
+        _, account = await _station(request)
+        s = await _acp_call(_acp_session, account, _acp_session_id(how.get("session")))
+        await _acp_call(s.prompt, words)
+
+    from src.apollo.passback import DOORS as _passback_doors
+    _passback_doors["outside"] = _outside_door
 
     async def _acp_session(account, sid):
         from src import code_acp as A
