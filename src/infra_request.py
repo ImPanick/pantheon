@@ -59,7 +59,9 @@ _SLOT = re.compile(r"(?<![$\{])\{([a-z][a-z0-9_]{0,30})\}(?!\})")
 LOGIN_SLOTS = ("user", "secret", "otp")
 _SECRET_NAME = re.compile(r"(pass(word|phrase|wd)?|secret|token|ticket|csrf|api[_-]?key|private[_-]?key|"
                           r"session(id)?|cookie|credential|authorization|jwt|bearer|psk|otp)", re.I)
-_ENV_SECRET = re.compile(r"\b([A-Z0-9_]*(?:PASS|SECRET|TOKEN|API_?KEY|CREDENTIAL|PRIVATE_?KEY)[A-Z0-9_]*[=:]\s*)[^\s\"',;]+")
+#: A name that holds one of these, and its value. The name is looked at once and
+#: taken whole (`++`), so a long word that is no name costs its length.
+_ENV_SECRET = re.compile(r"\b(?=[A-Z0-9_]*(?:PASS|SECRET|TOKEN|API_?KEY|CREDENTIAL|PRIVATE_?KEY))([A-Z0-9_]++[=:]\s*)[^\s\"',;]+")
 _HEADER = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,60}\Z")
 #: Not a caller's: what frames the request, and what makes one method another.
 _NOT_HEADERS = {"host", "content-length", "transfer-encoding", "connection", "proxy-authorization", "te", "upgrade",
