@@ -114,6 +114,12 @@ _BLOCKS = {ipaddress.ip_network(n) for n in ("0.0.0.0/0", "10.0.0.0/8", "172.16.
                                              "100.64.0.0/10", "::/0", "fc00::/7", "fe80::/10")}
 
 
+def _number(digits: str) -> int:
+    """What a run of digits says, or more than any address holds."""
+    digits = digits.lstrip("0") or "0"
+    return int(digits) if len(digits) <= 10 else 2 ** 32
+
+
 def _named_nets(text: str) -> List[Any]:
     """Every address and range `text` writes, in any spelling a program would
     read as one."""
@@ -135,14 +141,14 @@ def _named_nets(text: str) -> List[Any]:
 
     for m in _V4ISH.finditer(text):
         aton(m[1], m[2])                        # leading zeros read as octal, as libc does
-        plain = ".".join(str(int(p)) for p in m[1].split(".") if p.isdigit())
+        plain = ".".join(str(_number(p)) for p in m[1].split(".") if p.isdigit())
         if plain.count(".") == 3:
             add(plain, m[2])                    # …and as decimal, as most else does
     for pattern in (_SHORT, _WHOLE):
         for m in pattern.finditer(text):
             token = m[1]
-            if token.isdigit() and int(token) < 2 ** 32:
-                add(str(ipaddress.ip_address(int(token))), None)
+            if token.isdigit() and _number(token) < 2 ** 32:
+                add(str(ipaddress.ip_address(_number(token))), None)
             else:
                 aton(token)
     for m in _V6ISH.finditer(text):
