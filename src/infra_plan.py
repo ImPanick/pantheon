@@ -74,6 +74,7 @@ from netagent import guard
 from src import infra as I
 from src import infra_request as R
 from src.background_tasks import spawn_tracked
+from src.jitter import sleep_jittered
 
 logger = logging.getLogger(__name__)
 
@@ -770,7 +771,7 @@ async def _said_to_run(plan_id: str) -> AsyncIterator[None]:
 
     async def goes_on() -> None:
         while True:
-            await asyncio.sleep(_SAYS_SECONDS)
+            await sleep_jittered(_SAYS_SECONDS)
             with contextlib.suppress(Exception):        # said again in a minute
                 await asyncio.to_thread(_db, say_so)
     _running[plan_id] = True
@@ -1676,7 +1677,6 @@ def owner_of(row: Any) -> Optional[str]:
 
 async def recover_loop() -> None:
     """Every few minutes, for as long as Pantheon runs (`app.py`)."""
-    from src.jitter import sleep_jittered
     while True:
         try:
             await recover(owner_of)
