@@ -30,6 +30,7 @@ from src import openai_responses as _openai_responses
 from src import prompt_cache as _prompt_cache
 from src import route_locality as _route_locality   # `B2401`
 from src import model_settings as _model_settings   # `B2476`
+from src import model_request_rules as _request_rules   # `B2941`
 from src.local_hosts import LOCAL_SERVER_NAMES
 
 # Longest server-requested wait we will sit through inside a retry loop. Beyond
@@ -1713,15 +1714,12 @@ def tools_transport_refused(error_text: Optional[str]) -> bool:
     text = str(error_text or "").lower()
     return any(marker in text for marker in _TOOLS_TRANSPORT_REFUSALS)
 
-# Models that require max_completion_tokens instead of max_tokens
-_MAX_COMPLETION_TOKENS_MODELS = {"o1", "o3", "o4", "gpt-4.5", "gpt-5"}
-
 def _uses_max_completion_tokens(model: str) -> bool:
-    """Check if a model requires max_completion_tokens instead of max_tokens."""
-    if not model:
-        return False
-    m = model.lower()
-    return any(m.startswith(p) or f"/{p}" in m for p in _MAX_COMPLETION_TOKENS_MODELS)
+    """Check if a model requires max_completion_tokens instead of max_tokens.
+
+    `B2941`: OpenAI's o-series, GPT-4.5 and every GPT from 5 on. It was a list
+    that ended at gpt-5, so GPT-6 was sent the field it refuses."""
+    return _request_rules.openai_takes_max_completion_tokens(model)
 
 # OpenAI reasoning models (o1, o3, o4, gpt-5 families) only accept the default
 # temperature. Sending any explicit value — even 0.0 — returns HTTP 400
@@ -1733,25 +1731,27 @@ def _uses_max_completion_tokens(model: str) -> bool:
 _FIXED_TEMPERATURE_MODELS = ("o1", "o3", "o4", "gpt-5", "kimi-for-coding")
 
 def _restricts_temperature(model: str) -> bool:
-    """Check if a model rejects any non-default temperature."""
+    """Check if a model rejects any non-default temperature, on any host.
+
+    `B2941`: a Claude from 4.7 on refuses it wherever it is served (OpenRouter,
+    Copilot, a LiteLLM), not only on Anthropic's own address."""
     if not model:
         return False
     m = model.lower()
-    return any(m.startswith(p) or f"/{p}" in m for p in _FIXED_TEMPERATURE_MODELS)
+    return any(m.startswith(p) or f"/{p}" in m for p in _FIXED_TEMPERATURE_MODELS) or (
+        _request_rules.is_claude_name(model) and _request_rules.claude_takes_no_sampling(model))
 
 
 # The official Moonshot API fixes temperature at 1.0 in thinking mode and 0.6
-# when thinking is explicitly disabled for Kimi K2.5/K2.6. Any other explicit
-# value returns HTTP 400. Pantheon does not currently send the `thinking` mode
-# control, so omit temperature and let Moonshot use its default thinking mode.
+# when thinking is explicitly disabled for Kimi K2.5/K2.6; K2.7 and K3 always
+# think and take 1.0 alone (`B2941`: those were missing here). Any other
+# explicit value returns HTTP 400. Pantheon does not currently send the
+# `thinking` mode control, so omit temperature and let Moonshot use its default.
 # Keep the gate provider-specific: self-hosted Kimi deployments may accept
 # custom sampling values, and older Moonshot models have different defaults.
 def _moonshot_rejects_custom_temperature(provider: str, model: str) -> bool:
     """Check if the official Moonshot API fixes temperature for this model."""
-    if provider != "moonshot" or not isinstance(model, str):
-        return False
-    model_id = model.lower().rsplit("/", 1)[-1]
-    return bool(re.match(r"^kimi-k2\.(?:5|6)(?:$|[-_:])", model_id))
+    return provider == "moonshot" and _request_rules.kimi_fixes_sampling(model)
 
 
 def _omit_temperature(provider: str, model: str) -> bool:
@@ -1761,38 +1761,12 @@ def _omit_temperature(provider: str, model: str) -> bool:
     )
 
 
-# Anthropic removed the sampling parameters (temperature, top_p, top_k) starting
-# with Claude Opus 4.7. On Opus 4.7 and later, sending `temperature` at all —
-# even 0.0 — returns HTTP 400. Earlier Claude models (Opus 4.6 and below, every
-# Sonnet/Haiku) still accept temperature in [0.0, 1.0], so the omission must be
-# version-gated rather than applied to all `claude-*` models.
 def _anthropic_rejects_temperature(model: str) -> bool:
-    """Check if a native-Anthropic model rejects the temperature field (Opus 4.7+)."""
-    if not isinstance(model, str) or not model:
-        return False
-    # `(?<![a-z])` anchors "opus" to a word boundary so a substring match like
-    # `oct-opus`/`octopus-4-8` can't be read as Opus (it would otherwise strip
-    # temperature). Both version components are capped at 1-2 digits and forbid a
-    # trailing digit, so an 8-digit date can never be read as a version number:
-    # `claude-opus-4-20250514` (Opus 4.0) parses as major-only rather than reading
-    # `20250514` as a giant minor, and `claude-3-opus-20240229` (legacy Claude 3
-    # Opus, date directly after "opus-") fails to match at all rather than reading
-    # the date as a giant major. Dated 4.7+ snapshots (`claude-opus-4-7-20260201`)
-    # keep their explicit minor and are still matched.
-    #
-    # The minor is optional and a missing minor reads as `.0`, so major-only ids
-    # like `claude-opus-5` are correctly treated as >= 4.7 (issue #5753). Without
-    # this, every Opus 5 call kept `temperature` and failed with HTTP 400 — visible
-    # only on paths that pass a temperature, e.g. scheduled tasks inheriting
-    # `stream_agent_loop`'s 0.3 default, which returned empty responses.
-    match = re.search(
-        r"(?<![a-z])opus[-_]?(\d{1,2})(?!\d)(?:[-_.](\d{1,2})(?!\d))?", model.lower()
-    )
-    if not match:
-        return False
-    major = int(match.group(1))
-    minor = int(match.group(2)) if match.group(2) else 0
-    return (major, minor) >= (4, 7)
+    """Check if a native-Anthropic model rejects the temperature field.
+
+    Claude 4.7 and later, whichever family (`B2941`); how a version is read out
+    of an id, dates and look-alike names included, is `claude_version`'s."""
+    return _request_rules.claude_takes_no_sampling(model)
 
 # Reasoning effort level sent to Mistral thinking-capable models. Mistral's
 # API accepts "high", "medium", "low", "none" — see
@@ -1965,11 +1939,13 @@ def _build_anthropic_payload(model, messages, temperature, max_tokens, stream=Fa
     payload = {
         "model": model,
         "messages": chat_messages,
-        "max_tokens": max_tokens if max_tokens and max_tokens > 0 else 4096,
+        "max_tokens": (max_tokens if max_tokens and max_tokens > 0
+                       else _request_rules.claude_unset_length(model)),
     }
-    # Opus 4.7+ removed the sampling parameters — sending `temperature` (even 0.0)
-    # returns HTTP 400. Omit it for those models; older Claude models still take it.
-    if not _anthropic_rejects_temperature(model):
+    # Claude 4.7+ takes no sampling parameters — sending `temperature` (even 0.0)
+    # returns HTTP 400. Omit it for those models; older Claude models still take
+    # it, though never as `null`.
+    if temperature is not None and not _anthropic_rejects_temperature(model):
         payload["temperature"] = temperature
     if system_parts:
         system_text = "\n\n".join(system_parts)
@@ -2002,6 +1978,13 @@ def _build_anthropic_payload(model, messages, temperature, max_tokens, stream=Fa
             anthropic_tools[-1]["cache_control"] = {"type": "ephemeral"}
             payload["tools"] = anthropic_tools
     return payload
+
+# Anthropic's `stop_reason` in the words `finish_reason` uses everywhere else.
+# `refusal` is a 200 with nothing in it: the model declined.
+_ANTHROPIC_FINISH = {"end_turn": "stop", "stop_sequence": "stop", "tool_use": "tool_calls",
+                     "max_tokens": "length", "model_context_window_exceeded": "length",
+                     "refusal": "content_filter"}
+
 
 def _build_anthropic_headers(headers):
     """Convert Bearer auth to x-api-key for Anthropic."""
@@ -2504,6 +2487,7 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
         messages_copy = non_sys
 
     provider = _detect_provider(url)
+    max_tokens = _carried_max_tokens(url, model, max_tokens) if max_tokens else max_tokens   # `B2941`
     # `P4-25` — before the cache check, deliberately. A turn answered from cache
     # still HAD a configuration, and a receipt that exists only for cache misses
     # is one that goes missing exactly when two runs of the same thing are being
@@ -2560,6 +2544,7 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
             payload["reasoning_effort"] = _MISTRAL_REASONING_EFFORT
         if thinking is False and _supports_thinking(model):
             _turn_thinking_off(payload, url)
+    _request_rules.apply_learned(payload, target_url, model)   # `B2941`
     _prompt_cache.apply(payload, provider=provider, url=url, model=model, session_id=None)   # `B2132`
     try:
         note_model_activity(target_url, model)
@@ -2568,7 +2553,9 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
         raise HTTPException(502, f"POST {target_url} failed: {e}")
     if not r.is_success:
         # `B1750`: OpenAI says this model answers only at /v1/responses.
-        if _openai_responses.learn_from_refusal(target_url, model, r.status_code, r.text):
+        # `B2941`: or the server says it does not take a field this carried.
+        if (_openai_responses.learn_from_refusal(target_url, model, r.status_code, r.text)
+                or _learn_refused_field(target_url, model, r.status_code, r.text, payload)):
             return llm_call(url, model, messages, temperature=temperature, max_tokens=max_tokens,
                             headers=headers, timeout=timeout, prompt_type=prompt_type,
                             explicit_params=explicit_params, thinking=thinking)
@@ -2595,10 +2582,55 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
                     response = text_part or _reasoning or ""
             else:
                 response = content or _reasoning or ""
-        _set_cached_response(cache_key, response)
-        return response
     except Exception:
         raise HTTPException(502, f"Unexpected schema from {target_url}: {str(data)[:400]}")
+    if _spent_on_reasoning(url, target_url, model, provider, data, _sent_length(payload)):   # `B2941`
+        return llm_call(url, model, messages, temperature=temperature, max_tokens=max_tokens,
+                        headers=headers, timeout=timeout, prompt_type=prompt_type,
+                        explicit_params=explicit_params, thinking=thinking)
+    _set_cached_response(cache_key, response)
+    return response
+
+
+def _learn_refused_field(target_url: str, model: str, status: int, body, payload) -> bool:
+    """`B2941`. Whether this refusal named a field the request can do without,
+    so the caller sends it again (`model_request_rules.learn_from_refusal`)."""
+    if not _request_rules.learn_from_refusal(target_url, model, status, body, payload):
+        return False
+    logger.info("[llm] %s does not take %s for %s; sending without",
+                _host_key(target_url),
+                ", ".join(sorted(_request_rules.learned(target_url, model))), model)
+    return True
+
+
+def _sent_length(payload: Dict):
+    return payload.get("max_tokens") or payload.get("max_completion_tokens") or payload.get("max_output_tokens")
+
+
+def _spent_on_reasoning(url: str, target_url: str, model: str, provider: str, data, sent) -> bool:
+    """`B2941`. A finished answer with no text in it, cut at the length it was
+    given: a hosted model that counts its reasoning against the reply. True
+    once per model, when asking again with room is worth it. A self-hosted
+    server is left as it was: there the reasoning is returned beside the answer,
+    and a side call turned it off (`B1755`) to keep the person's own GPU free."""
+    if provider == "ollama" or not sent or not _request_rules.cut_before_answering(data):
+        return False
+    if provider == "anthropic":
+        text = _parse_anthropic_response(data)
+    else:
+        choices = data.get("choices") or [{}]
+        text = (choices[0].get("message") or {}).get("content") or ""
+        if isinstance(text, list):
+            text = _normalize_mistral_content(text)[0]
+        if not text and _is_self_hosted_openai_compatible(url):
+            return False
+    if str(text).strip():
+        return False
+    if not _request_rules.learn_reasoning(target_url, model, sent):
+        return False
+    logger.info("[llm] %s spent all %s tokens of a reply on reasoning (%s); asking again with room",
+                model, sent, _host_key(target_url))
+    return True
 
 
 def _candidate_is_configured(candidate) -> bool:
@@ -2846,7 +2878,8 @@ async def llm_call_async(
     #
     # `B1588`: both read the endpoint table (is it local?) and the receipt is a
     # commit, so they are made on a worker thread, awaited — not on the loop.
-    max_tokens = await asyncio.to_thread(_carried_max_tokens, url, model, max_tokens)
+    max_tokens = await asyncio.to_thread(_carried_max_tokens, url, model, max_tokens,
+                                         max_tokens_floor is not None)
     max_tokens = fitted_max_tokens(url, model, messages, None, max_tokens, max_tokens_floor)
     await _capture_run_config_async(temperature, max_tokens, session_id, url=url, model=model,
                                     explicit_params=explicit_params)
@@ -3007,6 +3040,9 @@ async def llm_call_async(
                 "name": "reply", "strict": True, "schema": json_schema}}
             _schema_key = "response_format"
 
+    _request_rules.apply_learned(payload, target_url, model)   # `B2941`
+    if _length_key and _length_key not in payload:
+        _length_key = "max_completion_tokens"
     _prompt_cache.apply(payload, provider=provider, url=url, model=model, session_id=session_id)   # `B2132`
 
     if _is_host_dead(target_url):
@@ -3029,6 +3065,17 @@ async def llm_call_async(
                 r = await httpx_post_kimi_aware_async(client, target_url, h, json=payload, timeout=call_timeout)
             duration = time.time() - start
             if not r.is_success:
+                # `B2941`: the server named a field this model does not take.
+                # Once per field, without it; not a retry, so no attempt spent.
+                if _learn_refused_field(target_url, model, r.status_code, r.text, payload):
+                    _request_rules.apply_learned(payload, target_url, model)
+                    if _length_key and _length_key not in payload:
+                        _length_key = "max_completion_tokens"
+                    await _capture_run_config_async(temperature, max_tokens, session_id, url=url,
+                                                    model=model, explicit_params=explicit_params,
+                                                    resent=True)
+                    attempt -= 1
+                    continue
                 # `B2536`: a server that does not take the JSON shape is sent
                 # the request without it, once. Not a retry either.
                 if _schema_key and _schema_key in payload and r.status_code in (400, 422):
@@ -3154,6 +3201,15 @@ async def llm_call_async(
                             response = text_part or _reasoning or ""
                     else:
                         response = content or _reasoning or ""
+                # `B2941`: nothing but reasoning, on a length nobody chose.
+                if max_tokens_floor is None and await asyncio.to_thread(
+                        _spent_on_reasoning, url, target_url, model, provider, data,
+                        _sent_length(payload)):
+                    for _field in ("max_tokens", "max_completion_tokens"):
+                        if _field in payload:
+                            payload[_field] = _request_rules.REASONING_ROOM
+                    attempt -= 1
+                    continue
                 _set_cached_response(
                     cache_key,
                     response,
@@ -3324,6 +3380,7 @@ def _sent_sampling(url, model, temperature, max_tokens, explicit_params=frozense
     provider = _detect_provider(url)
     if provider == "anthropic":
         payload = _build_anthropic_payload(model, [], temperature, max_tokens)
+        _request_rules.apply_learned(payload, _normalize_anthropic_url(url), model)   # `B2941`
         sent = {"max_tokens": payload.get("max_tokens")}
         if "temperature" in payload:
             sent["temperature"] = payload["temperature"]
@@ -3339,11 +3396,14 @@ def _sent_sampling(url, model, temperature, max_tokens, explicit_params=frozense
         sent["max_tokens"] = max_tokens
     _apply_local_generation_stability(sent, _normalize_openai_chat_url(url), model,
                                       explicit_params)
+    # `B2941`: what this address has refused is not on the wire, so not here.
+    for field in _request_rules.learned(_normalize_openai_chat_url(url), model) - {"max_tokens"}:
+        sent.pop(field, None)
     sent.setdefault("max_tokens", max_tokens)
     return sent
 
 
-def _carried_max_tokens(url, model, max_tokens):
+def _carried_max_tokens(url, model, max_tokens, chosen: bool = False):
     """`B1106`. The reply length a request to `url` will carry: what its caller
     asked, or — where the caller asked for none and the local MiniMax profile
     fills one (`B934`'s typed ceiling, or 2048) — the profile's.
@@ -3357,9 +3417,17 @@ def _carried_max_tokens(url, model, max_tokens):
     32,768 typed and no preset, a local MiniMax's chat sent 32,768, was refused,
     and was never sent again (`servable_max_tokens(…, sent=0)` never fires;
     `llm_call_async` had no `_length_key` to act on). The payload itself is
-    unchanged: the profile would have filled exactly this number."""
+    unchanged: the profile would have filled exactly this number.
+
+    `B2941`: and a length Pantheon picked for a side call (a yes in 20 tokens)
+    is given room on a model whose reasoning is counted against it, which
+    otherwise answered with nothing. ``chosen`` is the caller saying the number
+    is a person's (it passed a ``max_tokens_floor``): theirs is sent as it is."""
     if max_tokens and max_tokens > 0:
-        return max_tokens
+        if chosen or not url:
+            return max_tokens
+        return _request_rules.with_reasoning_room(
+            _stream_target_url(url), model, _detect_provider(url), max_tokens)
     # `B1028`: the receipt's rule now also reads the Anthropic builder's 4096,
     # which is that builder's to fill, not a length this door fits or resends.
     if url and _detect_provider(url) in _PROVIDERS_WITHOUT_THE_LOCAL_PROFILE:
@@ -3640,7 +3708,8 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
     # `B1106`. The length the payload will carry, the local profile's included,
     # so the fit below and the resend inside judge the number that is sent.
     # `B1588`: on a worker thread, as `llm_call_async`'s.
-    max_tokens = await asyncio.to_thread(_carried_max_tokens, url, model, max_tokens)
+    max_tokens = await asyncio.to_thread(_carried_max_tokens, url, model, max_tokens,
+                                         max_tokens_floor is not None)
     # Before the receipt, so it records the number sent (`B933`).
     max_tokens = fitted_max_tokens(url, model, messages, tools, max_tokens, max_tokens_floor)
     await _capture_run_config_async(temperature, max_tokens, session_id, tools=tools, url=url,
@@ -3782,7 +3851,22 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
             from src.copilot import apply_request_headers
             apply_request_headers(h, messages_copy)
 
+    _request_rules.apply_learned(payload, target_url, model)   # `B2941`
     _prompt_cache.apply(payload, provider=provider, url=url, model=model, session_id=session_id)   # `B2132`
+
+    async def _again_without_what_was_refused():
+        """`B2941`. The same request once more, now that this address has named a
+        field the model does not take; `apply_learned` above leaves it out."""
+        await _capture_run_config_async(temperature, max_tokens, session_id, tools=tools, url=url,
+                                        model=model, explicit_params=explicit_params, resent=True)
+        async for _chunk in _stream_llm_inner(
+            url, model, messages, temperature=temperature, max_tokens=max_tokens,
+            headers=headers, timeout=timeout, prompt_type=prompt_type, tools=tools,
+            session_id=session_id, tool_choice_none=tool_choice_none,
+            explicit_params=explicit_params, max_tokens_floor=max_tokens_floor,
+            reasoning_level=reasoning_level,
+        ):
+            yield _chunk
 
     # Connect budget from LLMConfig.CONNECT_TIMEOUT (env LLM_CONNECT_TIMEOUT).
     # The dead-host cooldown still bounds a genuinely unreachable upstream, so a
@@ -4052,6 +4136,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         _anth_usage_seen = False
         _anth_actual_model = ""
         _anth_model_announced = False
+        _anth_finish_reason = ""
         # Track tool_use blocks: {index: {id, name, arguments_json}}
         _anth_tool_blocks: Dict[int, Dict] = {}
         _anth_block_idx = -1
@@ -4062,6 +4147,10 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                 _clear_host_dead(target_url)
                 if r.status_code != 200:
                     raw = (await r.aread()).decode(errors="replace")
+                    if _learn_refused_field(target_url, model, r.status_code, raw, payload):
+                        async for _chunk in _again_without_what_was_refused():
+                            yield _chunk
+                        return
                     friendly = _format_upstream_error(r.status_code, raw, target_url, model=model)
                     yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly, "raw": raw[:500]})}\n\n'
                     return
@@ -4146,6 +4235,11 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                             if "output_tokens" in _u:
                                 _anth_usage_seen = True
                             _anth_output_tokens = _u.get("output_tokens", 0)
+                            # `B2941`. Why it stopped, in the words every other
+                            # provider's usage event uses (`B2122`).
+                            _stop = (j.get("delta") or {}).get("stop_reason")
+                            if _stop:
+                                _anth_finish_reason = _ANTHROPIC_FINISH.get(_stop, str(_stop))
                         elif evt == "message_stop":
                             # Emit accumulated tool calls in OpenAI-compatible format
                             if _anth_tool_blocks:
@@ -4170,6 +4264,8 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                     model,
                                     _anth_actual_model,
                                 )
+                                if _anth_finish_reason:
+                                    normalized_usage["finish_reason"] = _anth_finish_reason
                                 yield f'data: {json.dumps({"type": "usage", "data": normalized_usage})}\n\n'
                             yield "data: [DONE]\n\n"
                             return
@@ -4250,6 +4346,10 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                 _clear_unloadable(target_url, model)   # `B2580`: it answered, so it loaded
             if r.status_code != 200:
                 raw = (await r.aread()).decode(errors="replace")
+                if _learn_refused_field(target_url, model, r.status_code, raw, payload):
+                    async for _chunk in _again_without_what_was_refused():
+                        yield _chunk
+                    return
                 _note_unloadable(target_url, model, r.status_code, raw)
                 # `B1029`. A length refusal stating what the server can serve:
                 # once more, asking for that, and nothing else about the request

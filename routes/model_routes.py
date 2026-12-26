@@ -346,11 +346,13 @@ def _rewrite_loopback_for_docker(base_url: str, *, container_local: bool = False
 # that the provider did not list is never shown (`_probe_endpoint`).
 _PROVIDER_CURATED = {
     "openai": [
-        "gpt-5.2", "gpt-5.2-pro", "gpt-5", "gpt-5-pro", "gpt-5-mini", "gpt-5-nano",
+        "gpt-6", "gpt-5.2", "gpt-5.2-pro", "gpt-5", "gpt-5-pro", "gpt-5-mini", "gpt-5-nano",
         "gpt-4o", "gpt-4o-mini", "o3", "o4-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano",
         "gpt-image-1.5", "gpt-image-1", "dall-e-3", "tts-1", "whisper-1",
     ],
     "anthropic": [
+        "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2",
+        "claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-fable-5",
         "claude-sonnet-4", "claude-opus-4", "claude-haiku-4",
         "claude-sonnet-4-5", "claude-haiku-3-5",
     ],
@@ -366,7 +368,7 @@ _PROVIDER_CURATED = {
         "kimi-for-coding",
     ],
     "deepseek": [
-        "deepseek-chat", "deepseek-reasoner",
+        "deepseek-v4", "deepseek-flash", "deepseek-chat", "deepseek-reasoner",
     ],
     "groq": [
         "openai/gpt-oss-120b", "openai/gpt-oss-20b",
@@ -783,21 +785,37 @@ def _probe_single_model(base: str, api_key: str, model_id: str, timeout: int = 1
         target_url = build_chat_url(base)
         h = _safe_build_headers(api_key, base)
         h["Content-Type"] = "application/json"
-        from src.llm_core import _uses_max_completion_tokens, _restricts_temperature
+        from src.llm_core import _omit_temperature, _uses_max_completion_tokens
         _max_key = "max_completion_tokens" if _uses_max_completion_tokens(model_id) else "max_tokens"
         payload = {"model": model_id, "messages": messages, _max_key: 5}
         # Reasoning models (o1/o3/o4/gpt-5) reject an explicit temperature, so a
         # probe that hardcodes one falsely reports a working endpoint as failing.
-        if not _restricts_temperature(model_id):
+        # `B2941`: asked of the rule the chat itself uses, Kimi's included.
+        if not _omit_temperature(provider, model_id):
             payload["temperature"] = 0.0
         if _test_tools:
             payload["tools"] = _test_tools
 
+    # `B2941`. What the chat would do, or the test calls a model that answers
+    # broken: room for a model that reasons first (OpenAI answers 400 when five
+    # tokens end inside the reasoning), and a field the server names as not
+    # taken left out and asked again.
+    from src import model_request_rules as _rules
+    for _field in ("max_tokens", "max_completion_tokens"):
+        if _field in payload:
+            payload[_field] = _rules.with_reasoning_room(target_url, model_id, provider, payload[_field])
+    _rules.apply_learned(payload, target_url, model_id)
+
     try:
-        t0 = _time.time()
-        r = paced_http.post_sync(target_url, headers=h, json=payload, timeout=timeout, verify=llm_verify(),
-                                 follow_redirects=False)   # `B1022`
-        latency = round((_time.time() - t0) * 1000)
+        while True:
+            t0 = _time.time()
+            r = paced_http.post_sync(target_url, headers=h, json=payload, timeout=timeout, verify=llm_verify(),
+                                     follow_redirects=False)   # `B1022`
+            latency = round((_time.time() - t0) * 1000)
+            if r.is_success or not _rules.learn_from_refusal(target_url, model_id, r.status_code,
+                                                             r.text, payload):
+                break
+            _rules.apply_learned(payload, target_url, model_id)
         if r.is_success:
             return {"status": "ok", "latency_ms": latency}
         else:

@@ -7626,10 +7626,22 @@ async def _run_verifier_subagent(
     return VerifierVerdict("fail", issues=issues)
 
 
+# `B2941`. Two ways a provider answers 200 with no words in it, each with
+# something different to do about it; "empty response" said neither.
+_EMPTY_REPLY_REASONS = {
+    "content_filter": "The model declined to answer this. Try wording it differently, "
+                      "or switch to a different model.",
+    "length": "The model used its whole reply length on reasoning and never reached an answer. "
+              "Raise the reply length in the preset, lower the reasoning effort, or switch to a "
+              "different model.",
+}
+
+
 def _empty_response_fallback(
     full_response: str,
     round_reasoning: str,
     tool_events: list,
+    finish_reason: str = "",
 ) -> tuple:
     """Return (final_response, sse_chunk_or_none) for the end-of-loop empty-response guard.
 
@@ -7646,7 +7658,8 @@ def _empty_response_fallback(
         return full_response, None
     if round_reasoning.strip():
         return round_reasoning, None
-    _error_msg = "The model returned an empty response. Please try again or switch to a different model."
+    _error_msg = _EMPTY_REPLY_REASONS.get(
+        finish_reason, "The model returned an empty response. Please try again or switch to a different model.")
     return _error_msg, f'data: {json.dumps({"delta": _error_msg})}\n\n'
 
 
@@ -14225,7 +14238,7 @@ async def stream_agent_loop(
     # If the response is completely empty and no tools were executed,
     # yield a fallback message so the user is not left hanging.
     full_response, _fallback_chunk = _empty_response_fallback(
-        full_response, round_reasoning, tool_events
+        full_response, round_reasoning, tool_events, _round_finish_reason
     )
     if _fallback_chunk:
         yield _fallback_chunk
