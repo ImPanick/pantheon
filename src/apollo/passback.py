@@ -140,29 +140,30 @@ def talk_of(db, owner: str, session_id: Optional[str], *, agent_id: str = "", na
 
 # ── the reading that costs nothing ──────────────────────────────────────────
 
+#: Read on `_plain` words, so no part of it can run away on a strange message.
 _ABOUT_APOLLO = re.compile(r"""(?imx)
-  \b(?:wrong|other|another)\s+(?:chat|window|thread|tab|box|place)\b
-| \bmeant\s+(?:for|to)\b | \bnot\s+(?:meant\s+)?for\s+you\b | \bpass\s+(?:it|this|that)\s+(?:on|back|along)\b
+  \b(?:wrong|other|another)\s(?:chat|window|thread|tab|box|place)\b
+| \bmeant\s(?:for|to)\b | \bnot\s(?:meant\s)?for\syou\b | \bpass\s(?:it|this|that)\s(?:on|back|along)\b
 # who does the work
 | \b(?:agents?|leads?|teammates?|colleagues?|workers?|helpers?|team|crew|fleet|staff|everybody|everyone|anybody|anyone|somebody|someone|whoever)\b
-| \bwho(?:'s|\s+is|\s+else)?\s+(?:\w+ing|on)\b
-| \b(?:delegat|assign|reassign|coordinat|orchestrat|supervis|hir(?:e|ing)\b|summon|spawn|spin\s+up|task\s+out|farm\s+out|split|divvy|hand\s+\S+(?:\s+\S+)?\s+(?:to|over|off)|put\s+\S+\s+on\b)
+| \bwho(?:'s|\sis|\selse)?\s(?:\w{1,40}ing|on)\b
+| \b(?:delegat|assign|reassign|coordinat|orchestrat|supervis|hir(?:e|ing)\b|summon|spawn|spin\sup|task\sout|farm\sout|split|divvy|hand\s\S{1,60}(?:\s\S{1,60})?\s(?:to|over|off)|put\s\S{1,60}\son\b)
 # the work as a whole
-| \b(?:goals?|projects?|priorit\w*|reprioriti\w*|order\s+of|on\s+hold|hold\s+off|paus\w*|resum\w*|cancel\w*|drop|stop|halt|postpone\w*)\b
-| \b(?:everything|overall|across|as\s+a\s+whole|all\s+(?:of\s+)?(?:my|our)|comes?\s+first|other\s+(?:one|ones|things?|tasks?|work|stuff))\b
-| \bwhere\s+(?:are|do)\s+we\b | \bhow\s+(?:are|is)\s+(?:things|it\s+all|we)\b | \bwhat\s+else\b
-| \bwhat(?:'s|\s+is|\s+are)?\s+(?:still\s+)?(?:next|open|left|new|going\s+on|on\s+(?:my|the|your)\s+(?:plate|list))\b
-| \b(?:status|progress|rundown|overview|waiting|stuck|pending|approv\w*)\b
-| \b(?:new|separate(?:ly)?|another|different|second|own)\s+(?:goal|task|project|job|space|thing|plan)\b
+| \b(?:goals?|projects?|priorit\w{0,40}|reprioriti\w{0,40}|order\sof|on\shold|hold\soff|paus\w{0,40}|resum\w{0,40}|cancel\w{0,40}|drop|stop|halt|postpone\w{0,40})\b
+| \b(?:everything|overall|across|as\sa\swhole|all\s(?:of\s)?(?:my|our)|comes?\sfirst|other\s(?:one|ones|things?|tasks?|work|stuff))\b
+| \bwhere\s(?:are|do)\swe\b | \bhow\s(?:are|is)\s(?:things|it\sall|we)\b | \bwhat\selse\b
+| \bwhat(?:'s|\sis|\sare)?\s(?:still\s)?(?:next|open|left|new|going\son|on\s(?:my|the|your)\s(?:plate|list))\b
+| \b(?:status|progress|rundown|overview|waiting|stuck|pending|approv\w{0,40})\b
+| \b(?:new|separate(?:ly)?|another|different|second|own)\s(?:goal|task|project|job|space|thing|plan)\b
 # a turn to something else
-| (?:^|[.!?;,]\s+|\b(?:and|please|can\s+(?:you|we)|could\s+(?:you|we)|let's)\s+) (?:also|meanwhile|by\s+the\s+way|btw|while\s+you'?re\s+at\s+it|start|launch|begin|kick\s+off|set\s+up)\b
+| (?:^|[.!?;,]\s|\b(?:and|please|can\s(?:you|we)|could\s(?:you|we)|let's)\s) (?:also|meanwhile|by\sthe\sway|btw|while\syou'?re\sat\sit|start|launch|begin|kick\soff|set\sup)\b
 # what Apollo keeps for the person
-| \b(?:remind\w*|remember|forget|from\s+now\s+on|always|never|brief(?:ing)?s?|check[\s-]?ins?|quiet\s+hours|notebook|budgets?|spaces?|boards?|schedul\w*|every\s+(?:day|week|month|morning|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b
+| \b(?:remind\w{0,40}|remember|forget|from\snow\son|always|never|brief(?:ing)?s?|check[\s-]?ins?|quiet\shours|notebook|budgets?|spaces?|boards?|schedul\w{0,40}|every\s(?:day|week|month|morning|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b
 """)
 #: What is Apollo's to run, by its own name. A message that names one of these,
 #: or Apollo, says what it is about.
-_APOLLOS_OWN = re.compile(r"(?i)\b(?:agents|(?:another|other|new|second|different)\s+agent|every\s+agent|goals?|projects|"
-                          r"new\s+project|briefings?|reminders?|check-?ins|quiet\s+hours|wrong\s+(?:chat|window|thread))\b"
+_APOLLOS_OWN = re.compile(r"(?i)\b(?:agents|(?:another|other|new|second|different)\sagent|every\sagent|goals?|projects|"
+                          r"new\sproject|briefings?|reminders?|check-?ins|quiet\shours|wrong\s(?:chat|window|thread))\b"
                           r"|\breprioriti")
 #: A few of the commonest English words. A longer message with none of them is
 #: in another language, which the list above can't read.
@@ -188,6 +189,13 @@ def own_words(message: Any) -> str:
                      if not (line.lstrip().startswith(">") or line.startswith(("    ", "\t")))).strip()
 
 
+def _plain(words: str) -> str:
+    """One space between words, no empty lines, and no more of a word than a
+    word can be: what the lists above are read on."""
+    lines = (" ".join(w[:80] for w in line.split()) for line in words.split("\n"))
+    return "\n".join(line for line in lines if line)
+
+
 def _names(name: Any = None) -> List[str]:
     return [n for n in dict.fromkeys((APOLLO_NAME, " ".join(str(name or "").split()))) if n]
 
@@ -210,10 +218,11 @@ def may_be_for_apollo(words: Any, name: Any = None) -> bool:
     text = own_words(words)
     if not text:
         return False
-    if names_apollo(text, name) or _ABOUT_APOLLO.search(text):
-        return True
     count = len(text.split())
-    return count >= LONG_WORDS or (count >= 5 and not _ENGLISH.search(text))
+    if count >= LONG_WORDS or names_apollo(text, name):
+        return True
+    text = _plain(text)
+    return bool(_ABOUT_APOLLO.search(text)) or (count >= 5 and not _ENGLISH.search(text))
 
 
 # ── the looks ───────────────────────────────────────────────────────────
@@ -333,7 +342,7 @@ async def judge(ask: Ask, talk: Talk, words: Any, *, name: Any = None,
         if verdict == FOR_APOLLO and names_apollo(said, name) and not speaks_to_apollo(words, name):
             if _word(await ask(named_messages(talk, words)), ("calls", "mentions")) != "calls":
                 return UNSURE
-        elif verdict == FOR_APOLLO and not (names_apollo(said, name) or _APOLLOS_OWN.search(said)):
+        elif verdict == FOR_APOLLO and not (names_apollo(said, name) or _APOLLOS_OWN.search(_plain(said))):
             # Both say it is Apollo's, and it names neither Apollo nor anything
             # Apollo runs: a loose remark ("someone should look at the
             # printer") reads that way too.
