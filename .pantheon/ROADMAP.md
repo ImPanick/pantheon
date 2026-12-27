@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2142 | 78 | 0 | **1896** |
-| **Total** | | **2637** | **95** | **3** | **2371** |
+| Backlog | Bugs and hardening found in flight | 2160 | 78 | 0 | **1914** |
+| **Total** | | **2655** | **95** | **3** | **2389** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Eight branches, joined and run once (2026-12-27)
+
+**2655 tracked, 2389 done.** `B2940`–`B3066`, each branch's own entry below. They waited for the same merge, and touch the same pages, approvals and host commands, so they were joined and the whole suite ran once on the result.
 
 ### What the project says about itself, checked (2026-12-26)
 
