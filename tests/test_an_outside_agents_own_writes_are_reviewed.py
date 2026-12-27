@@ -349,3 +349,32 @@ def test_what_cannot_be_listed_is_not_recorded_and_is_listed_later(code):   # no
         code_pending.note_agent_writes = real
     _finish(root, a)
     assert "app.py" in _listed(code, root)
+
+
+def test_two_first_marks_of_a_project_wait_for_each_other(tmp_path):
+    """Two agents started together on a new project: the second found the shadow
+    repository half set up, its first mark failed, and nothing it wrote in that
+    message was reviewed."""
+    import asyncio
+    import subprocess
+
+    from src import code_checkpoints as C
+    root, home = tmp_path / "p", tmp_path / "home"
+    root.mkdir(), home.mkdir()
+    (root / "app.py").write_text(APP)
+    busy = []
+
+    class Client:
+        async def exec(self, account, command, *, cwd=None, stdin=None, **_):
+            busy.append(1)
+            assert len(busy) == 1, "one command at a time in a project's shadow repository"
+            await asyncio.sleep(0.02)
+            got = await asyncio.to_thread(subprocess.run, ["bash", "-c", command], cwd=cwd, text=True,
+                                          input=stdin, capture_output=True)
+            busy.pop()
+            return {"stdout": got.stdout, "stderr": got.stderr, "exit_code": got.returncode}
+
+    async def go():
+        return await asyncio.gather(*[C.checkpoint(Client(), "ann", str(home), str(root), when="before", force=True)
+                                      for _ in range(3)])
+    assert len({row["id"] for row in asyncio.run(go())}) == 3

@@ -433,7 +433,7 @@ html.cockpit .sidebar .session-item .session-menu-btn { opacity: 0; width: 24px 
 html.cockpit .sidebar .session-item:hover .session-menu-btn, html.cockpit .sidebar .session-item:focus-within .session-menu-btn { opacity: 1; }
 /* the drawer shows what belongs to the destination you are on; on a desktop the
    rail already holds every tool. A phone has no rail, so its drawer keeps them. */
-@media (min-width: 769px) { html.cockpit #tools-section, html.cockpit #doors-list { display: none !important; } }
+@media (min-width: 769px) { html.cockpit #tools-section, html.cockpit .doors-list { display: none !important; } }
 html.cockpit #email-section { order: 3; }
 /* Boards in the drawer (`B2465`, `boardsSidebar.js`): out of the Tools and
    above the chats, so a board is one press away from anywhere. Each row is a

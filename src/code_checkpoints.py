@@ -162,8 +162,7 @@ async def checkpoint(client, account: str, home: str, project: str, *, when: str
     from src import code_acp
     if not noted and when != "after":
         await code_acp.settle(account, project)
-    gdir = await _ensure(client, account, home, project)
-    g = _git(gdir, project)
+    g = _git(git_dir(home, project), project)
     body = (f"{_clean(when, 20)}: {_clean(tool, 60) or 'checkpoint'}\n\n"
             f"Pantheon-Session: {_clean(session, 120)}\n"
             f"Pantheon-Message: {_clean(message, 40)}\n"
@@ -177,6 +176,7 @@ async def checkpoint(client, account: str, home: str, project: str, *, when: str
                         for p in only)
     added: List[str] = []
     async with _one_at_a_time(account, project):
+        await _ensure(client, account, home, project)   # two first marks at once set it up halfway
         # Asked here and not before the wait: one may have started meanwhile.
         worker = (code_acp.at_work_in(account, project)
                   if writes is None and only is None and when not in ("after", "person") else None)
