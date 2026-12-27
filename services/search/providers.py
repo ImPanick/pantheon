@@ -175,7 +175,7 @@ _NEWS_HINTS = NEWS_TERMS
 # does (`services/search/engines.py`). Naming them is a choice about who sees
 # the query, so a search with none that this SearXNG has is refused in words
 # rather than sent to all of its engines.
-_GENERAL_ENGINES = os.environ.get("SEARXNG_GENERAL_ENGINES", "bing,mojeek,presearch")
+_GENERAL_ENGINES = os.environ.get("SEARXNG_GENERAL_ENGINES", "google cse,duckduckgo")
 
 
 def _general_engines() -> List[str]:

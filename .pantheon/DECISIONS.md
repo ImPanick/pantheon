@@ -5119,3 +5119,24 @@ Sending the context would find better pages and would hand a conversation to whi
 ### What stays
 
 Which outside engines are asked is still the operator's choice, and a search with none of them left is refused, not widened.
+
+---
+
+## D-2026-12-26-05 — A fresh install's searches go to Google and DuckDuckGo
+
+*Row `B3080`. The owner, 2026-12-26, asked which engines Pantheon should send searches to: "Google and DuckDuckGo".*
+
+**Decided:** the stock list is `google cse,duckduckgo`. It is a default and nothing more: a list set in Settings → Search or in `SEARXNG_GENERAL_ENGINES` stands as it was set.
+
+### Why
+
+Of `bing,mojeek,presearch`, SearXNG still has Bing. Two engines that do not share a block list mean one can answer while the other refuses. Both were already receiving these searches through the leak `B3080` closed, so nobody new sees them.
+
+### What was weighed
+
+- **DuckDuckGo alone.** Google sees nothing, and a self-hosted SearXNG that DuckDuckGo blocks has no search at all.
+- **Bing alone.** What was left of the old list, and the weakest results.
+
+### What stays
+
+`P16-10`: a search goes to the engines named and to no others, and one they all refuse says so and is not widened.

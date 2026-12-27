@@ -1614,7 +1614,7 @@ Key settings:
 | `SEARXNG_INSTANCE` | `http://localhost:8080` | SearXNG URL. Docker overrides this to `http://searxng:8080`. |
 | `SEARXNG_HOST_PORT` | `8080` | Docker Compose host port for the bundled SearXNG, on loopback. Change it when 8080 is taken, for example by llama-server's default, and recreate the stack. The app keeps reaching SearXNG at `http://searxng:8080` inside the compose network; a native install using this SearXNG sets `SEARXNG_INSTANCE` to the new port. |
 | `SEARXNG_SECRET` | generated on first Docker boot | Optional SearXNG cookie/CSRF secret. Leave blank unless you need to pin it. |
-| `SEARXNG_GENERAL_ENGINES` | `bing,mojeek,presearch` | Which engines general queries are sent to. See **What self-hosted search does and does not mean** below. |
+| `SEARXNG_GENERAL_ENGINES` | `google cse,duckduckgo` | Which engines general queries are sent to. See **What self-hosted search does and does not mean** below. |
 | `SEARXNG_WIDEN_ENGINES` | `0` | Allow a failed search to retry with the instance's *default* engines. Off — see below. |
 | `APP_BIND` | `127.0.0.1` | Docker Compose host bind address for the web UI. Use `0.0.0.0` only for intentional LAN/reverse-proxy access. |
 | `APP_PORT` | `7000` | Docker Compose host port for the web UI. |
@@ -2726,12 +2726,14 @@ directly. What you do not gain is queries that stay on your network. They
 cannot; there would be nothing to search.
 
 **Which engines see your queries is a choice, and it is yours.**
-`SEARXNG_GENERAL_ENGINES` pins the list. It ships as `bing,mojeek,presearch`
-because on a fresh instance the usual defaults are rate-limited or
-CAPTCHA-blocked and return nothing — not because those three are more private.
-Set it to whatever you are comfortable with; Mojeek and Presearch have their
-own indexes, and an instance pinned to those two queries no large ad network at
-all, at the cost of thinner results.
+`SEARXNG_GENERAL_ENGINES` pins the list. It ships as `google cse,duckduckgo`,
+which is Google and DuckDuckGo: **both see every web search Pantheon makes**,
+from your server's address, with no account or cookie. They are the default
+because they find the most and one can cover while the other blocks you, not
+because they are private (`D-2026-12-26-05`). Until 2026-12-26 it shipped as
+`bing,mojeek,presearch`; Mojeek and Presearch are no longer in SearXNG, and a
+list you set yourself is left as you set it. Name `duckduckgo` alone to keep
+Google out, at the cost of more searches being refused.
 
 **Pick them in Settings → Search → Engines.** Each engine there says what it
 answered last: results, nothing, a CAPTCHA, too many requests, or that this
