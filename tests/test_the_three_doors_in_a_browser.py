@@ -125,7 +125,12 @@ finish(async () => {
   await kind('workflow');
   await page.fill('.task-more-field input', 'Morning summary');
   await page.click('.task-form-more .memory-toolbar-btn.active');
-  await page.waitForSelector('#workbench-modal:not(.hidden) .wf-room', { timeout: 20000 });
+  await page.waitForSelector('#workbench-modal:not(.hidden) .wf-room', { timeout: 20000 }).catch(async (e) => {
+    out.stuck = await page.evaluate(() => ({ said: [...document.querySelectorAll('.task-more-say, .toast, #toast')].map((n) => n.textContent),
+      bench: document.querySelector('#workbench-modal')?.className, room: document.querySelector('#workbench-room')?.className,
+      open: [...document.querySelectorAll('.modal:not(.hidden)')].map((n) => n.id) }));
+    throw e;
+  });
   await page.waitForTimeout(1200);
   out.workflows = (await api(page, '/api/workflows')).workflows.map((w) => w.name);
   await shot(page, 'workbench');
@@ -177,7 +182,7 @@ def _drive(body, world, tmp):  # noqa: F811
     env = dict(os.environ, NODE_PATH=os.pathsep.join(p for p in (str(ROOT / "node_modules"), os.environ.get("NODE_PATH", "")) if p),
                NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
     got = subprocess.run([BROWSER_NODE, str(script), world["url"], "", SHOTS], capture_output=True, text=True, timeout=240, env=env)
-    assert got.returncode == 0, got.stderr[-3000:]
+    assert got.returncode == 0, f"{got.stderr[:1800]}\n…\n{got.stderr[-2500:]}"
     return json.loads(got.stdout)
 
 
