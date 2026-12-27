@@ -697,6 +697,11 @@ def _argv(host: Dict[str, Any], tier: str, tmp: Path, line: str, kex: List[str])
     ] + ([line] if line else [])
 
 
+#: What `ssh` says of a connection that broke after it was open, and only then. It says
+#: nothing at all when what it ran there was ended by a signal.
+_CUT = re.compile(r"client_loop|connection to \S+ closed by remote host|read from remote host|not responding|packet_write|\A\s*\Z", re.I)
+
+
 def _say_failure(code: int, stderr: str, host: Dict[str, Any], tier: str = "diag") -> str:
     said = stderr.strip()
     low = said.lower()
@@ -800,7 +805,9 @@ async def run(host: Dict[str, Any], tier: str, line: str, *, timeout: float = RU
     stderr = err.decode(errors="replace")
     code = proc.returncode
     if code == 255:
-        return {"error": _say_failure(code, stderr, host, tier), "exit_code": 1}
+        # Cut off once it was signed in, the line may have run there.
+        return {"error": _say_failure(code, stderr, host, tier), "exit_code": 1,
+                **({"unknown": True} if tier != "diag" and _CUT.search(stderr) else {})}
     if tier in TIERS:
         try:
             answer = json.loads(stdout.strip().splitlines()[-1]) if stdout.strip() else {}
@@ -813,7 +820,8 @@ async def run(host: Dict[str, Any], tier: str, line: str, *, timeout: float = RU
             return answer
         what = "the diagnose table" if tier == "diag" else "the change gate"
         return {"error": f"“{host['name']}” did not answer as {what} does; run its setup script there "
-                         "again.", "exit_code": 1}
+                         "again.", "exit_code": 1,
+                **({"unknown": True} if tier != "diag" and code > 128 else {})}       # its gate was ended while it worked
     return {"exit_code": code, "output": _truncate(stdout), "stderr": _truncate(stderr)}
 
 
@@ -880,6 +888,53 @@ fi
 """
 
 
+#: What a host runs as each change account when it starts: a timer that waited to put a
+#: change back ended with the machine, and what it was for is still in its file. The
+#: clock may be wrong this early, so none waits longer than the longest there is.
+RESUME = f"""import importlib.machinery, importlib.util, json, threading, time
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader("pantheon_change", "{CHANGE_COMMAND}")
+gate = importlib.util.module_from_spec(importlib.util.spec_from_loader("pantheon_change", loader))
+loader.exec_module(gate)
+for armed in (Path.home() / gate.GUARD_DIR).glob("*.armed"):
+    try:
+        ask = json.loads(armed.read_text())
+        if ask["until"] > time.time() + gate.GUARD_SECONDS[1]:
+            armed.write_text(json.dumps({{**ask, "until": time.time() + gate.GUARD_SECONDS[1]}}))
+    except (OSError, ValueError, KeyError, TypeError):
+        continue        # half written: its change never ran
+gate.resume()
+for waiting in threading.enumerate():
+    if waiting is not threading.current_thread():
+        waiting.join()
+"""
+
+
+def _resume_lines(accounts: Tuple[str, ...]) -> str:
+    """The way back of a change survives a restart of the machine in the middle of it."""
+    return f"""cat > /usr/local/lib/pantheon/resume.py <<'PANTHEON_LIB_END'
+{RESUME}PANTHEON_LIB_END
+chmod 0644 /usr/local/lib/pantheon/resume.py
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  cat > /etc/systemd/system/pantheon-resume@.service <<'PANTHEON_UNIT_END'
+[Unit]
+Description=Put back a change Pantheon (%i) could not confirm before this machine restarted
+After=network.target
+[Service]
+User=%i
+ExecStart=/usr/bin/env python3 -I /usr/local/lib/pantheon/resume.py
+[Install]
+WantedBy=multi-user.target
+PANTHEON_UNIT_END
+  systemctl daemon-reload
+  systemctl enable {' '.join(f'pantheon-resume@{who}.service' for who in accounts)}
+else
+  install -d -m 0755 /etc/cron.d
+  printf '%s\\n' {' '.join(f"'@reboot {who} /usr/bin/env python3 -I /usr/local/lib/pantheon/resume.py'" for who in accounts)} > /etc/cron.d/pantheon-resume
+fi
+"""
+
+
 def _gate_lines() -> str:
     """The change gate and its guard, as this Pantheon has them."""
     guard_src, change_src = _source("guard.py"), _source("change.py")
@@ -924,7 +979,7 @@ PANTHEON_SUDO_END
 chmod 0440 /etc/sudoers.d/pantheon-change.tmp
 if command -v visudo >/dev/null 2>&1; then visudo -cf /etc/sudoers.d/pantheon-change.tmp; fi
 mv /etc/sudoers.d/pantheon-change.tmp /etc/sudoers.d/pantheon-change
-{_jobs_stay((user, ROOT_USER) if root else (user,))}rm -f /etc/pantheon/once/*.json /etc/sudoers.d/{ONCE_USER} /etc/ssh/pantheon/principals/{ONCE_USER}
+{_jobs_stay((user, ROOT_USER) if root else (user,))}{_resume_lines((user, ROOT_USER) if root else (user,))}rm -f /etc/pantheon/once/*.json /etc/sudoers.d/{ONCE_USER} /etc/ssh/pantheon/principals/{ONCE_USER}
 """
 
 
@@ -944,7 +999,7 @@ if [ -e /etc/pantheon/hold ]; then
   exit 96
 fi
 
-{_gate_lines()}{_jobs_stay([login(host, 'change')] + ([ROOT_USER] if any_root(host) else []) + ([ONCE_USER] if commands else []))}"""
+{_gate_lines()}{_jobs_stay([login(host, 'change')] + ([ROOT_USER] if any_root(host) else []) + ([ONCE_USER] if commands else []))}{_resume_lines(tuple([login(host, 'change')] + ([ROOT_USER] if any_root(host) else []) + ([ONCE_USER] if commands else [])))}"""
     if not commands:
         return head
     if not re.fullmatch(r"[0-9a-f]{32}", plan):
@@ -1045,6 +1100,7 @@ def tailscale_setup_script(host: Dict[str, Any]) -> str:
 #    sudoers drop-in listing what it may run as root{_root_words(host)}
 #  - where this machine ends what a login started once it closes (logind), leaves
 #    the jobs of these accounts to run to their end
+#  - after a restart, puts back a change that Pantheon had not confirmed
 #  - the tailnet policy decides that Pantheon (tag:pantheon) may log in as
 #    {user} here; this script does not touch sshd or Tailscale
 set -eu
@@ -1089,6 +1145,7 @@ def setup_script(host: Dict[str, Any], origin: str) -> str:
 #    only what /etc/sudoers.d/pantheon-change lists{_root_words(host)}
 #  - where this machine ends what a login started once it closes (logind), leaves
 #    the jobs of these accounts to run to their end
+#  - after a restart, puts back a change that Pantheon had not confirmed
 #  - installs the revocation list, and a timer that fetches it every 5 minutes
 set -eu
 umask 022
@@ -1127,7 +1184,7 @@ else
 fi
 PANTHEON_KRL_END
 chmod 0700 /usr/local/sbin/pantheon-krl
-if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   cat > /etc/systemd/system/pantheon-krl.service <<'PANTHEON_UNIT_END'
 [Unit]
 Description=Fetch Pantheon's SSH revocation list
@@ -1147,6 +1204,7 @@ PANTHEON_TIMER_END
   systemctl daemon-reload
   systemctl enable --now pantheon-krl.timer
 else
+  install -d -m 0755 /etc/cron.d
   echo '*/5 * * * * root /usr/local/sbin/pantheon-krl' > /etc/cron.d/pantheon-krl
 fi
 

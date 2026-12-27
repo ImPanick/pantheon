@@ -487,10 +487,10 @@ def projects_root(owner: Optional[str] = None, create: bool = True) -> str:
     name the workstation gives the same person's folder under `/projects`, read
     from the one place both sides read it. The owner, 2026-10-22: *"per-user
     scoped and instanced. No overlaps."*"""
-    from src.workstation_access import workstation_owner
+    from src.workstation_access import machine_owner
     from workstation import protocol as _wp
     root = os.path.join(projects_base(create=create),
-                        _wp.project_folder(workstation_owner(owner)))
+                        _wp.project_folder(machine_owner(owner)))
     if create:
         try:
             os.makedirs(root, exist_ok=True)
@@ -1424,6 +1424,15 @@ async def execute_tool_block(
 
     approval_claimed = False
     if isinstance(security_context, ToolRunSecurityContext):
+        # The name this run carries may be another person's by now.
+        ended = security_context.runs_for.ended() if security_context.runs_for else None
+        if ended:
+            return _refused(
+                block,
+                {"error": ended, "exit_code": 1, "blocked": True, "policy": "not_available"},
+                session_id=session_id,
+                owner=None,
+            )
         # `B2328`. A deny rule the person wrote is not a question, so no
         # approval — however it was minted — runs what it refuses.
         denied = security_context.denied_by_rule(

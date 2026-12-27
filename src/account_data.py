@@ -224,6 +224,17 @@ def _owned_json_rows(path: str, keys: List[str]) -> int:
     return sum(1 for r in rows if isinstance(r, dict) and str(r.get("owner") or "").strip().lower() in keys)
 
 
+def _memory_file_ids(keys: List[str]) -> List[str]:
+    from src.constants import MEMORY_FILE
+    try:
+        with open(MEMORY_FILE, encoding="utf-8") as fh:
+            rows = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    return [str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id")
+            and str(r.get("owner") or "").strip().lower() in keys] if isinstance(rows, list) else []
+
+
 def _research_files(keys: List[str]) -> List[Path]:
     from src.constants import DEEP_RESEARCH_DIR
     out = []
@@ -364,6 +375,11 @@ def erase_owner(app_state: Any, owner_keys: Iterable[str], *,
     if not keys:
         return {"erased": erased, "left": left}
 
+    picked = None
+    if workstation_owner:
+        from src.workstation_access import system_choice
+        picked = system_choice(workstation_owner)   # read before their preferences go
+
     # Chats first, through the thorough delete.
     try:
         from core.database import SessionLocal, Session as DbSession
@@ -392,6 +408,7 @@ def erase_owner(app_state: Any, owner_keys: Iterable[str], *,
             mids = [r[0] for r in db.query(Memory.id).filter(func.lower(Memory.owner).in_(keys)).all()]
         finally:
             db.close()
+        mids += _memory_file_ids(keys)
         if mids:
             from src.memory_vector import get_memory_vector_store
             store = get_memory_vector_store()
@@ -424,11 +441,16 @@ def erase_owner(app_state: Any, owner_keys: Iterable[str], *,
     except Exception as e:  # noqa: BLE001
         logger.info("Gallery file cleanup skipped for %s: %s", keys, e)
 
+    # Before the rows that say which mail accounts were theirs.
+    n = _erase_files_from_mail(keys)
+    if n:
+        erased["files from their mail"] = n
     erased.update(_erase_rows(keys))
     erased.update(_erase_files(app_state, keys))
 
     if workstation_owner:
-        result = _reset_workstation_home(workstation_owner)
+        _erase_phone(workstation_owner)
+        result = _reset_workstation_home(workstation_owner, picked=picked)
         if result is False:
             left.append("workstation home")
         elif result:
@@ -447,6 +469,30 @@ def erase_owner(app_state: Any, owner_keys: Iterable[str], *,
                 left.append(store)
     left.extend(_untold_uploads(app_state, keys))
     return {"erased": {k: v for k, v in erased.items() if v}, "left": left}
+
+
+def mail_accounts_of(name: str) -> List[str]:
+    from core.database import EmailAccount, SessionLocal
+    from sqlalchemy import func
+    db = SessionLocal()
+    try:
+        return [r[0] for r in db.query(EmailAccount.id).filter(func.lower(EmailAccount.owner) == name).all()]
+    finally:
+        db.close()
+
+
+def _erase_files_from_mail(keys: List[str]) -> int:
+    from src.named_stores import mail_folders
+    n = 0
+    for key in keys:
+        try:
+            for folder in mail_folders(key, mail_accounts_of(key)):
+                if os.path.isdir(folder):
+                    n += sum(len(files) for _r, _d, files in os.walk(folder))
+                    shutil.rmtree(folder)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Erasing the files of %s's mail failed: %s", key, e)
+    return n
 
 
 def _erase_rows(keys: List[str]) -> Dict[str, int]:
@@ -630,42 +676,62 @@ def _erase_uploads(app_state: Any, keys: List[str]) -> int:
             else:
                 kept[key] = info
         if removed:
-            handler._atomic_write_json(os.path.join(handler.upload_dir, "uploads.json"), kept)
+            handler._atomic_write_json(os.path.join(handler.upload_dir, "uploads.json"), kept, sync_backup=True)
     return removed
 
 
-def _reset_workstation_home(username: str):
+def _run_coroutine(coro) -> Any:
+    """Wait for *coro* here: from a worker thread of a running app, or none."""
+    import asyncio
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
+def _reset_workstation_home(username: str, *, picked: Optional[str] = None):
     """True when the home was reset, None when there is no workstation, False
     when there is one and the reset failed (the name then stays held, because
-    a new account with it would get the same home)."""
+    what the person had there is still there). Every system the stack runs keeps
+    homes of its own, so each is reset; only the one everybody has and the one
+    this person *picked* can hold the name."""
     try:
         from src import workstation_client as wc
         from src.workstation_access import account_of
+        from workstation.protocol import DEFAULT_SYSTEM
         if not wc.enabled():
             return None
-        client = wc.from_settings()
-        if client is None:
+        clients = {s: wc.from_settings(s) if s != DEFAULT_SYSTEM else wc.from_settings()
+                   for s in dict.fromkeys([DEFAULT_SYSTEM, *wc.systems_offered()])}
+        if clients[DEFAULT_SYSTEM] is None:
             return None
     except Exception:  # noqa: BLE001
         return None
-    try:
-        import asyncio
-        coro = client.reset(account_of(username))
+    done = True
+    for system, client in clients.items():
         try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            asyncio.run(coro)
-        else:
-            # Called from a worker thread of a running app: its own loop.
-            loop = asyncio.new_event_loop()
-            try:
-                loop.run_until_complete(coro)
-            finally:
-                loop.close()
-        return True
+            if client is not None:
+                _run_coroutine(client.reset(account_of(username)))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not reset the %s workstation home of %r: %s", system, username, e)
+            if system in (DEFAULT_SYSTEM, picked):
+                done = False
+    return done
+
+
+def _erase_phone(username: str) -> None:
+    """The person's own Android, where a service beside the desktops keeps one.
+    Nobody is led to it by the name (`core.auth.AuthManager.machine_of`), so a
+    service that can't be reached is said in the log and holds nothing."""
+    from src import phone_runtime
+    from src.workstation_access import account_of
+    if not phone_runtime.configured():
+        return
+    try:
+        _run_coroutine(phone_runtime.host_client().reset(account_of(username)))
     except Exception as e:  # noqa: BLE001
-        logger.warning("Could not reset the workstation home of %r: %s", username, e)
-        return False
+        logger.warning("The Android phone of %r was not erased: %s", username, e)
 
 
 # ── export ──────────────────────────────────────────────────────────────────

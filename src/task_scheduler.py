@@ -2115,6 +2115,24 @@ def _apollo_space_of_run(task_id: str | None) -> tuple:
         db.close()
 
 
+def _let_go_of_the_database(db, *rows) -> None:
+    """`B3106`. Give the connection back and keep what was read of `rows`.
+
+    A run asks the database for a moment at each end and works in between for
+    as long as it likes, and it held its connection all that while. Everyone's
+    housekeeping is on the same clock: with more runs than the pool has
+    connections, the next checkout waited on the event loop, and every page
+    with it. What is loaded stays as it was read, as it did before; the next
+    question takes a connection again."""
+    for row in rows:
+        getattr(row, "id", None)        # expired by the last commit: read whole, now
+    keep, db.expire_on_commit = db.expire_on_commit, False
+    try:
+        db.commit()
+    finally:
+        db.expire_on_commit = keep
+
+
 class TaskScheduler:
     def __init__(self, session_manager):
         self._session_manager = session_manager
@@ -2982,6 +3000,18 @@ class TaskScheduler:
         taken = len(self._pending_notifications) - len(keep)
         self._pending_notifications = keep
         return taken
+
+    def forget_owner(self, name: str) -> None:
+        """Nobody has this name now: what waited for them to collect goes, and
+        the next person of the name is given the built-in tasks as anyone is."""
+        self.pop_notifications(owner=name)
+        self._seeded_owners().discard(name)
+
+    def rename_notifications(self, old: str, new: str) -> None:
+        """What waits for *old* to collect waits for them under *new*."""
+        for note in self._pending_notifications:
+            if note.get("owner") == old:
+                note["owner"] = new
 
     def pop_notifications(self, owner: str = None) -> list:
         """Return and clear pending notifications.
@@ -4541,6 +4571,7 @@ class TaskScheduler:
                         return await coro
                     return await asyncio.wait_for(coro, timeout=_budget)
 
+                _let_go_of_the_database(db, task, run)
                 if task_type == "action":
                     node = await _bounded(self._execute_action(task, run_id=run_id))
                     # `P8-24`. `skipped` and `deferred` are raised here rather
@@ -6645,9 +6676,10 @@ class TaskScheduler:
             )
         except Exception as e:
             from src.apollo.watch import ModelStalled
-            if isinstance(e, ModelStalled):
-                # The goal's model stopped. A simple call to the same model
-                # would stop the same way, or answer for a run that did nothing.
+            if isinstance(e, ModelStalled) or (self._runs().get(run_id) or {}).get("goal_model"):
+                # The goal's model stopped, or the run broke under it. A simple
+                # call to the same model would stop the same way, or answer for
+                # a run that did nothing. The goal says that it stopped, and why.
                 raise
             logger.warning(f"Agent loop failed for task '{task.name}', falling back to simple call: {e}")
             from src.task_endpoint import task_llm_call_async
@@ -6753,6 +6785,7 @@ class TaskScheduler:
                 _apollo_runs.report_landed(db, task, run_id, result or "", checks=checks,
                                            endpoint_url=endpoint_url,
                                            steps=self.run_steps(run_id),
+                                           last=(self._runs().get(run_id) or {}).get("last_words"),
                                            post=self._post_to_apollo,
                                            start=lambda nxt, _rid=run_id: spawn_tracked(
                                                self._start_apollo_after(_rid, nxt)))
@@ -6776,6 +6809,22 @@ class TaskScheduler:
         characters a token. An estimate, and better than the nothing a goal's
         board read before."""
         return (int(live.get("prompt_chars") or 0) // 4, int(live.get("chars") or 0) // 4)
+
+    @staticmethod
+    def _goal_plan(hire_id) -> str | None:
+        """The plan the goal this hire leads was left with, while a step of it
+        is open. A plan that is all ticked is history: the next is its own."""
+        from core.database import SessionLocal
+        from src.apollo import progress as P, runs as _apollo_runs
+        db = SessionLocal()
+        try:
+            task = _apollo_runs.apollo_task_for_hire(db, hire_id)
+            return (P.checklist(db, task, P.PLAN_MAX) or None) if task is not None and P.left(db, task)[0] else None
+        except Exception:
+            logger.warning("Could not read the plan hire %s left", hire_id, exc_info=True)
+            return None
+        finally:
+            db.close()
 
     async def _note_apollo_run(self, slot, *, plan=None, tokens=None, endpoint_url=None) -> None:
         """Apollo. Tell a goal's board what its lead's run just did: the plan
@@ -7287,12 +7336,20 @@ class TaskScheduler:
             messages.append(trigger_context_msg)
         # `P22-09` / `P22-15`. A step's named-slot values and a followed skill,
         # each its own untrusted block, after what fired the run.
-        for extra in context_msgs or ():
-            if isinstance(extra, dict):
-                messages.append(extra)
-        messages.append({"role": "user", "content": user_content})
         _slot = self._runs().get(run_id) or {}
         _exact_approval = _slot.get("exact_approval")
+        for extra in context_msgs or ():
+            if isinstance(extra, dict):
+                _meta = extra.get("metadata") or {}
+                if _exact_approval is not None and run_id and _meta.get("written_in_run") == run_id:
+                    # What this run wrote itself before it stopped to ask. It
+                    # did not arrive since, and whether the run had read
+                    # anything from outside by then is on the approval. Taken
+                    # as new, it voided the yes: a goal's lead that wrote its
+                    # plan and then asked had its allowed command refused.
+                    extra = {**extra, "metadata": {**_meta, "tool_gate_untrusted": False}}
+                messages.append(extra)
+        messages.append({"role": "user", "content": user_content})
         _may_wait = bool(_slot.get("may_wait"))
         # `SLICE-CD-DESIGN` § 0.11 (`B1080`, reproduced by `integrate-c`
         # on P22-08). This was `workload="background"` for every run, and the
@@ -7350,6 +7407,11 @@ class TaskScheduler:
             # `B1372`. Kept in the loop's own suite plan, which this run's
             # tools now come from (`relevant_tools` is a hired agent's only).
             _loop_extra["pinned_tools"] = set(pinned_tools)
+        if _slot.get("goal_model"):
+            # Apollo. The plan its earlier run left open, so this run can't
+            # lose a step of it by writing a shorter one (`B1415`).
+            _loop_extra["held_plan"] = await asyncio.to_thread(
+                self._goal_plan, (_slot.get("agent") or {}).get("hire_id"))
         if _slot.get("workspace"):
             # `B1434`. A hired agent works in the folder its hire names.
             _loop_extra["workspace"] = _slot["workspace"]
@@ -7358,6 +7420,8 @@ class TaskScheduler:
         # when they are a sign-in, scoped to the task's owner.
         headers = _registered_endpoint_headers(endpoint_url, task.owner or None)
         full_text = ""
+        said_from = 0          # where what it said after its last call on the job begins
+        _slot.pop("last_words", None)
         tool_results = []
         approval_pause = None
         # Apollo. What a goal's board shows of this run while it goes: the
@@ -7557,6 +7621,10 @@ class TaskScheduler:
                                 # Tool results — capture summary so we have SOMETHING even
                                 # if the model never produces a final text response
                                 tool_summary = data.get("stdout") or data.get("output") or data.get("result") or ""
+                                if data.get("tool") != "update_plan":
+                                    # Words that lead up to a call are not what the
+                                    # run ends on; words around a ticked plan are.
+                                    said_from = len(full_text)
                                 # `B600`. This read `"error" if data.get("exit_code")
                                 # else "ok"`, and only the shell and python branches ever
                                 # set `exit_code` — so ~70 tools reported `ok` whatever
@@ -7683,6 +7751,11 @@ class TaskScheduler:
                 f"action. {detail} That action was not executed. Run this task "
                 "interactively to inspect and approve the action."
             )
+
+        # Apollo. What it ended on, for a goal to be judged by
+        # (`apollo.runs.report_landed`): kept before the summary below, which
+        # is not the run's own report, and read as the result is read.
+        _slot["last_words"] = full_text[said_from:]
 
         # Grace summarization — if the model exhausted rounds on tool calls
         # without producing a final text response, do one last LLM call

@@ -114,10 +114,10 @@ BASE_DIR: Optional[str] = None
 def root(owner: Optional[str], data_dir: Optional[str] = None) -> str:
     """Where this person's goal leads live: beside, never inside, their roster."""
     from src.constants import DATA_DIR
-    from src.workstation_access import workstation_owner
+    from src.workstation_access import machine_owner
     from workstation.protocol import project_folder
     base = os.path.join(data_dir, ROOT_NAME) if data_dir else (BASE_DIR or os.path.join(DATA_DIR, ROOT_NAME))
-    return os.path.join(base, project_folder(workstation_owner(owner)))
+    return os.path.join(base, project_folder(machine_owner(owner)))
 
 
 def lead_id(task_id: Any) -> str:

@@ -762,7 +762,7 @@ def test_the_gate_holds_net_admin_and_nothing_else_it_does_not_need():
     assert gate["cap_drop"] == ["ALL"] and sorted(gate["cap_add"]) == ["CHOWN", "NET_ADMIN"]
     assert not gate.get("privileged") and not gate.get("ports") and not gate.get("devices")
     assert gate.get("network_mode") in (None, ""), "the gate must own its namespace"
-    assert gate["networks"]["default"]["aliases"] == [P.DEFAULT_HOST]
+    assert gate["networks"]["machines"]["aliases"] == [P.DEFAULT_HOST]
     mounts = [(m["source"], m["target"]) for m in gate["volumes"]]
     assert mounts == [("workstation-net-pairing", P.DEFAULT_GATE_PAIRING_DIR)]
     assert gate.get("healthcheck", {}).get("test")

@@ -159,7 +159,9 @@ def test_worker_exposes_no_host_file_or_shell_routes(tmp_path,monkeypatch):
     thread=threading.Thread(target=worker.serve_forever,daemon=True);thread.start()
     token=(tmp_path/'token').read_text()
     try:
-        for action in ('exec','read','write','ensure','reset','config'):
+        # `reset` is answered since a closed account's phone is erased: it names
+        # an account and nothing of the host.
+        for action in ('exec','read','write','ensure','config'):
             url=f'http://127.0.0.1:{worker.server_port}/v1/users/pw-ada-12345678/'+action
             req=urllib.request.Request(url,data=b'{}',headers={'Authorization':'Bearer '+token})
             with pytest.raises(urllib.error.HTTPError) as error:urllib.request.urlopen(req)

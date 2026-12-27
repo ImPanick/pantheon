@@ -3086,6 +3086,9 @@ class ToolRunSecurityContext:
     # `D-2026-10-24-02`. A hired agent whose whole kit cannot read the
     # person's private data. False for every other run.
     hire_blind: bool = False
+    # The account this run started for (`src.owner_ids.RunsFor`), or None where
+    # nobody signed in. Every tool asks it before it runs.
+    runs_for: Any = None
     # `D-2026-10-29-01` §1 (`B1605`). The effects a hired agent's table sets
     # to *allow* — the third side of `hire_ask_effects` / `hire_never_effects`,
     # read only by `_allowed_hire_decision_for` — and whether the lift that

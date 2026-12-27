@@ -744,7 +744,13 @@ def _q(name: str) -> str:
 # the recipient is sent. A token from before this has no `.name` and keeps the
 # name it was staged with.
 
+#
+# Whose it is stands beside it too, as `<hex>.owner`: only that person sends,
+# schedules or removes it (`own_compose_uploads`), and `src/named_stores.py`
+# moves and erases it with their account. One staged before this has none.
+
 _COMPOSE_KEY_RE = re.compile(r"[0-9a-f]{32}")
+_COMPOSE_BESIDE = (".name", ".owner")
 
 
 def _compose_key(token: str) -> str:
@@ -753,9 +759,29 @@ def _compose_key(token: str) -> str:
     return key if _COMPOSE_KEY_RE.fullmatch(key) else ""
 
 
-def _compose_name_path(token: str) -> Path | None:
+def _compose_name_path(token: str, beside: str = ".name") -> Path | None:
     key = _compose_key(Path(str(token or "")).name)
-    return COMPOSE_UPLOADS_DIR / f"{key}.name" if key else None
+    return COMPOSE_UPLOADS_DIR / f"{key}{beside}" if key else None
+
+
+def own_compose_uploads(tokens, owner: str | None) -> list:
+    """Of *tokens*, the ones *owner* staged. Another person's is left out as one
+    that isn't there is, and so is a name that is not a staged file's."""
+    mine = []
+    for token in tokens or []:
+        name = Path(str(token or "")).name
+        if name.endswith(_COMPOSE_BESIDE) and _COMPOSE_KEY_RE.fullmatch(name.rsplit(".", 1)[0]):
+            continue
+        whose = _compose_name_path(name, ".owner")
+        try:
+            staged_by = whose.read_text(encoding="utf-8") if whose is not None else None
+        except FileNotFoundError:
+            staged_by = None
+        if staged_by is not None and staged_by != (owner or ""):
+            logger.warning("Attachment token not found: %s", name)
+            continue
+        mine.append(token)
+    return mine
 
 
 def _new_compose_token(raw_name, fallback: str = "attachment") -> tuple[str, str]:
@@ -767,12 +793,31 @@ def _new_compose_token(raw_name, fallback: str = "attachment") -> tuple[str, str
     return f"{_uuid.uuid4().hex}_{stored_name(shown, fallback)}", shown
 
 
-def _remember_compose_name(token: str, shown: str) -> None:
-    """Keep *shown* beside the staged file when its stored name is not it."""
+def _remember_compose_name(token: str, shown: str, owner: str | None) -> None:
+    """Keep whose the staged file is beside it, and *shown* when its stored
+    name is not it."""
+    whose = _compose_name_path(token, ".owner")
+    if whose is not None:
+        whose.write_text(owner or "", encoding="utf-8")
     path = _compose_name_path(token)
     if path is None or shown == Path(token).name.split("_", 1)[1]:
         return
     path.write_text(shown, encoding="utf-8")
+
+
+def drop_compose_upload(token: str) -> None:
+    """Remove a staged file with what is kept beside it."""
+    (COMPOSE_UPLOADS_DIR / Path(token).name).unlink(missing_ok=True)
+    for beside in _COMPOSE_BESIDE:
+        kept = _compose_name_path(token, beside)
+        if kept is not None:
+            kept.unlink(missing_ok=True)
+
+
+def staged_beside(marker: str) -> str:
+    """The token of the staged file that *marker*, kept beside it, is about."""
+    key = Path(marker).name.split(".", 1)[0]
+    return next((p.name for p in COMPOSE_UPLOADS_DIR.glob(f"{key}_*")), f"{key}_")
 
 
 def _compose_upload_name(safe_token: str) -> str:
@@ -827,10 +872,7 @@ def _cleanup_compose_uploads(tokens) -> None:
         return
     for token in tokens:
         try:
-            (COMPOSE_UPLOADS_DIR / Path(token).name).unlink(missing_ok=True)
-            kept = _compose_name_path(token)
-            if kept is not None:
-                kept.unlink(missing_ok=True)
+            drop_compose_upload(token)
         except Exception:
             pass
 

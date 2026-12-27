@@ -1136,6 +1136,7 @@ class AuthManager:
                 # stash.
                 "privileges": dict(ADMIN_PRIVILEGES) if is_admin else {},
             }
+            self._give_machine_locked(username, None)
             self._save()
         logger.info(f"Created user '{username}' (admin={is_admin})")
         return True
@@ -1203,6 +1204,7 @@ class AuthManager:
             logger.warning(f"Failed to revoke API tokens for deleted user '{username}'")
             return None
         avatar = ((self._config["users"][username] or {}).get("profile") or {}).get("avatar") or ""
+        self._retire_machine_locked(username)
         del self._config["users"][username]
         self._save()
         return avatar
@@ -1247,7 +1249,17 @@ class AuthManager:
                 return False
             if not self.users.get(requesting_user, {}).get("is_admin"):
                 return False
-            self._config.setdefault("users", {})[new_username] = self._config["users"].pop(old_username)
+            theirs = self._machine_under_locked(new_username, (self.users[old_username] or {}).get("id"))
+            if theirs or not (self.users[old_username] or {}).get("machine"):
+                self._retire_machine_locked(old_username)
+            row = self._config["users"].pop(old_username)
+            self._config.setdefault("users", {})[new_username] = row
+            if theirs:                       # they had this name before, and a machine
+                row.pop("machine", None)
+                if theirs != new_username:
+                    row["machine"] = theirs
+            elif not row.get("machine"):     # one of its own goes along
+                self._give_machine_locked(new_username, row.get("id"))
             self._save()
 
         renamed_sessions = 0
@@ -1279,6 +1291,62 @@ class AuthManager:
         if isinstance(row, dict) and _valid_account_id(row.get("id")):
             return row["id"]
         return None
+
+    # ------------------------------------------------------------------
+    # Whose machine is whose. A person's workstation account, machine, phone
+    # and folders are all called by a short digest of one word
+    # (`workstation.protocol.account_name`), and that word was the username:
+    # taken again after a deletion it named the earlier person's machine, and
+    # a second name could in principle share its digest. The word is still the
+    # username wherever that names nothing yet; otherwise the account gets one
+    # of its own, kept on its row.
+    # ------------------------------------------------------------------
+
+    def machine_of(self, username: Optional[str]) -> str:
+        """The word this person's machine is named from. For an account that is
+        gone, the one its machine had, so it can still be found and erased."""
+        name = (username or "").strip().lower()
+        row = self.users.get(name)
+        if isinstance(row, dict):
+            return row.get("machine") or name
+        gone = [m for m, was in self._former_machines().items() if was.get("name") == name]
+        return gone[-1] if gone else name
+
+    def _former_machines(self) -> Dict[str, Dict[str, Any]]:
+        kept = self._config.get("former_machines")
+        return kept if isinstance(kept, dict) else {}
+
+    def _retire_machine_locked(self, username: str) -> None:
+        machine = self.machine_of(username)
+        former = self._config.setdefault("former_machines", {})
+        former.pop(machine, None)    # the newest last, as `machine_of` reads it
+        former[machine] = {"name": username, "id": (self.users.get(username) or {}).get("id")}
+
+    def _machine_under_locked(self, username: str, account_id: Optional[str]) -> Optional[str]:
+        """The machine this account had when *username* was its name before."""
+        had = [m for m, was in self._former_machines().items()
+               if account_id and was.get("id") == account_id and was.get("name") == username]
+        return had[-1] if had else None
+
+    def _give_machine_locked(self, username: str, account_id: Optional[str]) -> None:
+        """Name *username*'s machine: after them, unless that names another
+        person's, or one a deleted account had. *account_id* is who is being
+        renamed, whose own earlier name may still name theirs."""
+        from workstation.protocol import account_name
+        words = [self.machine_of(n) for n in self.users if n != username]
+        words += [self.machine_of(n) for n, held in self.held_names.items()
+                  if not (account_id and held.get("id") == account_id)]
+        words += [m for m, was in self._former_machines().items()
+                  if not (account_id and was.get("id") == account_id)]
+        words += [str(d.get("username") or "") for d in self.deleted_accounts.values()]
+        taken = {account_name(w) for w in words if w}
+        row = self._config["users"][username]
+        row.pop("machine", None)
+        word = username
+        while account_name(word) in taken:
+            word = f"{username}-{uuid.uuid4().hex[:12]}"
+        if word != username:
+            row["machine"] = word
 
     def username_for_id(self, account_id: Optional[str]) -> Optional[str]:
         """The name the account with this id has now, or None."""

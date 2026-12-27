@@ -21,7 +21,8 @@ import logging
 import os
 import shutil
 import sqlite3
-from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 
 from core.shared_store import holding as hold_file
 
@@ -106,6 +107,46 @@ def _folders(key: str) -> List[Tuple[str, str]]:
             ("projects folder", projects_root(key, create=False))]
 
 
+def _staged_for_mail(key: str) -> List[str]:
+    """Where each file this person staged for a mail says whose it is."""
+    from routes.email_helpers import COMPOSE_UPLOADS_DIR
+    found = []
+    for path in COMPOSE_UPLOADS_DIR.glob("*.owner"):
+        try:
+            if path.read_text(encoding="utf-8").strip().lower() == key:
+                found.append(str(path))
+        except OSError as e:
+            logger.debug("%s could not be read: %s", path, e)
+    return found
+
+
+def _reminders_file(key: str) -> str:
+    """What was noted of the reminders sent to this person
+    (`src.builtin_actions.action_ping_notes`)."""
+    from src.constants import DATA_DIR
+    word = "".join(c if (c.isalnum() or c in "-_.@") else "_" for c in key)
+    return os.path.join(DATA_DIR, f"note_pings_{word}.json")
+
+
+def mail_folders(key: str, account_ids: Iterable[str]) -> List[str]:
+    """The folders the files of this person's mail are taken out into. Their
+    names are digests, so the accounts say which are theirs."""
+    from routes.email_helpers import ATTACHMENTS_DIR
+    from src.mail_attachment_paths import attachment_scope_dir
+    return [str(attachment_scope_dir(ATTACHMENTS_DIR, "-", "-", owner=key, account_id=a).parent)
+            for a in ["", *account_ids]]
+
+
+def move_mail_folders(old: str, new: str, account_ids: Iterable[str]) -> None:
+    ids = list(account_ids)
+    for was, now in zip(mail_folders(old, ids), mail_folders(new, ids)):
+        try:
+            if os.path.isdir(was) and not os.path.exists(now):
+                os.rename(was, now)
+        except OSError as e:
+            logger.warning("Failed to move the files of %s's mail to %s: %s", old, new, e)
+
+
 def _holds_something(folder: str) -> bool:
     return any(files for _r, _d, files in os.walk(folder))
 
@@ -137,6 +178,10 @@ def holding(keys: List[str]) -> List[str]:
     for key in keys:
         found.extend(label for label, folder in _folders(key)
                      if label not in found and _holds_something(folder))
+        if _staged_for_mail(key):
+            found.append("files staged for a mail")
+        if os.path.exists(_reminders_file(key)):
+            found.append("reminders sent")
     return found
 
 
@@ -172,6 +217,19 @@ def erase(keys: List[str]) -> Dict[str, int]:
     except sqlite3.Error as e:
         logger.warning("Erasing mail for %s failed: %s", keys, e)
     for key in keys:
+        from routes.email_helpers import drop_compose_upload, staged_beside
+        for marker in _staged_for_mail(key):
+            try:
+                drop_compose_upload(staged_beside(marker))
+                out["files staged for a mail"] = out.get("files staged for a mail", 0) + 1
+            except OSError as e:
+                logger.warning("Could not remove a file %s staged for a mail: %s", key, e)
+        try:
+            os.remove(_reminders_file(key))
+        except FileNotFoundError:
+            pass    # none was ever sent
+        except OSError as e:
+            logger.warning("Could not remove what was noted of %s's reminders: %s", key, e)
         for label, folder in _folders(key):
             if not os.path.isdir(folder):
                 continue
@@ -217,6 +275,13 @@ def rename(old: str, new: str) -> None:
                 conn.close()
     except sqlite3.Error as e:
         logger.warning("Failed to move mail from %s to %s: %s", old, new, e)
+    try:
+        for marker in _staged_for_mail(old):
+            Path(marker).write_text(new, encoding="utf-8")
+        if os.path.exists(_reminders_file(old)):
+            os.replace(_reminders_file(old), _reminders_file(new))
+    except OSError as e:
+        logger.warning("Failed to move the files %s staged for mail, or their reminders, to %s: %s", old, new, e)
     for (label, was), (_, now) in zip(_folders(old), _folders(new)):
         if label == "projects folder" and workstation_enabled():
             continue    # it belongs to the old workstation account, as the home does
@@ -229,4 +294,4 @@ def rename(old: str, new: str) -> None:
             logger.warning("Failed to move the %s of %s to %s: %s", label, old, new, e)
 
 
-__all__ = ["erase", "holding", "rename"]
+__all__ = ["erase", "holding", "mail_folders", "move_mail_folders", "rename"]

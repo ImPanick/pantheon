@@ -86,9 +86,11 @@ def test_the_call_site_uses_the_named_predicate():
     Source text, with the limits `B38` established — it cannot tell whether the
     name resolves, which is what `test_agent_loop_names_resolve.py` is for. What
     it can do is stop the two Ollama terms being pasted back in, which is the
-    exact edit that caused this."""
+    exact edit that caused this. The other place the short form is sent, a
+    route with both channels on a narrow window, never claims to be the only
+    channel (`test_a_first_message_is_light.py` drives both)."""
     src = SOURCE.read_text(encoding="utf-8")
-    assert "compact=_compact_prompt_applies(is_api)," in src
+    assert "_prompted(_compact_prompt_applies(is_api))" in src
     assert "compact=is_api or is_native_ollama or is_ollama_compat," not in src
 
 

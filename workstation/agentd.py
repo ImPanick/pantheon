@@ -959,7 +959,9 @@ class Workstation:
             self.system.set_admins(admins)
         # `B2564`: every shared Code project and who edits it.
         if "shared_projects" in body:
+            before = self.system.shared_projects
             self.system.set_shared_projects(check_shared_projects(body["shared_projects"]))
+            self._end_shared(before)
         # Placement: where each person's VM machine is (`protocol.PLACEMENTS`).
         if "placement" in body:
             if not self.system.placement_report():
@@ -1001,6 +1003,14 @@ class Workstation:
                 "screen": [P.SCREEN_WIDTH, P.SCREEN_HEIGHT],
                 "holder": self.holder(account)["holder"],
                 "projects": str(projects[0]) if projects else None}
+
+    def _end_shared(self, before: Dict[str, Tuple[str, ...]]) -> None:
+        """Whoever a shared project was taken from has no terminal in it any
+        more, nor anything else started there."""
+        root = self.system.shared_root()
+        for slug, accounts in before.items() if root is not None else ():
+            for account in set(accounts) - set(self.system.shared_projects.get(slug, ())):
+                self.procs.close_under(account, Path(os.path.realpath(root / slug)))
 
     def reset(self, account: str) -> Dict:
         self.browsers.stop(account)   # `P25-05`: its profile goes with the home

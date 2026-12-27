@@ -17,6 +17,10 @@ const STEP_WORDS = {
   running: 'running', done: 'done', failed: 'failed', unknown: 'not known if it ran', put_back: 'put back by the machine itself',
 };
 
+const BACK_WORDS = {
+  done: 'put back', running: 'being put back', failed: 'could not be put back', unknown: 'not known if it was put back',
+};
+
 function _el(tag, cls, text) {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -33,8 +37,7 @@ export function stepState(plan, n) {
   if (!r) return null;
   // `B3061`. Its job runs on its machine now, whatever became of the chat that asked for it.
   if (r.live) return { state: 'running', word: r.live.stopping ? 'stopping' : r.live.back ? 'being put back' : r.live.asks ? 'waits for an answer' : 'running' };
-  if (r.back === 'running') return { state: 'running', word: 'being put back' };
-  if (r.back) return { state: r.back === 'done' ? 'back' : 'failed', word: r.back === 'done' ? 'put back' : 'could not be put back' };
+  if (r.back) return { state: r.back === 'done' ? 'back' : r.back === 'running' ? 'running' : 'failed', word: BACK_WORDS[r.back] || BACK_WORDS.failed };
   return { state: r.state === 'done' ? 'done' : r.state === 'running' ? 'running' : 'failed', word: STEP_WORDS[r.state] || r.state };
 }
 
@@ -80,7 +83,7 @@ export function planCard(plan, { pick = null } = {}) {
   if (card.console) {
     const c = card.console;
     box.appendChild(_el('p', 'infra-plan-line infra-plan-note', c.lead));
-    if (_list(c.touches).length) box.appendChild(_el('p', 'infra-plan-line', `Can go down with it: ${c.touches.join(', ')}. Each is looked at before and after.`));
+    if (_list(c.touches).length) box.appendChild(_el('p', 'infra-plan-line', `Can go down with it: ${c.touches.join(', ')}. What of these answers now must still answer after it.`));
     if (_list(c.proof).length) {
       const wrap = _el('div', 'infra-plan-line', 'Rehearsed on the spare');
       const all = _el('ul', 'infra-zone-differs');

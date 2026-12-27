@@ -24,13 +24,18 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
+from src.active_plan import STEP_BOX, TICKS
+
 PLAN_MAX = 8192
 STEP_MAX = 240
 STEPS_MAX = 40
 SAID_MAX = 4000
 NOTE_MAX = 300
 
-_STEP_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s*\[( |x|X)\]\s*(.+?)\s*$")
+_STEP_RE = re.compile(STEP_BOX + r"\s*(.+?)\s*$")
+#: A step the lead took out of its plan while it was open, kept under the
+#: checklist (it opens with no box, so it is no step of the plan any more).
+_DROPPED = "Left out: "
 _PLAIN_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.+?)\s*$")
 
 
@@ -59,22 +64,23 @@ def ensure(db, task):
     return got
 
 
-def steps(plan: Any) -> List[Dict[str, Any]]:
+def steps(plan: Any, limit: Optional[int] = STEPS_MAX) -> List[Dict[str, Any]]:
     """A checklist's steps, in order: `[{"text", "done"}]`. A list written
     without boxes is read as steps not done yet, so a model that writes
-    "1. Check the disk" still gives the board a plan."""
+    "1. Check the disk" still gives the board a plan. The board draws the first
+    `limit` of them; what is still open is asked of them all (`left`)."""
     out: List[Dict[str, Any]] = []
     lines = str(plan or "").splitlines()
     boxed = any(_STEP_RE.match(line) for line in lines)
     for line in lines:
         m = _STEP_RE.match(line)
         if m:
-            out.append({"text": m.group(2)[:STEP_MAX], "done": m.group(1) in "xX"})
+            out.append({"text": m.group(2)[:STEP_MAX], "done": m.group(1) in TICKS})
         elif not boxed:
             p = _PLAIN_RE.match(line)
             if p:
                 out.append({"text": p.group(1)[:STEP_MAX], "done": False})
-        if len(out) >= STEPS_MAX:
+        if limit is not None and len(out) >= limit:
             break
     return out
 
@@ -82,14 +88,14 @@ def steps(plan: Any) -> List[Dict[str, Any]]:
 def left(db, task) -> tuple:
     """`(steps still open, how many steps)` of the plan this task's lead kept;
     `([], 0)` when it kept none."""
-    listed = steps(getattr(row(db, getattr(task, "id", None)), "plan", None))
+    listed = steps(getattr(row(db, getattr(task, "id", None)), "plan", None), None)
     return [s["text"] for s in listed if not s["done"]], len(listed)
 
 
 def checklist(db, task, limit: int = 3000) -> str:
     """The kept plan as a checklist again (`- [x] step`), for the lead's next
     run to carry on from. Empty when it kept none."""
-    listed = steps(getattr(row(db, getattr(task, "id", None)), "plan", None))
+    listed = steps(getattr(row(db, getattr(task, "id", None)), "plan", None), None)
     out = "\n".join(f"- [{'x' if s['done'] else ' '}] {s['text']}" for s in listed)
     return out[:limit]
 
@@ -101,10 +107,40 @@ def set_plan(db, task, plan: Any) -> bool:
     if not steps(text):
         return False
     got = ensure(db, task)
-    got.plan = text
+    gone = _left_out(got.plan, text)
+    got.plan = "\n".join([text, *(_DROPPED + step for step in gone)])
     got.plan_at = got.updated_at = _now()
     db.flush()
     return True
+
+
+def _same(text: Any) -> str:
+    return " ".join(re.findall(r"\w+", str(text or "").lower()))
+
+
+def _left_out(old: Any, new: str) -> List[str]:
+    """The open steps `new` takes out of the `old` plan, with those taken out
+    before that. A plan may be reworded as it is worked, so only as many count
+    as the plan got shorter by; `update_plan` has already had each one named
+    (`B1415`)."""
+    before, after = steps(old, None), steps(new, None)
+    kept = {_same(s["text"]) for s in after}
+    gone = [line[len(_DROPPED):] for line in str(old or "").splitlines() if line.startswith(_DROPPED)]
+    shorter = max(0, len(before) - len(after))
+    gone += [s["text"] for s in before if not s["done"] and _same(s["text"]) not in kept][:shorter]
+    return list(dict.fromkeys(g for g in gone if _same(g) not in kept))
+
+
+def left_out(db, task) -> List[str]:
+    """The steps this task's lead took out of its plan without doing them."""
+    plan = getattr(row(db, getattr(task, "id", None)), "plan", None)
+    return [line[len(_DROPPED):] for line in str(plan or "").splitlines() if line.startswith(_DROPPED)]
+
+
+def written_since(db, task, when) -> bool:
+    """Whether the kept plan was written after `when` (a run's start)."""
+    at = getattr(row(db, getattr(task, "id", None)), "plan_at", None)
+    return bool(when is not None and at is not None and at >= when)
 
 
 def add_tokens(db, task, tokens_in: Any, tokens_out: Any) -> int:

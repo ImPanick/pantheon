@@ -83,7 +83,25 @@ _BLANK = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u2800\u3164
 def unseen(text: str) -> bool:
     """Whether `text` holds a letter a person can't see on a card, or one that
     turns the ones around it: what they said yes to would not be what they read."""
-    return any((unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") or c in _BLANK) and c not in "\n\t" for c in text)
+    return any((unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") or c in _BLANK) and c not in "\n\t"
+               or _SHAPES.match(c) and not unicodedata.category(was).startswith("S") for was, c in zip("a" + text, text))
+
+
+#: What picks a letter's shape and is no letter itself. After a symbol it is part of it (⚠️);
+#: anywhere else it can't be seen.
+_SHAPES = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+
+
+_NO_SPACES = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+
+
+def holds(text: str, expect: str) -> bool:
+    """Whether an answer says what a check expects: “active” is not said by “inactive”,
+    nor “healthy” by “unhealthy”."""
+    want = " ".join(expect.casefold().split())
+    # Only where words are written apart: in Chinese or Thai a letter before it is no part of it.
+    begins = r"(?<![^\W\d_])" if want[:1].isalpha() and not _NO_SPACES.match(want) else ""
+    return bool(want) and re.search(begins + re.escape(want), " ".join(text.casefold().split())) is not None
 
 
 #: What stands where a login should, in the words of whoever has none to write.
@@ -600,10 +618,13 @@ async def send(place: Any, entry: Dict[str, Any], req: Dict[str, Any], *, login:
             location = value
     secrets += [v for v in jar.values() if len(v) >= 3]
     status = int(got.get("status") or 0)
+    # An error of its own, one of what stands before it, or an answer that sends on:
+    # each can come after the change was made.
+    unsure = req["method"] not in READS and (300 <= status < 400 or status >= 500 and status != 501)
     return {"status": status, "ok": 200 <= status < 300, "body": text, "text": shown(text, secrets, path=path),
-            "location": shown(location, secrets, limit=200), "cookies": jar, "hidden": secrets, "unknown": False,
+            "location": shown(location, secrets, limit=200), "cookies": jar, "hidden": secrets, "unknown": unsure,
             "heads": {str(k).lower(): str(v) for k, v in got.get("headers") or []}}
 
 
-__all__ = ["PLAIN", "READS", "RequestRefused", "answered", "dig", "explicit", "is_secret", "parse", "redact", "send", "shown", "signed", "slots",
+__all__ = ["PLAIN", "READS", "RequestRefused", "answered", "dig", "explicit", "holds", "is_secret", "parse", "redact", "send", "shown", "signed", "slots",
            "touches_network", "words"]

@@ -228,7 +228,7 @@ Found by the same reviewers and left as it is, each for the owner to call:
 
 ## What is left, in the order it blocks a goal
 
-1. **No run on a real local model yet** (row 8.13). The runner is written; the command is above. A real model can tick a plan step it did not do: the runner checks the recorded commands for its five goals, and nothing checks that for a goal of your own. The runner reads what the run's log keeps of each call, which is its first 400 characters: a command longer than that is judged by its start.
+1. **No run on a real local model yet** (row 8.13). The runner is written; the command is above. A real model can tick a plan step it did not do. The runner checks the recorded commands for its five goals. A goal of your own is held to what its runs show (`src/apollo/verdict.py`): a tool did something, the last call didn't fail, no step was left open, and its last words are an outcome. Whether the work was the right work for each step is not checked. The runner reads what the run's log keeps of each call, which is its first 400 characters: a command longer than that is judged by its start.
 2. **A goal said in chat or by voice is a goal only if the model calls the `apollo` tool.** Only the New goal form is certain (rows 1.1, 1.2, 4.8, 8.2). A goal the model makes in chat shows as the model's reply and a generic tool card, with no goal row (row 4.6).
 3. **Apollo's chat can have no model on a fresh account**, and then a goal stops at "No model yet" (row 4.21).
 4. **Words typed to a working lead do not reach it.** They start a second turn beside the run, and the lead's chat fills in only when its run ends (row 5.17).
@@ -246,7 +246,7 @@ These are judgments this branch made to get a goal running. Each is one small ch
 - **Hand-offs between the agents on a person's own goal never ask.** Approval still follows the work down: a teammate holds no more than its lead, and its own gate is armed from its first step.
 - **Computer Use decides whether workstation work asks.** With it on, shell and file work inside the person's own workstation runs unasked. With it off, the first command runs and each later one asks once anything from outside has been read. It is the existing switch with the existing warning, and it was not turned on for anyone here.
 - **Deleting and writing over a file always ask**, even with Computer Use on. That includes a shell redirect (`> file`) when it cannot be known that the file is new.
-- **A lead that only talked comes back instead of reading Done.** A goal that is a plain question therefore returns as "take that as done?", which is one press.
+- **A lead that only talked comes back instead of reading Done.** A goal that is a plain question therefore returns as "take that as done?", which is one press. Ticking a plan with no tool behind it is only talk too, so a goal whose whole product is words comes back the same way, unless a teammate wrote them and a reviewer or the person passed them.
 - **A done goal is not run again.** The server already refused it; the button is gone. Doing more is a new goal.
 - **"Just do it" never answers a delete or an overwrite.** It still answers what it was earned on (a send, an ordinary command with Computer Use off). A card Apollo cannot read is the person's too.
 - **Only the person turns a switch on.** The assistant, and a token, can turn either switch off and say no to an offer, and nothing more.

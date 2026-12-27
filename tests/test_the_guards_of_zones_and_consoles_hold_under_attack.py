@@ -86,7 +86,7 @@ def test_a_way_back_is_held_to_the_drawing_too(drawn):
 
 
 def test_a_card_from_before_a_zone_was_drawn_does_not_run(drawn, monkeypatch):
-    parsed = P.parse({"title": "x", "steps": [{"on": "Edge", "do": "iptables -A FORWARD -d 10.4.0.9 -j ACCEPT", "undo": "true"}]})
+    parsed = P.parse({"title": "x", "steps": [{"on": "Edge", "do": "iptables -A FORWARD -d 10.4.0.9 -j ACCEPT", "undo": "logger undone"}]})
     card = P.shown(parsed, "ada")
     monkeypatch.setattr(H, "change", lambda *a, **k: pytest.fail("it ran"))
     Z.add("ada", {"name": "New", "range": "10.4.0.0/24"}, admin=True)

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Chat routes — /api/chat, /api/chat_stream, /api/search."""
 
-from src.owner_ids import owned as _owned  # `B2551`: account id first
+from src.owner_ids import RunsFor, owned as _owned  # `B2551`: account id first
 import asyncio
 from contextlib import nullcontext
 import json
@@ -115,6 +115,7 @@ from routes.chat_helpers import (
 )
 from src.action_intents import ToolIntent, classify_tool_intent as _classify_tool_intent
 from src.image_model_ids import looks_like_image_generation_model
+from src.tool_index import asks_for_the_browser
 from src.tool_policy import (
     WEB_TOOL_NAMES,
     WITHHELD_BY_FEATURE,
@@ -2180,12 +2181,7 @@ def setup_chat_routes(
                 r"\b(search|look\s*up|lookup|google|browse|web|online|latest|current|today|news|weather|forecast|rate|exchange\s+rate)\b",
                 _msg_l,
             ))
-            _explicit_browser_intent = bool(re.search(
-                r"\b(browser|browse|open\s+(?:the\s+)?(?:site|page|url|link)|"
-                r"click|fill(?:\s+out)?|submit|send\s+(?:the\s+)?form|"
-                r"contact\s+form|web\s*form|form\s+submission)\b",
-                _msg_l,
-            ))
+            _explicit_browser_intent = asks_for_the_browser(message)
         _allow_browser_for_web_turn = bool(
             _explicit_browser_intent
             or _explicit_web_intent
@@ -2946,6 +2942,7 @@ def setup_chat_routes(
         # that grants everything.
         _privs = None
         _user = ctx.user
+        _runs_for = RunsFor(_user)
         if _user and hasattr(request.app.state, 'auth_manager') and request.app.state.auth_manager:
             # `B531`: a 503 that says why, rather than a 500 or a grant.
             from src.auth_helpers import privileges_or_refuse
@@ -4079,6 +4076,7 @@ def setup_chat_routes(
                                         not tool_policy.block_all_tool_calls
                                         and not tool_approval_continuation
                                         and not _guest_turn   # `B2562`
+                                        and not _runs_for.ended()
                                     ),
                                 )
                             _stream_set(session, status="done")
@@ -4109,7 +4107,7 @@ def setup_chat_routes(
                         sess.add_message(ChatMessage("assistant", _stopped_content, metadata=_stopped_md))
                         session_manager.save_sessions()
                         if not compare_mode and needs_auto_name(getattr(sess, "name", "")):
-                            _spawn_bg(auto_name_session(session_manager, sess))
+                            _spawn_bg(auto_name_session(session_manager, sess), owner=getattr(sess, "owner", None))
                     raise
                 finally:
                     _active_streams.pop(session, None)
@@ -4554,6 +4552,7 @@ def setup_chat_routes(
                                         not tool_policy.block_all_tool_calls
                                         and not tool_approval_continuation
                                         and not _guest_turn   # `B2562`
+                                        and not _runs_for.ended()
                                     ),
                                 )
                             _stream_set(session, status="done")
@@ -4615,7 +4614,7 @@ def setup_chat_routes(
                             sess.add_message(ChatMessage("assistant", _stopped_content2, metadata=_stopped_md2))
                             session_manager.save_sessions()
                             if not compare_mode and needs_auto_name(getattr(sess, "name", "")):
-                                _spawn_bg(auto_name_session(session_manager, sess))
+                                _spawn_bg(auto_name_session(session_manager, sess), owner=getattr(sess, "owner", None))
                     except Exception:
                         logger.exception("Failed to save partial response on disconnect (session %s)", session)
                     raise

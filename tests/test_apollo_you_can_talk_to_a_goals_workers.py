@@ -28,7 +28,7 @@ import pytest
 from src import agent_runs
 from src.agent_loop import submit_steer
 from src.apollo import tool
-from tests.helpers.apollo_world import (APOLLO_URL, OWNER, fleet, goal_world, hold,  # noqa: F401
+from tests.helpers.apollo_world import (APOLLO_URL, OWNER, bash, fleet, goal_world, hold,  # noqa: F401
                                         plan, report)
 
 GARDEN = "Plan the garden"
@@ -37,7 +37,7 @@ LEAD = "Planning lead"
 
 async def _held_goal(w):
     """A goal whose lead is mid-turn: its first model call is held open."""
-    w.says(LEAD, [hold(plan("Look at the beds", done=1)), report("Beds planned.")])
+    w.says(LEAD, [hold(plan("Look at the beds", done=1)), bash("cat beds.txt"), report("Beds planned.")])
     out = await w.post("/api/apollo/tasks", {"title": GARDEN, "start": True,
                                              "model": "m", "endpoint_url": APOLLO_URL})
     await w.until(lambda: w.holding)
@@ -104,7 +104,7 @@ async def test_apollo_answers_a_lead_that_waits_on_the_person_and_it_runs_again(
 @pytest.mark.asyncio
 async def test_apollo_is_told_when_a_lead_isnt_running_and_nothing_is_sent(goal_world):
     w = goal_world
-    w.says(LEAD, [plan("Look at the beds", done=1), report("Beds planned.")])
+    w.says(LEAD, [bash("cat beds.txt"), plan("Look at the beds", done=1), report("Beds planned.")])
     tid = await w.go(GARDEN, model="m", endpoint_url=APOLLO_URL)
     assert (await w.task(tid))["state"] == "done"
     out = await _tell(tid, "Leave the roses.")

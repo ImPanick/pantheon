@@ -60,9 +60,10 @@ def initialize_managers(base_dir: str, rag_manager=None) -> Dict[str, Any]:
     # Initialize memory vector store (share embedding model with RAG if available)
     memory_vector = None
     try:
-        from src.memory_vector import MemoryVectorStore
+        from src.memory_vector import MemoryVectorStore, install as install_memory_index
         embedding_model = getattr(rag_manager, '_model', None) if rag_manager else None
         memory_vector = MemoryVectorStore(DATA_DIR, embedding_model=embedding_model)
+        install_memory_index(memory_vector)
         if memory_vector.healthy:
             # Rebuild index from existing memories if empty
             if memory_vector.count() == 0:

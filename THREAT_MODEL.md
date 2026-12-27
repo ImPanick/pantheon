@@ -118,6 +118,11 @@ and the panel says that and how to recreate it. *Not covered*: a public address 
 router's own WAN address, a relay the owner runs), and DNS — under *internet* names still resolve through the
 resolver the container was given.
 
+**No machine shares a network with the stores.** The workstation, the VMs and the phones are on a network of their own
+(`machines` in the compose files, `pantheon-machines` on Swarm); only the app is on both. On Kubernetes a NetworkPolicy
+lets only the app's pods open Chroma, and holds only where the cluster's network enforces policies. *Not covered*: a
+store an admin runs elsewhere, at an address the machines can reach.
+
 **The power switch, in an agent's hands (`B2762`, `D-2026-12-25-10`).** An agent turns its person's own VM on, off
 and round with no card, and the person gets a notice each time. *The adversary* is a page or a mail the agent reads
 that tells it to cut the power. What bounds it: the account is the one the run is for, and nothing in the call names

@@ -5172,3 +5172,24 @@ The plan was approved first and refused afterwards, and a model then described t
 ### What stays
 
 About twenty more refusals could be asked on the spot and still only say who can and where: a login linked to nothing, a certificate seen for the first time, a folder outside the project, a tool an admin switched off for everybody among them. `pantheon-once` stays on a machine as an empty account.
+
+## D-2026-12-27-01 — A goal is Done when its run bears it out, and Pantheon says no more than that
+
+*Row `B3103`. The gap analysis said an Apollo goal's result is checked. It was checked for two things: open plan
+steps, and a lead that used nothing at all. A weak model gets past both by ticking its whole plan.*
+
+**Decided:** what can be read in a run's own record is read, by code and never by a second model: whether anything
+ran, whether the last thing it tried failed, whether it only looked and said it made a change, and whether its last
+words are a question, nothing, or that it isn't done. A lead that fails one of these goes back to the goal once, and then
+the person is asked in words that say what the run shows.
+
+### What it costs
+
+A goal whose whole product is words ("draft an intro") has no run to show, so its lead goes round once more and the person
+presses Done. That is how a plain question put to Apollo as a goal already ended.
+
+### What it does not show
+
+That the work was the right work. One call that has nothing to do with the goal, followed by "done", still reads
+Done; so do open steps reworded into ticked ones. An admin's judge model (`agents_judge`) reads further, and is off as
+shipped. A refusal and a claimed change are recognized in English only.

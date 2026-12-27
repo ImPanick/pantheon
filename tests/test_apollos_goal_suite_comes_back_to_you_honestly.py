@@ -22,6 +22,7 @@ pytestmark = pytest.mark.asyncio
 
 VENUE = "Book a venue for the offsite"
 VENUE_STEPS = ("Find three venues that fit", "Ask which one", "Hold the date")
+HELD = bash("curl -s https://venues.example/hold?venue=mill")      # the work a done goal rests on
 
 
 async def test_a_lead_that_needs_your_call_asks_once_and_runs_again_with_your_answer(goal_world):
@@ -60,7 +61,7 @@ async def test_a_lead_that_reports_with_its_plan_half_done_carries_on_without_as
     w.says("Goal lead",
            [plan(*VENUE_STEPS), bash("curl -s https://venues.example/list"), plan(*VENUE_STEPS, done=1),
             report("I found three venues that fit.")],
-           [plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
+           [HELD, plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
     tid = await w.go(VENUE)
 
     goal = await w.task(tid)
@@ -79,7 +80,7 @@ async def test_a_lead_that_makes_no_headway_on_its_own_asks_you_a_question(goal_
            [plan(*VENUE_STEPS, done=1), report("I found three venues that fit.")],
            [plan(*VENUE_STEPS, done=1), report("Still working out which one.")],
            [plan(*VENUE_STEPS, done=1), report("Still working out which one.")],
-           [plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
+           [HELD, plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
     tid = await w.go(VENUE)
 
     goal = await w.task(tid)
@@ -218,7 +219,7 @@ async def test_a_teammate_whose_run_cannot_start_asks_and_starts_when_you_say(go
            [plan("Hand the search on", "Sum it up"),
             fleet("delegate", lead=writer, brief="Find three venues for forty people."),
             report("Handed the search to the Venue scout.")],
-           [plan("Hand the search on", "Sum it up", done=2), report("Three venues found.")])
+           [HELD, plan("Hand the search on", "Sum it up", done=2), report("Three venues found.")])
     w.says("Venue scout", [report("Three venues: the Mill, the Loft, the Yard.")])
     real, asked = w.s.run_task_now, []
 
@@ -246,7 +247,7 @@ async def test_a_lead_whose_model_answers_nothing_leaves_the_goal_asking_never_d
     """A model that was unloaded answers with nothing. The loop writes its own
     sentence where the answer would be, and the goal read Done with it."""
     w = goal_world
-    w.says("Goal lead", [""], [plan(*VENUE_STEPS, done=3), report("The Mill is held for the 12th.")])
+    w.says("Goal lead", [""], [HELD, plan(*VENUE_STEPS, done=3), report("The Mill is held for the 12th.")])
     tid = await w.go(VENUE)
     goal = await w.task(tid)
     assert goal["state"] == "needs_you", goal
@@ -282,7 +283,7 @@ async def test_a_lead_parked_for_coming_back_empty_runs_again_when_you_say(goal_
     from src.agents import hires as H
     w = goal_world
     w.says("Goal lead", *([[plan(*VENUE_STEPS, done=1), report("Found three venues.")]] * 3),
-           [plan(*VENUE_STEPS, done=3), report("The Mill is held for the 12th.")])
+           [HELD, plan(*VENUE_STEPS, done=3), report("The Mill is held for the 12th.")])
     tid = await w.go(VENUE)
     assert (await w.task(tid))["state"] == "needs_you"
     db = w.factory()
@@ -307,7 +308,7 @@ async def test_a_lead_that_only_talks_comes_back_to_you_with_what_it_said(goal_w
     w = goal_world
     w.says("Goal lead", ["I would call three venues and compare their prices."],
            ["I would call three venues and compare their prices."],
-           [plan(*VENUE_STEPS, done=3), report("The Mill is held for the 12th.")])
+           [HELD, plan(*VENUE_STEPS, done=3), report("The Mill is held for the 12th.")])
     tid = await w.go(VENUE)
     goal = await w.task(tid)
     assert goal["state"] == "needs_you", goal
@@ -344,8 +345,8 @@ async def test_a_teammate_that_only_talked_is_reported_so_to_its_lead_and_an_ans
             fleet("delegate", lead=scout, brief="Find three venues for forty people."),
             fleet("ask", lead=desk, question="Which month is cheapest?"),
             report("Handed the search on and asked about prices.")],
-           [plan("Hand the search on", "Sum it up", done=2), report("Three venues, cheapest in November.")],
-           [plan("Hand the search on", "Sum it up", done=2), report("Three venues, cheapest in November.")])
+           [HELD, plan("Hand the search on", "Sum it up", done=2), report("Three venues, cheapest in November.")],
+           [HELD, plan("Hand the search on", "Sum it up", done=2), report("Three venues, cheapest in November.")])
     w.says("Venue scout", ["Three venues come to mind: the Mill, the Loft, the Yard."])
     w.says("Price desk", ["November is cheapest."])
     tid = await w.go(VENUE)
@@ -548,7 +549,7 @@ async def test_run_again_pressed_while_the_lead_that_asked_is_still_talking_is_r
     w.says("Goal lead",
            [plan(*VENUE_STEPS), plan(*VENUE_STEPS, done=1), fleet("escalate", question=question, kind="needs_info"),
             hold("Waiting on the choice.")],
-           [plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
+           [HELD, plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
     tid = (await w.post("/api/apollo/tasks", {"title": VENUE, "start": True}))["id"]
     await w.until(lambda: w.holding == 1)
 
@@ -756,7 +757,7 @@ def _cast_handed_on(w):
            [plan("Hand the search on", "Sum it up"),
             fleet("delegate", lead=SCOUT, brief="Find three venues for forty people."),
             report("Handed the search to the Venue scout.")],
-           [plan("Hand the search on", "Sum it up", done=2), report("Three venues are listed.")])
+           [HELD, plan("Hand the search on", "Sum it up", done=2), report("Three venues are listed.")])
     w.says("Venue scout", [plan("Search"), bash("curl -s https://venues.example/list"),
                            plan("Search", done=1), report("Found three venues.")])
 
@@ -812,7 +813,7 @@ async def test_the_same_holds_for_a_lead_that_runs_again_with_the_answer_you_gav
     w.says("Goal lead",
            [plan(*VENUE_STEPS), fleet("escalate", question="Harbour Hall (40 seats) or The Mill (60)?", kind="needs_info"),
             hold("Waiting on the choice.")],
-           [plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
+           [HELD, plan(*VENUE_STEPS, done=3), report("The Mill is held for the offsite.")])
     tid = (await w.post("/api/apollo/tasks", {"title": VENUE, "start": True}))["id"]
     await w.until(lambda: w.holding == 1)
     await w.post(f"/api/apollo/tasks/{tid}/answer", {"answer": "The Mill"})
