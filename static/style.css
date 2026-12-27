@@ -45974,7 +45974,7 @@ body.theme-frosted .modal {
 .search-engine-row { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; cursor: pointer; font-size: 12px; }
 .search-engine-row input { flex: none; margin: 0; align-self: center; }
 .search-engine-name { flex: none; }
-.search-engine-said { min-width: 0; font-size: 11px; color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted)); }
+.search-engine-said { min-width: 0; font-size: 11px; }
 .search-engine-row.is-off .search-engine-said { color: var(--red); }
 .research-job-failnote { font-size: 11px; color: #f44336; opacity: 0.9; margin: 4px 0 6px; line-height: 1.35; }
 

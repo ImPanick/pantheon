@@ -6,7 +6,7 @@ it sifting through ... restaurant shit"*. A word has several meanings, and an
 engine that is throttled or reads only the first word of a query answers with
 the most common one. Nothing between the engine and the model looked.
 
-`tests/data/search_subjects.txt` holds 32 searches from many fields, half of
+`tests/fixtures/search_subjects.txt` holds 32 searches from many fields, half of
 them a word or two with more than one meaning, each with pages on its subject
 and pages that share its words and are about something else. Every page is in
 one index, and two engines answer from it:
@@ -36,7 +36,7 @@ from services.search import core, relevance
 from services.search.ranking import rank_search_results
 
 SHOWN = 5
-SET = Path(__file__).with_name("data") / "search_subjects.txt"
+SET = Path(__file__).with_name("fixtures") / "search_subjects.txt"
 
 
 def load():

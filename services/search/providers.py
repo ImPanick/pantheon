@@ -429,7 +429,7 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
                 )
         logger.info(f"SearXNG JSON API returned {len(parsed)} results for: {query}")
         if not parsed and refused:
-            logger.warning("SearXNG engines that did not answer for %r: %s", query, refused)
+            logger.warning("SearXNG engines that did not answer: %s", search_engines.unanswered(data))
             if all(n in refused for n in asked):
                 # `B3080`: nobody searched, so "nothing matched" would be untrue.
                 raise search_engines.blocked([(n, refused[n]) for n in asked])
