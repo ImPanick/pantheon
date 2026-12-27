@@ -1746,7 +1746,7 @@ class DeepResearcher:
         a person would try again before giving up, and so does this."""
         from services.search import relevance
         question = getattr(self, "_question", "") or query
-        asked, words = [], query
+        asked, words, silent = [], query, []
         for turn in range(2):
             rows, answered = await self._search_words(words)
             if not answered:
@@ -1755,12 +1755,20 @@ class DeepResearcher:
             found = relevance.judge(words, rows, also=question)
             # A paper index was asked for this subject and says little.
             kept = found.kept + found.unsure
-            if kept or turn:
+            # `B3081`: ones whose title does not say are read, and judged on
+            # the page before a model is (`_fetch_and_extract`).
+            silent = (found.silent + silent)[:3]
+            if kept or turn or (silent and not relevance.sharpen(words, found)):
                 break
             words = (relevance.sharpen(words, found) if rows else "") or relevance.loosen(words)
             if not words or words.lower() == query.lower() or self._cancelled:
                 break
-        if not kept:
+        if silent:
+            check = getattr(self, "_to_check", None)
+            if check is None:
+                check = self._to_check = {}
+            check.update({r["url"]: (words, r) for r in silent if r.get("url")})
+        if not kept and not silent:
             empty = getattr(self, "_searches_empty", None)
             if empty is None:
                 empty = self._searches_empty = []
@@ -1768,9 +1776,10 @@ class DeepResearcher:
             if rows:
                 self._last_search_error = f"nothing on the subject in {len(rows)} results"
             return []
-        return await asyncio.to_thread(
+        ranked = await asyncio.to_thread(
             research_retrieval.rerank, question, query, kept,
             self._get_embedder(), getattr(self, "time_sensitive", False))
+        return ranked + silent
 
     async def _search_words(self, query: str) -> Tuple[List[Dict], bool]:
         """Run a search query using the configured research search provider:
@@ -1899,6 +1908,14 @@ class DeepResearcher:
 
         if not page.get("success") or not page.get("content"):
             return None
+
+        doubt = getattr(self, "_to_check", {}).get(url)
+        if doubt:
+            from services.search import relevance
+            words, row = doubt
+            if relevance.judge(words, [row], also=question, pages={url: page["content"]}).dropped:
+                logger.info(f"Read, and not about the question: {url}")
+                return None
 
         return await self._extract(url, title or page.get("title", ""), page["content"],
                                    question, og_image=page.get("og_image", ""))

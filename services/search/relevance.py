@@ -10,7 +10,8 @@ because an engine that is throttled, or that reads only a query's first word
 This module acts on it, in three steps every search shares:
 
 - ``judge`` keeps the results that are about the query and names the ones that
-  are not. A short query has more than one meaning, so for one the words of the
+  are not. One that does not say either way is read before it is dropped. A
+  short query has more than one meaning, so for one the words of the
   conversation decide between them, and only here: they are compared on this
   machine and are never sent.
 - ``sharpen`` words one better query when what came back was mostly about
@@ -50,6 +51,12 @@ _THIN_TEXT = 40
 # At 0.25 the pages of three real result lists (titles alone) were kept 20 of
 # 21; at 0.5, 9 of 21, for one point more on the fixed set.
 _SHARE_OF_BEST = 0.25
+# How much of a page that was read says what it is about, and how much of it is
+# looked through for the name of the thing.
+_OPENING = 3000
+_WHOLE = 60000
+# How many words of it are one passage.
+_PASSAGE = 60
 
 _OPERATOR = re.compile(r"(?<!\S)-?(?:site|filetype|intitle|inurl|before|after):\S+", re.I)
 # A word, and a compound that carries a digit ("G292-Z20", "3.14", "rtx-5090")
@@ -141,7 +148,7 @@ def _query_keys(query: str) -> List[str]:
 class _Reading:
     """What one result says about itself: title, snippet and address."""
 
-    __slots__ = ("keys", "joined", "host", "thin")
+    __slots__ = ("keys", "joined", "host", "thin", "bare", "page", "outside", "numbers", "titled")
 
     def __init__(self, result: Dict, page: str = ""):
         title = str(result.get("title") or "")
@@ -152,11 +159,22 @@ class _Reading:
             path = unquote(parts.path or "")
         except ValueError:
             self.host, path = "", ""
-        text = " ".join((title, snippet, re.sub(r"[_/+-]", " ", path), path, page))
+        text = " ".join((title, snippet, re.sub(r"[_/+-]", " ", path), path, page[:_OPENING]))
         self.keys = set(keys_of(text))
         # "Wi-Fi" for "wifi", "Post greSQL" for "postgresql".
         self.joined = re.sub(r"[^a-z0-9]+", "", f"{title} {path}".lower())
+        self.bare = len(snippet) < _THIN_TEXT
         self.thin = len(snippet) + len(page) < _THIN_TEXT
+        self.page = keys_of(page[:_WHOLE])
+        self.outside = set(keys_of(" ".join((title, snippet, path)))) if page else set()
+        # A page can come to the thing's name after its contents list, so names
+        # are looked for all the way down.
+        self.numbers = {key_of(w) for w in words_of(page[:_WHOLE]) if is_name(w)}
+        self.titled = {key_of(w) for w in words_of(title) if is_name(w) and sum(c.isdigit() for c in w) >= 2}
+
+    @property
+    def read(self) -> bool:
+        return bool(self.page)
 
     def has(self, key: str) -> bool:
         if key in self.keys:
@@ -164,10 +182,27 @@ class _Reading:
         if len(key) >= 4 and key.isascii():
             if key in self.host or key in self.joined:
                 return True
-            if len(key) >= 5:
-                # "postgres" and "postgresql", "kubernetes" and "kubernete".
-                return any(k.startswith(key) or (len(k) >= 5 and key.startswith(k)) for k in self.keys)
+            return any(_same(key, k) for k in self.keys)
         return False
+
+    def about(self, keys: Sequence[str], need: int, most: int) -> bool:
+        """Is this page, which was read, about ``keys``: ``need`` of them in its
+        title and summary, or ``most`` of them there and in one passage. A page
+        is long enough to hold any three words somewhere; a passage about the
+        thing holds them side by side, on page one or at the end."""
+        at = {k: {p for p in set(self.page) if p == k or _same(k, p)} for k in keys if k not in self.outside}
+        best, half, said = 0, _PASSAGE // 2, len(keys) - len(at)
+        if said >= need:
+            return True
+        for i in range(0, max(1, len(self.page) - half), half):
+            here = set(self.page[i:i + _PASSAGE])
+            best = max(best, sum(1 for forms in at.values() if forms & here))
+        return said + best >= most
+
+
+def _same(key: str, k: str) -> bool:
+    """"postgres" and "postgresql", "kubernetes" and "kubernete"."""
+    return len(key) >= 5 and key.isascii() and (k.startswith(key) or (len(k) >= 5 and key.startswith(k)))
 
 
 def _needed(n: int) -> int:
@@ -203,6 +238,11 @@ class Judgement:
     #: Rows with a title, no text and none of the query's words: "Council
     #: minutes" may hold the answer, and only the page can say.
     unsure: List[Dict] = field(default_factory=list)
+    #: Rows whose title and text do not say either way: the engine gave them
+    #: for a name they do not mention, or they hold none of the query's words
+    #: ("homelab: The bare metal in my basement" for a server's part number).
+    #: Read before they are dropped, and not shown unread.
+    silent: List[Dict] = field(default_factory=list)
     #: The query's words no result carried.
     missing: List[str] = field(default_factory=list)
     #: Too little came back about the subject for one search to stand on.
@@ -227,7 +267,7 @@ def judge(query: str, results: Sequence[Dict], context: str = "",
     if not keys:
         j.kept = rows
         return j
-    reads = [_Reading(r, (pages or {}).get(r.get("url") or "", "")[:3000]) for r in rows]
+    reads = [_Reading(r, (pages or {}).get(r.get("url") or "", "")) for r in rows]
     names = {key_of(w) for w in query_words(query) if is_name(w)}
     j.missing = [w for w in query_words(query)
                  if not _UNSPACED.search(w) and not any(rd.has(key_of(w)) for rd in reads)]
@@ -239,15 +279,20 @@ def judge(query: str, results: Sequence[Dict], context: str = "",
         # article.
         if is_news_query(query):
             need = max(1, need - 1)
-        named = [bool(nm & h) for h in hits]
+        named = [bool(nm & (h | rd.numbers)) for h, rd in zip(hits, reads)]
         if sum(named) >= 2:
             return named        # the thing itself was found: another make's page is not it
-        ok = [n or len(h) >= need for n, h in zip(named, hits)]
+        # A page that was read is about the query when one passage of it is: all
+        # of two or three words, most of more, because a page has room for a
+        # stray pair. One that never names the thing is not about the thing.
+        most = len(ks) if len(ks) <= 3 else max(need, math.ceil(len(ks) * 0.6))
+        ok = [n or (rd.about(ks, need, most) and not (nm and not rd.bare) if rd.read else len(h) >= need)
+              for n, h, rd in zip(named, hits, reads)]
         # A word every result carries says little about any of them: "plant"
         # and "schedule" for "plant maintenance shutdown schedule". Each word
         # counts by how few carry it, and a page with only the common ones goes
         # when another has the rest.
-        if len(ks) >= 3 and not any(named):
+        if len(ks) >= 3 and not any(named) and not any(rd.read for rd in reads):
             weight = {k: math.log(1 + len(reads) / n) for k in ks if (n := sum(k in h for h in hits))}
             share = [sum(weight[k] for k in h) for h in hits]
             best = max(share, default=0)
@@ -278,8 +323,13 @@ def judge(query: str, results: Sequence[Dict], context: str = "",
             # Nothing that came back has anything to do with the conversation
             # the word was used in: another meaning took the whole page.
             j.poor = True
+    every = [*keys, *(_query_keys(also) if also else [])]
+    asked = names | {key_of(w) for w in query_words(also) if is_name(w)}
     for r, ok, rd in zip(rows, on, reads):
-        (j.kept if ok else j.unsure if rd.thin else j.dropped).append(r)
+        # Another thing's name in the title says what the page is about.
+        mute = not rd.read and (not any(rd.has(k) for k in every)
+                                or bool(asked) and not (rd.titled - asked) and not any(rd.has(k) for k in asked))
+        (j.kept if ok else j.unsure if rd.thin else j.silent if mute else j.dropped).append(r)
     if not j.kept or (len(rows) >= 4 and len(j.kept) * 4 <= len(rows)):
         j.poor = True
     return j
@@ -515,3 +565,15 @@ def left_out_line(dropped: Sequence[Dict], limit: int = 4) -> str:
     more = f" and {n - limit} more" if n > limit else ""
     return (f"Left out {n} result{'' if n == 1 else 's'} about something else: "
             + "; ".join(titles[:limit]) + more + ".")
+
+
+def unread_line(rows: Sequence[Dict], limit: int = 3) -> str:
+    """What came back, says too little to tell, and was not read: named with
+    its address, so a reader who wants it can open it."""
+    said = [f"{str(r.get('title') or '').strip()[:70]} ({r['url']})" for r in rows if r.get("url")]
+    if not said:
+        return ""
+    n = len(said)
+    more = f" and {n - limit} more" if n > limit else ""
+    return (f"Not read and not listed, {n} result{'' if n == 1 else 's'} whose title and summary do not say "
+            f"whether {'it is' if n == 1 else 'they are'} about this: " + "; ".join(said[:limit]) + more + ".")
