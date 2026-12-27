@@ -287,7 +287,7 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
     """The row's other stale number, measured in both of its readings."""
     occurrences = len(re.findall(r":focus-visible", CSS))
     rules = sum(1 for sel, _b in _rules() if ":focus-visible" in sel)
-    assert (occurrences, rules) == (67, 64), (
+    assert (occurrences, rules) == (69, 66), (
         f"expected 67 occurrences across 64 rules, found {occurrences} / {rules}. "
         "The row says 35 rules; it said so on 2026-08-27, and it was 45 "
         "occurrences across 42 rules the morning this one landed — `P10-01` "
@@ -337,6 +337,9 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
         " 65/62 → 67/64 on 2026-12-26: a zone and a line between two on the "
         "Network drawing (`B3001`), whose edge and stroke thicken on keyboard "
         "focus too, the same way."
+        " 67/64 → 69/66 on 2026-12-26: a way in *More ways* and an agent in the "
+        "Tasks form (`B3020`, `B3021`), new controls whose hover fill shows on "
+        "keyboard focus too, on top of the global ring."
     )
 
 

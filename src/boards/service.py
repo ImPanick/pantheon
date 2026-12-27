@@ -478,7 +478,7 @@ def create_board(db, actor: Actor, *, name: Any, key: Any = None, project_path: 
         raise BoardRefused("Boards belong to a signed-in person.", 403)
     name = _line(name, NAME_MAX, "A board's name", required=True)
     key = _unique_key(db, actor.person, _line(key, KEY_MAX, "A board's key") or _key_from(name))
-    mode = "suggest" if actor.is_agent else _one_of(autopilot, AUTOPILOT, "Autopilot", "suggest")
+    mode = "suggest" if actor.is_agent else _one_of(autopilot, AUTOPILOT, "Auto-start", "suggest")
     budget = None if actor.is_agent else _budget(budget_tokens)
     board = Board(id=str(uuid.uuid4()), owner=actor.person, key=key, name=name,
                   project_path=_line(project_path, 400, "A project"),
@@ -526,7 +526,7 @@ def update_board(db, actor: Actor, board_id: Any, fields: Dict[str, Any]):
         board.guidance = _text(fields["guidance"], TEXT_MAX, "A board's guidance")
         changed["guidance"] = True
     if "autopilot" in fields:
-        board.autopilot = changed["autopilot"] = _one_of(fields["autopilot"], AUTOPILOT, "Autopilot")
+        board.autopilot = changed["autopilot"] = _one_of(fields["autopilot"], AUTOPILOT, "Auto-start")
     if "budget_tokens" in fields:
         board.budget_tokens = changed["budget_tokens"] = _budget(fields["budget_tokens"])
     if "members" in fields:

@@ -9,7 +9,7 @@
 // of its own (`boardsPage.js`). Both are this module; neither knows the other.
 //
 // What it draws: a header (the board picker, the board's name and key, the
-// Autopilot switch, a filter, New card), the columns side by side with their
+// Auto-start switch, a filter, New card), the columns side by side with their
 // counts and WIP limits, the cards (ref, title, labels, priority edge, the
 // lamp of the Apollo goal a card is bound to, its checklist), and a card's
 // drawer (its fields, its checklist, its goal with the question it asks and
@@ -32,6 +32,7 @@ import { offerPeople } from './peoplePicker.js';   // `B2552`
 import { offerMentions } from './mentions.js';   // `B2555`
 import { passbackAfter } from './agentStops.js';   // `B3011`
 import { closeButton } from './pages.js';   // `B3000`
+import { DOORS, whenLine } from './doors.js';   // `B3020`
 
 const API_MS = 15000;
 const WATCH_MS = 20000;
@@ -239,9 +240,12 @@ export function createBoardView(host, opts = {}) {
 
   const pilot = _el('div', 'bd-seg');
   pilot.setAttribute('role', 'radiogroup');
-  pilot.setAttribute('aria-label', 'Autopilot');
+  // `B3022`. Auto-start: *Autopilot* is the hosts' window of playbooks run
+  // without asking, and one word for both was two things a person could switch
+  // on thinking it was the other. The field keeps its name on the wire.
+  pilot.setAttribute('aria-label', 'Auto-start');
   const pilotBtns = BM.AUTOPILOT.map(([v, words, why]) => {
-    const b = _btn('bd-seg-b', words, () => setPilot(v), { label: `Autopilot: ${words}. ${why}` });
+    const b = _btn('bd-seg-b', words, () => setPilot(v), { label: `Auto-start: ${words}. ${why}` });
     b.setAttribute('role', 'radio');
     b.dataset.v = v;
     pilot.appendChild(b);
@@ -273,6 +277,7 @@ export function createBoardView(host, opts = {}) {
   head.appendChild(pilot);
   head.appendChild(find);
   head.appendChild(tools);
+  if (seat === 'page') head.appendChild(whenLine(DOORS.track.when, 'bd-when'));
 
   // All, Suggested or Scheduled, and columns or a list (the owner,
   // 2026-12-10, after Claude Duet's own task list).
@@ -872,7 +877,7 @@ export function createBoardView(host, opts = {}) {
     try {
       view = await api(`/api/boards/${encodeURIComponent(view.id)}`, { method: 'PATCH', body: { autopilot: v } });
       drawHead();
-      toast(v === 'auto' ? 'Autopilot is on: Apollo hands Ready cards to goals.' : v === 'suggest' ? 'Apollo will propose a lead for each card.' : 'Autopilot is off.');
+      toast(v === 'auto' ? 'Auto-start is on: Apollo hands Ready cards to goals.' : v === 'suggest' ? 'Apollo will propose a lead for each card.' : 'Auto-start is off.');
     } catch (err) { _fail(err); }
   }
 
@@ -1462,7 +1467,7 @@ export function createBoardView(host, opts = {}) {
       way = plan.wayPicker('flow', 14);   // `B2712`
       b.appendChild(way.node);
       b.appendChild(_field('Project folder', proj));
-      b.appendChild(_field('Autopilot', ap));
+      b.appendChild(_field('Auto-start', ap));
       setTimeout(() => nm.focus(), 0);
     }, async () => {
       const got = await api('/api/boards', { method: 'POST', body: {

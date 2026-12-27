@@ -180,7 +180,7 @@ data, `.pantheon/retrieval_eval.py --generate` builds a test set from your memor
   retyping anything (on your own install, that's you), and from then on the agent can call it. The
   agent can't register a server itself, on purpose: text it reads must never become a program it
   runs.
-- **259 agents to hire.** 26 departments and 18 teams, each agent a runbook with its own schedule,
+- **259 agents to hire.** 26 departments and 18 teams, each agent a playbook with its own schedule,
   tools and evaluation cases. `@` in the message box summons one, `/` calls a skill. The roster is
   growing: more agents are coming, and the ones already here keep getting sharper.
 - **A desktop of its own.** XFCE on Ubuntu 24.04, Debian 13, Fedora 45 or Rocky Linux 9, kept

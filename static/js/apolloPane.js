@@ -1619,6 +1619,32 @@ async function _drawRhythm(gen) {
   const body = _win.body;
   body.textContent = '';
   body.appendChild(_back());
+  _rhythmForm(body, r, _refresh);
+}
+
+/**
+ * `B3021`. Apollo's briefings, check-ins and quiet hours, drawn into any host:
+ * the Tasks form shows them as a kind of its own (`tasks/scheduleKinds.js`).
+ * The pane draws the same form, so there is one.
+ */
+export function mountRhythm(host) {
+  let alive = true;
+  const draw = async () => {
+    let r;
+    try { r = await _api('/api/apollo/rhythm'); } catch (err) {
+      if (alive) host.replaceChildren(_el('p', 'apo-error', err.message));
+      return;
+    }
+    if (!alive) return;
+    host.replaceChildren();
+    host.classList.add('apo-rhythm');
+    _rhythmForm(host, r, draw);
+  };
+  const ready = draw();
+  return { ready, destroy() { alive = false; } };
+}
+
+function _rhythmForm(body, r, again) {
   body.appendChild(_el('h5', 'apo-task-t', 'When Apollo speaks'));
   const zone = r.timezone ? ` Times are in ${r.timezone}.` : '';
   body.appendChild(_el('p', 'apo-empty',
@@ -1632,7 +1658,7 @@ async function _drawRhythm(gen) {
       await _api('/api/apollo/rhythm', { method: 'PUT', body: fields });
       if (said) _say(said);
     } catch (err) { _say(err.message); }
-    _refresh();
+    again();
   };
   const list = (r.briefings || []).map((b) => ({ id: b.id, time: b.time, enabled: b.enabled }));
 

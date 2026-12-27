@@ -79,7 +79,7 @@ desktop as a Web Push notification, even with Pantheon closed (`ntfy` is in the 
 
 ## Agents
 
-- **The Agents hall:** over 250 agents in departments and teams, each one a runbook with its own
+- **The Agents hall:** over 250 agents in departments and teams, each one a playbook with its own
   schedule, tools and evaluation cases that run through the real harness. Model-capability checks
   say whether the model you've picked can actually do what an agent needs.
 - **Summon or hire:** `@` an agent into a chat, or hire one to run on its own schedule.

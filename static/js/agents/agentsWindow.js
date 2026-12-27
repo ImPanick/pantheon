@@ -273,6 +273,10 @@ function _renderHall() {
   const hires = _data.hires || [];
   const agents = _data.agents || [];
 
+  // `B3020`. When this is the page to use (`doors.js` has the three doors').
+  body.appendChild(_el('p', 'door-when',
+    'For a job one agent does over and over. Summon it here, or type @ in a chat to borrow it once.'));
+
   // `P24-10`. Said where the agents are, not only in Settings.
   if (_data.ceilings && _data.ceilings.paused) {
     body.appendChild(_el('p', 'agents-attention agents-paused-all',
@@ -712,8 +716,7 @@ function _teamCard(t) {
   return card;
 }
 
-function _projectField(value) {
-  const projects = (_data && _data.projects) || [];
+function _projectField(value, projects = (_data && _data.projects) || []) {
   if (!projects.length) return null;
   const row = _el('label', 'agents-field');
   row.appendChild(_el('span', 'agents-field-label', 'Project (optional)'));
@@ -948,6 +951,70 @@ function _inputField(spec, value) {
   return row;
 }
 
+/**
+ * `B3021`. The form that summons one agent: what it asks for, its project, the
+ * auto-approve warning, *Summon* and *Try it once*. The hall's page for an
+ * agent draws it, and so does the Tasks form (`tasks/scheduleKinds.js`), so an
+ * agent is put on a schedule by one form wherever a person starts.
+ * `summoned(hire)` and `tried(hire)` are told what the server made; `say` is
+ * told its refusals; `alive()` is false once the caller has gone.
+ */
+export function buildSummonForm(a, { projects = [], alive = () => true, say = () => {}, summoned = () => {}, tried = () => {} } = {}) {
+  const form = _el('form', 'agents-form');
+  form.appendChild(_el('h5', 'agents-h', `Summon ${a.name}`));
+  (a.inputs || []).forEach((spec) => form.appendChild(_inputField(spec)));
+  const proj = _projectField(undefined, projects);
+  if (proj) form.appendChild(proj);
+  const tz = _tz();
+  if (tz) form.appendChild(_el('p', 'agents-small', `Times are in ${tz}.`));
+  // `D-2026-10-29-01` §1 (`B1605`). Before the hire, in the server's words:
+  // what is set to *without asking* runs after the agent has read the web.
+  // Only for a person whose hire it is true of (`can_auto_approve`).
+  // `B1703` / `D-2026-10-30-01`: a warning to accept, not only to read — the
+  // hire lifts the gate only when *Proceed to auto-approve* is ticked, and
+  // its id goes with the hire (`accept_warning`). Unticked, the hire is made
+  // and its runs ask after outside content, as they always did.
+  _autoApproveField(form, a.auto_approve);
+  const accepted = () => _acceptedWarning(form, a.auto_approve);
+  const buttons = _el('div', 'agents-actions');
+  const go = _el('button', 'agents-primary', 'Summon');
+  go.type = 'submit';
+  buttons.appendChild(go);
+  // `P24-13`. Try it once: hired as a trial, run now, its schedule off until
+  // the person chooses Hire.
+  const tryBtn = _button('agents-btn agents-try', 'Try it once', async () => {
+    if (_busy) return;
+    _busy = true;
+    tryBtn.disabled = true;
+    const res = await Api.tryAgent(a.id, { inputs: readInputs(a.inputs, form), tz_name: tz || null,
+      project: _readProject(form) || null, ...accepted() });
+    _busy = false;
+    tryBtn.disabled = false;
+    if (!alive()) return;
+    if (!res.ok) { say(res.refusal.sentence, { error: true }); return; }
+    await tried(res.data);
+  });
+  buttons.appendChild(tryBtn);
+  form.appendChild(buttons);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (_busy) return;
+    _busy = true;
+    go.disabled = true;
+    const res = await Api.hireAgent(a.id, { inputs: readInputs(a.inputs, form), tz_name: tz || null,
+      project: _readProject(form) || null, ...accepted() });
+    _busy = false;
+    go.disabled = false;
+    if (!alive()) return;
+    if (!res.ok) { say(res.refusal.sentence, { error: true }); return; }
+    await summoned(res.data);
+  });
+  return form;
+}
+
+/** What an agent may do, as a list: said wherever it can be summoned. */
+export function whatItMayDo(a) { return _effectsList(a.effects); }
+
 function _renderAgent(a) {
   const body = _win.body;
   body.appendChild(_back());
@@ -1002,7 +1069,7 @@ function _renderAgent(a) {
     page.appendChild(lack);
   }
   const rb = _el('details', 'agents-runbook');
-  rb.appendChild(_el('summary', '', 'Read its runbook — every word the model is told'));
+  rb.appendChild(_el('summary', '', 'Read its playbook: every word the model is told'));
   rb.appendChild(_el('pre', 'agents-pre', a.runbook));
   page.appendChild(rb);
 
@@ -1066,61 +1133,20 @@ function _renderAgent(a) {
     page.appendChild(sd);
   }
 
-  const form = _el('form', 'agents-form');
-  form.appendChild(_el('h5', 'agents-h', `Summon ${a.name}`));
-  (a.inputs || []).forEach((spec) => form.appendChild(_inputField(spec)));
-  const proj = _projectField();
-  if (proj) form.appendChild(proj);
-  const tz = _tz();
-  if (tz) form.appendChild(_el('p', 'agents-small', `Times are in ${tz}.`));
-  // `D-2026-10-29-01` §1 (`B1605`). Before the hire, in the server's words:
-  // what is set to *without asking* runs after the agent has read the web.
-  // Only for a person whose hire it is true of (`can_auto_approve`).
-  // `B1703` / `D-2026-10-30-01`: a warning to accept, not only to read — the
-  // hire lifts the gate only when *Proceed to auto-approve* is ticked, and
-  // its id goes with the hire (`accept_warning`). Unticked, the hire is made
-  // and its runs ask after outside content, as they always did.
-  _autoApproveField(form, a.auto_approve);
-  const accepted = () => _acceptedWarning(form, a.auto_approve);
-  const buttons = _el('div', 'agents-actions');
-  const go = _el('button', 'agents-primary', 'Summon');
-  go.type = 'submit';
-  buttons.appendChild(go);
-  // `P24-13`. Try it once: hired as a trial, run now, its schedule off until
-  // the person chooses Hire.
-  const tryBtn = _button('agents-btn agents-try', 'Try it once', async () => {
-    if (_busy) return;
-    _busy = true;
-    tryBtn.disabled = true;
-    const res = await Api.tryAgent(a.id, { inputs: readInputs(a.inputs, form), tz_name: tz || null,
-      project: _readProject(form) || null, ...accepted() });
-    _busy = false;
-    tryBtn.disabled = false;
-    if (!_win) return;
-    if (!res.ok) { _say(res.refusal.sentence, { error: true }); return; }
-    await _load();
-    _say(`Trying ${res.data.name} once. Its report appears below when it finishes; `
-      + 'nothing runs on a schedule until you choose Summon.');
-    _openHire(res.data.id, { keepNote: true });
-  });
-  buttons.appendChild(tryBtn);
-  form.appendChild(buttons);
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (_busy) return;
-    _busy = true;
-    go.disabled = true;
-    const res = await Api.hireAgent(a.id, { inputs: readInputs(a.inputs, form), tz_name: tz || null,
-      project: _readProject(form) || null, ...accepted() });
-    _busy = false;
-    go.disabled = false;
-    if (!_win) return;
-    if (!res.ok) { _say(res.refusal.sentence, { error: true }); return; }
-    await _load();
-    _say(`${res.data.name} is summoned. ${res.data.starts_on ? `It starts on ${res.data.starts_on}.` : ''}`);
-    _openHire(res.data.id, { keepNote: true });
-  });
-  page.appendChild(form);
+  page.appendChild(buildSummonForm(a, {
+    projects: (_data && _data.projects) || [], alive: () => !!_win, say: _say,
+    summoned: async (hire) => {
+      await _load();
+      _say(`${hire.name} is summoned. ${hire.starts_on ? `It starts on ${hire.starts_on}.` : ''}`);
+      _openHire(hire.id, { keepNote: true });
+    },
+    tried: async (hire) => {
+      await _load();
+      _say(`Trying ${hire.name} once. Its report appears below when it finishes; `
+        + 'nothing runs on a schedule until you choose Summon.');
+      _openHire(hire.id, { keepNote: true });
+    },
+  }));
   body.appendChild(page);
 }
 

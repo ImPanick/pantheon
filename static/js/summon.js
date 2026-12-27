@@ -40,7 +40,7 @@ export function sync() {
   if (chip) {
     chip.style.display = (s && !chat) ? '' : 'none';
     chip.classList.toggle('active', !!s);
-    if (s) chip.title = `${s.name} is summoned: this chat uses its runbook and only its tools.\nClick to dismiss.`;
+    if (s) chip.title = `${s.name} is summoned: this chat uses its playbook and only its tools.\nClick to dismiss.`;
   }
   if (name) name.textContent = s ? s.name : '';
   if (item) {
