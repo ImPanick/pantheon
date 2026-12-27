@@ -209,3 +209,11 @@ def test_a_change_the_machine_refused_is_not_one_that_may_have_run(monkeypatch):
     got = asyncio.run(H.change_guarded({"name": "Rack"}, "ufw enable", "ufw disable", seconds=0.01))
     assert "refused it, so nothing was changed" in got["error"]
     assert not H._lost(got) and not got["unknown"] and not got["put_back"]
+
+
+@pytest.mark.parametrize("body,failed", [
+    ('{"error": "0"}', False), ('{"errors": "none"}', False), ('{"error": null, "ok": true}', False), ('{"errors": []}', False),
+    ('{"error": true}', True), ('{"ok": false}', True), ('{"errors": ["no such rule"]}', True), ('{"error": "none of these exist"}', True),
+])
+def test_an_answer_that_says_there_is_no_error_is_no_failure(body, failed):
+    assert bool(G.failed_inside(body)) is failed

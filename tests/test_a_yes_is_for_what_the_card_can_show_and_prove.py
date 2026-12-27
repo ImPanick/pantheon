@@ -63,7 +63,7 @@ def test_a_plan_kept_from_before_the_way_in_was_sealed_still_goes_back(yard):  #
 
 
 @pytest.mark.parametrize("undo,idle", [
-    ("true", True), (":", True), ("echo nothing to undo", True), ("ufw status; exit 0", False), ("cat /etc/hosts 2>&1 | head -3", True),
+    ("date -s 12:00", False), ("true", True), (":", True), ("echo nothing to undo", True), ("ufw status; exit 0", False), ("cat /etc/hosts 2>&1 | head -3", True),
     ("systemctl status ssh >/dev/null || true", True), ("GET /api/rules", True),
     ("echo x > /etc/y", False), ("cat a | tee b", False), ("echo $(rm x)", False), ("systemctl reload ssh", False), ("echo 'it isn", False),
     ("ufw delete allow 80", False), ("{ rm x; }", False), ("DELETE /api/rules/7", False),

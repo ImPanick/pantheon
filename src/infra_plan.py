@@ -193,7 +193,9 @@ def changes_nothing(command: str) -> bool:
     """Whether every part of a command only looks or does nothing at all, as `true` and
     `cat x` do."""
     parts = _parts(command)
-    return parts is not None and all(said[0] in _IDLE or _ONLY_LOOKS.match(" ".join(said)) for _, said in parts)
+    return parts is not None and all(
+        said[0] in _IDLE and not (said[0] == "date" and any(w.startswith(("-s", "--set")) for w in said))
+        or _ONLY_LOOKS.match(" ".join(said)) for _, said in parts)
 
 
 def never_fails(command: str) -> bool:
