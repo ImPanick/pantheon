@@ -189,8 +189,7 @@ def test_the_series_and_an_event_that_does_not_repeat_take_the_times_given():
 def test_the_form_keeps_a_repeat_rule_it_has_no_name_for():
     script = f"""
 import {{ ownRuleOption }} from {json.dumps(UTILS.as_uri())};
-const esc = (s) => String(s).replace(/"/g, '&quot;');
-console.log(JSON.stringify(['', null, 'FREQ=WEEKLY', 'FREQ=WEEKLY;BYDAY=TU'].map(r => ownRuleOption(r, esc))));
+console.log(JSON.stringify(['', null, 'FREQ=WEEKLY', 'FREQ=WEEKLY;BYDAY=TU'].map(r => ownRuleOption(r, String))));
 """
     said = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True)
     assert json.loads(said.stdout) == [

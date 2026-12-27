@@ -6,6 +6,7 @@
 question is put to the database file's bytes.
 """
 
+import importlib
 import sqlite3
 
 import pytest
@@ -13,14 +14,19 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
 import core.database as cdb
-from src import secret_storage
 
 KEY = "sk-a-real-looking-key-0123456789abcdef"
 HEADERS = {"Authorization": f"Bearer {KEY}"}
 
 
 @pytest.fixture
-def store(tmp_path, monkeypatch):
+def secret_storage():
+    """The one in use: another file's test may have loaded it afresh."""
+    return importlib.import_module("src.secret_storage")
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch, secret_storage):
     monkeypatch.setattr(secret_storage, "_KEY_PATH", tmp_path / ".app_key")
     secret_storage.reset_cache()
     engine = create_engine(f"sqlite:///{tmp_path}/app.db")
@@ -127,7 +133,7 @@ def test_the_seal_is_aes_256_and_a_rotation_moves_it(store, tmp_path):
     assert ("sessions", "headers_sealed") in {(t.name, c) for t, c in key_rotation._sealed_columns()}
 
 
-def test_without_its_key_a_chat_has_no_provider_key_rather_than_an_error(store, tmp_path):
+def test_without_its_key_a_chat_has_no_provider_key_rather_than_an_error(store, tmp_path, secret_storage):
     add(store)
     (tmp_path / ".app_key").unlink()
     secret_storage.reset_cache()

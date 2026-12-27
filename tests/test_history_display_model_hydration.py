@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from core.database import Base, ChatMessage as DbChatMessage, Session as DbSession
+from core.database import ApolloSpace, ApolloTask, Base, ChatMessage as DbChatMessage, CrewMember, Session as DbSession
 from core.models import ChatMessage, Session
 from core.session_manager import SessionManager
 from routes import chat_routes
@@ -29,7 +29,8 @@ def _database():
     )
     Base.metadata.create_all(
         engine,
-        tables=[DbSession.__table__, DbChatMessage.__table__],
+        tables=[DbSession.__table__, DbChatMessage.__table__,
+                *(t.__table__ for t in (CrewMember, ApolloSpace, ApolloTask))],    # `B2944`: a fork stays in its space
     )
     return engine, sessionmaker(bind=engine, autocommit=False, autoflush=False)
 

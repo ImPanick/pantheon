@@ -76,11 +76,11 @@ def test_and_nothing_else_does(tool, content):
 
 def test_a_connected_tool_that_says_it_deletes_is_taken_at_its_word(monkeypatch):
     import src.mcp_manager as mm
-    from src.tool_utils import set_mcp_manager
+    from src.tool_utils import get_mcp_manager, set_mcp_manager
     manager = mm.McpManager()
     manager._tools = {"box": [{"name": "drop", "annotations": {"destructiveHint": True}},
                               {"name": "put", "annotations": {}}]}
-    said = {}
+    said, before = {}, get_mcp_manager()
     monkeypatch.setattr(mm, "load_tool_overrides", lambda *_a: {"box": said})
     set_mcp_manager(manager)
     try:
@@ -90,7 +90,7 @@ def test_a_connected_tool_that_says_it_deletes_is_taken_at_its_word(monkeypatch)
         said["drop"] = {"read_only": True}
         assert run.decision_for("mcp__box__drop", "{}").allowed, "the operator knows better"
     finally:
-        set_mcp_manager(None)
+        set_mcp_manager(before)
 
 
 def test_no_rung_may_drop_it():

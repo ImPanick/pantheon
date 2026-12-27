@@ -17,6 +17,7 @@ import pytest
 
 import src.agent_loop as agent_loop
 import src.task_scheduler as ts
+from src.utc_clock import utcnow_naive
 from src.tool_capabilities import ToolRunSecurityContext, external_untrusted_context_sources
 from tests.helpers.apollo_db import apollo_db  # noqa: F401  (fixture)
 from tests.test_an_agent_delivers_or_says_why import (  # noqa: F401  (`world`, `wf_db`: fixtures)
@@ -80,7 +81,7 @@ def check_in(monkeypatch):
              "api_key": "k", "auth_type": "header"}] if feed else [])
         monkeypatch.setattr("src.tool_utils.get_mcp_manager", lambda: _Mail() if mail else None)
         monkeypatch.setattr(ts, "_checkin_calendar_events", lambda *a: [SimpleNamespace(
-            importance="normal", dtstart=datetime.utcnow() + timedelta(hours=2), event_type=None,
+            importance="normal", dtstart=utcnow_naive() + timedelta(hours=2), event_type=None,
             location="", summary=event)] if event else [])
         task = SimpleNamespace(owner="rowan", prompt=PROMPT, id="t", name="check-in", max_steps=5,
                                output_target="none")
