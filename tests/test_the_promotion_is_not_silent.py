@@ -79,9 +79,11 @@ def test_the_route_withholds_exactly_what_it_reports():
     # the tools reported cannot be two different sets — which is the shape of
     # every defect this phase has been closing.
     assert "_escalation_withheld = escalation_withholds(" in _ROUTES
-    # `B1399`: attributed `policy`, because a later clamp must not hand back
-    # the shell a promotion withheld on purpose.
-    assert "_withholds.deny(_escalation_withheld, WITHHELD_BY_POLICY)" in _ROUTES
+    # `B1399`: attributed, because a later clamp must not hand back the shell a
+    # promotion withheld on purpose. `B3044`: the person may, so the shell is
+    # `left_out` and the rest `policy`: one list in two halves, none in neither.
+    assert "_withholds.deny([n for n in _escalation_withheld if n in SHELL_SWITCH], WITHHELD_BY_LEFT_OUT)" in _ROUTES
+    assert "_withholds.deny([n for n in _escalation_withheld if n not in SHELL_SWITCH], WITHHELD_BY_POLICY)" in _ROUTES
 
 
 @pytest.mark.parametrize("phrase", [
