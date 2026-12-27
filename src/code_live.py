@@ -1210,12 +1210,14 @@ async def pull(account: str, path: str, *, user: str, client_id: Any, version: A
         # Don't retransmit a whole conversation on each keystroke. A
         # prepared proposal also becomes stale on the first later edit.
         ready = any(p.ready == doc.version for p in doc.proposals.values())
-        suffix = f":{doc.sequence}:{doc.saved_revision()}:{int(ready)}"
-        sig = _peers_sig(peers) + ("u" if doc.unsaved() else "s") + suffix
+        activity_key = f":{doc.sequence}:{doc.saved_revision()}:{int(ready)}"
+        # Keep the final save flag for existing clients. Only the activity
+        # key before it determines whether to send the discussion again.
+        sig = _peers_sig(peers) + activity_key + ("u" if doc.unsaved() else "s")
         if got or sig != marker or time.monotonic() >= deadline:
             return {"updates": got, "version": doc.version, "peers": peers, "peers_sig": sig,
                     "unsaved": doc.unsaved(),
-                    **({} if marker.endswith(suffix) else {"activity": doc.activity()})}
+                    **({} if marker[:-1].endswith(activity_key) else {"activity": doc.activity()})}
         doc._bind()
         ev = doc._event
         assert ev is not None

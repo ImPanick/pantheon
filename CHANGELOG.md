@@ -111,6 +111,10 @@ the next one is cut.
 
 ### Added
 
+- **Code stays open beside chat and Apollo in Workstation** (2026-12-27, `B3220`–`B3222`).
+  Switch conversations without losing your file. In a shared project, you can see teammates
+  type and undo your own edits. If Apollo proposes a change to a line someone has edited,
+  review it against the current text before applying it.
 - **One command scores your local model on Pantheon's own jobs** (2026-12-27, `B3108`).
   `scripts/score-local-model.ps1` asks the model in LM Studio to do 30 operations jobs on an invented
   data center, to read a network, and as many of the shipped agents' own cases as the hours you give it
