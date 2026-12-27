@@ -401,7 +401,7 @@ composed.
 
 | Service | Image | Purpose | Licence |
 |---|---|---|---|
-| [SearXNG](https://github.com/searxng/searxng) | `docker.io/searxng/searxng:2026.5.31-7159b8aed` (pinned tag; see compose) | Default metasearch backend | AGPL-3.0 |
+| [SearXNG](https://github.com/searxng/searxng) | `docker.io/searxng/searxng:2026.12.26-34c191342` (pinned tag; see compose) | Default metasearch backend | AGPL-3.0 |
 | [ChromaDB](https://github.com/chroma-core/chroma) | `docker.io/chromadb/chroma:latest` | Vector store for memory / RAG | Apache-2.0 |
 | [ntfy](https://github.com/binwiederhier/ntfy) | `docker.io/binwiederhier/ntfy` | Push notifications (self-hosted reminders) | Apache-2.0 / GPL-2.0 (dual) |
 | [Prometheus](https://github.com/prometheus/prometheus) | `docker.io/prom/prometheus:v3.17.0` (profile `telemetry`, off by default) | The store for telemetry pushed at Pantheon (`B2597`) | Apache-2.0 |

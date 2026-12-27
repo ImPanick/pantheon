@@ -47,6 +47,22 @@ class ParseError(SearchEngineError):
     """Raised when HTML or other content cannot be parsed."""
 
 
+class SearchDownError(SearchEngineError):
+    """Raised when a search could not be made at all: the search service is
+    not reachable, or every engine behind it refused (`B3080`).
+
+    An empty list used to stand for this and for "nothing matched" alike, so
+    a blocked search read as a question with no answer. `reason` is the plain
+    sentence a person is shown, `fix` what they can do about it, `engines` the
+    engines' own words, ``[(name, reason)]``."""
+
+    def __init__(self, reason: str, *, fix: str = "", engines=()):
+        super().__init__(f"{reason} {fix}".strip())
+        self.reason = reason
+        self.fix = fix
+        self.engines = list(engines)
+
+
 class RateLimitError(SearchEngineError):
     """Raised when the remote service returns a rate-limit (HTTP 429), or the
     limiter is holding its host.

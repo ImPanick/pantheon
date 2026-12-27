@@ -151,6 +151,8 @@ def _json_fails_then_html_answers(monkeypatch, failure):
         text = _ONE_HTML_RESULT
 
     def fake_get(url, params=None, headers=None, timeout=None, **kw):
+        if url.endswith("/config"):   # `B3080`: which engines it has; not a search
+            return _Refused()
         seen.append(dict(params or {}))
         if len(seen) == 1:
             return {"403": _Refused, "bad-json": _BadJson}[failure]()
@@ -181,6 +183,8 @@ def test_the_html_fallback_keeps_a_general_searchs_engines(monkeypatch):
     results = providers.searxng_search_api("python packaging guide")
 
     assert len(results) == 1 and len(seen) == 2
-    assert seen[1]["categories"] == "general"
+    # `B3080`: a search that names its engines names no category. SearXNG adds
+    # every engine of a named category to the ones named.
+    assert "categories" not in seen[1]
     assert seen[1]["engines"] == providers._GENERAL_ENGINES
     assert "format" not in seen[1]

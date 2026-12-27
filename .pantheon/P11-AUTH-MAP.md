@@ -279,7 +279,7 @@ through `from … import require_operator as X`, excluding `core/middleware.py` 
 same question asked to decide what a route *shows*, never whether it answers — is not a
 site: the endpoint list and its models (the retired `power-user` tier) ask it.
 
-derived-operator: direct 66 · Depends 7 · total 73
+derived-operator: direct 67 · Depends 7 · total 74
 
 | file | function | route | protects |
 |---|---|---|---|
@@ -336,6 +336,7 @@ derived-operator: direct 66 · Depends 7 · total 73
 | `routes/personal_routes.py` | `api_personal_reload` | `POST /api/personal/reload` | re-indexes the whole corpus |
 | `routes/personal_routes.py` | `delete_file_from_rag` | `DELETE /api/personal/file` | drops one file from the index |
 | `routes/personal_routes.py` | `remove_directory_from_rag` | `DELETE /api/personal/remove_directory` | un-points it |
+| `routes/search/search_routes.py` | `list_searxng_engines` | `GET /api/search/engines` | which outside engines SearXNG is set to ask, and what each said last. `B3080` |
 | `routes/shell_routes.py` | `list_packages` | `GET /api/cookbook/packages` | which optional serving packages are installed, locally or on the selected server. `B543` |
 | `routes/shell_routes.py` | `tmux_attach` | `GET /api/shell/tmux-attach` | the command that opens one of the instance's tmux sessions in a terminal (or, `action=list`, lists them — `B913`): whether the server runs in a container, the uid its sessions belong to, the login name on a native install. It runs nothing — `B909`; the Forge's tasks are operator work and this is how they are reached. Every route in this file is on this gate since `B543` |
 | `routes/skills_routes.py` | `get_builtin_skill` | `GET /api/skills/builtin/{name}` | the whole instruction block, override included — the same text the model is given. The read half of the pair below, gated at the same height for the same reason |
@@ -584,13 +585,14 @@ routes: 3
 
 `services/search/core.py:60` calls `GET /api/search/config` *"the unauthenticated `GET /api/search/config` route"*. It is not unauthenticated — the path is in neither `AUTH_EXEMPT_EXACT` nor the `/static` prefix, so AuthMiddleware requires a session. The scrubbing that comment justifies is right and worth keeping; the sentence about who can reach it is wrong.
 
-routes: 4
+routes: 5
 
 | route | handler | gate | intended |
 |---|---|---|---|
 | `GET /api/search/config` | `get_search_settings` | `middleware` | yes — login-gated, and `get_search_config` strips every string-valued credential before returning. The docstring calling this route unauthenticated is wrong; the scrub it justifies is not. |
 | `POST /api/search` | `do_web_search` | `middleware` | yes — any signed-in user may search. It spends the operator's provider quota with no per-user ceiling, which is `P12-05`'s job and not a hole: the limiter this needs does not exist yet for anyone. |
 | `GET /api/search/providers` | `list_search_providers` | `middleware` | yes — provider ids and an `available` boolean; key *presence*, never a key. |
+| `GET /api/search/engines` | `list_searxng_engines` | `middleware + require_operator` | yes — `B3080`: which outside engines this instance is set to ask and what each said last, for the Settings fields that write them. Runs no search. |
 | `POST /api/search/query` | `search_with_provider` | `middleware` | yes — as `POST /api/search`, with the provider named. Same `P12-05` note. |
 
 #### `routes/signature_routes.py`

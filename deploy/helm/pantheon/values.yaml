@@ -143,7 +143,7 @@ chromadb:
 
 searxng:
   enabled: true
-  image: docker.io/searxng/searxng:2026.5.31-7159b8aed
+  image: docker.io/searxng/searxng:2026.12.26-34c191342
   resources: {}
 
 ntfy:

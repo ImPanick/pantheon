@@ -11,9 +11,10 @@ import time
 
 from services.search import get_search_config, comprehensive_web_search, PROVIDER_INFO
 from services.search.core import _call_provider
-from services.search.providers import _get_provider_key, _get_search_instance
+from services.search.providers import _get_provider_key, _get_search_instance, searxng_engines
 from services.search.query import build_enhanced_query
 from services.search.analytics import RateLimitError
+from core.middleware import require_operator
 from src.rate_limiter import throttle_sync
 
 logger = logging.getLogger(__name__)
@@ -75,11 +76,19 @@ def setup_search_routes() -> APIRouter:
                 comprehensive_web_search, query, return_sources=True, time_filter=time_filter, report=report,
             )
             # `B492`: a search the limiter held says so, and until when.
-            return {"context": context, "sources": sources, **({"sync": report["sync"]}
-                                                                if report.get("sync") else {})}
+            # `B3080`: and one that could not run says that, with what to do.
+            return {"context": context, "sources": sources,
+                    **{k: report[k] for k in ("sync", "down") if report.get(k)}}
         except Exception as e:
             logger.error(f"Standalone web search failed: {e}")
             return {"context": "", "sources": [], "error": str(e)}
+
+    @router.get("/api/search/engines")
+    async def list_searxng_engines(request: Request) -> Dict[str, Any]:
+        """The engines SearXNG passes a search to, which of them this instance
+        still has, and what each said last (`B3080`). Runs no search."""
+        require_operator(request)
+        return await asyncio.to_thread(searxng_engines)
 
     @router.get("/api/search/providers")
     async def list_search_providers():

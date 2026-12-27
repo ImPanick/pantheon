@@ -3058,6 +3058,14 @@
                 <label class="settings-label">URL</label>
                 <input id="set-searchUrl" type="text" placeholder="http://localhost:8080 (optional)" class="settings-select">
               </div>
+              <!-- `B3080`: SearXNG has no index; these are who sees the search. -->
+              <div id="set-searchEnginesRow" class="settings-row" style="display:none;align-items:flex-start;">
+                <label class="settings-label" style="margin-top:3px;" id="set-searchEnginesLabel">Engines</label>
+                <div style="flex:1;min-width:0;">
+                  <div id="set-searchEngines" class="search-engine-list" role="group" aria-labelledby="set-searchEnginesLabel"></div>
+                  <div class="admin-toggle-sub" id="set-searchEnginesNote" style="margin-top:4px;font-size:11px;line-height:1.4;"></div>
+                </div>
+              </div>
               <div id="set-searchKeyRow" class="settings-row" style="display:none;">
                 <label class="settings-label">API Key</label>
                 <div style="position:relative;flex:1;display:flex;align-items:center;">

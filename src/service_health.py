@@ -244,6 +244,19 @@ def _searxng_instance(settings: Dict[str, Any]) -> str:
     return SEARXNG_INSTANCE.rstrip("/")
 
 
+def _engines_refusing(settings: Dict[str, Any]) -> str:
+    """`B3080`. SearXNG can be up while every engine behind it refuses, and
+    then it finds nothing. Read from the last searches; none is run here."""
+    from services.search import engines
+    from services.search.providers import _GENERAL_ENGINES
+    said = engines.last_answers()
+    names = [n for n in engines.chosen(settings, _GENERAL_ENGINES) if n in said]
+    if not names or any(said[n]["state"] != "blocked" for n in names):
+        return ""
+    return "Running, but the last searches were refused: " + "; ".join(
+        f"{engines.shown(n)} {said[n]['words']}" for n in names) + "."
+
+
 def searxng_health(settings: Dict[str, Any],
                    *, http_get: Callable = _http_get) -> Dict[str, Any]:
     """Non-intrusive reachability probe for the configured SearXNG instance.
@@ -268,6 +281,9 @@ def searxng_health(settings: Dict[str, Any],
             r = http_get(instance + path, timeout=_PROBE_TIMEOUT)
             code = getattr(r, "status_code", 0)
             if accept(code):
+                refusing = _engines_refusing(settings)
+                if refusing:
+                    return _svc("searxng", DEGRADED, refusing, instance=safe_instance, probed=path, http_status=code)
                 return _svc("searxng", OK, f"Reachable (HTTP {code}).",
                             instance=safe_instance, probed=path, http_status=code)
             last_category = "http_error"

@@ -79,7 +79,11 @@ def path(monkeypatch, tmp_path):
     `fetched` records every URL the fetcher was asked for; `bodies` maps a
     URL substring to what it should return, and `refuse` to an error string.
     """
-    state = {"results": [dict(r) for r in OWNER_RESULTS],
+    # `B3081`: a page about something else is left out before it is fetched, so
+    # the owner's five addresses carry the subject here. The cases about a
+    # search that missed set the owner's own rows.
+    state = {"results": [dict(r, title=r["title"] + " (RuneScape Fractured Archive raid details)")
+                         for r in OWNER_RESULTS],
              "bodies": {}, "refuse": {}, "fetched": []}
 
     monkeypatch.setattr(core, "SEARCH_CACHE_DIR", tmp_path, raising=False)
@@ -241,19 +245,23 @@ def test_a_good_search_with_no_snippets_is_not_called_a_miss(path):
 
 def test_the_owners_search_is_still_called_a_miss(path):
     """The fix must not disarm the fx6 lane's verdict. The owner's five pages
-    fetch fine and still say nothing about the query."""
-    out = core.comprehensive_web_search(OWNER_QUERY, max_pages=5)
-    head = _header(out)
+    say nothing about the query, and since `B3081` they are not read or shown:
+    the block says that nothing was about it, and names what was left out."""
+    path["results"] = [dict(r) for r in OWNER_RESULTS]
+    out, sources = core.comprehensive_web_search(OWNER_QUERY, max_pages=5, return_sources=True)
 
-    assert "Relevance: weak" in head or "Relevance: none" in head, head
-    assert "These results do not match the query" in out
-    assert "6. The Relevance line above" in out
+    assert out.startswith("No search result was about this."), out
+    assert "Left out 5 results about something else: Old (film) - Wikipedia" in out
+    assert "Do not answer from general knowledge" in out
+    assert sources == [] and path["fetched"] == []
 
 
 def test_content_that_is_off_topic_does_not_rescue_a_bad_match(path):
+    path["results"] = [{"title": "Archive", "url": f"https://a{i}.example/x", "snippet": ""}
+                       for i in range(3)]
     path["bodies"] = {"": "an essay about bread and butter pudding " * 40}
     out = core.comprehensive_web_search(OWNER_QUERY, max_pages=5)
-    assert "Relevance: weak" in _header(out) or "Relevance: none" in _header(out)
+    assert "Relevance: strong" not in out and "Relevance: partial" not in out
 
 
 # A result whose title and snippet are exactly on topic. `content.py` returns

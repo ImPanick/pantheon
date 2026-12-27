@@ -153,6 +153,13 @@ class _Recorder:
         assert self.calls, "no provider was called"
         return self.calls[-1][1]
 
+    @property
+    def first_query(self):
+        """What the person's own search sent. A search that came back about
+        something else is asked once more in other words (`B3081`)."""
+        assert self.calls, "no provider was called"
+        return self.calls[0][1]
+
 
 @pytest.fixture
 def offline(monkeypatch, tmp_path):
@@ -192,7 +199,7 @@ def test_the_owners_query_reaches_the_provider_exactly_as_typed(offline):
 
     core.comprehensive_web_search(OWNER_QUERY, max_pages=5)
 
-    sent = rec.last_query
+    sent = rec.first_query
     assert sent == OWNER_QUERY, f"the provider was handed a different query: {sent!r}"
     # The three shapes the base appended, named so a regression says which came back.
     assert " OR " not in sent, "an OR alternative is back in the sent query"
@@ -236,7 +243,7 @@ def test_bread_and_butter_pudding_is_one_query_at_the_provider(offline):
 
     core.comprehensive_web_search("bread and butter pudding", max_pages=3)
 
-    assert rec.last_query == "bread and butter pudding"
+    assert rec.first_query == "bread and butter pudding"
 
 
 # ----------------------------------------------------------------------
@@ -343,7 +350,7 @@ _ALL_PROVIDERS = ["searxng", "brave", "duckduckgo", "google_pse", "tavily", "ser
 @pytest.mark.parametrize("provider", _ALL_PROVIDERS)
 def test_each_provider_is_handed_the_same_string(offline, provider):
     offline.setattr(core, "_get_search_settings", lambda: {"search_provider": provider})
-    rec = _Recorder()
+    rec = _Recorder(results=GOOD_RESULTS)
     rec.install(offline, only=provider)
 
     core.comprehensive_web_search(OWNER_QUERY, max_pages=3)
@@ -410,7 +417,8 @@ def test_no_provider_derives_its_own_query_string(monkeypatch):
             wire.clear()
             fn(given, 5)
             assert wire, f"{fn.__name__} made no request"
-            for url, sent in wire:
+            # `/config` (`B3080`) asks the instance which engines it has.
+            for url, sent in [w for w in wire if not w[0].endswith("/config")]:
                 assert sent == given, (
                     f"{fn.__name__} sent {sent!r} to {url} after being given {given!r}; "
                     "a provider must pass on the string it was handed, not re-derive it"
@@ -528,7 +536,13 @@ def test_the_standalone_search_route_reports_the_match(offline, monkeypatch):  #
 
     body = client.post("/api/search", json={"query": OWNER_QUERY}).json()
 
-    assert rec.last_query == OWNER_QUERY
-    assert "Relevance: weak" in body["context"]
-    assert "do not match" in body["context"]
+    assert rec.first_query == OWNER_QUERY
+    # `B3081`: none of the five is about it, so none is a source.
+    assert "No search result was about this." in body["context"]
+    assert body["sources"] == []
+
+    rec = _Recorder(results=GOOD_RESULTS)
+    rec.install(offline)
+    body = client.post("/api/search", json={"query": OWNER_QUERY + " again"}).json()
+    assert "Relevance: strong" in body["context"]
     assert body["sources"], "the source list is unchanged"

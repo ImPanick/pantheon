@@ -2733,6 +2733,27 @@ Set it to whatever you are comfortable with; Mojeek and Presearch have their
 own indexes, and an instance pinned to those two queries no large ad network at
 all, at the cost of thinner results.
 
+**Pick them in Settings → Search → Engines.** Each engine there says what it
+answered last: results, nothing, a CAPTCHA, too many requests, or that this
+SearXNG no longer has it. **Test** runs one search and refreshes the list. A
+choice made there wins over `SEARXNG_GENERAL_ENGINES`. When every engine you
+chose refuses, chat, Apollo and Deep Research say so at once, with the engine's
+own reason, instead of answering as if nothing had been found.
+
+**Only the engines you name are asked.** Until 2026-12-26 that was not so:
+SearXNG adds the engines of the named *category* to the ones named, and
+Pantheon sent both, so a search pinned to three engines also went to Google,
+Brave, DuckDuckGo, Startpage and Wikipedia. And an engine SearXNG has dropped
+no longer takes the pin with it: names are checked against what the instance
+has, and a search with none left is refused rather than sent to its defaults
+(`B3080`).
+
+**What goes into a query.** Pantheon takes private addresses, keys, email
+addresses, home folders and the names of machines on your infrastructure map
+out of a query a model wrote, unless you typed them in that message. The
+conversation is used here, on your machine, to tell which results are about
+your subject; it is not sent (`B3081`).
+
 **A failed search will not quietly widen that list.** Until 2026-09-01 it did:
 when a pinned search returned nothing, the third retry dropped the pin, and
 SearXNG's `use_default_settings: true` handed the query to its full default set

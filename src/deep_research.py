@@ -6,9 +6,9 @@
 # searches (`P15-06`) and the SPDX line above (`P0-18`).
 # Pantheon also searches the question when the model plans none (`B2029`),
 # keeps an evidence ledger the report is written from (`DR-1`), reads by
-# meaning, credibility and the person's own search chain (`DR-2`), reads
-# the planner's yes as a tool argument (`B97`), splits sub-questions across
-# researchers (`DR-3`), runs light work light (`DR-5`), holds JSON (`DR-6`), is steered (`DR-7`), runs heavy (`DR-8`).
+# meaning, credibility and the person's own chain (`DR-2`), takes a tool's yes (`B97`), splits sub-questions
+# (`DR-3`), runs light work light (`DR-5`), holds JSON (`DR-6`), is steered (`DR-7`), runs heavy (`DR-8`), and
+# looks first, says when search is down (`B3080`, `B492`) and stays on the subject (`B3081`).
 # Upstream licence text (Tongyi DeepResearch): licenses/DeepResearch-Apache-2.0.txt
 # Attribution: CREDITS.md
 # This file as distributed in Pantheon: AGPL-3.0-or-later, see LICENSE.
@@ -78,6 +78,24 @@ def _question_as_query(question: str) -> str:
         topic = _CLOSING_PUNCTUATION_RE.sub("", topic[:200].rsplit(" ", 1)[0]).strip()
     return topic
 
+
+def _why_down(failed: Dict[str, Exception]) -> str:
+    """Why no provider could search, in plain words, and what to do; "" when
+    one is only being held for a moment by the rate limiter (`B492`), which
+    the next round may find free again."""
+    from services.search.analytics import RateLimitError, SearchDownError
+    if any(isinstance(e, RateLimitError) for e in failed.values()):
+        return ""
+    said, fix = [], ""
+    for prov, e in failed.items():
+        if isinstance(e, SearchDownError):
+            said.append(e.reason)
+            fix = fix or e.fix
+        else:
+            said.append(f"{prov} could not search: {str(e)[:160].rstrip('.')}.")
+    return " ".join([*dict.fromkeys(said), fix or "Check the search provider in Settings \u2192 Search."])
+
+
 # ---------------------------------------------------------------------------
 # Prompts
 # ---------------------------------------------------------------------------
@@ -92,6 +110,10 @@ RESEARCH_PLAN_PROMPT = """\
 You are a research strategist. Before searching, analyze this question and create a research plan.
 
 **Question:** {question}
+
+Take every name in the question (a product, a model number, a person, a place) exactly as it is written. \
+If you do not know what one is, say so in a sub-question ("What is X?"); never decide that it is made by, or is a \
+version of, something the question and the first search below do not say.
 
 Break this question down:
 1. What are the key sub-topics that need to be covered for a comprehensive answer?
@@ -132,6 +154,7 @@ You are a research assistant planning web searches.
 
 Generate {num_queries} focused search queries that will help answer the question.
 {round_instruction}
+{query_rules}
 
 Return ONLY a JSON array of query strings, nothing else.
 Example: ["query one", "query two", "query three"]
@@ -276,6 +299,13 @@ def _with_sub_questions(plan: str, sqs: List[str]) -> str:
     lines = [ln for ln in (plan or "").split("\n") if not ln.startswith("Sub-questions:")]
     return "\n".join([line] + [ln for ln in lines if ln.strip()])
 
+QUERY_RULES = """\
+Each query is 2 to 8 plain words that name the subject in full, so it means the same thing to someone who has not \
+read the question ("rack server fan noise", not "server noise"). Write a product, model number or person's name \
+exactly as the question or the findings write it. Do not add a maker, a model or a website that neither of them \
+names: a wrong guess finds only the wrong thing. No operators (site:, quotes, OR) unless the question asks for them. \
+Never put a private detail (an address, a hostname, a name of the person's own machine) in a query."""
+
 COVERAGE_QUERY_PROMPT = """\
 You are a research assistant planning web searches.
 
@@ -293,6 +323,7 @@ You are a research assistant planning web searches.
 
 Generate {num_queries} focused search queries. {round_instruction} \
 Aim at the sub-questions with the least evidence first. Do not repeat a search already made.
+{query_rules}
 
 Return ONLY a JSON array of query strings, nothing else.
 Example: ["query one", "query two", "query three"]
@@ -476,8 +507,18 @@ class DeepResearcher:
         # empty) — "" for a run that found something. A scripted model's "OK"
         # gave zero queries and the run "completed successfully" in 0.0 s, and
         # the card blamed the question or the search engine (measured).
+        # `B3080`: `search_down` (no search could be made at all), and in
+        # `stopped_why` the engine's own reason and what to do, in a sentence.
         self.stopped: str = ""
+        self.stopped_why: str = ""
         self._search_disabled = False
+        self._search_down = ""          # why no provider could search, when none could
+        self._searches_answered = 0     # searches some provider did answer
+        self._searches_empty: List[str] = []   # answered, and nothing on the subject
+        # `B3080`. The first look: results for the question's own words, made
+        # before any planning, and what they say, for the planner.
+        self._first_rows: List[List[Dict]] = []
+        self._first_text = ""
         # `DR-1`. The run's evidence: one entry per claim, with the quote and
         # page it rests on. The report is written from it and saved with it.
         self.sub_questions: List[str] = []
@@ -661,6 +702,15 @@ class DeepResearcher:
             done_before = self._restore(self.resume_state)
             self._emit(phase="resuming", evidence=len(self.ledger), round=done_before)
         else:
+            # `B3080`. The question's own words are searched before a model
+            # plans anything: the plan and the queries are then written from
+            # what the thing is, and a search that is down is known now, not
+            # after a plan, two rounds and seven minutes.
+            await self._first_look(question)
+            if not self._cancelled and self._cannot_search() and not getattr(self, "use_library", False):
+                self.findings = findings
+                return self._stop_search_down()
+
             # PLAN: Analyze the question and create a research strategy
             self._emit(phase="planning")
             self.research_plan = await self._create_plan(question)
@@ -711,6 +761,7 @@ class DeepResearcher:
             # THINK + SEARCH + EXTRACT: one researcher, or several on their
             # own sub-questions at once (`DR-3`).
             claims_before = len(self.ledger)
+            answered_before = getattr(self, "_searches_answered", 0)
             asked, round_findings = await self._run_round(question, report, round_num)
             if not asked:
                 logger.warning(f"Round {round_num}: no queries generated, stopping")
@@ -728,20 +779,26 @@ class DeepResearcher:
                            total_findings=len(findings),
                            evidence=len(self.ledger))
             else:
+                if self._cannot_search() and getattr(self, "_searches_answered", 0) == answered_before:
+                    # `B3080`: not one search of this round could be made. The
+                    # next would be refused too, and keeps a blocked engine
+                    # blocked. What was already found is still written up.
+                    if not findings:
+                        return self._stop_search_down()
+                    self.stopped_why = self._search_down
+                    self._emit(phase="warning", message=(
+                        f"{self._search_down} Writing up what was found before that."))
+                    break
                 consecutive_empty_rounds += 1
                 logger.info(f"Round {round_num}: no new findings ({consecutive_empty_rounds} consecutive empty)")
                 if consecutive_empty_rounds >= self.max_empty_rounds:
-                    logger.warning(f"Search appears to be down — {self.max_empty_rounds} consecutive rounds with no results")
+                    logger.warning(f"{self.max_empty_rounds} rounds in a row found nothing")
+                    why = self._nothing_found_why()
+                    self._emit(phase="error" if not findings else "warning", message=why)
                     if not findings:
                         self.stopped = "no_search_provider" if self._search_disabled else "no_results"
-                    err_detail = getattr(self, '_last_search_error', 'unknown error')
-                    self._emit(phase="error", message=f"Search engine unavailable: {err_detail}")
-                    if not findings:
-                        return (
-                            f"**Search unavailable** — Web search failed after "
-                            f"{round_num} rounds. Error: {err_detail}\n\n"
-                            "Please check your search provider settings and ensure the service is running."
-                        )
+                        self.stopped_why = why
+                        return f"**Nothing was found.** {why}"
                     break
 
             # SYNTHESIZE. With claims in the ledger the notes are the ledger
@@ -795,12 +852,79 @@ class DeepResearcher:
                 return self._fallback_report(question, findings)
             if not self.stopped:
                 self.stopped = "no_search_provider" if self._search_disabled else "no_results"
+            if self.stopped == "search_down":
+                return self._stop_search_down()   # a heavy run whose runs could not search
             return "No information could be gathered for this question."
 
         self.evolving_report = report  # preserve pre-synthesis report
         final = await self._final_report(question, report)
         self._log_done(findings)
         return final
+
+    # ------------------------------------------------------------------
+    # THE FIRST LOOK, AND A SEARCH THAT IS DOWN (`B3080`)
+    # ------------------------------------------------------------------
+    async def _first_look(self, question: str) -> None:
+        """Search for the question in its own words. A model or part number in
+        it is searched as written, with the words beside it, before any model
+        has a chance to decide what it is."""
+        from services.search import relevance
+        asked = relevance.named_things(question)
+        if not asked:
+            topic = _question_as_query(question)
+            asked = [topic] if topic else []
+        asked = [q for q in asked if q not in self.queries_used]
+        if not asked or self._cancelled:
+            return
+        self._emit(phase="searching", round=0, queries=len(asked), query_preview=asked[0],
+                   total_sources=len(self.urls_fetched))
+        self.queries_used.update(asked)
+        rows = await asyncio.gather(*[self._search(q) for q in asked], return_exceptions=True)
+        self._first_rows = [list(r) for r in rows if isinstance(r, list) and r]
+        lines = []
+        for batch in self._first_rows:
+            for r in batch[:5]:
+                line = f"- {str(r.get('title') or r.get('url') or '')[:120]}"
+                snippet = " ".join(str(r.get("snippet") or "").split())[:240]
+                lines.append(f"{line}: {snippet}" if snippet else line)
+        self._first_text = "\n".join(lines[:8])
+
+    def _first_messages(self) -> List[Dict]:
+        """What the first look found, for a prompt: web text, marked as such."""
+        text = getattr(self, "_first_text", "")
+        return [untrusted_context_message("first search results", text)] if text else []
+
+    def _cannot_search(self) -> bool:
+        return bool(getattr(self, "_search_disabled", False) or getattr(self, "_search_down", ""))
+
+    def _stop_search_down(self) -> str:
+        """Record why no search could be made and say it: the reason the
+        engine or service gave, and what to do about it."""
+        if getattr(self, "_search_disabled", False):
+            self.stopped = "no_search_provider"
+            self.stopped_why = "Web search is switched off. Turn on a provider in Settings → Search."
+        else:
+            self.stopped = "search_down"
+            self.stopped_why = getattr(self, "_search_down", "") or getattr(self, "stopped_why", "")
+        self._emit(phase="error", message=self.stopped_why)
+        return f"**Web search is not working, so nothing was researched.** {self.stopped_why}"
+
+    def _nothing_found_why(self) -> str:
+        """Why rounds that did search came to nothing, from what happened."""
+        if getattr(self, "_search_disabled", False):
+            return "Web search is switched off. Turn on a provider in Settings → Search."
+        if getattr(self, "_search_down", ""):
+            return self._search_down
+        read = len(self.urls_fetched)
+        if read:
+            return (f"The searches worked and {read} page{'' if read == 1 else 's'} "
+                    f"{'was' if read == 1 else 'were'} opened, but none could be read or held an answer.")
+        tried = [q for q in getattr(self, "_searches_empty", None) or []][:3]
+        said = ", ".join(f"\u201c{q}\u201d" for q in tried)
+        err = getattr(self, "_last_search_error", "")
+        return ("The searches ran and found nothing on this"
+                + (f" (tried {said})." if said else f": {err}." if err else ".")
+                + " Try naming the subject another way.")
 
     def _log_done(self, findings: List[Dict]) -> None:
         elapsed = time.time() - self._start_time
@@ -973,7 +1097,7 @@ class DeepResearcher:
         try:
             # `DR-6`: held to its shape, and asked once more if it is not JSON.
             response, parsed = await research_writer.json_reply(
-                self._llm, [{"role": "user", "content": prompt}],
+                self._llm, [{"role": "user", "content": prompt}, *self._first_messages()],
                 self._parse_json_object, PLAN_REVIEW_SCHEMA if reviewed else PLAN_SCHEMA,
                 temperature=0.3,
                 max_tokens=1024,
@@ -1096,6 +1220,15 @@ class DeepResearcher:
                 f" You are one of several independent runs on this question; search "
                 f"first from this angle: {self.angle}.")
 
+        empty = getattr(self, "_searches_empty", None) or []
+        if empty:
+            # `B3080`. The next round changes what found nothing instead of
+            # asking it again with a word more.
+            round_instruction += (
+                " These searches found nothing on the subject; do not repeat them or make them narrower, "
+                "use fewer and plainer words, another name for the thing, or the wider subject: "
+                + "; ".join(empty[-6:]) + ".")
+
         ledger = getattr(self, "ledger", None)
         if ledger is not None and len(ledger) and getattr(self, "sub_questions", None):
             # `DR-1`. Later rounds search where the evidence is thin, from a
@@ -1115,6 +1248,7 @@ class DeepResearcher:
                 round_num=round_num,
                 num_queries=num_queries,
                 round_instruction=round_instruction,
+                query_rules=QUERY_RULES,
             )
         else:
             prompt = current_date_context() + QUERY_GEN_PROMPT.format(
@@ -1124,17 +1258,18 @@ class DeepResearcher:
                 round_num=round_num,
                 num_queries=num_queries,
                 round_instruction=round_instruction,
+                query_rules=QUERY_RULES,
             )
 
         try:
             response, queries = await research_writer.json_reply(
-                self._llm_light, [{"role": "user", "content": prompt}],
+                self._llm_light, [{"role": "user", "content": prompt}, *self._first_messages()],
                 lambda r: self._parse_json_array(r) or None, QUERIES_SCHEMA,   # `DR-6`
                 temperature=0.5,
                 max_tokens=4096,
                 timeout=getattr(self, "query_timeout", 120),
             )
-            queries = queries or []
+            queries = await self._own_words(queries or [], question)
             # Deduplicate
             new_queries = [q for q in queries if q not in self.queries_used]
             if not new_queries and round_num == 1 and not report:
@@ -1156,6 +1291,45 @@ class DeepResearcher:
             logger.error(f"Query generation failed: {e}")
             self._emit(phase="warning", message=f"Query generation failed: {e}")
             return []
+
+    async def _own_words(self, queries: List[str], question: str) -> List[str]:
+        """The planner's queries without what it made up and without what must
+        not leave the machine (`B3080`, `B3081`).
+
+        A maker, model number or website that neither the question nor
+        anything read so far names is a guess, and it goes. So does a private
+        address, key or the name of a machine on the person's own map, unless
+        they typed it in the question."""
+        from services.search import relevance
+        typed = " ".join([question, *(getattr(self, "steering", None) or [])])
+        ledger = getattr(self, "ledger", None)
+        read = [f"{e.get('claim', '')} {e.get('quote', '')} {e.get('title', '')} {e.get('url', '')}"
+                for e in (ledger.entries if ledger is not None else [])
+                if not str(e.get("url", "")).startswith(research_retrieval.LIBRARY_SCHEME)]
+        known = " ".join([typed, getattr(self, "_first_text", ""),
+                          " ".join(getattr(self, "sites", None) or []),
+                          *(str(r.get("url") or "") for b in getattr(self, "_first_rows", None) or [] for r in b),
+                          *read])
+        # Only when the question itself names a thing is another one a wrong
+        # guess: "the best rack servers" has to be answered with names.
+        named = relevance.named_things(question)
+        names = {relevance.key_of(w) for t in named for w in relevance.words_of(t) if any(c.isdigit() for c in w)}
+        mine = await asyncio.to_thread(relevance.private_names, getattr(self, "owner", None))
+        out: List[str] = []
+        for q in queries:
+            q = " ".join(str(q or "").split())
+            if named:
+                held = relevance.drop_guesses(q, known)
+                if held != q and not any(relevance.key_of(w) in names for w in relevance.words_of(held)):
+                    held = f"{named[0]} {held}".strip()     # it was about the guess: ask it of the thing itself
+                q = held
+            q = relevance.keep_private(q, typed=typed, names=mine)
+            if q and relevance.query_words(q) and q not in out:
+                out.append(q)
+        if queries and not out:
+            fallback = (relevance.named_things(question) or [_question_as_query(question)])[0]
+            out = [fallback] if fallback else []
+        return out
 
     # ------------------------------------------------------------------
     # SEARCH + EXTRACT
@@ -1194,7 +1368,11 @@ class DeepResearcher:
                 continue
             if result:
                 per_query.append(list(result))
-        urls_to_fetch = self._pick_pages(per_query, len(queries))
+        # `B3080`: the first look's pages are read first, once, by whichever
+        # researcher gets here first.
+        first, self._first_rows = getattr(self, "_first_rows", None) or [], []
+        per_query = first + per_query
+        urls_to_fetch = self._pick_pages(per_query, len(queries) + len(first))
         if self._cancelled or self._time_exceeded():
             return all_findings
 
@@ -1295,6 +1473,8 @@ class DeepResearcher:
                 if child is not None:
                     self._merge_run(child, i, findings)
                     self._save_checkpoint()
+                    if getattr(child, "stopped", "") in ("search_down", "no_search_provider"):
+                        break   # `B3080`: the next run would be refused as well
         self._children = []
         if len(self.ledger):
             report = self.ledger.as_notes(self.sub_questions)
@@ -1316,6 +1496,9 @@ class DeepResearcher:
         child._meter = self._meter
         child._shared_meter = True
         child._light_billed = getattr(self, "_light_billed", False)
+        # `B3080`: every run plans from the first look; the first one reads it.
+        child._first_text = getattr(self, "_first_text", "")
+        child._first_rows = (getattr(self, "_first_rows", None) or []) if i == 0 else []
         self._children.append(child)
         return child
 
@@ -1345,6 +1528,13 @@ class DeepResearcher:
         self.round_count = max(int(self.round_count or 0), int(child.round_count or 0))
         if child._search_disabled:
             self._search_disabled = True
+        self._searches_answered = getattr(self, "_searches_answered", 0) + getattr(child, "_searches_answered", 0)
+        if getattr(child, "stopped", "") == "search_down" and not findings and not len(self.ledger):
+            self.stopped, self.stopped_why = "search_down", child.stopped_why
+            self._search_down = child.stopped_why
+        elif findings or len(self.ledger):
+            if self.stopped == "search_down":
+                self.stopped, self.stopped_why = "", ""
         t = self.trajectories[i]
         t.update(state="done", claims=added)
         self._emit_heavy()
@@ -1403,6 +1593,10 @@ class DeepResearcher:
         team = self._team_for_round()
         if len(team) <= 1:
             queries = await self._generate_queries(question, report, round_num)
+            if not queries and getattr(self, "_first_rows", None):
+                # `B3080`: the planner gave none, and the first look already
+                # found pages. They are read.
+                return 1, await self._search_and_extract([], question)
             if not queries:
                 return 0, []
             self._emit(phase="searching", round=round_num, queries=len(queries),
@@ -1442,19 +1636,19 @@ class DeepResearcher:
             return 0, []
         queries = await self._generate_queries(question, report, round_num,
                                                focus=w["sq"], perspectives=w.get("perspectives") or [])
-        if not queries:
+        if not queries and not getattr(self, "_first_rows", None):
             w["state"] = "done"
             self._emit(phase="searching", round=round_num, total_sources=len(self.urls_fetched))
             return 0, []
         w["state"] = "searching"
         self._emit(phase="searching", round=round_num, queries=len(queries),
-                   query_preview=queries[0], total_sources=len(self.urls_fetched))
+                   query_preview=(queries or [""])[0], total_sources=len(self.urls_fetched))
         found = await self._search_and_extract(queries, question)
         w["found"] += len(found)
         w["state"] = "done"
         self._emit(phase="reading", round=round_num, new_sources=len(found),
                    total_sources=len(self.urls_fetched), evidence=len(self.ledger))
-        return len(queries), found
+        return max(1, len(queries)), found
 
     async def _read_library(self, question: str) -> List[Dict]:
         """`DR-2`. Claims from the person's own indexed documents that bear on
@@ -1545,7 +1739,42 @@ class DeepResearcher:
         return self._embedder
 
     async def _search(self, query: str) -> List[Dict]:
-        """Run a search query using the configured research search provider.
+        """One search, kept to the subject (`B3081`), and asked once more in
+        better words when nothing on it came back (`B3080`).
+
+        A model's query can carry a word too many or lead with the wrong one;
+        a person would try again before giving up, and so does this."""
+        from services.search import relevance
+        question = getattr(self, "_question", "") or query
+        asked, words = [], query
+        for turn in range(2):
+            rows, answered = await self._search_words(words)
+            if not answered:
+                return []       # switched off, or no provider could search
+            asked.append(words)
+            found = relevance.judge(words, rows, also=question)
+            # A paper index was asked for this subject and says little.
+            kept = found.kept + found.unsure
+            if kept or turn:
+                break
+            words = (relevance.sharpen(words, found) if rows else "") or relevance.loosen(words)
+            if not words or words.lower() == query.lower() or self._cancelled:
+                break
+        if not kept:
+            empty = getattr(self, "_searches_empty", None)
+            if empty is None:
+                empty = self._searches_empty = []
+            empty.extend(q for q in asked if q not in empty)
+            if rows:
+                self._last_search_error = f"nothing on the subject in {len(rows)} results"
+            return []
+        return await asyncio.to_thread(
+            research_retrieval.rerank, question, query, kept,
+            self._get_embedder(), getattr(self, "time_sensitive", False))
+
+    async def _search_words(self, query: str) -> Tuple[List[Dict], bool]:
+        """Run a search query using the configured research search provider:
+        ``(results, whether any provider could search at all)``.
 
         `DR-2`: the query goes at once to the primary and to the keyless
         providers in the person's own chain (fan-out), held to the run's sites,
@@ -1568,7 +1797,7 @@ class DeepResearcher:
             if provider == "disabled":
                 logger.info("Search is disabled for research")
                 self._search_disabled = True
-                return []
+                return [], False
 
             sites = getattr(self, "sites", None) or []
             q = research_retrieval.site_query(query, sites)
@@ -1577,6 +1806,8 @@ class DeepResearcher:
             lead = research_retrieval.fan_out_providers(
                 chain, enabled=getattr(self, "search_fanout", False))
             errors: List[str] = []
+            failed: Dict[str, Exception] = {}
+            answered: Set[str] = set()
 
             async def _ask(prov: str, tf: Optional[str]) -> List[Dict]:
                 try:
@@ -1586,9 +1817,11 @@ class DeepResearcher:
                         results = await asyncio.to_thread(_call_provider, prov, q, 10)
                 except Exception as e:
                     errors.append(f"{prov}: {e}")
+                    failed[prov] = e
                     logger.warning(f"Research search: {prov} failed: {e}")
                     self._last_search_error = f"{prov}: {e}"
                     return []
+                answered.add(prov)
                 results = [r for r in (results or []) if isinstance(r, dict)]
                 if results:
                     logger.info(f"Research search: {prov} returned {len(results)} results")
@@ -1599,7 +1832,8 @@ class DeepResearcher:
             batches = list(await asyncio.gather(*[_ask(p, time_filter) for p in lead]))
             if time_filter and not any(batches):
                 # A year's filter that finds nothing is too narrow, not an answer.
-                batches = list(await asyncio.gather(*[_ask(p, None) for p in lead]))
+                # A provider that could not search is not asked again for it.
+                batches = list(await asyncio.gather(*[_ask(p, None) for p in lead if p in answered]))
             if not any(batches):
                 # Try primary provider, then fallbacks
                 for prov in chain:
@@ -1637,15 +1871,18 @@ class DeepResearcher:
                         f"no results from search provider(s): "
                         f"{', '.join(chain) if chain else provider}"
                     )
-                return []
-            question = getattr(self, "_question", "") or query
-            return await asyncio.to_thread(
-                research_retrieval.rerank, question, query, merged,
-                self._get_embedder(), getattr(self, "time_sensitive", False))
+                if failed and not answered:
+                    why = _why_down(failed)
+                    if why:
+                        self._search_down = why
+                        return [], False
+            self._search_down = ""
+            self._searches_answered = getattr(self, "_searches_answered", 0) + 1
+            return merged, True
         except Exception as e:
             logger.error(f"Search failed for '{query}': {e}")
             self._last_search_error = str(e)
-            return []
+            return [], True
 
     async def _fetch_and_extract(self, url: str, question: str,
                                  title: str) -> Optional[Dict]:
