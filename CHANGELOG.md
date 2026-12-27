@@ -111,6 +111,10 @@ the next one is cut.
 
 ### Added
 
+- **Code stays open beside chat and Apollo in Workstation** (2026-12-27, `B3220`–`B3222`).
+  Switch conversations without losing your file. In a shared project, you can see teammates
+  type and undo your own edits. If Apollo proposes a change to a line someone has edited,
+  review it against the current text before applying it.
 - **Every admin change is on record, and the record can leave the machine** (2026-12-25, `B2745`,
   `B2746`, `B2747`). Settings → Audit trail shows sign-ins, admin and settings changes, shares and
   labeled chats, each row chained to the one before so an edited or missing one shows. Send it to
