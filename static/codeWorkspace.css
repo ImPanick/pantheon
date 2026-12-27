@@ -577,6 +577,8 @@ html[data-code-layout="compact"][data-code-conversation] #code-page {
 html[data-code-layout="compact"] .cde-discussion-title { padding-top: env(safe-area-inset-top); }
 html[data-code-layout="compact"][data-code-drawer] #sidebar {
   left: 0 !important;
+  /* Override the phone sidebar’s collapsed state only while this drawer is open. */
+  pointer-events: auto !important;
   z-index: calc(var(--ck-z-ghost, 1000) + 1) !important;
 }
 html[data-code-layout="compact"] .cde-discussion .cde-chat {
