@@ -489,7 +489,8 @@ def test_the_shell_reports_what_it_costs(served, tmp_path):
 _HOVER_SCRIPT = r"""
 const { chromium } = require('playwright');
 const [BASE, USER, PASSWORD] = process.argv.slice(2);
-const IDLE_ONLY = process.argv[5] === 'idle';
+const IDLE_ONLY = ['idle', 'idle-no-hover'].includes(process.argv[5]);
+const NO_HOVER_TARGETS = process.argv[5] === 'idle-no-hover';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SURFACES = [
   { name: 'rail', items: '#icon-rail [id^="rail-"]:not(#rail-resize-handle)' },
@@ -544,7 +545,7 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
   };
   // The hover targets: the surface's own list, or, for a page or window,
   // what a person points at in whatever opened on top.
-  const targets = async (s) => page.evaluate(({ items, within }) => {
+  const targets = async (s) => NO_HOVER_TARGETS ? [] : page.evaluate(({ items, within }) => {
     const shown = (el) => { const r = el.getBoundingClientRect();
       return r.width > 4 && r.height > 4 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth
         && getComputedStyle(el).visibility !== 'hidden'; };
@@ -740,8 +741,9 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
           pts = await targets(s);
           if (pts.length) { oc.revealed_by = r; break; }
         }
-        if (!pts.length) { out[mode][s.name] = { skipped: 'nothing to point at', ...oc }; await close(s); continue; }
-        const r = await sweep(pts);
+        // Hover discovery and an opened surface's idle sample are separate.
+        // An empty list can skip the sweep, never the frame measurement.
+        const r = pts.length ? await sweep(pts) : { points: 0, hover_skipped: 'nothing to point at' };
         if (mode === 'shipped') { r.running = await running(); r.lands = await land(s, pts); if (s.open) r.idle_open = await idleDraw(); }
         const close_ms = await close(s);
         out[mode][s.name] = { ...oc, close_ms, ...r };
@@ -793,11 +795,12 @@ def _cpu_and_memory(pid: int, seconds: float) -> dict:
         return {}
 
 
-def _hover_report(served, tmp_path, *, idle_only=False):
+def _hover_report(served, tmp_path, *, idle_only=False, without_hover=False):
     script = tmp_path / "hover_perf.js"
     script.write_text(_HOVER_SCRIPT, encoding="utf-8")
     env = dict(os.environ, NODE_PATH=str(ROOT / "node_modules"))
-    done = subprocess.run([NODE, str(script), served.url, USER, PASSWORD, "idle" if idle_only else "all"],
+    mode = "idle-no-hover" if without_hover else "idle" if idle_only else "all"
+    done = subprocess.run([NODE, str(script), served.url, USER, PASSWORD, mode],
                           cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=900)
     line = next((ln for ln in done.stdout.splitlines() if ln.startswith("HOVER_PERF ")), None)
     print(done.stdout[-20000:])
@@ -815,7 +818,7 @@ def _open_idle_frames(shipped, names=OPEN_IDLE_SURFACES):
     for name in names:
         surface = shipped.get(name) or {}
         assert not surface.get("skipped") and not surface.get("error"), f"{name} was not measured: {surface}"
-        assert surface.get("surface_ready") is True and surface.get("points", 0) > 0, f"{name} did not reach its surface: {surface}"
+        assert surface.get("surface_ready") is True, f"{name} did not reach its surface: {surface}"
         idle = surface.get("idle_open") or {}
         got = idle.get("frames_drawn_in_3s")
         assert type(got) is int and got >= 0, f"{name} has no real frame measurement: {idle}"
@@ -841,7 +844,7 @@ def test_an_unmeasured_or_over_budget_apollo_is_never_zero(broken):
 
 
 def test_a_real_zero_frame_measurement_is_allowed():
-    surface = {"surface_ready": True, "points": 2,
+    surface = {"surface_ready": True, "points": 0, "hover_skipped": "nothing to point at",
                "idle_open": {"frames_drawn_in_3s": 0, "measured_ms": 3000}}
     assert _open_idle_frames({"apollo": surface}, ("apollo",)) == {"apollo": 0}
 
@@ -856,6 +859,16 @@ def test_code_and_apollo_are_really_measured_at_rest(served, tmp_path, repeat):
     assert conversation.get("frames", 0) > 0 and conversation.get("hidden") == 0, conversation
     print("IDLE_REPEAT " + json.dumps({"repeat": repeat, "frames": frames,
                                       "conversation": conversation, "apollo_standalone": True}))
+
+
+def test_code_and_apollo_are_measured_without_hover_targets(served, tmp_path):
+    report = _hover_report(served, tmp_path, without_hover=True)
+    shipped = report.get("shipped", {})
+    frames = _open_idle_frames(shipped, ("code", "apollo"))
+    for name in ("code", "apollo"):
+        assert shipped[name]["points"] == 0 and shipped[name].get("hover_skipped")
+    assert shipped["apollo"].get("standalone") is True
+    print("IDLE_WITHOUT_HOVER " + json.dumps({"frames": frames, "apollo_standalone": True}))
 
 
 def test_menus_and_hover_report_what_they_cost(served, tmp_path):
