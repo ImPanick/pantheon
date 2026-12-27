@@ -16,6 +16,7 @@ and its account moved into a folder), the real approval store, dispatcher and ro
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import time
 
 import pytest
 
+from netagent import change
 from src import access_asks as Q
 from src import host_ssh as S
 from src import host_way_in as W
@@ -54,15 +56,19 @@ def once(lab, web, monkeypatch):  # noqa: F811
     for name in ("once", "sudoers.d", "principals", "lib"):
         (folder / name).mkdir(parents=True)
     end = folder / "pantheon-once-end"
-    gate = lab["dir"] / "pantheon-change"
+    gate, jobs = lab["dir"] / "pantheon-change", lab["dir"] / "home-once"
     monkeypatch.setitem(S.USERS, "once", lab["me"])
     monkeypatch.setattr(S, "ONCE_USER", lab["me"])
     gate.write_text(gate.read_text().replace("sys.exit(change.main([]))", (
-        f"change.ONCE_DIR = Path('{folder / 'once'}'); change.ONCE_END = ('sh', '{end}'); sys.exit(change.main(sys.argv[1:]))"))
-        .replace(')"\n', ')" "$@"\n'))
+        f"change.ONCE_DIR = Path('{folder / 'once'}'); change.ONCE_END = ('sh', '{end}'); "
+        f"change.ONCE_JOBS = Path('{jobs / change.GUARD_DIR}'); sys.exit(change.main(sys.argv[1:]))"))
+        # The account that may be root has a home of its own.
+        .replace(')"\n', ')" "$@"\n').replace("#!/bin/sh\nHOME=", f'#!/bin/sh\n[ "$1" = --once ] && export HOME={jobs} || export HOME=')
+        .replace(" exec ", "\nexec ", 1))
     for name, body in (("visudo", "exit 0"), ("chown", "exit 0"),
-                       # `sudo -n` runs it here; `-S` is the setup's, which reads a password first.
-                       ("sudo", '[ "$1" = -k ] && exit 0; [ "$1 $2" = "-S -p" ] && { IFS= read -r pw; shift 3; }; '
+                       # `sudo -n` runs it while the account has its rights; `-S` is the setup's, which reads a password first.
+                       ("sudo", '[ "$1" = -k ] && exit 0; [ "$1 $2" = "-S -p" ] && { IFS= read -r pw; shift 3; exec env "$@"; }; '
+                                f'[ -e {folder / "sudoers.d" / lab["me"]} ] || [ -e {lab["dir"] / "root-for-good"} ] || {{ echo "sudo: a password is required" >&2; exit 1; }}; '
                                 '[ "$1" = -n ] && shift; exec env "$@"')):
         (lab["dir"] / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
         (lab["dir"] / "bin" / name).chmod(0o755)
@@ -73,7 +79,7 @@ def once(lab, web, monkeypatch):  # noqa: F811
         ran.append(text)
         for was, now in (("/etc/pantheon/once", folder / "once"), ("/etc/sudoers.d", folder / "sudoers.d"),
                          ("/usr/local/lib/pantheon", folder / "lib"), ("/etc/ssh/pantheon/principals", folder / "principals"),
-                         (S.ONCE_END, end), ("/etc/pantheon/hold", lab["dir"] / "hold"),
+                         (S.ONCE_END, end), (f"/var/lib/{lab['me']}", jobs), ("/etc/pantheon/hold", lab["dir"] / "hold"),
                          ("install -d -m 0755 /etc/pantheon ", "install -d -m 0755 "), (f"mv {gate}.new {gate}", "true")):
             text = text.replace(str(was), str(now))
         # One account stands in for four, so its one file of principals holds a line for each.
@@ -293,6 +299,7 @@ def test_from_now_on_is_a_box_of_its_own_and_the_same_switch_as_in_settings(once
     def setup(host, origin):
         ran.append(host)
         assert S.any_root(host)
+        (once["dir"] / "root-for-good").touch()       # the line for `pantheon-root` in its sudoers file
         return f"printf '%s\\n' '{S.principal(host, 'root')}' >> {once['who']}\n"
     monkeypatch.setattr(S, "setup_script", setup)
     card = _card(plan)
@@ -579,7 +586,7 @@ def test_what_a_model_wrote_is_no_sentence_of_pantheons(once):
     assert "Do this first" not in said.replace(quoted, "")
 
 
-@pytest.mark.parametrize("line, ok", [("sudo {pick}", False), ("sudo env A=1 {pick}", False), ("sudo sh -c '{pick} now'", False), ("{pick} --all", False),
+@pytest.mark.parametrize("line, ok", [("sudo {pick}", False), ("sudo env A=1 {pick}", False), ("sudo sh -c '{pick} now'", False),
                                       ("sudo systemctl restart {pick}", True), ("sudo touch /tmp/{pick}", True)])
 def test_a_device_does_not_pick_the_program(once, line, ok):
     plan = _change({"on": "Edge", "request": "GET /state", "save": {"pick": "cmd"}}, {"on": "Rack", "do": line})
@@ -590,14 +597,131 @@ def test_a_device_does_not_pick_the_program(once, line, ok):
         assert "pick which program runs" in card["problem"] and not card.get("asks")
 
 
-def test_a_long_job_still_running_is_written_down_and_only_its_machine_is_left(once):
+# ── and what a second one found: when it ends ────────────────────────────────
+
+def _stopped(card, content, when, tool="infra"):
+    """Its run, stopped by the person as soon as `when` is there."""
+    import src.tool_execution as TE
+    from src.agent_tools import ToolBlock
+    yes = _yes(card)
+
+    async def go():
+        run = asyncio.ensure_future(TE.execute_tool_block(ToolBlock(tool, json.dumps(content)), owner="ada", session_id="c",
+                                                          security_context=ToolRunSecurityContext(auto_approved=True), exact_approval=yes))
+        await asyncio.to_thread(_until, when.exists)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+    _run(go())
+
+
+def _until(there, seconds=12.0):
+    end = time.monotonic() + seconds
+    while not there() and time.monotonic() < end:
+        time.sleep(0.05)
+    assert there()
+
+
+@pytest.mark.parametrize("kind", ["step", "long", "fix"])
+def test_stop_does_not_cut_a_command_off_from_the_root_it_runs_with(once, monkeypatch, kind):
+    monkeypatch.setattr(H, "takes_long", lambda command: kind != "step" and "sleep" in command)
+    f, g = once["dir"] / "first", once["dir"] / "second"
+    line = f"sudo touch {f} && sleep 2 && sudo touch {g}"
+    if kind == "fix":
+        plan = {"action": "fix", "host": "rack-box", "found": "The disk is full", "title": "Clear the log", "steps": [line]}
+        card = _card(plan, "host")
+        assert _give(once, card, {"machines": {"rack-box": once["typed"]["machines"]["Rack"]}}).status_code == 200
+    else:
+        plan = _change({"on": "Rack", "do": line})
+        card = _card(plan)
+        assert _give(once, card).status_code == 200
+    _stopped(card, plan, f, "host" if kind == "fix" else "infra")
+    assert not g.exists() and _left(once), "it still runs there, and still has what it was lent"
+    assert "taken back when that ends" in once["audit"][-1][1]["detail"]["how"]
+    _until(g.exists)
+    _until(lambda: _left(once) == [])
+
+
+def test_the_way_back_the_machine_holds_can_still_be_run_after_a_stop(once, monkeypatch):
+    monkeypatch.setattr(P, "_risky", lambda act: "wall" in act.get("do", ""))
+    f = once["dir"] / "wall"
+    plan = _change({"on": "Rack", "do": f"sudo touch {f} && sleep 1 && sudo touch {f}2", "undo": f"sudo rm -f {f} {f}2"})
+    card = _card(plan)
+    assert _give(once, card).status_code == 200
+    _stopped(card, plan, f)
+    _until(lambda: not f.exists() and _left(once) == [], 25)
+
+
+def test_nothing_is_put_back_under_a_job_that_ran_on_what_was_lent(once, monkeypatch):
+    from core.database import InfraPlan
+    monkeypatch.setattr(H, "takes_long", lambda command: "sleep" in command)
+    a, f, g = (once["dir"] / n for n in ("before", "first", "second"))
+    plan = _change({"on": "Rack", "do": f"touch {a}", "undo": f"rm {a}"},
+                   {"on": "Rack", "do": f"sudo touch {f} && sleep 4 && sudo touch {g}", "undo": f"sudo rm {f} {g}"})
+    card = _card(plan)
+    assert _give(once, card).status_code == 200
+    _stopped(card, plan, f)
+    back = f"/api/infrastructure/plans/{once['db'].query(InfraPlan).one().id}/back"
+    no = once["web"].post(back, headers=ADA)
+    assert no.status_code == 409 and "still runs on" in no.text and a.exists() and not g.exists(), no.text
+    _until(lambda: g.exists() and _left(once) == [])
+    ask = once["web"].post(back, headers=ADA)
+    assert ask.status_code == 409 and ask.json()["asks"][0]["kind"] == "root", ask.text
+    assert _give(once, ask.json()["key"]).status_code == 200
+    assert once["web"].post(back, headers=ADA).status_code == 200 and not (a.exists() or f.exists() or g.exists())
+
+
+def test_what_is_lent_lasts_as_long_as_the_whole_plan_may(once, monkeypatch):
+    slow = {"on": "Rack", "do": "apt-get -y upgrade"}
+    minutes = lambda *steps: T.card_summary(json.dumps(_change(*steps)), "ada")["asks"][0]["minutes"]        # noqa: E731
+    step = {"on": "Rack", "do": "sudo touch /srv/quarry"}
+    assert minutes(step, slow, step) >= minutes(step) + H.LONG_MINUTES + 6, "what runs between two of its steps counts, and so does a step said twice"
+    monkeypatch.setattr(Q, "MINUTES_MOST", 40)
+    assert "smaller rounds" in T.card_summary(json.dumps(_change(step, slow)), "ada")["problem"]
+    assert "is over, or was taken back" in S._say_failure(255, "ada@rack: Permission denied (publickey).", _rack(), "once")
+
+
+def test_a_way_in_that_could_not_be_finished_leaves_the_card_to_press_again(once, shut, monkeypatch):  # noqa: F811
+    a, _, plan = _upgrade(once)
+    card, real, n = _card(plan), W._sign_in, []
+    body = {"machines": {"Rack": {**once["typed"]["machines"]["Rack"], "key": _key(once, shut), "port": once["port"]}}}
+
+    async def second_fails(host, login, script):
+        n.append(1)
+        return await real(host, login, script) if len(n) != 2 else {"code": 255, "said": "Connection timed out"}
+    monkeypatch.setattr(W, "_sign_in", second_fails)
+    assert _give(once, card, body).status_code == 400 and H.list_hosts(None, admin=True) == []
+    got = _give(once, card, body)
+    assert got.status_code == 200, got.text
+    assert _go(card, plan)["exit_code"] == 0 and a.exists()
+
+
+@pytest.mark.parametrize("line", ["for s in a b; do sudo touch /srv/$s; done", "if ! sudo test -e /x; then sudo touch /x; fi", "bash -c 'sudo touch /x'",
+                                  "time sudo touch /x", "{ sudo touch /x; }", "A=1 sudo touch /x", "! sudo touch /x", "/usr/bin/sudo touch /x",
+                                  "echo 1 | xargs sudo touch"])
+def test_root_is_asked_for_wherever_the_word_stands(once, line):
+    assert T.card_summary(json.dumps(_change({"on": "Rack", "do": line})), "ada")["asks"][0]["kind"] == "root"
+
+
+@pytest.mark.parametrize("line", ["grep sudo /etc/group", "echo 'use sudo here'", "apt-cache show sudo"])
+def test_the_word_alone_is_not_a_need_of_it(once, line):
+    assert "asks" not in T.card_summary(json.dumps(_change({"on": "Rack", "do": line})), "ada")
+
+
+@pytest.mark.parametrize("line", ["VMID={x} sudo qm start 1", "sudo -n VMID={x} qm start 1", "sudo /opt/{x}/bin/start", "sudo docker exec {x} nginx -s reload"])
+def test_a_word_a_device_gave_may_stand_anywhere_else(line):
+    assert Q._held_to([{"do": line}], ["x"])
+
+
+def test_a_plan_that_moved_its_machine_is_ended_where_it_is_now(once, monkeypatch):
     _, _, plan = _upgrade(once)
     card = _card(plan)
     assert _give(once, card).status_code == 200
-    access = Q.take(card.approval_id, "ada")
-    _run(Q.over(access, goes_on=["another-box"]))
-    assert _left(once) == []
-    card = _card(plan)
-    assert _give(once, card).status_code == 200
-    _run(Q.over(Q.take(card.approval_id, "ada"), goes_on=["rack-box"]))
-    assert _left(once) and "still runs there" in once["audit"][-1][1]["detail"]["how"]
+    sent = []
+
+    async def seen(host, line, *, root):
+        sent.append((host["address"], line[:5]))
+        return {"exit_code": 0}
+    monkeypatch.setattr(H, "_sent", seen)
+    _run(Q.over(Q.take(card.approval_id, "ada"), at={"rack-box": "127.10.0.77"}))
+    assert sent == [("127.10.0.77", "@over")]

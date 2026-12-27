@@ -140,7 +140,7 @@ def test_every_reason_the_route_names_is_in_the_vocabulary():
     assert used, "the route names no reasons at all; the walk is wrong"
     allowed = {f"WITHHELD_BY_{n.upper()}" for n in
                ("policy", "privilege", "feature", "plan_mode", "caller",
-                "workstation", "step_tools", "turn", "switch")}
+                "workstation", "step_tools", "turn", "switch", "left_out")}
     assert used <= allowed, f"unknown reason constant(s): {sorted(used - allowed)}"
     # And the one that must NOT appear: attributing a deliberate set to the
     # bucket that is liftable is the defect this row is about.

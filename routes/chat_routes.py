@@ -119,6 +119,8 @@ from src.tool_policy import (
     WITHHELD_BY_PLAN_MODE,
     WITHHELD_BY_POLICY,
     WITHHELD_BY_PRIVILEGE,
+    SHELL_SWITCH,
+    WITHHELD_BY_LEFT_OUT,
     WITHHELD_BY_SWITCH,
     RouteWithholds,
     build_effective_tool_policy,
@@ -2769,6 +2771,7 @@ def setup_chat_routes(
             # when the request's explicit web setting enabled them.
             # `computer` (`P20-04`): a desktop with a browser on it is the
             # drift this list exists to stop, one tool wider.
+            # `B3044`: what works on a machine is asked for if the message needed it after all.
             _withholds.deny({
                 "bash", "host_shell", "python", "computer", "shell_with_login",
                 "debug",              # `B2327`: runs the program, so a shell too
@@ -2779,6 +2782,8 @@ def setup_chat_routes(
                 # `B2660`: nor is a host's diagnose answer.
                 "host",
                 "infra",              # `B2722`: nor the person's own machines
+            } - _asked_for, WITHHELD_BY_LEFT_OUT)
+            _withholds.deny({
                 "search_chats", "read_chat", "manage_skills", "use_skill",
                 "manage_memory",
                 "read_file", "write_file", "edit_file",
@@ -2788,8 +2793,8 @@ def setup_chat_routes(
                 "manage_workflows",   # `B1878`
                 "api_call",
                 "apollo",             # Apollo's tasks and notebook are personal
-            } - _asked_for, WITHHELD_BY_SWITCH)
-            _withholds.deny({"fleet"}, WITHHELD_BY_POLICY)      # so is an Apollo lead's team
+                "fleet",              # so is an Apollo lead's team
+            }, WITHHELD_BY_POLICY)
             # Apollo. In the person's own Apollo chat a goal is how work
             # starts, and a goal about the web ("find the latest prices",
             # "search for a venue today") is still a goal. This list took
@@ -2968,7 +2973,8 @@ def setup_chat_routes(
         # route made, so no later clamp may hand back the shell a promotion
         # withheld on purpose; the person may (`B3044`).
         _escalation_withheld = [n for n in _escalation_withheld if n not in _asked_for]   # `B2760`
-        _withholds.deny(_escalation_withheld, WITHHELD_BY_SWITCH)
+        _withholds.deny([n for n in _escalation_withheld if n in SHELL_SWITCH], WITHHELD_BY_LEFT_OUT)
+        _withholds.deny([n for n in _escalation_withheld if n not in SHELL_SWITCH], WITHHELD_BY_POLICY)
         # `P4-18`. Built once, here, where both halves are known: the reasons
         # the six promotion sites recorded and the tools the promotion took
         # away. Streamed below and saved with the message, so a reloaded thread

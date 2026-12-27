@@ -79,6 +79,7 @@ from src.tool_policy import (
     AGENT_KIT,
     WITHHELD_BY_CALLER,
     WITHHELD_BY_FEATURE,
+    WITHHELD_BY_LEFT_OUT,
     WITHHELD_BY_PLAN_MODE,
     WITHHELD_BY_POLICY,
     WITHHELD_BY_PRIVILEGE,
@@ -2430,7 +2431,7 @@ _PARTIAL_SUITE_NOTICE_FINDABLE = (
 
 
 #: `B3045`. The reasons `_find_tools_refusal` has true words for.
-_SAYS_WHY = frozenset({WITHHELD_BY_FEATURE, WITHHELD_BY_PLAN_MODE, WITHHELD_BY_POLICY, WITHHELD_BY_SWITCH,
+_SAYS_WHY = frozenset({WITHHELD_BY_FEATURE, WITHHELD_BY_LEFT_OUT, WITHHELD_BY_PLAN_MODE, WITHHELD_BY_POLICY, WITHHELD_BY_SWITCH,
                        WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_WORKSTATION})
 
 
@@ -2441,7 +2442,8 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
     (`TurnToolAccess.reasons_for`), never guessed."""
     from src.tool_policy import (
         WITHHELD_BY_FEATURE, WITHHELD_BY_PLAN_MODE, WITHHELD_BY_POLICY,
-        WITHHELD_BY_PRIVILEGE, WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_SWITCH, WITHHELD_BY_VM_ASK, WITHHELD_BY_WORKSTATION,
+        WITHHELD_BY_LEFT_OUT, WITHHELD_BY_PRIVILEGE, WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_SWITCH, WITHHELD_BY_VM_ASK,
+        WITHHELD_BY_WORKSTATION,
     )
     if outside_step:
         return "not in this agent's own tools."
@@ -2476,6 +2478,8 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
         return "not in this agent's own tools."
     if WITHHELD_BY_POLICY in why:       # `B3045`: no switch in the composer brings it back
         return "not available in this chat, and nothing to switch on here changes that. Say what you can't do without it."
+    if WITHHELD_BY_LEFT_OUT in why:
+        return "left out of this message, which didn't seem to need it."
     if WITHHELD_BY_SWITCH in why:
         if name in ("computer", "bash", "host_shell", "shell_with_login", "python", "debug"):
             return ("switched off for this chat: the Shell switch in the composer "
@@ -11267,6 +11271,7 @@ async def stream_agent_loop(
                 ),
                 ttl_seconds=approval_ttl_seconds,
                 held_by_run=approval_held_by_run,
+                switch_given=_switch_given,
             )
             ask = pending.public_payload(reason=decision.reason)
             said = (("\n\n" if full_response.strip() else "")
@@ -13315,6 +13320,7 @@ async def stream_agent_loop(
                         agent_id=getattr(tool_policy, "agent_id", None),
                         switched_off=disabled_tools.switched_off() if _switched_off else (),
                         switch_given=_switch_given,
+                        left_out=WITHHELD_BY_SWITCH not in disabled_tools.reasons_for(block.tool_type),
                     )
                     desc = f"{block.tool_type}: APPROVAL REQUIRED"
                     result = {

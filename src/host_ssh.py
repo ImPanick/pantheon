@@ -96,6 +96,8 @@ ROOT_USER = "pantheon-root"
 #: `B3040`. On a host whose owner lets ONE plan act as root: an account that is there only
 #: while it runs, and only for the very commands of that plan (`netagent/change.py`, `--once`).
 ONCE_USER = "pantheon-once"
+#: How long a setup with a login used once may take.
+SETUP_SECONDS = 180
 TIERS = ("diag", "change", "root", "once")
 USERS = {"diag": DIAG_USER, "change": CHANGE_USER, "root": ROOT_USER, "once": ONCE_USER}
 
@@ -709,6 +711,8 @@ def _say_failure(code: int, stderr: str, host: Dict[str, Any], tier: str = "diag
                 "need to accept tag:pantheon as that account on this host, with \"action\": \"accept\".")
     if "could not be reached" in low and "tailnet proxy" in low:
         return said.splitlines()[-1]
+    if "permission denied" in low and tier == "once":
+        return f"What “{host['name']}” allowed for this is over, or was taken back. Ask for it again."
     if "permission denied" in low:
         return (f"“{host['name']}” refused the certificate. Run its setup script there (Settings → Host "
                 "access), and check the install's source addresses match where Pantheon connects from.")
@@ -935,7 +939,11 @@ fi
     return head + f"""if ! id {who} >/dev/null 2>&1; then
   useradd --system --create-home --home-dir /var/lib/{who} --shell /bin/sh {who}
 fi
-until=$(( $(date +%s) + {int(minutes) * 60} ))
+began=$(date +%s)
+until=$(( began + {int(minutes) * 60} ))
+# How a long job of it ended is asked by the change account, after all of this is gone.
+install -d -m 0711 -o {who} -g "$(id -g {who})" /var/lib/{who}
+install -d -m 2750 -o {who} -g "$(id -g {login(host, 'change')})" /var/lib/{who}/.pantheon-guard
 install -d -m 0755 /etc/pantheon/once
 cat > /etc/pantheon/once/{plan}.tmp <<'PANTHEON_ONCE_END'
 {lent}
@@ -970,6 +978,11 @@ chmod 0440 /etc/sudoers.d/{who}.tmp
 if command -v visudo >/dev/null 2>&1 && ! visudo -cqf /etc/sudoers.d/{who}.tmp >/dev/null 2>&1; then
   sed -i 's/ NOTAFTER=[0-9]*Z//' /etc/sudoers.d/{who}.tmp     # a sudo from before 2017: the way in still ends by then
   visudo -cf /etc/sudoers.d/{who}.tmp
+fi
+if [ $(( $(date +%s) - began )) -gt {SETUP_SECONDS - 30} ]; then
+  rm -f /etc/pantheon/once/{plan}.new /etc/sudoers.d/{who}.tmp
+  echo "It took too long, and Pantheon has stopped waiting, so nothing was let in." >&2
+  exit 97
 fi
 mv /etc/sudoers.d/{who}.tmp /etc/sudoers.d/{who}
 mv /etc/pantheon/once/{plan}.new /etc/pantheon/once/{plan}.json

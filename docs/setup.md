@@ -2390,7 +2390,7 @@ it wants, on which machine, and what a yes allows, and lists the commands. You p
 and go*, and the same plan carries on. What it can ask for there:
 
 - **Root**, for the commands on that card and that plan only. The machine itself refuses anything else, and takes it
-  back when the plan ends. The box under it, *From now on*, is the one described above; it is off, and leaving it off
+  back when the plan ends. If you stop a plan, a command that already runs there finishes first. The box under it, *From now on*, is the one described above; it is off, and leaving it off
   is fine.
 - **A way in**, for a machine on the map nobody let Apollo into yet. Compare the key the card shows first.
 - **A newer setup**, where the machine was set up by an older Pantheon.

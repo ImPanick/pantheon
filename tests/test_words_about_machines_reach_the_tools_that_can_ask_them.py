@@ -64,4 +64,6 @@ def test_every_job_in_the_ops_suite_is_offered_a_tool_that_can_do_it(tmp_path):
     rows = [line for line in got.stdout.splitlines() if line.startswith(("ok ", "MISS"))]
     assert len(rows) >= 30, got.stdout[-1500:] + got.stderr[-1500:]
     assert not [r for r in rows if r.startswith("MISS")]
-    assert max(int(r.split("offered ")[1].split(":")[0]) for r in rows) <= 12
+    # `B3044`: `shell-asks` is work with files and a shell, and gets those tools as any such ask does.
+    gear = [r for r in rows if r.split()[1] != "shell-asks"]
+    assert len(gear) == len(rows) - 1 and max(int(r.split("offered ")[1].split(":")[0]) for r in gear) <= 12

@@ -485,6 +485,8 @@ class PendingToolApproval:
     switched_off: frozenset = frozenset()
     # And what an earlier yes in the same answer switched on, so this card's yes goes on with it.
     switch_given: frozenset = frozenset()
+    # No switch is off: the route left the tool out of this message, and the card says that.
+    left_out: bool = False
 
     def default_reason(self) -> str:
         """`P4-04`. The card's own sentence when its producer wrote none.
@@ -543,7 +545,7 @@ class PendingToolApproval:
         """`B3044`. The question and the sentence under it, for a tool that is switched off."""
         from src.tool_policy import switch_of
         name, _ = switch_of(self.tool_name)
-        if name:
+        if name and not self.left_out:
             return (f"{name} is off in this chat. Turn it on until this answer is done?",
                     f"It needs {name} for what is below. Your {name} switch stays as you set it, so the next message has it off again.")
         return (f"“{self.tool_name}” was left out of this message. Let this answer use it?",
@@ -918,6 +920,7 @@ class ToolApprovalStore:
         agent_id: Any = None,
         switched_off: Any = (),
         switch_given: Any = (),
+        left_out: bool = False,
     ) -> PendingToolApproval:
         """`gate_decision` and `taint_trail` are display-only (`P7-07`,
         `P7-08`). Both default to nothing so the producers that have no run
@@ -994,6 +997,7 @@ class ToolApprovalStore:
             held_by_run=held_by_run is True,
             switched_off=frozenset(str(n) for n in switched_off or ()),
             switch_given=frozenset(str(n) for n in switch_given or ()),
+            left_out=left_out is True,
             shown=card_summary(payload["tool_name"], payload["content"], payload["owner"], str(agent_id) if agent_id else None)
             if payload["tool_name"] in ("infra", "host") else None,
         )

@@ -48,10 +48,12 @@ from src.infra import InfraRefused
 logger = logging.getLogger(__name__)
 
 #: How long root is lent: what a plan's commands may take, and no more than this.
-MINUTES_MOST = 720
+MINUTES_MOST = 1440
 #: A yes to more access that no run has used by then is taken back. A scheduled run that
 #: waited for it may stand in line first.
 UNUSED_SECONDS = 900.0
+#: How many machines are set up side by side for one yes.
+MACHINES_AT_ONCE = 6
 #: How often it is asked whether the card it was for ended without a yes.
 LOOK_SECONDS = 2.0
 #: What `ssh` says (it ends with 255), and what `sudo` says, when nobody got as far as the setup.
@@ -177,10 +179,19 @@ def _parts(command: str, names: Iterable[str]) -> List[str]:
     return re.split("|".join(rf"\{{{n}\}}" for n in names), command) if names else [command]
 
 
-def minutes_for(commands: Iterable[str]) -> int:
+def minutes_for(acts: Iterable[Dict[str, Any]]) -> int:
+    """How long all of a plan may take, on every machine of it and with its ways back: what is
+    lent for one step has to be there when its turn comes, and when it is put back."""
     from src.hosts import LONG_MINUTES, takes_long
-    commands = list(commands)
-    return min(MINUTES_MOST, 30 + sum(LONG_MINUTES + 5 if takes_long(c) else 6 for c in commands))
+    return 30 + sum(LONG_MINUTES + 5 if takes_long(str(a.get("do") or "")) else 6 for a in acts)
+
+
+def _in_a_day(minutes: int) -> int:
+    from src.infra_plan import PlanRefused
+    if minutes > MINUTES_MOST:
+        raise PlanRefused("This needs root it does not have, and could take more than a day, which is longer than that is lent for. "
+                          "Do it in smaller rounds, with fewer machines in each.")
+    return minutes
 
 
 def _span(minutes: int) -> str:
@@ -192,9 +203,8 @@ def _login_of(entry: Optional[Dict[str, Any]]) -> Optional[Dict[str, str]]:
     return {"id": login["id"], "label": login["label"]} if login and login.get("id") else None
 
 
-def _root(host: Dict[str, Any], on: str, entry: Optional[Dict[str, Any]], acts: List[Dict[str, Any]], names: Iterable[str]) -> Dict[str, Any]:
-    commands = list(dict.fromkeys(a["do"] for a in acts))
-    minutes, on = minutes_for(commands), plain(on)
+def _root(host: Dict[str, Any], on: str, entry: Optional[Dict[str, Any]], acts: List[Dict[str, Any]], names: Iterable[str], minutes: int) -> Dict[str, Any]:
+    commands, on = list(dict.fromkeys(a["do"] for a in acts)), plain(on)
     n, filled = len(commands), any(len(_parts(c, names)) > 1 for c in commands)
     return {"kind": "root", "on": on, "host": host["name"], "host_id": host["id"], "login": _login_of(entry), "minutes": minutes,
             "commands": [_parts(c, names) for c in commands],
@@ -238,7 +248,7 @@ def for_plan(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]], names: I
     from src.agent_tools.hosts_tools import _admin
     from src.infra_plan import _ROOT, _acts, _root_problem
     acts, names = _acts(steps, checks), list(names)
-    _programs_are_written(acts, names)
+    minutes = minutes_for(acts)
     machines: Dict[str, List[Dict[str, Any]]] = {}
     for a in acts:
         if a.get("machine"):
@@ -252,7 +262,7 @@ def for_plan(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]], names: I
         as_root = [a for a in mine if _ROOT.search(a["do"])]
         if machine.get("opening"):
             _one_account(steps, machine, lent=True)
-            ask = _root({"name": None, "id": None}, on, machine, as_root, names) if as_root else {
+            ask = _root({"name": None, "id": None}, on, machine, _held_to(as_root, names), names, _in_a_day(minutes)) if as_root else {
                 "on": on, "login": _login_of(machine), "commands": [], "minutes": 0, "allows": "", "host_id": None}
             asks.append({**ask, "kind": "way_in", "id": machine["id"], "at": machine["address"], "always": "",
                          "wants": f"A way into “{on}” at {machine['address']}. Nobody let Apollo in there yet.",
@@ -269,7 +279,7 @@ def for_plan(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]], names: I
             if shut or host.get("backend") != "ssh" or not _may_set_up(host, owner, admin=admin):
                 raise NotTheirs(shut or lacks)
             _one_account(steps, machine, lent=True)
-            asks.append(_root(host, on, machine, as_root, names))
+            asks.append(_root(host, on, machine, _held_to(as_root, names), names, _in_a_day(minutes)))
         elif gate_is_old(host) and _needs_new_gate(steps, mine):
             shut = _shut(host, [a["do"] for a in mine], owner, planned="step")
             if shut or host.get("backend") != "ssh" or not _may_set_up(host, owner, admin=admin):
@@ -288,19 +298,19 @@ OLD_GATE = ("“{name}” was set up by an older Pantheon, which can't hold a ti
             "Network page and presses “Set up again”.")
 
 
-def _programs_are_written(acts: List[Dict[str, Any]], names: List[str]) -> None:
-    """What an earlier step's answer fills in is a word of a command and never the command: a
-    device would else pick what runs on a machine, after the yes."""
+def _held_to(acts: List[Dict[str, Any]], names: List[str]) -> List[Dict[str, Any]]:
+    """`acts`, as they may be lent root: what an earlier step's answer fills in is a word of a
+    command and never the command, or a device would pick what runs as root after the yes."""
     from src.infra_plan import PlanRefused
     from src.shell_reading import commands_run
-    if not names:
-        return
     gap = "zzfilledzz"
     for a in acts:
-        line = gap.join(_parts(str(a.get("do") or ""), names)) if a.get("machine") else ""
-        if gap in line and any(gap in (run.split() or [""])[0] for run in commands_run(line)[0]):
+        line = gap.join(_parts(a["do"], names))
+        firsts = [next((w for w in run.split() if not re.match(r"[A-Za-z_]\w*=", w)), "") for run in commands_run(line)[0]] if gap in line else []
+        if any(gap in first.rsplit("/", 1)[-1] for first in firsts):
             raise PlanRefused(f"`{plain(a['do'], 80)}` lets an earlier step's answer pick which program runs. Write the program itself, "
                               "and fill in only what it is given.")
+    return acts
 
 
 def _one_account(steps: List[Dict[str, Any]], machine: Dict[str, Any], *, lent: bool) -> None:
@@ -361,7 +371,7 @@ def for_fix(host: Dict[str, Any], commands: List[str], owner: Optional[str], *, 
     shut = _shut(host, commands, owner)
     if shut or host.get("backend") != "ssh" or not _may_set_up(host, owner, admin=admin):
         raise NotTheirs(shut or lacks)
-    ask = _root(host, host["name"], _entry_of(host, owner, admin), acts, ())
+    ask = _root(host, host["name"], _entry_of(host, owner, admin), acts, (), min(MINUTES_MOST, minutes_for([{"do": c} for c in [*commands, ""]])))
     # A fix never gets the lasting switch, which is for plans (`D-2026-12-25-09`).
     return [{**ask, "always": ""}, *(_vault(owner) if ask["login"] else [])]
 
@@ -477,19 +487,25 @@ async def give(key: str, asks: List[Dict[str, Any]], *, owner: str, by: str, adm
         raise AccessRefused("Only the person whose login it is lets another agent use it.", 403)
     said = body.get("machines") if isinstance(body.get("machines"), dict) else {}
     try:
-        for a in asks:
-            if a["kind"] in ("root", "gate", "way_in"):
-                mine = said.get(a["on"]) if isinstance(said.get(a["on"]), dict) else {}
+        line = asyncio.Semaphore(MACHINES_AT_ONCE)
+
+        async def one(a: Dict[str, Any]) -> None:
+            mine = said.get(a["on"]) if isinstance(said.get(a["on"]), dict) else {}
+            async with line:
                 await _on_a_machine(access, a, by=by, admin=admin, said=mine, origin=origin)
+        went = await asyncio.gather(*(one(a) for a in asks if a["kind"] in ("root", "gate", "way_in")), return_exceptions=True)
+        for no in went:         # every one ended, so nothing is still being set up as it is taken back
+            if isinstance(no, BaseException):
+                raise no
     except BaseException:
-        await over(access)
+        await asyncio.shield(spawn_tracked(_undone(access)))
         raise
     with _lock:
         _given[key] = access
         _waiting.pop(key, None)
+    spawn_tracked(_unless_used(key))
     if access.logins:
         await asyncio.to_thread(_audit_logins, access, asks)
-    spawn_tracked(_unless_used(key))
     return access
 
 
@@ -513,7 +529,8 @@ async def _on_a_machine(access: Access, ask: Dict[str, Any], *, by: str, admin: 
         except W.WayInRefused as e:
             raise AccessRefused(e.sentence) from None
         host = await asyncio.to_thread(H.load_by_name, done["host"])
-        access.opened[ask["id"]] = done["host"]
+        if done["made"]:
+            access.opened[ask["id"]] = done["host"]
         shut = host is None or await asyncio.to_thread(_shut, host, ["{x}".join(c) for c in ask["commands"]], access.owner, planned="step")
         if shut:
             raise AccessRefused(shut if isinstance(shut, str) else f"“{ask['on']}” is not here any more.", 403)
@@ -638,31 +655,43 @@ def ended_without_a_yes(key: Any) -> None:
             got.refused = True
 
 
-async def over(access: Optional[Access], *, goes_on: Iterable[str] = ()) -> None:
-    """The plan ended: what was lent is taken back there now. `goes_on`: the machines where a
-    long job of it still runs by itself; they take it back when its time is over. Never raises."""
+async def _undone(access: Access) -> None:
+    """A yes that could not be carried out leaves the card as it was, to be pressed again: what
+    was lent goes back, and a machine let in for it is not one Apollo reaches."""
+    from src import hosts as H
+    await over(access)
+    for name in access.opened.values():
+        host = await asyncio.to_thread(H.load_by_name, name)
+        if host is not None:
+            await asyncio.to_thread(H.delete_host, host["id"])
+            await asyncio.to_thread(H._audit, "host_removed", access.by, host, detail={"how": "what it was let in for could not be set up"})
+
+
+async def over(access: Optional[Access], *, at: Optional[Dict[str, str]] = None) -> None:
+    """The plan ended: what was lent is taken back there, by the machine itself as soon as nothing
+    of the plan runs on it any more (`netagent/change.py`). `at`: where a step of the plan moved
+    a machine to. Never raises."""
     if access is None:
         return
     from src import hosts as H
-    still = frozenset(goes_on)
     with _lock:
         if _given.get(access.key) is access:
             _given.pop(access.key)
     for name, host in list(access.lent.items()):
         access.lent.pop(name, None)
         access.hosts.pop(name, None)
-        if name in still:
-            await asyncio.to_thread(H._audit, "host_root_once_over", access.by, host, detail={
-                "plan": access.plan, "how": "a long job of it still runs there, so it ends by itself when its time is over"})
-            continue
+        if (at or {}).get(name):
+            host = H.moved_to(host, at[name])
+        runs = False
         try:
             got = await H._sent({**host, "lent": access.plan}, f"@over {access.plan}", root=True)
-            ended = got.get("exit_code") == 0
+            ended, runs = got.get("exit_code") == 0, got.get("once") == "runs"
         except Exception:  # noqa: BLE001 — the machine's own clock ends it all the same
             logger.warning("what was lent on a host was not taken back now", exc_info=True)
             ended = False
         await asyncio.to_thread(H._audit, "host_root_once_over", access.by, host, detail={
-            "plan": access.plan, "how": "taken back" if ended else "ends by itself when its time is over"})
+            "plan": access.plan, "how": "ends by itself when its time is over" if not ended else
+            "something of it still runs there: taken back when that ends" if runs else "taken back"})
 
 
 async def _unless_used(key: str) -> None:
