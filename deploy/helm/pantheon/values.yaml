@@ -74,7 +74,7 @@ app:
     PANTHEON_STT_MAX_AUDIO_BYTES: "26214400"
     PANTHEON_ICS_MAX_BYTES: "10485760"
     PANTHEON_BACKUP_IMPORT_MAX_BYTES: "26214400"
-    SEARXNG_GENERAL_ENGINES: "bing,mojeek,presearch"
+    SEARXNG_GENERAL_ENGINES: "google cse,duckduckgo"
     # The account the app drops to, and the group that reads the pairing
     # tokens and owns the data volume (the pod's fsGroup).
     PUID: "1000"

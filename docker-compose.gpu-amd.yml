@@ -144,7 +144,7 @@ services:
       # here because the reader takes an empty value as no engines at all.
       - PANTHEON_SOURCE_URL=${PANTHEON_SOURCE_URL:-}
       - PANTHEON_OTLP_ENDPOINT=${PANTHEON_OTLP_ENDPOINT:-}
-      - SEARXNG_GENERAL_ENGINES=${SEARXNG_GENERAL_ENGINES:-bing,mojeek,presearch}
+      - SEARXNG_GENERAL_ENGINES=${SEARXNG_GENERAL_ENGINES:-google cse,duckduckgo}
       # PUID / PGID — the user/group the container drops to before
       # running uvicorn (entrypoint also chowns /app/data + /app/logs
       # to match, so bind-mounted files stay editable from the host).

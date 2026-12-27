@@ -887,7 +887,8 @@ the next one is cut.
   Deep Research looks up the names in your question as you wrote them before it plans, and when search
   is down it stops in the first moments with the engine's own reason. Settings → Search → Engines shows
   who sees your searches and what each one last said. Only the engines you name are asked; the pin used
-  to let Google, Brave, DuckDuckGo, Startpage and Wikipedia in as well.
+  to let Google, Brave, DuckDuckGo, Startpage and Wikipedia in as well. A stock install asks Google and
+  DuckDuckGo, in place of Bing, Mojeek and Presearch; a list you set yourself is kept.
 - **A server with many accounts could stop answering** (2026-12-27, `B3106`). When many people's
   built-in tasks came due together, each held a database connection for as long as it worked, and every
   page waited for one.

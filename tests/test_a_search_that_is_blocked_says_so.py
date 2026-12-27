@@ -202,3 +202,38 @@ def test_the_choice_in_settings_wins_over_the_environment(monkeypatch):
     assert engines.chosen({"searxng_engines": ""}, "x") == ["bing"]
     monkeypatch.delenv("SEARXNG_GENERAL_ENGINES")
     assert engines.chosen({}, "bing,mojeek") == ["bing", "mojeek"]
+
+
+def test_every_way_to_install_ships_the_same_engines():
+    """`D-2026-12-26-05`. The default is written in eight files, and each one
+    decides who sees a stock install's searches."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    stock = "google cse,duckduckgo"
+    for name in ("services/search/providers.py", "docker-compose.yml", "docker-compose.gpu-amd.yml",
+                 "docker-compose.gpu-nvidia.yml", "deploy/swarm/pantheon-stack.yml",
+                 "deploy/helm/pantheon/values.yaml", ".env.example", "docs/setup.md"):
+        text = (root / name).read_text(encoding="utf-8")
+        found = re.findall(r'SEARXNG_GENERAL_ENGINES(?:=\$\{SEARXNG_GENERAL_ENGINES:-|=|: "|", "|` \| `)'
+                           r'([a-z][a-z ,]*)', text)
+        assert found and set(found) == {stock}, (name, found)
+    assert all(n in engines.WEB_ENGINES for n in engines.parse(stock))
+
+
+def test_the_live_check_prints_what_each_engine_said(sx, monkeypatch, capsys):
+    """`scripts/try_search.py` is run once on somebody's own machine, so it
+    has to say everything the first time."""
+    from scripts import try_search
+    monkeypatch.setattr(try_search, "wait_for", lambda *a, **k: True)
+    monkeypatch.setattr(try_search.logging, "disable", lambda *a: None)
+    monkeypatch.setattr(core, "_read_cache", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr("sys.stdout.reconfigure", lambda **k: None, raising=False)
+    monkeypatch.setattr("sys.stderr.reconfigure", lambda **k: None, raising=False)
+    pick(monkeypatch, "google cse,duckduckgo")
+    sx.refuse = {"google cse": "CAPTCHA", "duckduckgo": "too many requests"}
+    assert try_search.main(["a rack nobody has searched for"]) == 1
+    said = capsys.readouterr().out
+    assert "Google: asked for a CAPTCHA" in said
+    assert "DuckDuckGo: says it is getting too many requests" in said
+    assert "Search is down" in said and "Pages kept: 0" in said
