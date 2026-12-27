@@ -123,7 +123,7 @@ def test_the_noted_actions_are_ones_the_tool_runs(boards_db):
 def test_the_chat_route_pins_board_and_adds_the_note_when_cards_are_held():
     src = _src("routes/chat_routes.py")
     assert "_plans.held_in_chat(_hdb, _user, session)" in src
-    assert '| ({"board"} if _held_cards else set())) or None,' in src
+    assert '| ({"board"} if _held_cards else set())\n' in src
     assert '"Board cards this chat holds", _plans.held_note(_held_cards)' in src
     # A summoned agent keeps exactly its own kit.
     assert "if not _summoned and _user and session:" in src
