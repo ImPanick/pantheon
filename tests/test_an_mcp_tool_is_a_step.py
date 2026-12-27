@@ -130,7 +130,7 @@ def test_a_tool_that_answers_json_hands_on_its_fields(chat):
 
 def test_a_tool_the_server_switched_off_is_refused(chat):
     out = _step(_call({"channel": "#general"}, tool="mcp__chat__delete_channel"))
-    assert out.status == "error" and "disabled" in out.text
+    assert out.status == "error" and "switched off" in out.text
     assert chat.session.calls == []
 
 
@@ -140,7 +140,7 @@ def test_a_tool_switched_off_for_everyone_is_refused(chat, monkeypatch):
     monkeypatch.setattr(settings, "get_setting", lambda key, default=None: (
         [SEND] if key == "disabled_tools" else real(key, default)))
     out = _step(_call({"channel": "#general", "text": "hi"}))
-    assert out.status == "error" and "disabled" in out.text
+    assert out.status == "error" and "switched off" in out.text
     assert chat.session.calls == []
 
 
