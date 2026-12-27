@@ -54,9 +54,9 @@ MINUTES_MOST = 720
 UNUSED_SECONDS = 900.0
 #: How often it is asked whether the card it was for ended without a yes.
 LOOK_SECONDS = 2.0
-#: What `ssh` and `sudo` say when nobody got as far as the setup.
-_NEVER_STARTED = ("permission denied", "too many authentication", "incorrect password", "a password is required",
-                  "sorry, try again", "not in the sudoers", "connection refused", "no route to host", "could not resolve")
+#: What `ssh` says (it ends with 255), and what `sudo` says, when nobody got as far as the setup.
+_NO_WAY_IN = ("permission denied", "too many authentication", "connection refused", "no route to host", "could not resolve")
+_NOT_ROOT = ("incorrect password", "a password is required", "sorry, try again", "not in the sudoers")
 #: How long what a machine's gate can do is taken as known.
 GATE_KNOWN_SECONDS = 900.0
 #: What nobody signs in to over SSH.
@@ -198,10 +198,10 @@ def _root(host: Dict[str, Any], on: str, entry: Optional[Dict[str, Any]], acts: 
     n, filled = len(commands), any(len(_parts(c, names)) > 1 for c in commands)
     return {"kind": "root", "on": on, "host": host["name"], "host_id": host["id"], "login": _login_of(entry), "minutes": minutes,
             "commands": [_parts(c, names) for c in commands],
-            "wants": f"To act as root on “{on}”, which allows it for none of this yet.",
-            "allows": (f"Yes lets it run {'the 1 command' if n == 1 else f'the {n} commands'} marked “as root” here, exactly as written, for this alone. "
-                       + ("Where a “…” stands in one, a single word from an earlier step's answer goes in. " if filled else "") +
-                                              f"“{on}” takes that back when it ends, and after {_span(minutes)} whatever happens."),
+            "wants": f"To act as root on “{on}”. It may not do that there yet.",
+            "allows": (f"With your yes it runs {'the command' if n == 1 else f'the {n} commands'} marked “as root” here, exactly as written, and nothing else. "
+                       + ("Where a “…” stands in one, a single word from an earlier step's answer goes in. " if filled else "")
+                       + f"“{on}” takes that back when the plan ends, and after {_span(minutes)} at the latest."),
             "always": f"From now on, let any plan I approve run any command as root on “{on}”."}
 
 
@@ -544,7 +544,7 @@ async def _on_a_machine(access: Access, ask: Dict[str, Any], *, by: str, admin: 
         raise AccessRefused(str(e) if isinstance(e, S.SSHError) else "SSH could not start here.") from None
     if got["code"] != 0:
         low = str(got["said"]).lower()
-        if host["name"] in access.lent and any(s in low for s in _NEVER_STARTED):
+        if host["name"] in access.lent and any(s in low for s in (_NO_WAY_IN if got["code"] == 255 else _NOT_ROOT)):
             access.lent.pop(host["name"])
             await asyncio.to_thread(H._audit, "host_root_once_over", by, host, detail={"plan": access.plan, "how": "nothing was let in: the sign-in was refused"})
         raise AccessRefused(W._why(ask["on"], login["username"], got["code"], got["said"], host))

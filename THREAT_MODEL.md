@@ -202,6 +202,20 @@ time the plan runs or is put back, nothing runs. A letter that can't be seen on 
   hides it finds no rights. A card shown before it was turned on does not count for it, and once it is off no step
   starts from that account, before the host is set up again. Giving the host to someone else turns it off. The hold file and the guard are asked first as always.
 
+- *An ask for more access* (`B3040`–`B3046`, `D-2026-12-27-10`) stands on the card of the thing it is for. What is asked and
+  every word of it are worked out from the sealed call, the map and the host's own record (`src/access_asks.py`), so
+  nothing a model wrote or read can add to it, and names from the map are stripped of what could end a quotation or make a link.
+  Only a person signed in, by their own request, who could change that very thing in Settings can give it: not a token, not
+  a tool on the loopback. That right, the network's mark and the zones are asked again at the yes. Root for one plan is an
+  account of its own (`pantheon-once`), made by a login used once and kept nowhere: the host's `sshd` lets it run the change gate
+  alone and until a time, `sudo` ends at the same time, and the gate runs only that plan's commands, whole, with one plain word
+  where an earlier step fills one in, never as the program. The hold file and the guard are asked first. It is taken back when the
+  plan ends, when the card is refused, replaced or runs out, and after 15 minutes unused; a machine that can't be reached then
+  ends it by its own clock. The empty account stays on the machine. Each yes and its end are rows in the access audit.
+- *A switched-off tool* asks only where the person's own switch is the one reason it is off. An account's rights, an admin's
+  setting, a label, Nobody mode, plan mode, an agent's or a step's own list still refuse, and so does a run nobody watches. It
+  stays withheld from every run the model starts itself.
+
 *What is left.* On a host with *any command as root* the card is the only thing between what a model wrote and root there.
 A person who presses Go without reading it has no other limit, a plan can remove the hold file or the gate itself, and
 anyone who can sign as Pantheon's certificate authority can be root on that host and not only run its list. Over

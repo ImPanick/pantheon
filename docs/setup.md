@@ -2385,6 +2385,22 @@ A machine set up earlier needs *Set up again* once. Untick the box and Pantheon
 stops using it at once; *Set up again* then removes it from the machine too.
 Giving the machine to another person or a group unticks it as well.
 
+**When a plan needs more than Apollo has.** It asks, on the plan's own card, before anything runs. The card says what
+it wants, on which machine, and what a yes allows, and lists the commands. You pick a login or type one, press *Allow
+and go*, and the same plan carries on. What it can ask for there:
+
+- **Root**, for the commands on that card and that plan only. The machine itself refuses anything else, and takes it
+  back when the plan ends. The box under it, *From now on*, is the one described above; it is off, and leaving it off
+  is fine.
+- **A way in**, for a machine on the map nobody let Apollo into yet. Compare the key the card shows first.
+- **A newer setup**, where the machine was set up by an older Pantheon.
+- **A login** you gave to another agent, or your vault when it is locked.
+
+Only someone who could change that in Settings can say yes; anyone else is told who can. A scheduled job leaves the
+question waiting and does nothing. An out-of-band network, a zone kept apart, a network you don't trust and a machine
+its owner holds are never something to say yes to. In a chat where Shell or Web search is switched off, Apollo asks to use
+it for that one answer, and the switch stays as you set it.
+
 **What happens when you ask for a change.** Apollo reads first, then puts one
 plan in front of you: each step on the thing it changes, numbered on the map,
 with how it is undone and what proves it worked, and anything new drawn dashed.

@@ -139,7 +139,7 @@ def test_a_plan_that_needs_root_asks_on_its_own_card_and_then_runs(once, monkeyp
     assert shown["approve_label"] == "Allow and go" and [x["kind"] for x in shown["asks"]] == ["root"]
     ask = shown["asks"][0]
     assert ask["on"] == "Rack" and ask["commands"] == [[plan["steps"][0]["do"]], [plan["steps"][0]["undo"]]]
-    assert "exactly as written" in ask["allows"] and "takes that back when it ends" in ask["allows"]
+    assert "exactly as written" in ask["allows"] and "takes that back when the plan ends" in ask["allows"]
 
     # A yes to the plan alone is not one yet, and the card stays.
     assert _yes(card) == "needs_access" and not a.exists()
@@ -475,6 +475,11 @@ def test_a_setup_that_broke_off_is_taken_back_and_written_down(once, monkeypatch
     assert _give(once, card).status_code == 400 and _left(once) == []
     assert [a for a, _ in once["audit"]] == ["host_root_once", "host_root_once_over"], once["audit"]
     assert _yes(card) == "needs_access", "and the card is as it was"
+    # Words of the setup's own, half way through, are not `ssh`'s: it is taken back too.
+    async def half(host, login, script):
+        return {**await real(host, login, script), "code": 1, "said": "mv: Permission denied"}
+    monkeypatch.setattr(W, "_sign_in", half)
+    assert _give(once, card).status_code == 400 and _left(once) == []
     # Nobody got in: said so, and nothing is sent to take back what was never there.
     async def out(host, login, script):
         return {"code": 255, "said": "ada@rack: Permission denied (publickey,password)."}

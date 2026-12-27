@@ -549,7 +549,7 @@ finish(async () => {
   const chat = [
     { role: 'user', content: 'Update the quarry machine and tell me if it worked' },
     { role: 'assistant', content: 'Here is the plan. It needs root on that machine, so it asks for that too.', metadata: { tool_events: [{ ask_user: { kind: 'tool_approval', approval_id: 'p1',
-      question: card.title, options: [{ label: 'Allow and go', value: 'approve_task' }, { label: 'Not now', value: 'deny' }], summary: card } }] } }];
+      question: card.title, options: [{ label: 'Allow and go', value: 'approve_once' }, { label: 'Not now', value: 'deny' }], summary: card } }] } }];
   const entry = { id: 'n3', name: 'Quarry machine', address: '172.16.9.4', at: '172.16.9.4', port: null, kind: 'server', shown_kind: 'server', inside: null, inside_names: [],
     links: [], x: 240, y: 200, login: { id: 'v1', label: 'Quarry login', how: 'linked', here: true }, network: null, notes: '', url: null, host: 'quarry', host_changes: true,
     seen: { state: 'up', said: 'It answers.', at: new Date().toISOString() } };
@@ -628,11 +628,12 @@ finish(async () => {
       renderAskUserCard(payload, { root, onSubmit: (d) => { window.__said.push(d.decision); return true; } });
     }, chat[1].metadata.tool_events[0].ask_user);
     await page.waitForSelector('#ask-shot .access-ask select option:nth-child(3)', { state: 'attached' });
+    await page.waitForTimeout(900);      // it fades in
     width.push(await page.evaluate(() => { const b = document.querySelector('#ask-shot .access-ask'); return b.scrollWidth <= b.clientWidth + 1; }));
     await shot(name);
   }
   out.fits = width;
-  await page.click('#ask-shot button[data-decision="approve_task"]');
+  await page.click('#ask-shot button[data-decision="approve_once"]');
   await page.waitForFunction(() => window.__said.length);
   out.chat = [await page.evaluate(() => window.__said), given[given.length - 1][0], given[given.length - 1][1]];
 });
@@ -654,7 +655,7 @@ def test_a_plan_asks_for_the_access_it_lacks_where_it_is_answered(world, tmp_pat
     assert out["given"][1] == ["p1", {"machines": {"Quarry machine": typed}}] and out["answers"] == ["approve_task"]
     linked = {"machines": {"Quarry machine": {"item": "v1"}}}
     assert out["back"] == [2, "back:p1", linked] and out["fits"] == [True, True]
-    assert out["chat"] == [["approve_task"], "p1", linked]
+    assert out["chat"] == [["approve_once"], "p1", linked]
 
 
 def test_a_switch_is_given_its_command_line_in_three_presses(world, tmp_path):  # noqa: F811

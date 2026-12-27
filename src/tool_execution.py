@@ -1850,7 +1850,7 @@ async def _execute_tool_block_impl(
     # Reject tools that the user has disabled for this request
     if disabled_tools and not policy_names.isdisjoint(disabled_tools):
         desc = f"{tool}: BLOCKED"
-        result = {"error": f"Tool '{tool}' is disabled by user.", "exit_code": 1}
+        result = {"error": f"“{tool}” is switched off here, so nothing was run.", "exit_code": 1}
         logger.info(f"Tool blocked by user: {tool}")
         return desc, result
 
