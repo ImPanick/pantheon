@@ -32,7 +32,7 @@ def world(tmp_path, monkeypatch):
     import core.database as cdb
     import routes.code_routes as code_routes
     import src.settings as S
-    from src import web_push
+    from src import code_hot_exit, code_term_keep, web_push
     from workstation import protocol as P
 
     SessionLocal, engine, _ = make_temp_sqlite(cdb.Base.metadata)
@@ -44,6 +44,8 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(web_push, "_run_soon", lambda coro: coro.close())
     monkeypatch.delenv(P.URL_ENV, raising=False)
     monkeypatch.delenv(P.TOKEN_ENV, raising=False)
+    for kept in (code_hot_exit, code_term_keep):   # nothing left behind in the real data folder
+        monkeypatch.setattr(kept, "_folder_for_tests", str(tmp_path / kept.FOLDER))
     values: Dict[str, Any] = {}
     real = S.get_setting
     monkeypatch.setattr(S, "get_setting",

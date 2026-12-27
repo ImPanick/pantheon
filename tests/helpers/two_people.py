@@ -539,7 +539,7 @@ def shown(answers: list, who: str, said_before: str = "") -> list:
     found = []
     for call, (status, text) in answers:
         sent = _sent([call]) + said_before
-        said = [x for x in words.findall(text.lower()) if re.split(r"['’”/`]| \(|[. ]*$|\. | is ", x)[0].strip() not in sent]
+        said = [x for x in words.findall(text.lower()) if re.split(r"['’”/`]| \(|[. ]*$|\. | is | on this ", x)[0].strip() not in sent]
         said += [i for i in ids if i in text and i.lower() not in sent]
         if said:
             found.append(f"{call.method} {call.path} [{status}] {said[0]!r}")
