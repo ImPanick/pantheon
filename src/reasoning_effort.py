@@ -43,6 +43,8 @@ import re
 from contextlib import contextmanager
 from typing import Dict, Iterator, List, Optional
 
+from src.model_request_rules import GPT_NEW, claude_version
+
 AUTO = "auto"
 LEVELS = ("low", "medium", "high", "extra", "max")
 # `B2123`. Thinking switched off, for a model whose server has a real switch.
@@ -106,9 +108,6 @@ def turn_scope(level: object) -> Iterator[None]:
 
 # ── which family a model is ────────────────────────────────────────────────
 
-_CLAUDE_RE = re.compile(
-    r"(?<![a-z])(opus|sonnet|haiku)[-_]?(\d{1,2})(?!\d)(?:[-_.](\d{1,2})(?!\d))?"
-)
 _ALL_FIVE = ("low", "medium", "high", "xhigh", "max")
 
 
@@ -117,11 +116,10 @@ def _claude_native(model: str) -> Optional[Dict[str, str]]:
     if "fable" in m or "mythos" in m:
         values = _ALL_FIVE
     else:
-        match = _CLAUDE_RE.search(m)
-        if not match:
+        found = claude_version(m)   # `B2941`: one reading of a Claude id
+        if not found:
             return None
-        tier = match.group(1)
-        version = (int(match.group(2)), int(match.group(3) or 0))
+        tier, version = found
         if tier == "opus" and version >= (4, 7) or tier == "sonnet" and version >= (5, 0) \
                 or tier == "haiku" and version >= (5, 5):
             values = _ALL_FIVE
@@ -137,7 +135,7 @@ def _claude_native(model: str) -> Optional[Dict[str, str]]:
     return native
 
 
-_OPENAI_REASONING_RE = re.compile(r"^(?:openai/)?(?:o\d(?:[-_].*)?|gpt-5(?:[.\-_:].*)?)$")
+_OPENAI_REASONING_RE = re.compile(r"^(?:openai/)?(?:o\d(?:[-_].*)?|" + GPT_NEW + r"(?:[.\-_:].*)?)$")
 _THREE = {"low": "low", "medium": "medium", "high": "high", "extra": "high", "max": "high"}
 
 

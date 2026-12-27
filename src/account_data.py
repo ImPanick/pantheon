@@ -42,7 +42,7 @@ _UNCHECKED = "(could not be checked)"
 
 #: Tables whose person column is `account` rather than `owner`. `ledger_entries`
 #: has an `account` too, but that one is a bank account, not a person.
-ACCOUNT_TABLES = ("person_networks", "infra_entries", "infra_changes", "infra_plans", "infra_consoles",
+ACCOUNT_TABLES = ("person_networks", "host_long_jobs", "infra_entries", "infra_changes", "infra_plans", "infra_consoles",
                   "infra_command_lines", "infra_config_copies", "infra_rehearsals", "infra_zones", "git_identities", "git_credentials",
                   "design_systems", "vault_keys", "vault_items")
 
@@ -72,6 +72,7 @@ PERSON_REFERENCES = (
     ("document_comments", "author", "former", True),   # `B2557`: a comment on a shared document
     ("board_card_events", "actor", "former", False),
     ("board_cards", "assignee", "clear", False),
+    ("host_long_jobs", "stopped_by", "former", False),   # `B3063`: who pressed Stop on a job of another
 )
 
 #: What a deleted person's words are shown under. Account names are stored in

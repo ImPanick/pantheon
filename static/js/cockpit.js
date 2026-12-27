@@ -122,11 +122,13 @@ function mountField() {
 
 /* ───────────────────────── 1 · the rail ───────────────────────── */
 
-// Three bands: work, inbox, make. Theme and Settings sit at the foot.
+// The three doors first (`B3020`), then work, inbox, make. Theme and Settings
+// sit at the foot.
 const RAIL_BANDS = [
   [['ck-rail-sidebar', 'sidebar', 'Sidebar', 'toggle_sidebar'], ['rail-search-btn', 'search', 'Search', 'search'], ['rail-new-session', 'plus', 'New chat', 'new_session']],
-  [['rail-chats', 'chat', 'Chats'], ['rail-documents', 'doc', 'Documents'], ['rail-agents', 'agents', 'Agents'], ['rail-tasks', 'tasks', 'Tasks']],
-  [['rail-email', 'mail', 'Email'], ['rail-calendar', 'cal', 'Calendar'], ['rail-notes', 'notes', 'Notes'], ['rail-assistant', 'spark', 'Apollo'], ['rail-boards', 'board', 'Boards']],
+  [['rail-assistant', 'spark', 'Apollo'], ['rail-tasks', 'tasks', 'Tasks'], ['rail-boards', 'board', 'Boards']],
+  [['rail-chats', 'chat', 'Chats'], ['rail-documents', 'doc', 'Documents'], ['rail-agents', 'agents', 'Agents']],
+  [['rail-email', 'mail', 'Email'], ['rail-calendar', 'cal', 'Calendar'], ['rail-notes', 'notes', 'Notes']],
   [['rail-cookbook', 'flame', 'Forge'], ['rail-network', 'network', 'Network'], ['rail-research', 'research', 'Deep Research'], ['rail-compare', 'compare', 'Compare'],
     ['rail-code', 'code', 'Code'], ['rail-workbench', 'flow', 'Workbench'], ['rail-memory', 'brain', 'Brain'], ['rail-archive', 'library', 'Library'], ['rail-gallery', 'image', 'Gallery']],
 ];
@@ -351,7 +353,7 @@ function readyCells() {
   cells.push({
     key: 'approval', led: 'warn',
     v: apLabel || (auto ? 'Auto-approve' : 'Manual'),
-    s: auto ? 'Steps run without asking' : 'Every step asks first',
+    s: auto ? 'Asks only before it deletes or overwrites' : 'Asks before a step that needs your yes',
     go: () => { const b = byId('approval-mode-btn'); if (b && b.offsetParent) b.click(); else byId('turn-chip')?.click(); },
   });
   return cells;

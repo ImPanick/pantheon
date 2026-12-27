@@ -85,7 +85,8 @@ def test_a_first_day_then_a_restart(install):
     install.start()
     kept = install.smoke("verify", "--copy", install.url)
     assert kept.returncode == 0, kept.stdout + kept.stderr
-    assert "every saved secret opens (1 tried)" in kept.stdout
+    # The endpoint's key, and the chat's own copy of it (`B2955`).
+    assert "every saved secret opens (2 tried)" in kept.stdout
 
 
 def test_it_refuses_an_install_somebody_already_has(install):

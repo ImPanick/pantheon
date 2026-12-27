@@ -57,6 +57,8 @@ How each one is controlled, and by whom, is in the [capabilities reference](capa
   they are ready; Agile fills short sprints from a backlog; Waterfall opens one phase after another.
   Epics hold stories, a plan and a calendar show what falls when, and Apollo breaks a goal into stories
   for your yes. Each word says what it means where you meet it
+- Say it to whoever is in front of you: a message typed to an agent that was for Apollo is passed on to
+  Apollo, says so, and can be taken back ([how it is told apart](apollo-passback.md))
 
 ## Code
 - The Code window: a CodeMirror 6 editor on a project in your workstation, with its terminal,

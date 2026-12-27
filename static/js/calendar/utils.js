@@ -183,13 +183,29 @@ export function _shiftDT(iso, days) {
   const d = new Date(iso);
   if (isNaN(d)) return '';
   d.setDate(d.getDate() + days);
+  // A time with a zone is a moment: written with the date of the person's own
+  // day and the clock of another, an evening west of UTC did not move.
+  if (/T.*(?:Z|[+-]\d\d:?\d\d)$/.test(iso)) return d.toISOString().replace('.000Z', 'Z');
   return _ds(d) + (iso.length > 10 ? 'T' + iso.slice(11) : '');
 }
 
-// Current user's UTC offset as `±HH:MM`. Used to stamp event payloads so
+// What the event form says of when an event is. A form opened on an event and
+// saved with these untouched says nothing, so the event keeps its own times and
+// zone. The offset is the one of that day, which half the year isn't today's.
+export function whenFields(now, was) {
+  if (was && ['date', 'dateEnd', 'start', 'end', 'allDay'].every(k => now[k] === was[k])) return {};
+  const at = (day, time) => `${day}T${time}:00${_tzOffset(new Date(`${day}T${time}:00`))}`;
+  return {
+    dtstart: now.allDay ? now.date : at(now.date, now.start),
+    dtend: now.allDay ? now.dateEnd : at(now.dateEnd, now.end),
+    all_day: now.allDay,
+  };
+}
+
+// The user's UTC offset at a moment (now, unless one is given) as `±HH:MM`. Used to stamp event payloads so
 // the backend can interpret naive datetimes in the user's tz.
-export function _tzOffset() {
-  const o = -new Date().getTimezoneOffset();
+export function _tzOffset(at = new Date()) {
+  const o = -at.getTimezoneOffset();
   const sign = o >= 0 ? '+' : '-';
   const h = String(Math.floor(Math.abs(o) / 60)).padStart(2, '0');
   const m = String(Math.abs(o) % 60).padStart(2, '0');
@@ -233,4 +249,14 @@ export function _firstOccurrenceKey(ev) {
     return isNaN(d) ? '' : d.toISOString().slice(0, 16);
   }
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(start) ? start.slice(0, 16) : '';
+}
+
+// `B2953`. The repeat rules the event form has a name for. A rule from another
+// calendar app is seldom one of them ("weekly on Tuesday"); the form showed
+// "Does not repeat" for it, and saving a new title ended the series.
+const _NAMED_RULES = ['', 'FREQ=DAILY', 'FREQ=WEEKLY', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'FREQ=MONTHLY', 'FREQ=YEARLY'];
+
+export function ownRuleOption(rrule, esc) {
+  return _NAMED_RULES.includes(rrule || '') ? ''
+    : `<option value="${esc(rrule)}" selected>As it repeats now</option>`;
 }

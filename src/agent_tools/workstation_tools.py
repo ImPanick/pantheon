@@ -1387,7 +1387,8 @@ def _where(result: Dict, account: str) -> Dict:
 
 
 async def _checkpoint_around(st: "_Station", tool: str, session_id: Optional[str],
-                             when: str, agent: Optional[str] = None) -> bool:
+                             when: str, agent: Optional[str] = None,
+                             only: Optional[List[str]] = None) -> bool:
     """`code-ide` P4 (`B2323`). Record the workspace's files before and after a
     tool that can change them (`code_checkpoints.WRITE_TOOLS`), so the Code
     window can show what the agent changed and put it back. Only with a
@@ -1400,7 +1401,7 @@ async def _checkpoint_around(st: "_Station", tool: str, session_id: Optional[str
         return False
     try:
         await C.checkpoint(st.client, st.account, await st.home(), st.workspace, when=when,
-                           session=session_id or "", tool=tool, agent=agent or "")
+                           session=session_id or "", tool=tool, agent=agent or "", only=only)
     except (C.CheckpointError, WorkstationError) as e:
         logger.warning("checkpoint %s %s skipped: %s", when, tool,
                        getattr(e, "message", type(e).__name__))
@@ -1450,17 +1451,21 @@ async def _background(st: "_Station", command: str, session_id: str,
     }
 
 
-async def _note_pending(st: "_Station", session_id: Optional[str], agent: Optional[str]) -> None:
+async def _note_pending(st: "_Station", tool: str, session_id: Optional[str], agent: Optional[str]) -> bool:
     """`code-ide` P14 (`B2334`): each file the tool changed gets a base in the
     pending list (`src/code_pending.py`), so the Code window shows its hunks
-    with Accept and Deny. Never stops the tool: a list that can't be written
-    leaves the review pane to show the change."""
-    from src import code_pending
+    with Accept and Deny, and is recorded as it was listed. Never stops the
+    tool: a list that can't be written (False) leaves the review pane to show
+    the change."""
+    from src import code_checkpoints as C
     try:
-        await code_pending.note_agent_writes(st.client, st.account, await st.home(), st.workspace,
-                                             agent=agent, session=session_id, written=st.written)
+        await C.checkpoint(st.client, st.account, await st.home(), st.workspace, when="after",
+                           session=session_id or "", tool=tool, agent=agent or "",
+                           writes=C.Writes(agent=str(agent or ""), session=session_id or "", written=st.written))
     except Exception as e:  # noqa: BLE001 — the change stands; only its review is missing
         logger.info("pending changes not noted: %s", type(e).__name__)
+        return False
+    return True
 
 
 async def _note_focus(st: "_Station", owner: Optional[str], agent: Optional[str],
@@ -1618,10 +1623,17 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
             # `B2334`: what the tool changed is pending until the person
             # accepts it, read while the live documents are still held, so the
             # typing that went on meanwhile isn't counted as the agent's.
-            await _note_pending(st, session_id, agent)
+            noted = await _note_pending(st, tool, session_id, agent)
         await turn.finish(st.written)
     if marked:
-        await _checkpoint_around(st, tool, session_id, "after", agent)
+        # And the person's typing, written out by the line above. With an outside
+        # agent at work here, only these files: what it has written since is not
+        # listed yet, and `code_acp.person_write` records the person's others.
+        from src.code_acp import at_work_in
+        folder, only = st.workspace.rstrip("/") + "/", None
+        if noted and at_work_in(st.account, st.workspace) is not None:
+            only = [p[len(folder):] for p in st.written if p.startswith(folder)]
+        await _checkpoint_around(st, tool, session_id, "after", agent, only=only)
     await _note_focus(st, owner, agent, daemon, result)
     if tool == "edit_file":
         desc = result.get("output") or result.get("error") or "edit_file"

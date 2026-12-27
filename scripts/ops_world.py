@@ -485,8 +485,13 @@ class _Place:
 def stand_in(world: World, patch: Callable[[Any, str, Any], None]) -> None:
     """Put `world` at the far end of every call. `patch(object, name, value)` is
     `setattr`, or a test's `monkeypatch.setattr`."""
+    from netagent import change as host_change
     from netagent import diag, guard
-    from src import host_ssh, infra_check
+    from src import host_ssh, host_way_in, infra_check
+
+    async def sign_in(host: Dict[str, Any], login: Dict[str, str], script: str) -> Dict[str, Any]:
+        """The one sign-in a yes to more access makes (`src/access_asks.py`)."""
+        return {"code": 0, "said": ""} if login["secret"] == PASSWORD else {"code": 255, "said": "Permission denied (password)."}
 
     async def ssh(host: Dict[str, Any], tier: str, payload: str, **kw: Any) -> Dict[str, Any]:
         await asyncio.sleep(0)
@@ -506,13 +511,19 @@ def stand_in(world: World, patch: Callable[[Any, str, Any], None]) -> None:
             return {"guard": "none", "exit_code": 0}
         if payload.startswith("@keep"):
             return {"guard": "kept", "exit_code": 0}
+        if payload.startswith("@over "):
+            return {"exit_code": 0, "output": "", "stderr": ""}
+        if payload.startswith(("@ended", "@never", "@stop", "@done")):      # `B3060`: every job here is over at once
+            return {"allowed": True, "exit_code": 1, "output": "", "long": "unknown", "v": 2}
         armed = json.loads(payload.split(" ", 1)[1]) if payload.startswith("@guarded ") else None
-        command = armed["do"] if armed else payload
+        job = host_change._payload(payload.split(" ", 1)[1]) if payload.startswith("@long ") else None
+        command = (armed or job or {"do": payload})["do"]
         verdict = guard.check(command)
         if not verdict.allowed:
             return {"allowed": False, "error": verdict.reason, "rule": verdict.rule, "exit_code": 1}
-        out, code = world.ran(name, command, tier == "root")
-        return {"exit_code": code, "output": out, "stderr": "", **({"guard": armed["id"]} if armed else {})}
+        out, code = world.ran(name, command, tier in ("root", "once"))
+        return {"exit_code": code, "output": out, "stderr": "", **({"guard": armed["id"]} if armed else {}),
+                **({"allowed": True, "long": "ended", "v": 2} if job else {})}
 
     async def opened(self) -> Optional[str]:
         self.place = _Place(world)
@@ -529,6 +540,7 @@ def stand_in(world: World, patch: Callable[[Any, str, Any], None]) -> None:
         return {"exit": 0, "status": 200, "headers": {"content-type": "text/html"}, "body": "<title>ok</title>", "signed": True}
 
     patch(host_ssh, "run", ssh)
+    patch(host_way_in, "_sign_in", sign_in)
     patch(infra_check.From, "open", opened)
     patch(infra_check.From, "reach", reach)
     patch(infra_check.From, "page", page)
@@ -559,5 +571,7 @@ def furnish(db: Any, owner: str = OWNER) -> None:
     ops_switches.furnish(db, owner, HOST_KEY)
 
 
+#: What an account of the person's own on every machine there takes.
+PASSWORD = "the one she types there"
 #: A public key with no private half anywhere: nothing here is ever signed in to.
 HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOPSWORLDOPSWORLDOPSWORLDOPSWORLDOPSWORLDOP"

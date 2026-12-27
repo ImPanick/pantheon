@@ -119,7 +119,14 @@ def test_an_undo_that_may_have_run_is_not_run_again(yard, restarted):  # noqa: F
     _killed(yard, {"title": "x", "steps": [
         {"on": "Shelf", "do": f"touch {f}", "undo": f"echo undone >> {f}; sleep 5"}, {"on": "Rack", "do": "false"}]},
         lambda: f.exists() and f.read_text())
-    restarted()
+    assert restarted() == [], "it still runs on its machine, so nothing is said to be cut off"
+    left = yard.plans()[0]
+    assert left["state"] == "running" and not left["can_put_back"] and f.read_text() == "undone\n"
+    # As where its machine keeps no jobs: nobody can say how it ended.
+    from core.database import HostLongJob
+    yard.db.query(HostLongJob).delete()
+    yard.db.commit()
+    assert len(restarted()) == 1
     left = yard.plans()[0]
     assert left["results"][0]["back"] == "unknown" and not left["can_put_back"] and f.read_text() == "undone\n"
 
@@ -187,6 +194,9 @@ def test_a_plan_of_typed_lines_and_commands_is_cut_off_step_by_step(yard, monkey
         async def act(self, act, **_):
             undone.append(act["type"])
             return {"ok": True, "said": "as it was"}
+
+        async def written(self):
+            pass
     entry = {"id": "s", "name": "Switch", "kind": "switch", "url": ""}
     steps = [{**typed, "entry": entry}, {"on": "Rack", "do": "touch a", "entry": {**entry, "name": "Rack"}}]
     monkeypatch.setattr(P, "_keep", lambda plan_id, **fields: kept.update(fields))

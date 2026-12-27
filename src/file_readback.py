@@ -115,7 +115,7 @@ def answer_line(tool_events: Iterable[Dict[str, Any]]) -> str:
             differs.append(_path_of(ev))
         elif readback == UNREADABLE:
             unchecked_files.append(_path_of(ev))
-        elif (tool not in READ_BACK_TOOLS and _is_ok(ev)
+        elif (tool not in READ_BACK_TOOLS and _is_ok(ev) and not ev.get("ask_user")      # waiting for a yes is no success
               and OUTSIDE_EFFECT in (ev.get("effects") or ())):
             if tool and tool not in outside:
                 outside.append(tool)

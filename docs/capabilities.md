@@ -14,7 +14,7 @@ controls it. It's written from the code on `dev`. The [README](../README.md) is 
 ## The idea
 
 Most agent tools stop where the API stops. Pantheon gives the agent the same things a person uses
-when there's no API: a Linux desktop, a browser, a shell and a real Android phone, each one
+when there's no API: a Linux desktop, a browser, a shell and an Android 15 phone, each one
 isolated per person, each one watchable live and taken back with a click. Around that is
 everything an agent needs to do real work on someone's behalf: memory, skills, tools, automations,
 approvals and a workspace to put results in. It runs on hardware you own, against whichever models
@@ -79,7 +79,7 @@ desktop as a Web Push notification, even with Pantheon closed (`ntfy` is in the 
 
 ## Agents
 
-- **The Agents hall:** over 250 agents in departments and teams, each one a runbook with its own
+- **The Agents hall:** over 250 agents in departments and teams, each one a playbook with its own
   schedule, tools and evaluation cases that run through the real harness. Model-capability checks
   say whether the model you've picked can actually do what an agent needs.
 - **Summon or hire:** `@` an agent into a chat, or hire one to run on its own schedule.
@@ -124,8 +124,25 @@ desktop as a Web Push notification, even with Pantheon closed (`ntfy` is in the 
 What Pantheon learns about you as you use it: preferences, projects, people and facts. Every
 memory shows where it came from and how often it's been used, and you can read, edit or delete all
 of it. Retrieval runs on local embeddings; on the retrieval test set it puts the right memory first
-far more often than the keyword search it replaced (figures, and how to score it on your own data,
-in the [README](../README.md#a-memory-that-actually-recalls) and the [proof ledger](../LEDGER.md)).
+far more often than the word matching it replaced (figures, how it compares with Odysseus, and how
+to score it on your own data: the [README](../README.md#a-memory-that-actually-recalls) and the
+[proof ledger](../LEDGER.md)).
+
+---
+
+## The reasoning cache
+
+Work you repeat can be kept as code a small model reruns, so the next request of the same kind is
+answered without the big model. It picks what to keep by itself: a scheduled run or an Apollo goal
+once it finishes, and a chat request once you ask something like it again. Only work that reads is
+kept, and an entry answers only after it has agreed with the model several times in a row. The
+design is from NVIDIA's November 2026 paper, CPU-ARC (arXiv 2611.09891), built here for any model.
+
+- **Each person's own:** the entries, a Forget on each, and the choice between automatic, off, shadow
+  (learn and check, never answer) and live are in **Settings → Reasoning cache**. An admin picks the
+  models it uses.
+- **No figure yet:** how often it hits, what it saves and how often it's wrong haven't been measured
+  on Pantheon. The paper's figures are the paper's.
 
 ---
 
@@ -189,7 +206,7 @@ Each person gets a Linux desktop of their own for the agent to work in, kept bet
 
 ## Computer use: the phone
 
-A real Android phone per person, not a desktop browser at phone width.
+Real Android for each person, on Google's emulator, not a desktop browser at phone width.
 
 - **Google's Android Emulator, Android 15 (API 35),** accelerated by the host's hypervisor: KVM on
   Linux, WHPX on Windows, Hypervisor.Framework on macOS. Nineteen device profiles: phones,
@@ -200,6 +217,7 @@ A real Android phone per person, not a desktop browser at phone width.
   UI tree.
 - **Files both ways:** a USB-style shared folder links your projects folder to
   `Download/PantheonUSB` on the phone.
+- **Not there yet:** a camera, sound, a SIM, or controls for location and battery.
 - **Isolated per person:** own SDK home, ADB keys, console token and emulator. Secure ADB is
   checked at boot, scrcpy-server must match a pinned SHA-256, and a phone host on another machine
   needs TLS with a pinned certificate.

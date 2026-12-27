@@ -291,7 +291,25 @@ function _toolKey(w) {
 /** `B947` (e). What a row says about where its window is. */
 const _STATE_WORDS = { open: 'Open', minimized: 'Minimized' };
 
+/** `B3020`. Apollo and Boards are pages, not windows, so `_toolEntries` has
+ *  neither: found by their name and by the word on their tile. */
+function _pageEntries(terms) {
+  return [
+    ['assistant', 'rail-assistant', 'Apollo', 'Ask for something now'],
+    ['boards', 'rail-boards', 'Boards', 'Track several pieces or people'],
+  ].filter(([tool, tile, label, detail]) => toolShown(tool) && el(tile) && _wordsMatch(terms, `${label} ${detail}`))
+    .map(([, tile, label, detail]) => ({
+      kind: 'tool', key: 'tool:' + tile, label, detail, run: () => el(tile).click(), blocked: null,
+    }));
+}
+
 function _toolEntries(terms) {
+  // `B3020`, `B3022`. Other words a person may look a window up by.
+  const _ALSO_FINDS = {
+    'tasks-modal': 'schedule check-ins briefings',
+    'agents-modal': 'playbook runbook',
+    'workbench-modal': 'workflow automations',
+  };
   const out = [];
   for (const w of listWindows()) {
     const door = _DOOR_FUNCTIONS[w.id];
@@ -316,7 +334,7 @@ function _toolEntries(terms) {
     if (!w.door && _DOOR_SHOWN[w.id] && !_DOOR_SHOWN[w.id]()) continue;
     // The id's first word as well as the label, so the names people learned
     // still find the tool: "cookbook" finds Forge, "memory" finds Brain.
-    if (!_wordsMatch(terms, `${w.label} ${w.id.split('-')[0]}`)) continue;
+    if (!_wordsMatch(terms, `${w.label} ${w.id.split('-')[0]} ${_ALSO_FINDS[w.id] || ''}`)) continue;
     // `B943`. A door function opens a closed window; a minimized one is
     // restored the way its dock chip and its buttons restore it. Opening a
     // minimized Settings through `settingsModule.open()` showed the window and
@@ -405,7 +423,7 @@ export function commandGroups(query) {
   const groups = [];
   // A bare "/" names no tool and no panel; it asks for the commands.
   if (terms.length) {
-    const tools = _rank(_toolEntries(terms), q).slice(0, CAPS.tools);
+    const tools = _rank([..._toolEntries(terms), ..._pageEntries(terms)], q).slice(0, CAPS.tools);
     if (tools.length) groups.push({ label: 'Tools', entries: tools });
     const settings = _rank(_settingsEntries(q), q).slice(0, CAPS.settings);
     if (settings.length) groups.push({ label: 'Settings', entries: settings });

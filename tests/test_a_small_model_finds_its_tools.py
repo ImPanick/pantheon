@@ -16,7 +16,7 @@ import pytest
 
 from src import screen_marks
 from src.tool_map import AREAS, brief, index_text
-from src.tool_policy import (WITHHELD_BY_POLICY, WITHHELD_BY_PRIVILEGE,
+from src.tool_policy import (WITHHELD_BY_POLICY, WITHHELD_BY_PRIVILEGE, WITHHELD_BY_SWITCH,
                              TurnToolAccess, selectable_tool_names)
 from src.tools.system import find_tool_matches
 
@@ -80,9 +80,12 @@ def test_a_match_answers_with_what_and_when():
 
 def test_a_tool_the_shell_switch_took_says_so():
     from src.agent_loop import _find_tools_refusal
-    access = TurnToolAccess({"computer"}, because=WITHHELD_BY_POLICY)
+    access = TurnToolAccess({"computer"}, because=WITHHELD_BY_SWITCH)
     said = _find_tools_refusal("computer", access)
     assert "Shell" in said and "turn" in said
+    # `B3045`: and where it is not the switch, it does not name one.
+    said = _find_tools_refusal("computer", TurnToolAccess({"computer"}, because=WITHHELD_BY_POLICY))
+    assert "Shell" not in said and "not available in this chat" in said
 
 
 def test_a_privilege_cap_says_an_admin_can_change_it():
@@ -93,9 +96,11 @@ def test_a_privilege_cap_says_an_admin_can_change_it():
 
 def test_the_notice_names_what_this_chat_switched_off():
     from src.agent_loop import _switched_off_here
-    access = TurnToolAccess({"computer", "bash"}, because=WITHHELD_BY_POLICY)
+    access = TurnToolAccess({"computer", "bash"}, because=WITHHELD_BY_SWITCH)
     line = _switched_off_here(access)
-    assert "computer" in line and "Shell" in line
+    assert "computer" in line and "find_tools" in line and "the person is asked" in line
+    gone = _switched_off_here(TurnToolAccess({"bash"}, because=WITHHELD_BY_POLICY))
+    assert gone.startswith("- Not available in this chat: bash") and "asked" not in gone
     assert _switched_off_here(TurnToolAccess()) == ""
 
 

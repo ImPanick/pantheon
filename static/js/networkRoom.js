@@ -19,9 +19,13 @@ import { createSideChat } from './apolloTaskChat.js';
 import { KEY, ZONE } from './infraMap.js';
 import { MOVE_THRESHOLD } from './windowDrag.js';
 import { STATE_WORDS, isPlan, overlay, planCard } from './infraPlan.js';
+import { refreshUnder } from './hostJob.js';   // `B3063`
 import { btn, createSurface, el, icon, when } from './infraSurface.js';
 import { drawZone, itIsSo, mayKeep, putInZone, zoneForm } from './infraZones.js';
 import * as Store from './infraStore.js';
+import { closeButton, unsaved } from './pages.js';
+import uiModule from './ui.js';
+import { accessAsk, givenFirst } from './accessAsk.js';
 
 /** What the palette offers, by what a person looks for. The words are what a
  *  new thing is called until it has a name. */
@@ -37,6 +41,8 @@ export const PALETTE = [
 const REST_S = 20;
 /** How often a running plan is asked how it stands. */
 const PLAN_MS = 1200;
+/** What was typed to Apollo and not sent when the page was left. */
+let _halfSaid = '';
 const RUNS_ON = new Set(['vm', 'container', 'service', 'database']);
 const WORDS = Object.fromEntries(PALETTE.flatMap(([, rows]) => rows));
 
@@ -88,7 +94,7 @@ function _build(host) {
   }
   parts['check-all'].dataset.infraCheck = '';
   tools.appendChild(keep('talk', _tool('Apollo', 'Tell Apollo what to do', 'talk')));
-  bar.appendChild(tools);
+  bar.append(tools, closeButton('Network'));
 
   const shelf = keep('shelf', el('aside', 'net-shelf'));
   shelf.setAttribute('aria-label', 'Things to add');
@@ -117,6 +123,9 @@ function _build(host) {
   const plans = keep('plans', el('details', 'infra-changes net-changes'));
   plans.append(el('summary', '', "Apollo's plans"), keep('plans-list', el('div')));
   const top = el('div', 'net-side-top');
+  // A phone's sheet covers the drawing: its own way back to it.
+  const back = keep('sheet-back', _tool('Back to the drawing', '', 'sheet-back'));
+  side.append(back);
   top.append(plan, suggestions, under, plans, changes);
   side.append(top);
   room.append(bar, shelf, canvas, side);
@@ -141,7 +150,7 @@ export function createNetworkRoom(host) {
     seat: 'page',
     part: (name) => (name === 'kinds' ? document.getElementById('infra-kinds') : parts[name]),
     hooks: {
-      selected: (id, zone = '') => { _about = id; _aboutZone = zone; _sheet(id || zone ? 'details' : ''); _drawAbout(); },
+      selected: (id, zone = '', other = false) => { _about = id; _aboutZone = zone; _sheet(id || zone || other ? 'details' : ''); _drawAbout(); },
       drawn: _drawn,
       nothing: () => [],
       over: (entries) => overlay(entries, _plan),
@@ -304,9 +313,12 @@ export function createNetworkRoom(host) {
     form.append(why);
 
     let ending = false;
+    let saving = null;
     const close = () => { ending = true; form.remove(); if (_box === mine) _box = null; };
-    const mine = { close };
-    const save = async () => {
+    // Leaving the page keeps it, as a press anywhere else does.
+    const mine = { close, settle: async () => { await (saving || save()); return why.hidden; } };
+    const save = () => { saving = _save().finally(() => { saving = null; }); return saving; };
+    const _save = async () => {
       if (ending) return;
       ending = true;
       const typed = address.value.trim();
@@ -376,7 +388,7 @@ export function createNetworkRoom(host) {
     const down = data.entries.filter((e) => e.seen && (e.seen.state === 'down' || e.seen.state === 'error')).length;
     parts.count.textContent = n ? `${n} thing${n === 1 ? '' : 's'}${down ? `, ${down} not right` : ''}` : '';
     parts.hello.hidden = n > 0 || data.networks.some((z) => z.at && z.yours);
-    parts.undo.disabled = !data.changes.some((c) => c.state === 'applied');
+    parts.undo.disabled = !surface.canUndo();
     _drawShelf(data);
     _takePlans(data.plans || []);
     _drift(data.drawing);
@@ -460,16 +472,21 @@ export function createNetworkRoom(host) {
     // An approved card becomes a plan of its own as it starts.
     const next = live && live.id !== _shut ? live
       : kept || (_plan && _plan.state === 'waiting' && plans[0]?.title === _plan.title ? plans[0] : _going ? _plan : null);
-    const sig = JSON.stringify([next, plans.map((p) => [p.id, p.state])]);
-    if (sig === _planSig) return;
+    // What a job says as it runs is refreshed in its box; the plan is drawn again only when it is another.
+    const jobs = ((next && next.results) || []).map((r) => r.live).filter(Boolean);
+    const sig = JSON.stringify([next, plans.map((p) => [p.id, p.state])], (k, v) => (k === 'live' && v ? [v.id, v.stopping, !!v.asks] : v));
+    if (sig === _planSig) { refreshUnder(parts.plan, jobs); return; }
     _planSig = sig;
     _plan = next && next.id !== _shut ? next : null;
     if (_known) _drawDrift();
     _drawPlan();
     _drawPlans(plans);
     surface.redraw();
-    if (_plan && _plan.state === 'running') _watch();
+    if (_goes()) _watch();
   }
+
+  /** Whether it runs, or a job of it still does on its machine after it was stopped. */
+  const _goes = () => !!_plan && (_plan.state === 'running' || (_plan.results || []).some((r) => r.live));
 
   const _tellPlan = async (r) => {
     if (r.ok) _takePlans(r.data.plans);
@@ -484,7 +501,7 @@ export function createNetworkRoom(host) {
       await _tellPlan(await Store.ask('GET', '/api/infrastructure/plans'));
       _watching = 0;
       if (!parts.plan.isConnected) return;
-      if (_going || (_plan && _plan.state === 'running')) _watch();
+      if (_going || _goes()) _watch();
       else surface.refresh();
     }, PLAN_MS);
   }
@@ -500,6 +517,18 @@ export function createNetworkRoom(host) {
     await surface.refresh();
   }
 
+  const _backs = new Map();       // plan -> the access that putting it back asks for
+
+  /** Goes on once what is asked for is given; until then the button waits. */
+  async function _given(ev, more, go) {
+    if (!more) return go();
+    const b = ev.currentTarget;
+    b.disabled = true;
+    const ok = await givenFirst(more, 'yes');
+    b.disabled = false;
+    return ok ? go() : null;
+  }
+
   function _drawPlan() {
     const p = _plan;
     parts.plan.hidden = !p;
@@ -509,16 +538,22 @@ export function createNetworkRoom(host) {
     state.setAttribute('role', 'status');
     head.append(el('h2', 'net-plan-t', p.title), state);
     const acts = el('div', 'infra-acts');
+    let more = null;        // what it needs that it lacks (`B3040`)
     if (p.state === 'waiting') {
       if (_chat && p.session_id && p.session_id === _chat.session()) {
-        acts.append(_press(p.card.approve_label || 'Go', () => _answerPlan(p, true), 'is-primary net-plan-go'), _press('Not now', () => _answerPlan(p, false)));
+        more = accessAsk(p.id, p.card);
+        acts.append(_press(p.card.approve_label || 'Go', (ev) => _given(ev, more, () => _answerPlan(p, true)), 'is-primary net-plan-go'), _press('Not now', () => _answerPlan(p, false)));
       } else acts.append(el('span', 'infra-hint', 'It waits where it was asked for: in that chat, or in Apollo under Needs you.'));
     } else if (p.state !== 'running') {
       if (p.can_put_back) {
-        acts.append(_press('Put it back', async () => {
+        const wants = _backs.get(p.id);
+        more = wants ? accessAsk(wants.key, wants, 'room') : null;
+        acts.append(_press(wants ? 'Allow and put it back' : 'Put it back', (ev) => _given(ev, more, async () => {
           surface.say(`Putting back “${p.title}”…`);
-          surface.took(await Store.ask('POST', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/back`));
-        }));
+          _backs.delete(p.id);
+          const r = await Store.ask('POST', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/back`);
+          if (!r.ok && r.data && r.data.asks) { _backs.set(p.id, r.data); surface.say(r.sentence); _drawPlan(); } else surface.took(r);
+        })));
       }
       acts.append(_press('Save the record', async () => {
         const got = await Store.ask('GET', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/record`);
@@ -526,7 +561,7 @@ export function createNetworkRoom(host) {
       }), _press('Close', () => { _shut = p.id; _plan = null; _planSig = ''; _drawPlan(); surface.redraw(); }));
     }
     parts.plan.replaceChildren(head, ...(p.said ? [el('p', 'net-plan-said', p.said)] : []),
-      planCard(p, { pick: (id) => { if (surface.entry(id)) { surface.select(id); surface.map().reveal(id); } } }), acts);
+      planCard(p, { pick: (id) => { if (surface.entry(id)) { surface.select(id); surface.map().reveal(id); } } }), ...(more ? [more.el] : []), acts);
     _sheet('details');
   }
 
@@ -541,17 +576,18 @@ export function createNetworkRoom(host) {
     }));
   }
 
-  const _undo = () => {
-    const last = Store.current().changes.find((c) => c.state === 'applied');
-    if (last) surface.answer(last.id, 'undo');
-  };
+  const _undo = () => surface.undoLast();
 
   function _key(ev) {
-    if (ev.key === 'Escape' && _drawing) { _boxing(false); return; }
+    if (ev.defaultPrevented) return;
     if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === 'z' && !/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) {
       ev.preventDefault();
       _undo();
     }
+    // Delete is for what is chosen, wherever the focus went since; a button and
+    // a field keep their keys.
+    if ((ev.key === 'Delete' || ev.key === 'Backspace') && (ev.target === document.body || parts.canvas.contains(ev.target)) && !_box
+        && surface.map()?.removeChosen()) ev.preventDefault();
   }
 
   // ── Apollo, at the side ───────────────────────────────────────────────────
@@ -585,6 +621,9 @@ export function createNetworkRoom(host) {
     const about = el('div', 'net-about');
     parts.about = about;
     _chat.el.querySelector('form').before(about);
+    // A message half typed is there again when the page is.
+    _chat.el.dataset.kept = '';
+    _chat.el.querySelector('textarea').value = _halfSaid;
     parts.side.appendChild(_chat.el);
     _drawAbout();
   }
@@ -605,17 +644,35 @@ export function createNetworkRoom(host) {
     _sheet(parts.side.dataset.sheet === 'apollo' ? '' : 'apollo');
     if (parts.side.dataset.sheet) _chat?.focus();
   });
+  parts['sheet-back'].addEventListener('click', () => { if (surface.picked()) surface.select(null); _sheet(''); });
   parts.undo.addEventListener('click', _undo);
   document.addEventListener('keydown', _key);
   _off.push(() => document.removeEventListener('keydown', _key));
 
+  let _gone = false;
+
+  /** Escape: the innermost thing open here. False when there is none. */
+  function peel() {
+    if (_box) _box.close();
+    else if (_drawing) _boxing(false);
+    else if (surface.picked()) {
+      if (!unsaved()) surface.select(null);
+      else uiModule.askBeforeLeaving('This form', { canSave: false }).then((a) => { if (a === 'discard') surface.select(null); });
+    } else if (parts.side.dataset.sheet) _sheet('');
+    else return false;
+    return true;
+  }
+
   async function open(id = '') {
     await surface.open();
+    if (_gone) return;       // left while it was being read
     if (!_chat) _mountChat();
     if (id && surface.entry(id)) { surface.select(id); surface.map().reveal(id); }
   }
 
   function destroy() {
+    _gone = true;
+    _halfSaid = _chat?.el.querySelector('textarea').value || '';
     _box?.close();
     _stopRest();
     clearTimeout(_watching);
@@ -625,7 +682,7 @@ export function createNetworkRoom(host) {
     _chat = null;
   }
 
-  return { open, destroy };
+  return { open, destroy, peel, half: () => !!_box?.settle, settle: async () => (_box?.settle ? _box.settle() : true) };
 }
 
 export default { createNetworkRoom, spareName, PALETTE };

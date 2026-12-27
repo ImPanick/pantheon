@@ -140,7 +140,10 @@ export function chatEntries(history) {
     // The line a lead's run starts from is Apollo's handoff, not the person's
     // words: it showed as "You" saying it (owner's test, 2026-11-24).
     const role = m.role === 'user' && text === APOLLO_KICKOFF ? 'apollo' : m.role;
-    out.push({ role, text, id: meta._db_id || null });
+    const entry = { role, text, id: meta._db_id || null };
+    const passback = (Array.isArray(meta.agent_notes) ? meta.agent_notes : []).find((x) => x && x.type === 'apollo_passback');
+    if (passback) entry.passback = passback;             // `B3011`
+    out.push(entry);
   }
   return out;
 }

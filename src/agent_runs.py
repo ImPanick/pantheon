@@ -13,11 +13,16 @@ was connected when it finished. Reconnecting mid-run replays the buffer + stream
 live (pick up where it is).
 
 Durability scope: in-memory, survives as long as the server process runs (tab
-close / navigation / refresh). It does NOT survive a server restart.
+close / navigation / refresh). A run does NOT survive a server restart, but what
+it had written does (`B2944`): told to stop, the server gives the replies in
+progress a moment to finish and then ends them as the Stop button does, which
+saves each as far as it got (`wind_down`).
 """
 import asyncio
 import json
 import logging
+import signal
+import threading
 import uuid
 import weakref
 from contextlib import contextmanager
@@ -123,6 +128,12 @@ def claim_turn(session_id: str) -> bool:
         return False
     _PREPARING[session_id] = me
     return True
+
+
+def is_preparing(session_id: str) -> bool:
+    """Whether a request is preparing the chat's next turn (`claim_turn`)."""
+    other = _PREPARING.get(session_id)
+    return other is not None and not other.done()
 
 
 def is_active(session_id: str) -> bool:
@@ -399,3 +410,85 @@ def stop(session_id: str, expected_run_id: Optional[str] = None) -> bool:
         run.task.cancel()
         return True
     return False
+
+
+# ── the server is told to stop (`B2944`) ────────────────────────────────────
+
+#: How long the replies in progress may run on once the server is told to stop.
+#: Docker's own stop, where nothing says otherwise, kills after ten seconds: what
+#: has not finished by then has to be on disk already.
+REPLY_GRACE_S = 6.0
+#: How long the saves may take after that.
+SAVE_WAIT_S = 3.0
+
+_winding_down: Optional[asyncio.Task] = None
+
+
+def _going() -> list:
+    return [r.task for r in _RUNS.values() if r.task is not None and not r.task.done()]
+
+
+async def _wind_down(grace_s: float) -> int:
+    going = _going()
+    if going and grace_s > 0:
+        logger.info("[agent-run] stopping: %d repl%s in progress", len(going), "y" if len(going) == 1 else "ies")
+        await asyncio.wait(going, timeout=grace_s)
+    cut = _going()   # a run that was queued behind another counts too
+    if cut:
+        # A plan that waits in one of them for a job on a host is cut off by
+        # this and by nobody's Stop: said first, or it would end the job (`B3062`).
+        from src import host_jobs
+        host_jobs.leave()
+    for task in cut:
+        task.cancel()
+    if cut:
+        _done, late = await asyncio.wait(cut, timeout=SAVE_WAIT_S)
+        logger.info("[agent-run] %d repl%s saved as far as written", len(cut) - len(late),
+                    "y" if len(cut) - len(late) == 1 else "ies")
+    return len(cut)
+
+
+async def wind_down(grace_s: float = 0.0) -> int:
+    """End every reply in progress, saving each as far as it got; how many were
+    cut short. A wind-down already going is waited for, not doubled."""
+    global _winding_down
+    if _winding_down is not None and not _winding_down.done() \
+            and _winding_down.get_loop() is asyncio.get_running_loop():
+        return await asyncio.shield(_winding_down)
+    return await _wind_down(grace_s)
+
+
+def wind_down_when_stopped() -> bool:
+    """Begin the wind-down the moment the server is told to stop.
+
+    A server with a page connected waits for that page's stream to end before
+    it runs its own shutdown, and the stream ends when the reply does: a reply
+    longer than Docker's ten seconds was killed with nothing of it saved. So the
+    signal is heard here first, and the server's own handler, which stands
+    before this is called, still gets it. False off the main thread (a test's
+    server), where no signal is heard; the shutdown itself winds down then."""
+    if threading.current_thread() is not threading.main_thread():
+        return False
+    loop = asyncio.get_running_loop()
+
+    def begin() -> None:
+        global _winding_down
+        if _winding_down is None or _winding_down.done():
+            _winding_down = loop.create_task(_wind_down(REPLY_GRACE_S))
+
+    def hear(signum: int):
+        before = signal.getsignal(signum)
+
+        def heard(num, frame):
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(begin)
+            if callable(before):
+                before(num, frame)
+        if callable(before):
+            signal.signal(signum, heard)
+
+    for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
+        signum = getattr(signal, name, None)
+        if signum is not None:
+            hear(signum)
+    return True

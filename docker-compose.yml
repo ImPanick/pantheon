@@ -200,6 +200,10 @@ services:
       timeout: 10s
       retries: 3
       start_period: 120s
+    # `B2944`: told to stop, Pantheon lets a reply in progress run on for a few
+    # seconds, saves what is written, and ends its tasks and connections. Longer
+    # than Docker's default ten seconds, so none of that is cut off.
+    stop_grace_period: 45s
     restart: unless-stopped
 
   chromadb:

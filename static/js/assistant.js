@@ -500,6 +500,14 @@ function _watchForAssistantActivation() {
     const sessionId = ev?.detail?.sessionId;
     if (sessionId) _ensureHeaderAffordances(sessionId);
   });
+  // `B3011`. A message moved between an agent and Apollo: the chat on screen,
+  // when it is one of the two, is read again and picks up what runs there now.
+  document.addEventListener('pantheon:passback', (ev) => {
+    const { act, session, from_session: from } = ev?.detail || {};
+    const open = window.sessionModule?.getCurrentSessionId?.();
+    if (act === 'open') { if (session) selectSession(session); return; }
+    if (open && (open === session || open === from)) selectSession(open);
+  });
   // New chat, delete and archive clear the open chat without changing to
   // another one, so `session-changed` never fired and Apollo's page stayed up
   // over the chat (owner's test, 2026-11-24: "no way to leave apollo mode").

@@ -125,7 +125,8 @@ def test_disabled_tools_respects_missing_vs_explicit_toggles():
     # assertion read `disabled_tools.update(WEB_TOOL_NAMES)` and would have
     # passed over a bare unattributed `update` — which is now the defect
     # `tests/test_a_route_says_why_it_withheld.py` forbids outright.
-    assert "_withholds.deny(WEB_TOOL_NAMES, WITHHELD_BY_POLICY)" in source, (
+    # `B3044`: the reason is the person's own switch, so a call to one asks them.
+    assert "_withholds.deny(WEB_TOOL_NAMES, WITHHELD_BY_SWITCH)" in source, (
         "the route must withhold web_search/web_fetch — with a reason — when web "
         "is not explicitly enabled"
     )

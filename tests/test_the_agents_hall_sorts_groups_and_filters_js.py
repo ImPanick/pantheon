@@ -64,7 +64,7 @@ const L = await import('./agents/agentsLens.js');
 def sandbox(tmp_path_factory):
     d = tmp_path_factory.mktemp("agents-lens")
     _make_sandbox(d, JS / "workstationScreen.js", _SHIM, _WS_STUBS)
-    for rel in ("agents/agentsWindow.js", "agents/agentsApi.js", "agents/agentsLens.js", "workbench/refusal.js"):
+    for rel in ("agents/agentsWindow.js", "agents/agentsApi.js", "agents/agentsLens.js", "workbench/refusal.js", "accessAsk.js", "infraStore.js"):
         (d / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(JS / rel, d / rel)
     return d

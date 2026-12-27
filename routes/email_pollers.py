@@ -564,7 +564,6 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
     Reads current settings flags — with `flags` laid over them (`B801`)."""
     import asyncio
     import sqlite3 as _sql3
-    from src.llm_core import _uses_max_completion_tokens
 
     # `B801`: laid over before the account's own overrides apply, in memory —
     # the order the old on-disk flip produced, without the write.
@@ -1181,21 +1180,15 @@ async def _auto_summarize_pass_single_inner(days_back: int = 1, account_id: str 
                             "and phishing-style fake urgency. Real urgency comes from people the user "
                             "actually does business with. Be strict — only mark critical/high when genuinely needed."
                         )
-                        tok_key = "max_completion_tokens" if _uses_max_completion_tokens(model) else "max_tokens"
-                        payload = {
-                            "model": model,
-                            "messages": [
-                                {"role": "system", "content": urg_sys},
-                                {"role": "user", "content": (
-                                    f"From: {sender}\nSubject: {subject}\nDate: {msg.get('Date','')}\n\n"
-                                    f"{body[:3000]}"
-                                )},
-                            ],
-                            "temperature": 0,
-                            tok_key: 200,
-                        }
+                        urg_messages = [
+                            {"role": "system", "content": urg_sys},
+                            {"role": "user", "content": (
+                                f"From: {sender}\nSubject: {subject}\nDate: {msg.get('Date','')}\n\n"
+                                f"{body[:3000]}"
+                            )},
+                        ]
                         urg_raw = await task_llm_call_async(
-                            messages=payload["messages"],
+                            messages=urg_messages,
                             fallback_url=url, fallback_model=model, fallback_headers=headers,
                             owner=account_owner or None,
                             temperature=0, max_tokens=200, timeout=60,

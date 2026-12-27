@@ -56,7 +56,7 @@ from src.agent_tools.infra_tools import card_summary, run_infra
 ran = []
 bad = json.loads(sys.argv[2])
 
-async def change(host, command, *, root=False, planned=""):
+async def change(host, command, *, root=False, planned="", job=None):
     ran.append([host["name"], command])
     return {"allowed": True, "exit_code": 1 if [host["name"], command] in bad else 0, "output": "said"}
 with O.Bench(folder) as b:

@@ -458,6 +458,13 @@ the next one is cut.
 - **An Apollo goal is Done only when its run bears it out** (2026-12-27, `B3103`). A lead that ticked its
   plan with nothing run, whose last command failed, or that ended on a question is sent back once and
   then asks you. A goal whose whole result is words, like a draft, now ends by asking you too.
+- **A step that deletes or overwrites something asks first, in every chat** (2026-12-26, `B2952`). In
+  Manual and in Auto, whether or not the chat has read anything from outside. *Allow for this chat*
+  answers it for the rest of a chat, and a hired agent you allowed to delete doesn't ask. **A scheduled
+  prompt that deletes now waits for your yes at each run**, which it did only after reading something from
+  outside. For one that shouldn't, make the deletion a step of a workflow, or hire an agent allowed to delete.
+- **Chats' provider keys are sealed at the first start** (2026-12-26, `B2955`). Nothing to do. Going back
+  to an older version after that means picking the model again in each chat.
 
 - **A scheduled `pantheon-backup snapshot` needs a passphrase now** (2026-12-25, `B2451`). Without one
   it writes nothing and exits with an error, so give your cron job `--passphrase-file` (or
@@ -884,7 +891,29 @@ the next one is cut.
   with the same name gets a machine, a phone and folders of their own.
 - **"Hello" in Agent mode no longer carries the browser's tools** (2026-12-27, `B3109`), which was most of
   what a local model read before its first word.
-
+- **Editing a synced event keeps its guests, organizer and alarms** (2026-12-26, `B2953`). Only what you
+  changed is changed on the calendar server. A repeating event opened from one of its later days no
+  longer starts there once saved.
+- **An airgapped space keeps to itself in all of Pantheon** (2026-12-26, `B2954`): memory, skills, search,
+  sharing, forks and scheduled runs.
+- **"Reversible" on a card means it** (2026-12-26, `B2951`). A script, or a program Pantheon doesn't know,
+  is marked destructive.
+- **Check-ins and goals made from an alert or an issue ask as a chat does** once other people's words are in
+  them (2026-12-26, `B2950`).
+- **A tool call with a slip in it no longer ends the turn** (2026-12-26, `B2940`). The model is told what
+  was wrong and tries again, where before you got an empty reply.
+- **The newest models answer** (2026-12-26, `B2941`). Current Claude, GPT-6 and Kimi models refuse
+  settings older ones took, so chats, scheduled tasks and research on them failed or came back empty. A
+  setting any provider refuses is now left out and the request sent again, and their context sizes and
+  prices are right.
+- **The reasoning cache checks that an answer fits the question** (2026-12-26, `B2942`). A question that
+  only looked like an earlier one could get that one's answer. On *Automatic* the cache now watches
+  first and answers once it has shown it would be right.
+- **What an outside coding agent changes always waits for your review** (2026-12-26, `B2943`), also what
+  Claude Agent and Codex write with their own tools, and after a stop or a crash.
+  [What holds an outside agent to your rules](docs/acp.md#outside-agents-in-the-code-window).
+- **A restart in the middle of a reply keeps what was written** (2026-12-26, `B2944`). A short reply
+  finishes first.
 - **Going to another board as a card closed could leave you on the old one.** The card's
   drawer says it closed a moment after it does, and the page then wrote the old board's
   address over the new one.

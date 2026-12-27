@@ -24,7 +24,7 @@ async def do_search_chats(query: str, limit: int = 20, owner: str | None = None)
         from src.session_search import search_session_messages
 
         meaning: dict = {}
-        results = search_session_messages(query, limit=limit, owner=owner, report=meaning)
+        results = search_session_messages(query, limit=limit, owner=owner, report=meaning, for_a_chat=True)
         # `P9-15c`: a search that could not look by meaning says so, so the
         # assistant does not tell its person a chat does not exist when only
         # its words did not match.

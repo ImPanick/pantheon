@@ -181,7 +181,8 @@ async def _run_followup(rec: dict) -> bool:
     context = sess.get_context_messages()
     context.append(_background_result_message(rec))
 
-    with agent_runs.running_while(sess.id):
+    from src.nobody_mode import session_policy, turn_scope      # `B2954`: as a turn of that chat's runs
+    with agent_runs.running_while(sess.id), turn_scope(session_policy(sess)):
         full, tool_events = await _drain_agent(sess, context)
 
     # Persist ONLY the assistant continuation so it renders as a normal agent

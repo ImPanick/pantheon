@@ -562,6 +562,20 @@ def _mcp_declared_read_only(tool_name: str) -> bool:
         return False
 
 
+def _mcp_declared_destructive(tool_name: Any) -> bool:
+    """`B2952`. A connected server's tool that says itself it deletes or
+    overwrites. A claim that can only add a question."""
+    if not isinstance(tool_name, str) or not tool_name.startswith("mcp__"):
+        return False
+    try:
+        from src.tool_utils import get_mcp_manager
+        manager = get_mcp_manager()
+        return bool(manager is not None and manager.declared_destructive(tool_name))
+    except Exception:  # noqa: BLE001 — a manager that can't be asked declares nothing, as for reads
+        logger.debug("MCP declaration unreadable for %r", tool_name, exc_info=True)
+        return False
+
+
 # ── The assistant may take its own reach away, never give itself more (P7-02) ─
 #
 # `ui_control` moves the chat's own switches — the shell, web search, Deep
@@ -2036,7 +2050,7 @@ def asks_every_time(tool_name: Any, content: Any) -> bool:
 
 def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
     """A `host` fix's effects, read from its steps; None for any other action."""
-    from src.agent_tools.hosts_tools import parse_args
+    from src.agent_tools.hosts_tools import parse_args, step_tag
     from src.host_playbooks import STARTERS
     args, problem = parse_args(content)
     if problem or args.get("action") not in ("fix", "play"):
@@ -2049,7 +2063,7 @@ def _host_fix_capabilities(content: Any) -> "ToolCapabilities | None":
         book = STARTERS.get(str(args.get("playbook") or "").strip())
         if book is None or book["destructive"]:
             effects.add(ToolEffect.DESTRUCTIVE)
-    elif any(_command_reading("bash", step)[0] is not None for step in args.get("steps") or []):
+    elif any(step_tag(step) == "destructive" for step in args.get("steps") or []):
         effects.add(ToolEffect.DESTRUCTIVE)
     return ToolCapabilities(frozenset(effects), ResultIntegrity.EXTERNAL_UNTRUSTED)
 
@@ -2096,6 +2110,30 @@ def _infra_change_capabilities(content: Any) -> "ToolCapabilities | None":
     if P.on_consoles(args["plan"]) or any(P.tag(step) == "destructive" for step in args["plan"]["steps"]):
         effects.add(ToolEffect.DESTRUCTIVE)
     return ToolCapabilities(frozenset(effects), ResultIntegrity.EXTERNAL_UNTRUSTED)
+
+
+#: The tools whose call is an HTTP request, and so says itself when it deletes.
+_METHOD_TOOLS = frozenset({"api_call", "app_api"})
+
+
+def _request_removes(tool_name: str, content: Any) -> bool:
+    """`B2952`. Whether the request deletes: by its method, or by an address that
+    says so (`POST …/bulk-delete`). Read as the tool reads it, an envelope and
+    the form in lines (`integration`, then `METHOD path`) included."""
+    from src.infra_plan import _REMOVES
+    from src.tool_utils import _parse_tool_args
+    try:
+        said = _parse_tool_args(content)
+        method, path = str(said.get("method") or ""), str(said.get("path") or "")
+    except ValueError:
+        line = next((words for words in (row.split(None, 1) for row in str(content or "").splitlines()[:2])
+                     if words and words[0].upper() in ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE")), [""])
+        method, path = line[0], line[1] if len(line) > 1 else ""
+    method = method.strip().upper()
+    if method in ("", "GET", "HEAD", "OPTIONS"):
+        return False
+    from urllib.parse import unquote
+    return method == "DELETE" or bool(_REMOVES.search(unquote(path).split("?")[0]))
 
 
 def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) -> ToolCapabilities:
@@ -2202,6 +2240,9 @@ def capabilities_for_action(tool_name: Any, content: Any, *, files: Any = None) 
         if action in ("type", "key") and _types_a_command_that_destroys(content, files):
             return ToolCapabilities(frozenset(base.effects | {ToolEffect.DESTRUCTIVE}),
                                     base.result_integrity, known=base.known)
+    if tool_name in _METHOD_TOOLS and _request_removes(tool_name, content):
+        return ToolCapabilities(frozenset(base.effects | {ToolEffect.DESTRUCTIVE}),
+                                base.result_integrity, known=base.known)
     if tool_name in _ACTION_CAPABILITIES:
         return _ACTION_CAPABILITIES[tool_name].get(action, base)
     destructive = action in _ACTION_DESTRUCTIVE.get(tool_name, ())
@@ -2577,6 +2618,11 @@ class StopCondition(str, Enum):
     # The assistant would give itself more reach than the person left it, or
     # raise a limit the person set (`P7-02`, `P7-12`: `self_escalation_for`).
     MORE_REACH = "more_reach"
+    # The action deletes or overwrites something, and nothing the person said
+    # covers it. Asked in a clean chat too: *"a step that deletes or overwrites
+    # something still asks"* is what a chat is told in either mode, and what
+    # can't be undone is worth one question whoever's idea it was.
+    BEFORE_DELETING = "before_deleting"
     # Untrusted content has entered the run — a fetched page, an email, a file
     # someone else wrote — and nothing the person said covers the action.
     AFTER_UNTRUSTED = "after_untrusted"
@@ -2597,6 +2643,8 @@ class StopCondition(str, Enum):
 STOP_CONDITION_WORDS: Mapping[StopCondition, str] = MappingProxyType({
     StopCondition.MORE_REACH:
         "before it gives itself more reach, or a higher limit than you set",
+    StopCondition.BEFORE_DELETING:
+        "before it deletes or overwrites something",
     StopCondition.AFTER_UNTRUSTED:
         "before anything consequential once something from outside the chat "
         "(a web page, an email, a file it fetched) has come in",
@@ -2612,8 +2660,10 @@ STOP_CONDITION_WORDS: Mapping[StopCondition, str] = MappingProxyType({
 # The conditions no rung may drop. Below them there is nothing to call a gate:
 # a rung without `AFTER_UNTRUSTED` would lift the post-external gate
 # `FORBIDDEN.md` Part 2 says never lifts, and one without `MORE_REACH` would let
-# the assistant hand itself what the person withheld (`P7-02`).
-FLOOR_STOP_CONDITIONS = frozenset({StopCondition.MORE_REACH, StopCondition.AFTER_UNTRUSTED})
+# the assistant hand itself what the person withheld (`P7-02`). A rung without
+# `BEFORE_DELETING` would delete on its own say in a chat that has read nothing.
+FLOOR_STOP_CONDITIONS = frozenset({StopCondition.MORE_REACH, StopCondition.BEFORE_DELETING,
+                                   StopCondition.AFTER_UNTRUSTED})
 
 # Least asking first. Each rung is the one before it plus what it adds.
 TRUST_LADDER: tuple[tuple[TrustRung, frozenset[StopCondition]], ...] = (
@@ -3004,6 +3054,10 @@ class ToolRunSecurityContext:
     # B70. Driven by a bearer API token rather than a person at a browser.
     # Privileged tools are refused outright and no approval can lift it.
     delegated_credential: bool = False
+    # The call is a workflow step its author wrote out and saved, tool and
+    # target (`authored_call_context`): no model chose it, so what it deletes
+    # is what the person said to delete.
+    authored: bool = False
     # `D-2026-10-09-01` §2. This chat is set to **Auto**: a stop condition does
     # not raise a card, the step runs, and the decision says it ran under Auto.
     # Resolved once per run by the caller, from the chat's own row
@@ -3170,6 +3224,10 @@ class ToolRunSecurityContext:
         """
         if self.gate_is_armed or self_escalation_for(tool_name, content) is not None:
             return True
+        # And so does a call that deletes or overwrites, unless the person's own
+        # rule refuses it: that is not a question.
+        if self._deletes(tool_name, content) and not self.denied_by_rule(tool_name, content):
+            return True
         # `B2672`. A host fix asks in a clean run too, so its card has to be
         # answerable there: `P7-03`'s incident a fourth time, found driving
         # an alert goal's card through the run's own door.
@@ -3192,6 +3250,28 @@ class ToolRunSecurityContext:
         # A deny is not a question.
         stop = self._rule_stop(tool_name, content)
         return bool(stop and stop[0] == "ask")
+
+    def _deletes(self, tool_name: Any, content: Any = None) -> bool:
+        """Whether this call meets `BEFORE_DELETING`: it is known to delete or
+        overwrite something that can't be put back, and it is a model's idea.
+        Not a step its author wrote out, nor one of an agent the person hired
+        to delete; and an overwrite the project's checkpoint holds can be put
+        back (`B2525`). A tool nobody has classified is asked about when
+        something else asks, as before: what it deletes is a guess."""
+        if (StopCondition.BEFORE_DELETING not in stop_conditions(self.rung) or self.authored
+                or ToolEffect.DESTRUCTIVE.value in self.hire_allow_effects):
+            return False
+        try:
+            if tool_name == "host_shell" and _command_readings(tool_name, content)[0] is None:
+                return False    # registered as deleting whatever it runs; here its command says
+            capabilities = capabilities_for_action(tool_name, content, files=self.files)
+            if not capabilities.known and _mcp_declared_destructive(tool_name):
+                return True
+        except Exception:  # noqa: BLE001 — unreadable to the gate is unreadable to the tool
+            logger.debug("could not tell whether %r deletes", tool_name, exc_info=True)
+            return False
+        return (capabilities.known and ToolEffect.DESTRUCTIVE in capabilities.effects
+                and not _restorable_overwrite(tool_name, content, self.files))
 
     def _rule_stop(self, tool_name: Any, content: Any = None):
         """`B2328`. `(effect, sentence)` from the person's deny and ask rules,
@@ -3730,7 +3810,9 @@ class ToolRunSecurityContext:
         # pathological argument is refused with a truthful card instead of
         # ending the turn and discarding its reply.
         asks_untainted = StopCondition.IN_A_CLEAN_CHAT in asks
-        if not tainted and not asks_untainted:
+        # What deletes or overwrites is asked about here as well, and only
+        # that: every other verdict in a clean run is the one it was.
+        if not tainted and not asks_untainted and not self._deletes(tool_name, content):
             return ToolGateDecision(True)
 
         capabilities = capabilities_for_action(tool_name, content, files=self.files)
@@ -3739,7 +3821,8 @@ class ToolRunSecurityContext:
         gate_effects = (
             POST_EXTERNAL_BLOCKED_EFFECTS
             if tainted
-            else RUNG_BLOCKED_EFFECTS
+            else RUNG_BLOCKED_EFFECTS if asks_untainted
+            else frozenset({ToolEffect.DESTRUCTIVE})
         )
         blocked_effects = capabilities.effects & gate_effects
         if capabilities.known and not blocked_effects:
@@ -3755,7 +3838,8 @@ class ToolRunSecurityContext:
         # Only at `ALLOW_LISTED`. `ASK_EVERY_TIME` honouring a saved rule would
         # be the control lying about its own name. `P7-13`: that is the rung
         # without `DESPITE_A_STANDING_RULE` among those that ask at all in a
-        # clean chat — the default never reaches this line untainted.
+        # clean chat — the default reaches this line untainted only for what
+        # deletes, and asks.
         #
         # And **never once untrusted content has entered**. Refutation found the
         # rung asking *less* than the default without this: a standing "anything
@@ -3767,6 +3851,7 @@ class ToolRunSecurityContext:
         # make Pantheon ask more often"; this is what makes that true.
         if (
             StopCondition.DESPITE_A_STANDING_RULE not in asks
+            and asks_untainted      # the default rung reads no rule, for a deletion either
             and not tainted
             and self._allow_rule_matches(tool_name, content)
         ):
@@ -3790,6 +3875,8 @@ class ToolRunSecurityContext:
         )
         if tainted:
             why = "External untrusted context has already influenced this run. "
+        elif not asks_untainted:
+            why = "What deletes or overwrites something waits for your yes. "
         else:
             # The rung asked for this, and the sentence has to say so — the old
             # one blamed untrusted context, which on this path has not happened.
@@ -3928,6 +4015,7 @@ def authored_call_context(call: Any, *, rung: Any, run_id: str,
         approval_gate_bypassed=False,
         delegated_credential=False,
         rung=run_rung,
+        authored=True,
         run_id=str(run_id),
         allow_rule_lookup=(allow_rule_lookup if rung_consults_allow_rules(run_rung)
                            else None),

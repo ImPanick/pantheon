@@ -682,6 +682,10 @@ def _keep(net: Dict[str, Any], kept: Any) -> None:
     net["apart"] = kept == "apart"
 
 
+def _hosts(raw: Any) -> List[str]:
+    return [str(h).strip().lower() for h in raw or [] if str(h).strip()][:THINGS_MAX]
+
+
 def add(owner: Optional[str], data: Dict[str, Any], *, admin: bool) -> str:
     """Draw one. Kept apart from the start: a line is what opens it."""
     name = _named(data.get("name"))
@@ -693,6 +697,9 @@ def add(owner: Optional[str], data: Dict[str, Any], *, admin: bool) -> str:
         for key in ("to", "from"):          # what the person saw and left ticked
             said = [str(x).strip().lower() for x in data.get(key) or [] if isinstance(x, str)]
             net[key] = list(dict.fromkeys(INTERNET if x == INTERNET else known[x] for x in said if x == INTERNET or x in known))
+        # One taken off and put back by Undo comes back whole (`B3001`).
+        net["hosts"] = _hosts(data.get("hosts"))
+        net["apollo"] = data.get("apollo") is True
     _change(owner, admin=admin, work=lambda nets: nets.append(net))
     return name
 
@@ -710,7 +717,7 @@ def update(owner: Optional[str], ref: str, data: Dict[str, Any], *, admin: bool)
         if "range" in data:
             net["cidrs"] = _ranges(data["range"])
         if "hosts" in data:
-            net["hosts"] = [str(h).strip().lower() for h in data["hosts"] or [] if str(h).strip()][:THINGS_MAX]
+            net["hosts"] = _hosts(data["hosts"])
         if "kept" in data:
             _keep(net, data["kept"])
         if "apollo" in data:

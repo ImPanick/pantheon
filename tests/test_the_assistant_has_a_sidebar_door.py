@@ -172,7 +172,7 @@ def test_with_the_sidebar_open_one_door_is_in_sight(doors):
     # the rail is the door and the row is not drawn. One door either way.
     assert doors["desk"]["railShown"] is True
     assert doors["desk"]["rowShown"] is False
-    assert doors["desk"]["rowText"] == "Apollo"
+    assert doors["desk"]["rowText"] == "Ask Apollo"
     # A before B, as on the rail — and `P24-12`'s Agents before the Assistant
     # (Ag before As), the one row added above it since.
     assert doors["desk"]["firstTool"] == "tool-agents-btn"

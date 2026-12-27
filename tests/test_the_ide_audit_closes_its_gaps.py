@@ -183,7 +183,8 @@ def test_watch_mode_deny_and_outside_agents_work_end_to_end():
     lanes = _src("static/js/codeLanes.js")
     assert "handOverTo: (session, text)" in lanes and "chat.session() === session" in lanes
     acp = _src("src/code_acp.py")
-    assert 'marked = await self._checkpoint("before")' in acp and "self._note_pending(path)" in acp
-    assert "note_agent_writes(" in acp
+    assert 'marked = await self._checkpoint("before", its=True)' in acp
+    assert 'await self._checkpoint("after", its=True, written=[path])' in acp
+    assert "note_agent_writes(" in _src("src/code_checkpoints.py")
     follow = _src("static/js/codeFollow.js")
     assert "writing[0]" in follow

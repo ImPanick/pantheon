@@ -36,6 +36,8 @@ def test_below_range_is_clamped_to_zero():
     assert _temp(-0.5) == 0.0
 
 
-def test_none_is_passed_through_unchanged():
-    # Callers may pass None; behavior is unchanged (no clamp, no crash).
-    assert _temp(None) is None
+def test_none_is_no_temperature():
+    # Callers may pass None: no clamp, no crash, and (`B2941`) no field. The API
+    # takes a number there, and `null` is not one.
+    payload = _build_anthropic_payload("claude-3-5-sonnet", [{"role": "user", "content": "hi"}], None, 100)
+    assert "temperature" not in payload

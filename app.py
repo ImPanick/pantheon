@@ -1571,6 +1571,8 @@ app.include_router(setup_host_routes())
 # infrastructure).
 from routes.infra_routes import setup_infra_routes
 app.include_router(setup_infra_routes())
+from routes.access_ask_routes import setup_access_ask_routes   # `B3040`
+app.include_router(setup_access_ask_routes())
 # `B2597`: the doors telemetry is pushed through, to the bundled Prometheus.
 from routes.telemetry_ingest_routes import setup_telemetry_ingest_routes
 app.include_router(setup_telemetry_ingest_routes())
@@ -2030,6 +2032,8 @@ async def _lifespan(app):
     asyncio.get_running_loop().set_default_executor(
         ThreadPoolExecutor(WORKER_THREADS, thread_name_prefix="pantheon-work"))
     # ── STARTUP ──
+    from src import agent_runs
+    agent_runs.wind_down_when_stopped()   # `B2944`
     await _startup_event()
     yield
     # ── SHUTDOWN ──
@@ -2441,6 +2445,16 @@ async def _startup_event():
     from src.notifications import delivery_loop as _notification_delivery_loop
     _as_leader(_notification_delivery_loop)
 
+    # `B3010`. A message on its way to a busy Apollo waits in this process; one
+    # that a restart cut off is marked so, and said. One copy runs it.
+    async def _passbacks_cut_off():
+        from src.apollo.passback import recover
+        try:
+            await asyncio.to_thread(recover)
+        except Exception:  # noqa: BLE001 — never stops a start
+            logger.warning("Messages on their way to Apollo were not looked over", exc_info=True)
+    _as_leader(_passbacks_cut_off)
+
     # `B560`. An unanswered approval is denied at its deadline, not whenever
     # the store is next touched: on an idle box nothing else would reach
     # `_purge_expired_locked`. Jittered, a few seconds apart.
@@ -2450,6 +2464,10 @@ async def _startup_event():
     # runs it: two typing on one console would be neither's session.
     from src.infra_plan import recover_loop as _console_recover_loop
     _as_leader(_console_recover_loop)
+    # `B3062`. A job on a host that a restart left without anybody waiting for it is found
+    # again, and its plan goes on. One copy runs it.
+    from src.host_jobs import follow_loop as _host_jobs_follow_loop
+    _as_leader(_host_jobs_follow_loop)
     # `B2788`. Zones the person checked once are tried again, and they are told
     # when one stops being kept the way they drew it.
     from src.zones import watch_loop as _zone_watch_loop
@@ -2584,6 +2602,16 @@ async def _startup_event():
 
 async def _shutdown_event():
     logger.info("Application shutting down...")
+    # `B3062`. A plan that waits for a job on a host is cut off by this, not stopped.
+    from src import host_jobs as _host_jobs
+    _host_jobs.leave()
+    # `B2944`: the replies still being written, before anything they lean on
+    # (the scheduler, the tools' servers) is taken away.
+    try:
+        from src import agent_runs as _agent_runs
+        await _agent_runs.wind_down()
+    except Exception as e:
+        logger.warning(f"Error saving the replies in progress: {e}")
     if upload_cleanup_task:
         upload_cleanup_task.cancel()
         try:

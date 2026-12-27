@@ -469,10 +469,9 @@ loopback for a reason.
 This is a development setup, and a good one for that. Know what's underneath it:
 
 - **Docker Desktop's containers run inside WSL2, which is a Hyper-V VM.** Every Pantheon VM is
-  therefore nested once. Desktops are usable. A phone running inside a desktop VM (the fallback
-  above) is nested twice, and that's where boots crawl. Use the native Android host worker on
-  Windows (WHPX), which runs the phone directly on Windows's hypervisor, and `android-vm` will
-  keep phones out of the desktops once it lands.
+  therefore nested once, the phone's included: `android-vm` keeps it beside the desktop, never
+  inside it. Desktops and phones are both usable. The native Android host worker (WHPX) would run
+  the phone directly on Windows's hypervisor, but it isn't signed off on Windows yet.
 - **KVM inside WSL2 needs nested virtualization.** On Windows 11 it's on by default; to be explicit,
   put this in `%UserProfile%\.wslconfig` and run `wsl --shutdown`:
 

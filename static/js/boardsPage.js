@@ -9,18 +9,18 @@
 // and keeps the address on the open board and card, so a reload or a copied
 // link opens the same place (`#/boards/<board>/<KEY-N>`).
 //
-// Leaving the route (Back, or a chat picked in the sidebar) takes the page
-// down and the chat shows again, as the Code page does (`codePage.js`).
+// It is left the way every page is (`pages.js`, `B3000`).
 
+import backStack from './backStack.js';
 import { isBoardsRoute, parseRoute, routeFor } from './boardsModel.js';
 
 export const HOST_ID = 'boards-page';
 export const HTML_CLASS = 'boards-paged';
 
-export function createBoardsPage({ doc = document, win = window, loadView, toast = () => {}, openApollo = null, openGoal = null }) {
+export function createBoardsPage({ doc = document, win = window, loadView, toast = () => {}, openApollo = null, openGoal = null, goTo = null }) {
   let _view = null;
-  let _prev = '';
   let _busy = null;
+  let _turn = 0;
   // The address this page last opened or wrote. Any other one is somebody going
   // elsewhere, and is not written over: a card's drawer says it closed a moment
   // after it does, and used to put the old board's address back.
@@ -51,17 +51,18 @@ export function createBoardsPage({ doc = document, win = window, loadView, toast
     _at = next;
   }
 
-  async function show({ board = '', card = '' } = {}) {
+  async function show({ board = '', card = '' } = {}, still = () => true) {
     const host = _host();
     host.hidden = false;
     if (!isShown()) doc.documentElement.classList.add('boards-paged');   // the literal, for the root-class census (= HTML_CLASS)
     if (!_view) {
       const { createBoardView } = await loadView();
+      if (!still()) return false;            // left before it was there
       _view = createBoardView(host, {
         board, card, seat: 'page', toast,
         onRoute: _follow,
-        onSeat: () => leave({ toApollo: true }),
-        onGoal: openGoal ? (id) => { leave({ toApollo: true }); openGoal(id); } : null,
+        onSeat: () => leave(),
+        onGoal: openGoal ? (id) => { leave(); openGoal(id); } : null,
       });
       return true;
     }
@@ -77,37 +78,32 @@ export function createBoardsPage({ doc = document, win = window, loadView, toast
     doc.documentElement.classList.remove(HTML_CLASS);
   }
 
-  /** Off the page: back where the person was, or to Apollo. */
-  function leave({ toApollo = false } = {}) {
-    if (toApollo && openApollo) {
-      hide();
-      if (isBoardsRoute(win.location.hash)) win.history.replaceState(win.history.state, '', _prev || `${win.location.pathname}${win.location.search}`);
-      openApollo(_view ? _view.boardId() : '');
-      return;
-    }
-    if (isBoardsRoute(win.location.hash)) win.history.back();
-    else hide();
+  /** Off the page to Apollo, on the same board. */
+  function leave() {
+    const board = _view ? _view.boardId() : '';
+    hide();
+    if (isBoardsRoute(win.location.hash)) win.history.replaceState(win.history.state, '', `${win.location.pathname}${win.location.search}`);
+    if (openApollo) openApollo(board);
   }
 
   /** Follow the address: on the route, show the page; off it, take it down. */
   function route() {
     const hash = win.location.hash;
     const want = parseRoute(hash);
-    const run = async () => {
-      _at = want ? hash : null;
-      if (want) return show(want);
-      if (isShown()) hide();
-      return false;
-    };
+    const mine = ++_turn;
+    _at = want ? hash : null;
+    // Leaving waits for nothing: a slow answer never holds the page up.
+    if (!want) { if (isShown()) hide(); return Promise.resolve(false); }
+    const run = async () => (mine === _turn ? show(want, () => mine === _turn) : false);
     _busy = (_busy || Promise.resolve()).then(run, run);
     return _busy;
   }
 
   /** Open the page from the sidebar or the rail, as a new history entry. */
   function go(target = {}) {
-    if (!isBoardsRoute(win.location.hash)) _prev = win.location.hash || '';
     const next = routeFor(target.board || '', target.card || '');
     if (win.location.hash === next || (isShown() && !target.board)) return route();
+    if (goTo && !isShown()) return Promise.resolve(goTo(next));
     win.location.hash = next;
     return Promise.resolve(true);
   }
@@ -125,6 +121,7 @@ export function boardsPage() {
       loadView: () => import('./boardsView.js'),
       toast: (w) => import('./ui.js').then((m) => m.default.showToast(w)).catch(() => {}),
       openApollo: (board) => import('./apolloDeck.js').then((m) => m.openApolloBoard(board)).catch(() => {}),
+      goTo: backStack.goPage,
       openGoal: (id) => import('./apolloDeck.js').then((m) => m.openApolloGoal(id)).catch(() => {}),
     });
   }

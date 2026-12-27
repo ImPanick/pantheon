@@ -502,6 +502,13 @@ class _Place:
                                      + _sensitive_message(rel or self.root) + ".")
         return full
 
+    def person_write(self, *paths: str):
+        """`B2943`: around every change the person makes here (`paths`, full;
+        none is the whole project), so an outside agent at work in the project
+        is never credited with it (`code_acp.person_write`)."""
+        from src import code_acp
+        return code_acp.person_write(self.account, self.root, *paths)
+
     def rel(self, full: str) -> str:
         return "" if full == self.root else posixpath.relpath(full, self.root)
 
@@ -1092,7 +1099,8 @@ def setup_code_routes() -> APIRouter:
         else:
             raise HTTPException(409, f"{want} and 98 numbered copies are already in the project.")
         try:
-            await place.client.write(place.account, full, data, make_dirs=True)
+            async with place.person_write(full):
+                await place.client.write(place.account, full, data, make_dirs=True)
         except WorkstationError as e:
             raise _http(e)
         return {"project": place.root, "path": rel}
@@ -1159,7 +1167,8 @@ def setup_code_routes() -> APIRouter:
                         "gone": now is None,
                     })
             try:
-                await place.client.write(place.account, full, data, make_dirs=True)
+                async with place.person_write(full):
+                    await place.client.write(place.account, full, data, make_dirs=True)
             except WorkstationError as e:
                 raise _http(e)
         await _into_timeline(place, full, data, before=now, who=require_user(request))
@@ -1300,7 +1309,8 @@ def setup_code_routes() -> APIRouter:
             if await _current(place, full) is not None:
                 raise HTTPException(409, f"{rel} is already there.")
             try:
-                await place.client.write(place.account, full, b"", make_dirs=True)
+                async with place.person_write(full):
+                    await place.client.write(place.account, full, b"", make_dirs=True)
             except WorkstationError as e:
                 raise _http(e)
             return {"path": rel, "type": "file"}
@@ -1321,8 +1331,10 @@ def setup_code_routes() -> APIRouter:
                        f"if [ -e {q(full)} ] || [ -L {q(full)} ]; then echo {taken} >&2; exit 1; fi")
         else:
             command = f"rm -rf -- {q(full)}"
+        changed = [full] + ([place.path(to)] if action == "rename" else [])
         try:
-            done = await place.client.exec(place.account, command, cwd=place.root, timeout_s=60)
+            async with place.person_write(*changed):
+                done = await place.client.exec(place.account, command, cwd=place.root, timeout_s=60)
         except WorkstationError as e:
             raise _http(e)
         if done.get("exit_code") != 0:
@@ -1566,10 +1578,11 @@ def setup_code_routes() -> APIRouter:
                 finally:
                     db.close()
             keep = await asyncio.to_thread(kept)
-        return await _checkpoint_call(place, C.restore, body.get("to"),
-                                      session=_label(body.get("session")), paths=paths,
-                                      revert_message=body.get("revert_message"),
-                                      keep_sessions=keep or None)
+        async with place.person_write(*[place.path(p) for p in paths or []]):
+            return await _checkpoint_call(place, C.restore, body.get("to"),
+                                          session=_label(body.get("session")), paths=paths,
+                                          revert_message=body.get("revert_message"),
+                                          keep_sessions=keep or None)
 
     @router.get("/commands")
     async def code_commands(request: Request, project: str = ""):
@@ -1775,7 +1788,8 @@ def setup_code_routes() -> APIRouter:
         hunk_id = body.get("id")
         if not isinstance(hunk_id, str) or not hunk_id.isalnum() or len(hunk_id) > 64:
             raise HTTPException(400, "“id” names a hunk as the view listed it.")
-        return await _git_call(GV.apply_hunk, _need(repo), rel, hunk_id, str(body.get("op") or ""))
+        async with place.person_write(place.path(rel)):   # a discard changes the file
+            return await _git_call(GV.apply_hunk, _need(repo), rel, hunk_id, str(body.get("op") or ""))
 
     @router.post("/git/files")
     async def code_git_files(request: Request):
@@ -1792,7 +1806,8 @@ def setup_code_routes() -> APIRouter:
                 raise HTTPException(400, "Name a file, not the project folder.")
             place.path(rel)
             rels.append(rel)
-        return await _git_call(GV.file_op, _need(repo), rels, str(body.get("op") or ""))
+        async with place.person_write(*[place.path(rel) for rel in rels]):
+            return await _git_call(GV.file_op, _need(repo), rels, str(body.get("op") or ""))
 
     @router.get("/git/blame")
     async def code_git_blame(request: Request, project: str = "", path: str = ""):
@@ -2054,11 +2069,12 @@ def setup_code_routes() -> APIRouter:
             planned.append((rel, full, text))
         before = await _checkpoint_call(place, C.checkpoint, when="tool",
                                         tool=_label(body.get("label")) or "language server edit")
-        for rel, full, text in planned:
-            try:
-                await place.client.write(place.account, full, text.encode("utf-8"), make_dirs=False)
-            except WorkstationError as e:
-                raise _http(e)
+        try:
+            async with place.person_write(*[full for _, full, _ in planned]):
+                for _, full, text in planned:
+                    await place.client.write(place.account, full, text.encode("utf-8"), make_dirs=False)
+        except WorkstationError as e:
+            raise _http(e)
         return {"changed": [r for r, _, _ in planned], "checkpoint": before}
 
     @router.post("/lsp/restart")
@@ -2276,8 +2292,27 @@ def setup_code_routes() -> APIRouter:
         if not isinstance(text, str):
             raise HTTPException(400, "“text” is what the agent should do.")
         s = await _acp_call(_acp_session, account, sid)
-        await _acp_call(s.prompt, text)
-        return {"session": s.describe()}
+        # `B3010`. An agent from outside knows nothing of Apollo, so Pantheon
+        # reads for it whom the words are for.
+        from src.apollo import passback
+        door = None
+        if s.status == "idle":
+            door = await passback.typed(
+                request, require_user(request), text, how={"door": "outside", "session": sid},
+                talk=passback.Talk(agent_id="", name=s.agent.name, job="reads, writes and changes the code of the "
+                                   "project open in the Code window"), seconds=passback.LOOK_SECONDS)
+        if door is not None and door.gone:
+            return {"session": s.describe(), "handed": passback.handed(door)}
+        await _acp_call(s.prompt, passback.for_agent(door, text))
+        return {"session": s.describe(), **({"handed": passback.handed(door)} if door and door.note else {})}
+
+    async def _outside_door(request: Request, *, words: str, how: Dict[str, Any]) -> None:
+        _, account = await _station(request)
+        s = await _acp_call(_acp_session, account, _acp_session_id(how.get("session")))
+        await _acp_call(s.prompt, words)
+
+    from src.apollo.passback import DOORS as _passback_doors
+    _passback_doors["outside"] = _outside_door
 
     async def _acp_session(account, sid):
         from src import code_acp as A
@@ -2451,7 +2486,8 @@ def setup_code_routes() -> APIRouter:
 
         async def mark():
             return await _checkpoint_call(place, C.checkpoint, when="tool", tool="attempts taken", force=True)
-        return await _attempts_call(AT.take, place.client, place.account, home, data, picks, checkpoint=mark)
+        async with place.person_write():
+            return await _attempts_call(AT.take, place.client, place.account, home, data, picks, checkpoint=mark)
 
     @router.post("/attempts/publish")
     async def code_attempts_publish(request: Request):

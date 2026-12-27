@@ -328,7 +328,9 @@ export function mountAutomations(host, opts = {}) {
   tuck(tuckedBefore, false);
   // The pick's words stay the shelf's first line (`B1241`); the tuck is drawn
   // above them (`order`), at the shelf's top corner.
-  for (const n of [pickLabel, tuckBtn, shelfList, newWfBtn, newForm, publishedBox, shelfNote]) shelf.appendChild(n);
+  // `B3020`. When this is the page to use (`doors.js` has the three doors').
+  const shelfWhen = _el('p', 'door-when wf-shelf-when', 'For a task with several steps, drawn. Each runs as its own step.');
+  for (const n of [pickLabel, tuckBtn, shelfWhen, shelfList, newWfBtn, newForm, publishedBox, shelfNote]) shelf.appendChild(n);
 
   const main = _el('div', 'wf-main');
   const ask = _el('div', 'wf-ask');

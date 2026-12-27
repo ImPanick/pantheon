@@ -373,6 +373,9 @@ def test_a_bookmark_is_called_what_the_sidebar_calls_it():
     assert titles["/memory"] == "Brain — Pantheon"
     assert titles["/cookbook"] == "Forge — Pantheon"
     sidebar = set(re.findall(r'<span class="grow">([^<]+)</span>', html))
+    # A door's row leads with its verb (*Schedule Tasks*, `B3020`): the page it
+    # opens is the word after it.
+    sidebar |= set(re.findall(r'<span class="door-page">([^<]+)</span>', html))
     # Email is a sidebar section, not a tool row: its title is the section's.
     email = re.search(r'id="email-section-title"[^>]*>.*?</svg>\s*(?:<span>)?([^<]+?)\s*<', html, re.S)
     assert email, "the Email section title moved"

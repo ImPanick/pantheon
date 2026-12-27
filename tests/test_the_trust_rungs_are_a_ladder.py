@@ -57,6 +57,7 @@ from src.tool_capabilities import (
     RUNG_UNCHANGED,
     TRUST_LADDER,
     StopCondition,
+    ToolEffect,
     ToolRunSecurityContext,
     TrustRung,
     capabilities_for_action,
@@ -97,7 +98,7 @@ def test_what_separates_each_rung_from_the_one_below_is_named():
     assert stop_conditions(EVERY) - stop_conditions(LISTED) == {
         StopCondition.DESPITE_A_STANDING_RULE}
     assert stop_conditions(GATE) == FLOOR_STOP_CONDITIONS == {
-        StopCondition.MORE_REACH, StopCondition.AFTER_UNTRUSTED}
+        StopCondition.MORE_REACH, StopCondition.BEFORE_DELETING, StopCondition.AFTER_UNTRUSTED}
 
 
 @pytest.mark.parametrize("broken,why", [
@@ -144,7 +145,15 @@ def _cases():
             yield tool, content
 
 
-def _situation(tool, content, *, tainted, bypass, rule):
+def _deletes(tool, content):
+    """`B2952`. Known to delete or overwrite; the server's own shell, which is
+    registered so whatever it runs, by the one command in the spread that does."""
+    capabilities = capabilities_for_action(tool, content)
+    return (capabilities.known and ToolEffect.DESTRUCTIVE in capabilities.effects
+            and (tool != "host_shell" or content.startswith("rm ")))
+
+
+def _situation(tool, content, *, tainted, bypass, rule, rung):
     """Which condition this case is in, worked out from the case alone — never
     from the gate under test."""
     if self_escalation_for(tool, content) is not None:
@@ -155,6 +164,8 @@ def _situation(tool, content, *, tainted, bypass, rule):
         return None   # nothing consequential: no rung asks
     if tainted:
         return StopCondition.AFTER_UNTRUSTED_DESPITE_A_YES if bypass else StopCondition.AFTER_UNTRUSTED
+    if rung is GATE and not bypass and _deletes(tool, content):
+        return StopCondition.BEFORE_DELETING
     return StopCondition.DESPITE_A_STANDING_RULE if rule else StopCondition.IN_A_CLEAN_CHAT
 
 
@@ -171,7 +182,7 @@ def test_the_gate_asks_exactly_when_the_rung_holds_the_situation():
             allow_rule_lookup=(lambda tool, content, _rule=rule: _rule),
         )
         for tool, content in _cases():
-            situation = _situation(tool, content, tainted=tainted, bypass=bypass, rule=rule)
+            situation = _situation(tool, content, tainted=tainted, bypass=bypass, rule=rule, rung=rung)
             expected_ask = situation is not None and situation in stop_conditions(rung)
             decision = context.decision_for(tool, content)
             assert (not decision.allowed) == expected_ask, (rung.value, tainted, bypass, rule, tool, content)

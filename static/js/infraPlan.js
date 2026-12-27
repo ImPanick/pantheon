@@ -6,6 +6,8 @@
 // Apollo's pane and the Network page all draw it from here, so the yes is for
 // the same words everywhere. Text nodes only: it is a consent card.
 
+import { jobBox } from './hostJob.js';
+
 /** A plan's state, as a person reads it. */
 export const STATE_WORDS = {
   waiting: 'Waiting for your yes', running: 'Running now', done: 'Done', put_back: 'Put back',
@@ -33,6 +35,8 @@ export const isPlan = (summary) => !!summary && summary.kind === 'infra_plan';
 export function stepState(plan, n) {
   const r = _list(plan && plan.results).find((x) => x.step === n);
   if (!r) return null;
+  // `B3061`. Its job runs on its machine now, whatever became of the chat that asked for it.
+  if (r.live) return { state: 'running', word: r.live.stopping ? 'stopping' : r.live.back ? 'being put back' : r.live.asks ? 'waits for an answer' : 'running' };
   if (r.back) return { state: r.back === 'done' ? 'back' : r.back === 'running' ? 'running' : 'failed', word: BACK_WORDS[r.back] || BACK_WORDS.failed };
   return { state: r.state === 'done' ? 'done' : r.state === 'running' ? 'running' : 'failed', word: STEP_WORDS[r.state] || r.state };
 }
@@ -129,7 +133,9 @@ export function planCard(plan, { pick = null } = {}) {
     // `B2787`. What it opens between the zones the person drew.
     _list(s.paths).forEach((words) => li.appendChild(_el('p', 'infra-plan-line infra-plan-path', words)));
     if (s.note) li.appendChild(_el('p', 'infra-plan-line infra-plan-note', s.note));
-    const said = _list(plan.results).filter((r) => r.step && (once ? (r.step - 1) % per === i : r.step === i + 1)).pop();
+    const mine = _list(plan.results).filter((r) => r.step && (once ? (r.step - 1) % per === i : r.step === i + 1));
+    mine.filter((r) => r.live).forEach((r) => li.appendChild(jobBox(r.live)));
+    const said = mine.pop();
     if (said && said.said && said.said !== 'done') {
       const more = _el('details', 'infra-plan-said');
       more.append(_el('summary', '', once ? `What ${said.on} answered` : 'What it answered'), _el('pre', '', said.said));

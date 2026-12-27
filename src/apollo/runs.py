@@ -27,6 +27,7 @@ import re
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from src import empty_replies
 from src.apollo import budget as B
 from src.apollo import tasks as T
 from src.apollo import verdict as V
@@ -292,13 +293,9 @@ def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
 # placeholder. Each reached `report_landed` as the lead's report, so a goal on
 # a model that was unloaded, or an endpoint that was down, read **Done** with
 # that sentence as its outcome.
-EMPTY_ANSWERS = ("The model returned an empty response. Please try again or switch to a "
-                 "different model.", "(no output)",
+EMPTY_ANSWERS = (empty_replies.EMPTY, "(no output)",
                  "I gathered some search results but couldn't pull a clean answer together. Want me "
                  "to try a more specific question, or summarize what I did find?")
-#: And the loop's sentence for a model that only called tools that don't exist.
-_NO_SUCH_TOOL = re.compile(r"The model (kept asking for a tool that does not exist \([^)]*\), so nothing ran)"
-                           r" and it gave no answer\.")
 _STREAM_ERROR = re.compile(r"\*\[Stream error: (.*?)\]\*", re.S)
 _CUT_OFF = re.compile(r"\*\[Stream error: (?:(?!\]\*).)*\]\*\s*$", re.S)
 
@@ -314,8 +311,7 @@ def model_gave_nothing(answer: Any, model: Any = None) -> Optional[str]:
     rest = _STREAM_ERROR.sub("", text)
     for notice in EMPTY_ANSWERS:
         rest = rest.replace(notice, "")
-    no_tool = _NO_SUCH_TOOL.search(rest)
-    rest = _NO_SUCH_TOOL.sub("", rest)
+    rest, why = empty_replies.without_notices(rest)
     who = model_words(model)
     # The cause follows only for a caller that knows the run (`model` given,
     # even empty); a bare check answers the plain sentence.
@@ -327,9 +323,7 @@ def model_gave_nothing(answer: Any, model: Any = None) -> Optional[str]:
     if errors:
         err = _first_line(errors[-1], 140).rstrip(".")
         return f"{who} stopped with an error: {err}. {cause(err)}".strip()
-    if no_tool:
-        return f"{who} {_short(no_tool.group(1), 240)}."
-    return f"{who} answered nothing. {cause('')}".strip()
+    return f"{who} {why or 'answered nothing'}. {cause('')}".strip()
 
 
 def model_words(model: Any) -> str:
@@ -661,6 +655,21 @@ def _stated_rules(db, owner: Optional[str], task) -> List[str]:
     return out
 
 
+def goal_is_from_outside(db, task) -> bool:
+    """Whether this goal's own words came from outside Pantheon: an alert as its
+    source sent it, or a card made from a repository's issue (or a story under
+    one). Read off the goal, so one made before this was asked is answered too."""
+    from core.database import Card
+    from src.telemetry_alerts import GOAL_KIND
+    if task.kind == GOAL_KIND and task.started_by == "apollo":
+        return True
+    card = db.query(Card).filter(Card.goal_id == task.id).first()
+    if card is None:
+        return False
+    above = db.get(Card, card.parent_id) if card.parent_id else None
+    return any(c is not None and c.source == "issue" for c in (card, above))
+
+
 def apollo_plan_parts(db, hire, manifest, run_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """For a hire that belongs to an Apollo task: its system prompt and the
     brief as context. `None` for every other hire, which runs as before.
@@ -700,9 +709,12 @@ def apollo_plan_parts(db, hire, manifest, run_id: Optional[str] = None) -> Optio
     if said:
         P.heard(db, task)        # this run reads it; one that was already going did not
     if link is None:
-        # The goal and the person's answer are both theirs: one block, as before.
+        # The goal and the person's answer are both theirs: one block, as
+        # before. A goal made of what someone outside wrote says which part is
+        # theirs inside, and starts with its approval gate armed.
         context = [own_context_message("the goal Apollo handed you",
-                                       f"{body}\n\n{said}" if said else body)]
+                                       f"{body}\n\n{said}" if said else body,
+                                       arm_tool_gate=goal_is_from_outside(db, task))]
     else:
         by = F._agent_name(hire.owner, link.from_agent)
         context = [untrusted_context_message(f"the brief {by} handed you", body)]

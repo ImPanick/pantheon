@@ -1061,7 +1061,8 @@ body.bg-pattern-ascii {
     #tools-section {
       margin-top: 1px;
     }
-    #tools-section .list-item {
+    #tools-section .list-item,
+    .doors-list .list-item {
       padding: 8px 8px;
     }
     .sidebar.right-side .sidebar-header {
@@ -48515,6 +48516,27 @@ body.settings-sidebar-resize-active {
 }
 .vm-work-note[data-state="ended"] { border-left-color: var(--border); background: none; }
 .vm-work-note .agent-thread-ws-door { font-size: 11px; line-height: 20px; padding: 0 9px; }
+/* `B3011`: a message to an agent that was Apollo's says who has it now, with
+   the way to take it back or pass it on (`agentStops.js` `passbackNode`). */
+.apollo-passback-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 6px 0 16px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent, var(--fg));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.apollo-passback-note[data-state="offered"],
+.apollo-passback-note[data-state="taken_back"] { border-left-color: var(--border); background: none; }
+.apollo-passback-note[data-state="not_sent"] { border-left-color: var(--warn); }
+.apollo-passback-note .agent-thread-ws-door { font-size: 11px; line-height: 20px; padding: 0 9px; }
+.apollo-passback-note .apollo-passback-why { flex-basis: 100%; }
 /* `D-2026-10-31-01`: the live desktop. KasmVNC's client fills the stage and
    scales the screen inside itself, keeping its shape; the stage's border and
    the `--green` ring while the person holds it are the same as for pictures.
@@ -53228,6 +53250,7 @@ fieldset.infra-zone-starts { margin: 0; padding: 0; border: 0; min-width: 0; }
 .infra-handle .infra-handle-reach { fill: transparent; stroke: none; }
 .infra-node:hover > .infra-handle, .infra-node.infra-chosen > .infra-handle, .infra-node:focus-visible > .infra-handle { opacity: 1; }
 .infra-join { cursor: pointer; }
+.infra-labels > g { cursor: pointer; pointer-events: auto; }
 .infra-line { fill: none; stroke: color-mix(in srgb, var(--fg) 55%, var(--bg)); stroke-width: 1.8; stroke-linejoin: round; pointer-events: none; }
 .infra-line-reach { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
 .infra-line-draft { stroke-dasharray: 5 4; }
@@ -53235,6 +53258,17 @@ fieldset.infra-zone-starts { margin: 0; padding: 0; border: 0; min-width: 0; }
 .infra-label { font-size: 10px; fill: var(--fg); text-anchor: middle; }
 .infra-label-back { fill: var(--bg); stroke: var(--border); stroke-width: 1; }
 @media (hover: none) { .infra-node > .infra-handle { opacity: 1; } }
+/* `B3001`. The × on what is chosen, which is marked by its own edge and not by a box round it. */
+.infra-zone:focus-visible > rect { stroke: var(--fg); stroke-width: 2.4; }
+.infra-svg .infra-chosen { --focus-ring-width: 0px; }
+.infra-svg [tabindex]:focus { outline: none; }   /* the browser's own box, on a press; a key's ring is the global one */
+.infra-x { cursor: pointer; }
+.infra-x circle { fill: var(--color-error); stroke: var(--panel); stroke-width: 1.5; }
+.infra-x .infra-x-reach { fill: transparent; stroke: none; }
+.infra-x path { fill: none; stroke: var(--panel); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+.infra-x:hover circle:not(.infra-x-reach) { stroke: var(--fg); }
+.infra-zone-line { cursor: pointer; }
+.infra-zone-line.infra-chosen .infra-line, .infra-zone-line:hover .infra-line, .infra-zone-line:focus-visible .infra-line { stroke: var(--fg); stroke-width: 3; }
 /* `B2729`. Let Apollo in. */
 .infra-way-in, .infra-way-in-next { display: flex; flex-direction: column; align-items: stretch; gap: 10px; min-width: 0; flex: 1 1 100%; }
 .infra-way-in .infra-form-line { align-items: flex-end; }
@@ -53242,6 +53276,22 @@ fieldset.infra-zone-starts { margin: 0; padding: 0; border: 0; min-width: 0; }
 .infra-way-in p { margin: 0; }
 .infra-way-in-key { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .infra-way-in-root { width: 100%; height: auto; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+/* `B3040`. What a plan lacks and its person may give, on the plan's own card. */
+.access-ask { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 9px; font-size: 12.5px; line-height: 1.5; text-align: left; }
+.access-ask p { margin: 0; overflow-wrap: anywhere; }
+.access-ask [hidden] { display: none; }
+.access-ask-h { font-weight: 700; }
+.access-ask-one, .access-machine { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
+.access-ask-one + .access-ask-one { padding-top: 10px; border-top: 1px solid var(--border); }
+.access-ask-wants { font-weight: 600; }
+.access-ask-allows, .access-ask-say { color: color-mix(in oklab, var(--fg) 72%, var(--fg-muted)); }
+.access-ask-say.access-ask-no { color: var(--fg); border-left: 3px solid var(--color-error); padding-left: 8px; }
+.access-ask-say:empty { display: none; }
+.access-ask .infra-form-line { align-items: flex-end; }
+.access-ask .hosts-check { margin: 0; font-size: 12.5px; align-items: flex-start; }
+.access-ask-lines, .access-ask-lines[open] { margin: 0; padding: 0; border: 0; background: none; }
+.access-ask-lines > summary { justify-content: flex-start; padding: 2px 0; border: 0; background: none; font-size: 11.5px; cursor: pointer; }
+.access-ask-lines code { display: block; margin: 4px 0 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
 /* `B2727`. Apollo's plan, on the drawing and as a card. */
 .infra-ghost > .infra-card { fill: color-mix(in srgb, var(--fg) 5%, var(--panel)); stroke: var(--fg); stroke-dasharray: 6 4; }
 .infra-ghost > .infra-name, .infra-ghost > .infra-sub { font-style: italic; }
@@ -53255,6 +53305,24 @@ fieldset.infra-zone-starts { margin: 0; padding: 0; border: 0; min-width: 0; }
 .infra-step text { font-size: 10px; font-weight: 700; fill: var(--panel); text-anchor: middle; }
 @keyframes infra-march { to { stroke-dashoffset: -13; } }
 @media (prefers-reduced-motion: no-preference) { .infra-touched-running > .infra-card { animation: infra-march 1s linear infinite; } }
+/* `B3063`. A job on a host, as it goes (`static/js/hostJob.js`). */
+.host-jobs { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.host-jobs[hidden] { display: none; }
+#hosts-jobs:not([hidden])::before { content: attr(aria-label); font-size: 12px; font-weight: 600; }
+.host-job { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; padding: 8px 10px; font-size: 12px; line-height: 1.5; border: 1px solid color-mix(in srgb, var(--green) 45%, var(--border)); border-radius: 9px; background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.host-jobs > .host-job { margin-top: 0; }
+.host-job.is-waiting { border-color: var(--warn); }
+.host-job-h { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.host-job-on { overflow-wrap: anywhere; }
+.host-job-time { color: color-mix(in oklab, var(--fg) 72%, var(--fg-muted)); font-variant-numeric: tabular-nums; }
+.host-job-stop { margin-left: auto; min-height: 26px; padding: 2px 12px; font: inherit; font-weight: 600; color: var(--color-error); background: none; border: 1px solid var(--color-error); border-radius: 7px; cursor: pointer; }
+.host-job-stop:hover { background: color-mix(in srgb, var(--color-error) 12%, transparent); }
+.host-job-stop[hidden] { display: none; }
+.host-job-do { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.infra-plan-step .host-job-do { display: none; }
+.host-job p.host-job-words { margin: 0; padding-left: 8px; border-left: 3px solid var(--warn); overflow-wrap: anywhere; }
+.host-job-said { margin: 0; padding: 6px 8px; max-height: 180px; overflow: auto; font-size: 11px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, var(--fg) 6%, transparent); border-radius: 6px; }
+@media (pointer: coarse) { .host-job-stop { min-height: 40px; } }
 .infra-plan { display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.5; }
 .infra-plan p { margin: 0; }
 .infra-plan-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -55489,3 +55557,51 @@ textarea.cde-design-input { min-height: 56px; resize: vertical; }
 #oob-card select { flex: 0 0 auto; width: 210px; }
 #oob-walls { margin-top: 14px; gap: 8px; }
 #oob-walls .infra-state { min-width: 58px; }
+
+/* `B3020`, `B3021`. The three doors: the word a tile wears, the line under a
+   page's name that says when to use it, *More ways* and its menu, and the task
+   form showing a kind of work that is not a task's own fields. */
+.rail-door-word { font-size: 10px; line-height: 1; }
+.icon-rail-btn.rail-door { flex-direction: column; height: auto; }
+.doors-list { display: flex; flex-direction: column; }
+.door-page { margin-left: 4px; font-weight: 400; color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted)); }
+.door-when { margin: 0; font-size: 12px; line-height: 1.45; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+.door-line { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+.door-line .door-when { flex: 1 1 auto; min-width: 0; }
+.door-line .door-more { flex: none; }
+.bd-when { flex: 1 0 100%; }
+.door-menu {
+  position: fixed; box-sizing: border-box; width: 264px; max-width: calc(100vw - 16px); padding: 5px;
+  display: flex; flex-direction: column; gap: 1px;
+  background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 24px var(--shadow-ink-3);
+}
+.door-way {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; text-align: left;
+  border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.door-way:hover, .door-way:focus-visible { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.door-way-name { font-size: 13px; font-weight: 600; }
+.door-way-hint { font-size: 12px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+.task-form-kinds { flex-wrap: wrap; }
+.task-form-kinds .task-toggle-btn { flex: 1 1 30%; min-height: 28px; }
+.task-form[data-more] > :not(.task-form-kinds):not(.task-form-kinds-label):not(.task-form-more) { display: none; }
+.task-form-more { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.task-more-field { display: flex; flex-direction: column; gap: 4px; }
+.task-more-agents { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.task-more-agent {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; text-align: left; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--fg); font: inherit;
+}
+.task-more-agent:hover, .task-more-agent:focus-visible { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.task-more-agent-name { font-size: 13px; font-weight: 600; }
+.task-more-agent-tag { font-size: 12px; color: color-mix(in oklab, var(--fg) 60%, var(--fg-muted)); }
+.task-more-agent-head { display: flex; flex-direction: column; gap: 3px; }
+.task-more-may > summary { cursor: pointer; font-size: 12px; }
+.task-more-say { margin: 0; font-size: 12px; }
+.task-more-say:empty { display: none; }
+.task-more-refused { color: var(--color-error); }
+@media (max-width: 768px) {
+  .wf-shelf-when, .bd-when { display: none; }
+  .task-form-kinds .task-toggle-btn { min-height: 36px; }
+}

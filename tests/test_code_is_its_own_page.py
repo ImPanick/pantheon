@@ -335,7 +335,7 @@ def test_the_sidebar_and_the_rail_open_the_page():
     app = _read("static/app.js")
     assert "'rail-code':      'tool-code-btn'" in app                  # the rail presses the sidebar's
     assert "el('tool-code-btn')" in app and "p.go()" in app            # which opens the page
-    assert "addEventListener('hashchange'" in app and "pantheon:session-changed" in app
+    assert "addEventListener('pantheon:address', (e) => { if (_onCodeRoute() || _codePaged() ||" in app
     vis = _read("static/js/ui_visibility.js")
     assert "'tool-code':           '#tool-code-btn, #rail-code'" in vis and "doors: ['tool-code-btn', 'rail-code']" in vis
     assert "['rail-code', 'code', 'Code']" in _read("static/js/cockpit.js")
@@ -345,10 +345,11 @@ def test_the_column_and_the_chat_leave_the_page_alone():
     ws = _read("static/js/cockpitWorkspace.js")
     assert "if (n.dataset.paged) return false;" in ws       # never re-docks a paged window
     sessions = _read("static/js/sessions.js")
-    # Shared with the Boards page since `B2465`: `#/boards` is a page, not a chat id either.
-    assert sessions.count(r"/^\/(code|boards)(\/|$)/.test(hashId)") == 2   # not a chat id, at boot or on a hash change
-    assert r"(replace || fromHistory) && /^#\/(code|boards)(\/|$)/.test(window.location.hash)" in sessions
-    assert r"/^#\/(code|boards)(\/|$)/.test(hash)" in _read("static/js/init.js")
+    # One list of the full pages since `B3000` (`backStack.isPageHash`), and none of them is a chat id.
+    assert r"/^#\/(code|network|boards)(\/|$)/" in _read("static/js/backStack.js")
+    assert sessions.count("backStack.isPageHash('#' + hashId)") == 2   # at boot, and on a hash change
+    assert "backStack.isPageHash(window.location.hash) && (replace || fromHistory || !byHand())" in sessions
+    assert "isPageHash(hash)" in _read("static/js/init.js")
 
 
 def test_the_window_offers_the_page_reveal_switch_and_everything():

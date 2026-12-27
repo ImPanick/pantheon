@@ -40,6 +40,15 @@
 // this module exists. Only this module calls `pushState` or listens to
 // `popstate` (FIX-WAVES C-NAV).
 //
+// **The full pages** (`B3000`): Code, Network and Boards are no windows. Each is
+// the `#hash` itself (`#/network`), shown in the chat's place while it is the
+// address. `goPage` opens one as an entry of its own, `closePage` takes that
+// entry off again, `leavePage` goes to the chat beneath as a new one; and every
+// change of the `#hash`, whoever wrote it, is said as `pantheon:address`. The
+// pages used to hear `hashchange` alone, which `pushState` and `replaceState`
+// never fire, so a new chat or a chat switch wrote the address and left the
+// page up.
+//
 // **It never leaves the app by itself.** The only `history.back()` it makes is
 // off an entry it pushed in this document (`doc`) above the first (`idx > 0`).
 
@@ -101,6 +110,9 @@ export function pathFor(wins) {
   }
   return '/';
 }
+
+/** Whether a `#hash` is a full page's: `#/network`, `#/boards/PLAN/PLAN-3`. */
+export function isPageHash(hash) { return /^#\/(code|network|boards)(\/|$)/.test(String(hash || '')); }
 
 // ── state ─────────────────────────────────────────────────────────────────
 const DOC = Math.random().toString(36).slice(2, 10);
@@ -262,7 +274,11 @@ function _syncInert() {
   for (const id of want) {
     const el = _el(id);
     if (!el || !el.classList) continue;
-    el.classList.add(DIM_CLASS);
+    // Written once, never again while it stands: adding a class that is there
+    // already is still a change to whoever watches the class, and this module
+    // does (`init`), so it answered itself for ever and the tab froze the
+    // moment one window opened another (`B3023`).
+    if (!el.classList.contains(DIM_CLASS)) el.classList.add(DIM_CLASS);
     _dimmed.add(id);
   }
   for (const id of [..._inerted]) {
@@ -411,6 +427,7 @@ export function sync() {
   }
   const next = _stateFor(cur && cur.opened && ids[ids.length - 1] === cur.opened ? cur.opened : null);
   if (cur && cur.doc !== DOC) next.doc = cur.doc;
+  if (cur && cur.page) next.page = cur.page;
   if (cur && next.opened && typeof cur.chat === 'string') next.chat = cur.chat;
   const loc = _loc();
   const url = _urlFor(next.wins);
@@ -426,6 +443,59 @@ function _queueSync() {
   if (typeof queueMicrotask === 'function') queueMicrotask(run); else setTimeout(run, 0);
 }
 
+// ── the full pages ───────────────────────────────────────────────────────
+let _told = null;         // the `#hash` the pages last heard
+
+/** Say that the address is another one. After the write, never inside it. */
+function _tell() {
+  const now = _hashNow();
+  const was = _told || '';
+  if (now === _told) return;
+  _told = now;
+  if (typeof document === 'undefined' || typeof CustomEvent !== 'function') return;
+  try { document.dispatchEvent(new CustomEvent('pantheon:address', { detail: { hash: now, was } })); } catch (_) { /* a listener's throw is its own */ }
+}
+
+/** The chat beneath a page as a `#hash`, '' for none (a new chat, Apollo's). */
+function _beneath() {
+  try { return (_hooks.chatHash && _hooks.chatHash()) || ''; } catch (_) { return ''; }
+}
+
+/** Open a page: every window closes the way its × does, and the page is one new
+ *  entry, so Back is where the person was. False when a window asked first and
+ *  is still open. */
+export function goPage(hash) {
+  const over = _hashNow();
+  for (const e of _stack.slice().reverse()) {
+    try { if (_hooks.closeWindow) _hooks.closeWindow(e.id); } catch (_) {}
+    if (e.id !== DRAWER && isOpenNow(e.id)) return false;
+    _closing.set(e.id, _now());
+    setTimeout(_queueSync, 650);
+  }
+  _address(hash, { push: true, page: { over } });
+  return true;
+}
+
+/** Take the page down. Its own entry goes with it when it is the current one
+ *  and lies on a chat; otherwise (a reload, a link, a page opened from another)
+ *  the entry becomes the chat's. */
+export function closePage() {
+  if (!isPageHash(_hashNow())) { _tell(); return; }
+  const cur = _current();
+  if (cur && cur.page && cur.doc === DOC && cur.idx > 0 && !isPageHash(cur.page.over) && !_stack.length && !_expect) {
+    try { _hist().back(); return; } catch (_) { /* rewritten below */ }
+  }
+  _address(_beneath(), { push: false });
+}
+
+/** Leave the page for what is opened next, as a new entry: Back is the page. */
+export function leavePage() {
+  if (!isPageHash(_hashNow())) return;
+  _address(_beneath(), { push: true });
+  _leftAt = _now();
+}
+let _leftAt = 0;
+
 function _expectPop() {
   _expect += 1;
   clearTimeout(_expectTimer);
@@ -440,7 +510,7 @@ function _expectPop() {
 function _switchAfterPop() {
   const p = _afterPop;
   _afterPop = null;
-  if (p) chatSwitched(p.id, { push: p.push });
+  if (p) _address(p.hash, p);
 }
 
 // ── Back ─────────────────────────────────────────────────────────────────
@@ -471,6 +541,13 @@ export function onPopState(ev) {
     _remember();
     if (!_expect) _switchAfterPop();
     return;
+  }
+  // `B3000`: a page with something typed on it and not saved asks first, and the
+  // entry stays with it.
+  if (prev && prev.state && isPageHash(prev.url.slice(prev.url.indexOf('#'))) && !isPageHash(_hashNow())) {
+    let asks = false;
+    try { asks = !!(_hooks.pageAsks && _hooks.pageAsks()); } catch (_) {}
+    if (asks) { _keepEntry(prev); _remember(); return; }
   }
   const forward = !!(landing && prev && prev.state && landing.idx > prev.state.idx);
   if (!forward) {
@@ -568,28 +645,37 @@ export function restoreFromHistory() {
  *  as the chat's when the window goes, instead of taking it off; a switch made
  *  while a pop of ours is under way waits for the entry the pop lands on. */
 export function chatSwitched(id, { push = false } = {}) {
+  // The chat a tile opens as it leaves a page (Apollo's) is that same step.
+  if (id) _address('#' + id, { push: push && _now() - _leftAt > 5000 });
+}
+
+/** Write a `#hash`: a chat's, a page's, or none. */
+function _address(hash, { push = false, page = null } = {}) {
   const h = _hist();
   const loc = _loc();
-  if (!h || !loc || !id) return;
-  if (_expect > 0) { _afterPop = { id, push }; return; }
-  const url = loc.pathname + (loc.search || '') + '#' + id;
+  if (!h || !loc) return;
+  if (_expect > 0) { _afterPop = { hash, push, page }; return; }
+  // With no window left the path is the app's own again (a page closes them).
+  const url = (page ? '/' : loc.pathname) + (loc.search || '') + hash;
   const cur = _current();
   const closing = !!(cur && cur.opened && cur.doc === DOC && cur.idx > 0
     && (cur.opened === DRAWER || !isOpenNow(cur.opened)));
   try {
     if (closing) {
-      h.replaceState(cur, '', url);
+      h.replaceState(page ? { ...cur, page } : cur, '', url);
       _queueSync();
     } else if (push && _booted && !_restoring) {
       _readPage();
       _idx = (cur ? cur.idx : _idx) + 1;
       const s = _stateFor(null);
+      if (page) s.page = page;
       h.pushState(s, '', url);
     } else {
       h.replaceState(cur || _stateFor(null), '', url);
     }
   } catch (_) { /* keep the URL it had */ }
   _remember();
+  _tell();
 }
 
 // ── wiring ───────────────────────────────────────────────────────────────
@@ -599,6 +685,7 @@ let _inited = false;
 export function init() {
   if (_inited || typeof window === 'undefined' || typeof document === 'undefined') return;
   _inited = true;
+  _told = _hashNow();       // where it starts is no news
   const h = _hist();
   // Callers rewrite the URL with `replaceState(null, …)` to drop a hash or
   // a query (`sessions.js`, `chatRenderer.js`, `emailInbox.js`, `settings.js`,
@@ -608,7 +695,10 @@ export function init() {
     const native = h.replaceState;
     const keep = function replaceState(state, title, url) {
       if (state == null && _isOurs(this.state)) state = this.state;
-      return native.call(this, state, title, url);
+      const out = native.call(this, state, title, url);
+      _remember();
+      _tell();
+      return out;
     };
     keep._pantheonBack = true;
     try { h.replaceState = keep; } catch (_) {}
@@ -619,7 +709,8 @@ export function init() {
     try { h.replaceState({ pn: 1, doc: DOC, idx: 0, wins: [], opened: null }, '', _loc().href); } catch (_) {}
   }
   _remember();
-  window.addEventListener('popstate', onPopState);
+  window.addEventListener('popstate', (ev) => { onPopState(ev); _tell(); });
+  window.addEventListener('hashchange', _tell);
   if (typeof MutationObserver === 'function') {
     new MutationObserver((muts) => {
       for (const m of muts) {
@@ -655,13 +746,14 @@ export function ready() {
 export function _reset() {
   _stack.length = 0; _pending.clear(); _closing.clear();
   _hooks = {}; _openers = {}; _expect = 0; _booted = false; _restoring = false; _idx = 0;
-  _syncQueued = false; _lastEntry = null; _inited = false; _afterPop = null;
+  _syncQueued = false; _lastEntry = null; _inited = false; _afterPop = null; _told = null;
   _inerted.clear(); _dimmed.clear();
 }
 
 const backStack = {
   ROUTES, ROUTE_ALIASES, TRACKED, DRAWER, elementIdOf, windowForPath, pathFor, configure, setOpeners, openerOf,
   stack, top,
+  isPageHash, goPage, closePage, leavePage,
   isTracked, isOpenNow, noteOpener, sync, onPopState, restoreFromHistory, openWindows, chatSwitched, ownsEntry,
   init, ready,
 };

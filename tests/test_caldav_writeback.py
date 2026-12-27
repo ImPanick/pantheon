@@ -11,6 +11,8 @@ import sys
 import types
 from datetime import datetime
 
+from caldav.lib.error import NotFoundError
+
 from src.caldav_writeback import (
     build_event_ical,
     find_remote_calendar,
@@ -26,12 +28,18 @@ class FakeEvent:
     def __init__(self, url="https://p69-caldav.icloud.com/123/calendars/home/evt-1.ics"):
         self.url = url
         self.etag = '"abc123"'
-        self.data = "OLD"
+        # Another app's copy, as `caldav` hands it over (`B2953`: it is edited).
+        self.data = build_event_ical(_ev())
+        self.raw_data = self.data.encode()
         self.saved = False
         self.deleted = False
 
-    def save(self):
+    def load(self):
+        return self
+
+    def save(self, raw_data=None, precondition="auto"):
         self.saved = True
+        self.data = raw_data.decode()
 
     def delete(self):
         self.deleted = True
@@ -46,7 +54,7 @@ class FakeCalendar:
 
     def event_by_uid(self, uid):
         if self._existing is None:
-            raise Exception("not found")
+            raise NotFoundError(uid)
         return self._existing
 
     def save_event(self, ical):
