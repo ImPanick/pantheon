@@ -38,7 +38,7 @@ export async function ask(method, path, body) {
     return { ok: false, sentence: "Pantheon's server did not answer. Nothing was changed." };
   }
   const data = await res.json().catch(() => null);
-  if (!res.ok) return { ok: false, sentence: (data && typeof data.detail === 'string' && data.detail) || `The server answered ${res.status}.` };
+  if (!res.ok) return { ok: false, data, sentence: (data && typeof data.detail === 'string' && data.detail) || `The server answered ${res.status}.` };
   return { ok: true, data };
 }
 

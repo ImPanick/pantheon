@@ -535,11 +535,13 @@ def test_the_three_populations_hold_at_their_counts():
     # The mark always stands beside its state in words.
     # 979 -> 982, 971 -> 974 bare: a change plan and the vault key on the map
     # (`B2726`, `B2727`): a step put back, a step's line, the key's outline.
-    assert len(uses) == 982, f"expected 982 uses of --fg-muted, found {len(uses)}"
+    # 982 -> 983, 974 -> 975 bare: what a plan asks for (`B3040`): the line that
+    # says what a yes allows, a `color:` rung mixed toward `--fg`. Text.
+    assert len(uses) == 983, f"expected 983 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 974, (
-        f"expected 974 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 975, (
+        f"expected 975 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -633,8 +635,9 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 946 -> 948: a host fix's tag and check (above).
     # My infrastructure (above): 948 -> 954 in `color:`, 1 -> 3 in `fill:`, and
     # the unchecked mark's fill, ring and two strokes.
+    # 955 -> 956: what a yes to a plan allows (above).
     assert tally == {
-        "color": 955, "border-color": 4, "background": 5, "--ctx-stroke": 3,
+        "color": 956, "border-color": 4, "background": 5, "--ctx-stroke": 3,
         "fill": 3, "border": 1, "stroke": 3,
     }, tally
 

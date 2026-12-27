@@ -577,7 +577,8 @@ def may_answer_fix(summary: Optional[Dict[str, Any]], owner: Optional[str], user
 HISTORY_ACTIONS = {
     "host_change": "ran", "host_fix_answered": "answered a fix", "host_registered": "set it up",
     "host_changed": "edited it", "host_root_on": "let approved plans run any command as root",
-    "host_root_off": "took back any command as root", "host_removed": "removed it", "host_right_set": "set who may fix it",
+    "host_root_off": "took back any command as root", "host_root_once": "let one plan run its commands as root",
+    "host_root_once_over": "that plan's root ended", "host_removed": "removed it", "host_right_set": "set who may fix it",
     "autopilot_on": "turned Autopilot on", "autopilot_off": "turned Autopilot off",
     "host_job_stopped": "stopped a job",
     "autopilot_host_on": "turned Autopilot back on here", "autopilot_host_off": "stopped Autopilot here",
@@ -703,13 +704,13 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
             from src import host_ssh as S
             who = str(data.get("login") if "login" in data else options.get("login") or "").strip()
             who = who or S.DIAG_USER
-            if not S._ACCOUNT.match(who) or who in ("root", S.ROOT_USER):
+            if not S._ACCOUNT.match(who) or who in ("root", S.ROOT_USER, S.ONCE_USER):
                 raise HostError("The login is the unprivileged account the tailnet policy lets Pantheon "
                                 "in as, like pantheon-diag; never root.")
             fields["login"] = who
             change_who = str(data.get("change_login") if "change_login" in data
                              else options.get("change_login") or "").strip() or S.CHANGE_USER
-            if not S._ACCOUNT.match(change_who) or change_who in ("root", S.ROOT_USER):
+            if not S._ACCOUNT.match(change_who) or change_who in ("root", S.ROOT_USER, S.ONCE_USER):
                 raise HostError("The change login is an unprivileged account too, like pantheon-change; "
                                 "never root.")
             fields["change_login"] = change_who
@@ -1134,7 +1135,7 @@ async def _sent(host: Dict[str, Any], command: str, *, root: bool) -> Dict[str, 
     backend = host.get("backend")
     if backend in ("ssh", "tailscale"):
         from src import host_ssh as S
-        return await S.run(host, "root" if root else "change", command, timeout=_most(command))
+        return await S.run(host, ("once" if host.get("lent") else "root") if root else "change", command, timeout=_most(command))
     if backend == "runner":
         from src import host_runner as R
         return await R.run_change(host, command, timeout=_most(command))

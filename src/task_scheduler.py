@@ -5446,13 +5446,16 @@ class TaskScheduler:
         The seal, the TTL, single use and owner binding are the store's,
         unchanged (`FORBIDDEN.md` Part 2)."""
         from src.interactive_gate import STARTED_BY_PERSON
-        from src.tool_approvals import _normalized_owner, tool_approval_store
+        from src.access_asks import ANSWER_IT_THERE
+        from src.tool_approvals import _normalized_owner, needs_access, tool_approval_store
         from src.workflow_runs import _clock
 
         pending = tool_approval_store.peek(approval_id)
         if pending is not None and (pending.owner != _normalized_owner(owner)
                                     or pending.session_id != session):
             raise QuestionRefused(404, "No such question.")
+        if pending is not None and decision != "deny" and needs_access(pending):
+            raise QuestionRefused(409, ANSWER_IT_THERE)     # `B3040`: the card stays
         if not await self._claim_for_resume(task_id):
             raise QuestionRefused(409, busy)
         at = _clock(_utcnow(), tz_name)

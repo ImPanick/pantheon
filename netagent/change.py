@@ -38,6 +38,12 @@ account are the same.
 How a job stands is kept in one small file of a fixed size, taken before the job starts,
 so a disk that fills up later can't lose how it ended.
 
+**Lent once** (`B3040`). An account of its own, `pantheon-once`, exists here only while a
+person lets one plan act as root. This file runs for it with `--once`, and then only the
+commands written down in `/etc/pantheon/once`, which root alone writes, letter for letter and
+until the time that stands there. The person's yes is for those, so the machine itself holds
+Pantheon to them.
+
 It is the forced command of a change certificate (`SSH_ORIGINAL_COMMAND`), the
 command Tailscale SSH is sent (its argument), and what the runner calls for a
 change job. Stdlib only; prints one JSON object.
@@ -79,6 +85,117 @@ GUARD_SECONDS = (20, 600)
 GUARD_DIR = ".pantheon-guard"
 GUARD_KEPT_SECONDS = 7 * 86400
 _GUARD_ID = re.compile(r"^[0-9a-f]{32}\Z")
+
+
+#: `B3040`. What a person lent, a file for each plan, and what takes one back.
+ONCE_DIR = Path("/etc/pantheon/once")
+ONCE_END = ("sudo", "-n", "/usr/local/sbin/pantheon-once-end")
+#: Where the jobs of that account stand, which the change account may read: a long one is
+#: asked after when the plan it was for is over, and what was lent with it.
+ONCE_JOBS = Path("/var/lib/pantheon-once") / GUARD_DIR
+#: Files this process holds, and what it leaves running holds after it (`_hold`).
+_KEPT: List[int] = []
+_MODE = [0o600]
+NOT_LENT = "This is not one of the commands a person let run as root here for this plan, or its time is over. Nothing was run."
+#: What may stand where a command was approved with a `{name}` in it: one plain id
+#: (`src/infra_request.PLAIN`).
+_FILLED = r"[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,199}"
+
+
+def lent(command: str, plan: str, folder: Optional[Path] = None) -> bool:
+    """Whether a person let `command` run as root here for `plan`, and that is still on. What
+    another plan was lent at the same time is no part of it."""
+    if not _GUARD_ID.match(plan):
+        return False
+    try:
+        ask = json.loads(((folder or ONCE_DIR) / f"{plan}.json").read_text())
+        return not _is_over(plan) and time.time() < float(ask["until"]) and any(
+            re.fullmatch(_FILLED.join(re.escape(str(p)) for p in parts), command) for parts in ask["commands"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _is_over(plan: str, *, now: bool = False) -> bool:
+    """Whether Pantheon said that the plan is over (`now` says it): from then on nothing of it
+    starts, whatever of it still runs."""
+    folders = _job_folders()
+    for folder in folders if now else ():
+        try:
+            (folder / f"{plan}.over").touch(mode=0o600)
+            break
+        except OSError:
+            continue        # full: the other one is in memory
+    return any((folder / f"{plan}.over").exists() for folder in folders)
+
+
+def _hold(plan: str, folder: Optional[Path], *, end: bool = False, wait: bool = False) -> bool:
+    """Mark that something of `plan` runs here, for as long as this process or one it leaves
+    behind lives; `end` asks for the plan's end instead, which is there once nothing does."""
+    import fcntl        # only on a machine that has accounts to lend root to
+    fd = os.open((folder or ONCE_DIR) / f"{plan}.json", os.O_RDONLY)
+    try:
+        fcntl.flock(fd, (fcntl.LOCK_EX if end else fcntl.LOCK_SH) | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:
+        os.close(fd)
+        return False
+    _KEPT.append(fd)
+    return True
+
+
+def _take_back(plan: str, folder: Optional[Path]) -> Dict[str, object]:
+    """`@over`. Now where nothing of the plan runs any more; else as soon as that is so: a
+    command cut off in the middle of its own `sudo`, or a way back that can't be run, is
+    worse than an hour more for commands a person said yes to."""
+    def end() -> Dict[str, object]:
+        code, out, err = finish([*ONCE_END, plan], 30, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+        return {"allowed": True, "exit_code": code, "output": _truncate(out), "stderr": _truncate(err)}
+    try:
+        if (folder or ONCE_DIR).joinpath(f"{plan}.json").exists():
+            _is_over(plan, now=True)
+        for wait in (0.0, 0.3, 0.7):       # a job that has just said how it ended is about to be gone
+            time.sleep(wait)
+            if _hold(plan, folder, end=True):
+                return end()
+        if _ends_with_us():
+            return _answer(1, ENDS_WITH_US, once="runs")
+        _leave_running(lambda: _hold(plan, folder, end=True, wait=True) and end(), True)
+    except FileNotFoundError:
+        return _answer(0, "It was taken back already.")
+    except OSError as e:
+        return _refused(f"What was lent could not be taken back now ({e.__class__.__name__}).")
+    return _answer(0, "Something of it still runs here, and it is taken back when that ends.", once="runs")
+
+
+def run_once(line: str, *, folder: Optional[Path] = None) -> Dict[str, object]:
+    """`run` for the account that may be root: `@plan <id> <line>`. Each command in the line is
+    held to what that plan was lent before anything starts, its way back too. What a timer or a
+    job does later was held to it here."""
+    said, plan, line = (str(line or "").strip().split(" ", 2) + ["", "", ""])[:3]
+    if said != "@plan" or not _GUARD_ID.match(plan):
+        return _refused(NOT_LENT)
+    line = line.strip()
+    verb, _, rest = line.partition(" ")
+    if verb == "@over":
+        return _take_back(plan, folder)
+    if verb in ("@guarded", "@long"):
+        try:
+            ask = json.loads(rest) if verb == "@guarded" else _payload(rest)
+            asked = [str(ask["do"]).strip()] + ([str(ask["undo"]).strip()] if verb == "@guarded" else [])
+        except (ValueError, KeyError, TypeError):
+            return _refused(NOT_LENT)
+    elif verb in ("@keep", "@state", "@ended", "@never", "@stop", "@done"):
+        asked = []
+    else:
+        asked = [line]
+    if not all(lent(c, plan, folder) for c in asked):
+        return _refused(NOT_LENT)
+    _MODE[0] = 0o640        # its folder is the change account's to read, and nobody else's
+    try:
+        if asked and not (_hold(plan, folder) and all(lent(c, plan, folder) for c in asked)):
+            return _refused(NOT_LENT)       # it is being taken back this very moment
+    except OSError:
+        return _refused(NOT_LENT)
+    return run(line, detach=line.startswith("@"))
 
 
 def held(paths: Optional[Sequence[Path]] = None) -> bool:
@@ -347,6 +464,7 @@ class _Sheet:
             path, made = folder / f"{key}.job", cls(folder / f"{key}.{os.urandom(4).hex()}.new")
             try:        # whole before it has its name, so nobody ever reads half of one
                 with open(made.path, "xb") as f:
+                    os.chmod(made.path, _MODE[0])
                     f.write(b"\0" * (_HEAD + 2 * _COPY))
                     f.flush()
                     os.fsync(f.fileno())
@@ -369,7 +487,10 @@ class _Sheet:
 
     @classmethod
     def find(cls, key: str) -> Optional["_Sheet"]:
-        return next((cls(f / f"{key}.job") for f in _job_folders() if (f / f"{key}.job").exists()), None)
+        """In this account's own folders, then among those of the account that is lent root
+        once, whose jobs are asked after when that is gone (`B3040`)."""
+        lent_ = [ONCE_JOBS] if os.access(ONCE_JOBS, os.R_OK | os.X_OK) else []
+        return next((cls(f / f"{key}.job") for f in [*_job_folders(), *lent_] if (f / f"{key}.job").exists()), None)
 
     def read(self) -> Optional[Dict[str, Any]]:
         """Its latest whole copy; None for a name that was given up (`@never`). One that
@@ -500,7 +621,7 @@ def _leave_watcher(spec: bytes) -> None:
     if os.name == "nt":
         more = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)}
     proc = subprocess.Popen([sys.executable, *words, WATCH], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, env=env, cwd=os.path.abspath(os.sep), **more)
+                            stderr=subprocess.DEVNULL, env=env, cwd=os.path.abspath(os.sep), pass_fds=tuple(_KEPT), **more)     # what is lent stays while it does
     try:
         proc.stdin.write(spec)
         proc.stdin.close()
@@ -706,7 +827,7 @@ def _about_job(verb: str, words: List[str]) -> Dict[str, Any]:
         for folder in _job_folders():
             given_up = folder / f"{key}.job"
             try:
-                os.close(os.open(given_up, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                os.close(os.open(given_up, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _MODE[0]))
                 other = next((f / given_up.name for f in _job_folders() if f != folder and (f / given_up.name).exists()), None)
                 if other:       # it started this very moment, in the other folder
                     given_up.unlink(missing_ok=True)
@@ -769,6 +890,14 @@ def _stands(state: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     quiet = time.monotonic() - float(state.get("quiet_since") or state["at"])
     return {**_answer(0, ""), **more, "long": "running", "seq": state["seq"], "quiet": max(0, int(quiet)),
             "stopping": bool(state.get("stopping")), "cant_stop": bool(state.get("cant_stop"))}
+
+
+def _read(folder: Path, name: str) -> Dict[str, object]:
+    """A job's file as the folder itself lists it, so what was sent only ever picks one that is there."""
+    for f in folder.iterdir():
+        if f.name == name:
+            return json.loads(f.read_text())
+    raise FileNotFoundError(name)
 
 
 def _boot() -> str:
@@ -871,7 +1000,11 @@ def _tidy(folder: Path) -> None:
 
 
 def _put_back(folder: Path, key: str, undo: str, seconds: int, execute: Callable[[str], Dict[str, object]]) -> None:
-    time.sleep(seconds)
+    until = time.monotonic() + seconds
+    while (left := until - time.monotonic()) > 0:       # kept, and it has nothing to wait for
+        time.sleep(min(left, 1.0))
+        if not (folder / f"{key}.armed").exists():
+            return
     if not _claim(folder, key, "undoing"):
         return
     result = execute(undo)
@@ -921,7 +1054,12 @@ def _leave_running(work: Callable[[], None], detach: bool) -> None:
         nothing = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):
             os.dup2(nothing, fd)
-        os.closerange(3, 256)
+        for fd in range(3, 256):
+            if fd not in _KEPT:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass        # it wasn't open
         work()
     finally:
         os._exit(0)
@@ -934,6 +1072,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if hasattr(signal, name):
                 signal.signal(getattr(signal, name), lambda *_: None)       # not SIG_IGN, which the job would inherit
         return _watch(sys.stdin.buffer.read())
+    if args == ["--once"]:
+        result = run_once(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+        print(json.dumps(result))
+        return 0 if result.get("allowed") and result.get("exit_code") == 0 else 1
     command = " ".join(args) if args else os.environ.get("SSH_ORIGINAL_COMMAND", "")
     # A timer has to outlive this process, which ends with its answer.
     result = run(command, detach=True) if command.startswith("@") else run(command)

@@ -23,6 +23,7 @@ import { refreshUnder } from './hostJob.js';   // `B3063`
 import { btn, createSurface, el, icon, when } from './infraSurface.js';
 import { drawZone, itIsSo, mayKeep, putInZone, zoneForm } from './infraZones.js';
 import * as Store from './infraStore.js';
+import { accessAsk, givenFirst } from './accessAsk.js';
 
 /** What the palette offers, by what a person looks for. The words are what a
  *  new thing is called until it has a name. */
@@ -506,6 +507,18 @@ export function createNetworkRoom(host) {
     await surface.refresh();
   }
 
+  const _backs = new Map();       // plan -> the access that putting it back asks for
+
+  /** Goes on once what is asked for is given; until then the button waits. */
+  async function _given(ev, more, go) {
+    if (!more) return go();
+    const b = ev.currentTarget;
+    b.disabled = true;
+    const ok = await givenFirst(more, 'yes');
+    b.disabled = false;
+    return ok ? go() : null;
+  }
+
   function _drawPlan() {
     const p = _plan;
     parts.plan.hidden = !p;
@@ -515,16 +528,22 @@ export function createNetworkRoom(host) {
     state.setAttribute('role', 'status');
     head.append(el('h2', 'net-plan-t', p.title), state);
     const acts = el('div', 'infra-acts');
+    let more = null;        // what it needs that it lacks (`B3040`)
     if (p.state === 'waiting') {
       if (_chat && p.session_id && p.session_id === _chat.session()) {
-        acts.append(_press(p.card.approve_label || 'Go', () => _answerPlan(p, true), 'is-primary net-plan-go'), _press('Not now', () => _answerPlan(p, false)));
+        more = accessAsk(p.id, p.card);
+        acts.append(_press(p.card.approve_label || 'Go', (ev) => _given(ev, more, () => _answerPlan(p, true)), 'is-primary net-plan-go'), _press('Not now', () => _answerPlan(p, false)));
       } else acts.append(el('span', 'infra-hint', 'It waits where it was asked for: in that chat, or in Apollo under Needs you.'));
     } else if (p.state !== 'running') {
       if (p.can_put_back) {
-        acts.append(_press('Put it back', async () => {
+        const wants = _backs.get(p.id);
+        more = wants ? accessAsk(wants.key, wants, 'room') : null;
+        acts.append(_press(wants ? 'Allow and put it back' : 'Put it back', (ev) => _given(ev, more, async () => {
           surface.say(`Putting back “${p.title}”…`);
-          surface.took(await Store.ask('POST', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/back`));
-        }));
+          _backs.delete(p.id);
+          const r = await Store.ask('POST', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/back`);
+          if (!r.ok && r.data && r.data.asks) { _backs.set(p.id, r.data); surface.say(r.sentence); _drawPlan(); } else surface.took(r);
+        })));
       }
       acts.append(_press('Save the record', async () => {
         const got = await Store.ask('GET', `/api/infrastructure/plans/${encodeURIComponent(p.id)}/record`);
@@ -532,7 +551,7 @@ export function createNetworkRoom(host) {
       }), _press('Close', () => { _shut = p.id; _plan = null; _planSig = ''; _drawPlan(); surface.redraw(); }));
     }
     parts.plan.replaceChildren(head, ...(p.said ? [el('p', 'net-plan-said', p.said)] : []),
-      planCard(p, { pick: (id) => { if (surface.entry(id)) { surface.select(id); surface.map().reveal(id); } } }), acts);
+      planCard(p, { pick: (id) => { if (surface.entry(id)) { surface.select(id); surface.map().reveal(id); } } }), ...(more ? [more.el] : []), acts);
     _sheet('details');
   }
 

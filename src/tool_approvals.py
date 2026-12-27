@@ -349,20 +349,34 @@ _GATE_EFFECTS_TAIL = re.compile(
 )
 
 
-def card_summary(tool_name: str, content: str, owner: str | None = None) -> dict | None:
+def card_summary(tool_name: str, content: str, owner: str | None = None, agent: str | None = None) -> dict | None:
     """`B2672`. A tool's own reading of a call for its card, or None. `owner`
-    is whose map an `infra` plan is read against (`B2727`)."""
+    is whose map an `infra` plan is read against (`B2727`), `agent` who asks: what
+    that one lacks and the person may give is on the card too (`B3040`)."""
     if tool_name not in ("host", "infra"):
         return None
     try:
         if tool_name == "infra":
             from src.agent_tools.infra_tools import card_summary as infra_summary
-            return infra_summary(content, owner)
+            return infra_summary(content, owner, agent)
         from src.agent_tools.hosts_tools import card_summary as host_summary
-        return host_summary(content)
+        return host_summary(content, owner)
     except Exception:  # noqa: BLE001 — the card still shows the sealed call
         logger.warning("a card's summary could not be read", exc_info=True)
         return None
+
+
+def needs_access(pending: "PendingToolApproval") -> bool:
+    """`B3040`. Whether a card still waits for the access it asks for."""
+    from src.access_asks import missing
+    return missing(pending.approval_id, pending.shown)
+
+
+def access_ended(pending: "PendingToolApproval | None") -> None:
+    """`B3040`. A card left without a yes: what was already given with it is taken back."""
+    if pending is not None and isinstance(pending.shown, dict) and pending.shown.get("asks"):
+        from src.access_asks import ended_without_a_yes
+        ended_without_a_yes(pending.approval_id)
 
 
 def card_words(reason: str) -> str:
@@ -466,6 +480,13 @@ class PendingToolApproval:
     # chat, a notice and the Network page draw this one, and the run is held to
     # its `targets`, so a yes is for what was read. Server-made, never a caller's.
     shown: dict | None = None
+    # `B3044`. Not empty when the card asks for a tool a switch of the person's keeps off:
+    # every name the switches held then, so the run that goes on is held to the same.
+    switched_off: frozenset = frozenset()
+    # And what an earlier yes in the same answer switched on, so this card's yes goes on with it.
+    switch_given: frozenset = frozenset()
+    # No switch is off: the route left the tool out of this message, and the card says that.
+    left_out: bool = False
 
     def default_reason(self) -> str:
         """`P4-04`. The card's own sentence when its producer wrote none.
@@ -510,7 +531,25 @@ class PendingToolApproval:
                 {"label": "Dismiss", "value": DENY_APPROVAL_DECISION,
                  "description": "Run none of them."},
             ]
+        elif self.switched_off:
+            question, says = self.switch_words()
+            if self.tripped_effects:        # the gate would have asked too, and what it says still counts
+                says = f"{says} {payload['description']}"
+            payload.update(question=question, description=says, asks_for="switch", options=[
+                {"label": "Allow", "value": ONCE_APPROVAL_DECISION, "description": says},
+                {"label": "Not now", "value": DENY_APPROVAL_DECISION, "description": "It stays off, and this is not done."},
+            ])
         return payload
+
+    def switch_words(self) -> tuple[str, str]:
+        """`B3044`. The question and the sentence under it, for a tool that is switched off."""
+        from src.tool_policy import switch_of
+        name, _ = switch_of(self.tool_name)
+        if name and not self.left_out:
+            return (f"{name} is off in this chat. Turn it on until this answer is done?",
+                    f"It needs {name} for what is below. Your {name} switch stays as you set it, so the next message has it off again.")
+        return (f"“{self.tool_name}” was left out of this message. Let this answer use it?",
+                "It needs it for what is below. Your next message starts as usual.")
 
     def _payload(self, *, reason: str | None = None) -> dict[str, Any]:
         return {
@@ -822,6 +861,7 @@ class ToolApprovalStore:
             pending = self._pending.pop(approval_id, None)
             if pending is None:
                 continue
+            access_ended(pending)
             expired.append(pending)
             # P14-02 / `P12-10`. A question nobody answered is the outcome most
             # worth counting — a ladder that asks often and is answered rarely
@@ -877,6 +917,10 @@ class ToolApprovalStore:
         continuation_turn: Any = None,
         ttl_seconds: Any = None,
         held_by_run: bool = False,
+        agent_id: Any = None,
+        switched_off: Any = (),
+        switch_given: Any = (),
+        left_out: bool = False,
     ) -> PendingToolApproval:
         """`gate_decision` and `taint_trail` are display-only (`P7-07`,
         `P7-08`). Both default to nothing so the producers that have no run
@@ -951,7 +995,11 @@ class ToolApprovalStore:
             runs_in=runs_in if isinstance(runs_in, str) else "",
             continuation_turn=continuation_turn,
             held_by_run=held_by_run is True,
-            shown=card_summary("infra", payload["content"], payload["owner"]) if payload["tool_name"] == "infra" else None,
+            switched_off=frozenset(str(n) for n in switched_off or ()),
+            switch_given=frozenset(str(n) for n in switch_given or ()),
+            left_out=left_out is True,
+            shown=card_summary(payload["tool_name"], payload["content"], payload["owner"], str(agent_id) if agent_id else None)
+            if payload["tool_name"] in ("infra", "host") else None,
         )
         with self._lock:
             expired = self._purge_expired_locked(now)
@@ -974,13 +1022,13 @@ class ToolApprovalStore:
                 )
             ]
             for approval_id in superseded:
-                self._pending.pop(approval_id, None)
+                access_ended(self._pending.pop(approval_id, None))
             while len(self._pending) >= self._max_pending:
                 oldest_id = min(
                     self._pending,
                     key=lambda approval_id: self._pending[approval_id].created_at,
                 )
-                self._pending.pop(oldest_id, None)
+                access_ended(self._pending.pop(oldest_id, None))
             self._pending[pending.approval_id] = pending
         self._announce_expired(expired)
         for listener in approval_created_listeners():
@@ -1060,10 +1108,17 @@ class ToolApprovalStore:
                     if outcome is not None:
                         outcome["reason"] = "not_yours"
                     return None
+                if scope_for_decision(str(decision or "").strip().lower()) is not None and needs_access(pending):
+                    # `B3040`. Its card asks for more access and nobody gave it: not a yes
+                    # yet, so the card stays as it is.
+                    if outcome is not None:
+                        outcome["reason"] = "needs_access"
+                    return None
                 self._pending.pop(approval_key, None)
             normalized_decision = str(decision or "").strip().lower()
             scope = scope_for_decision(normalized_decision)
             if scope is None:
+                access_ended(pending)
                 if outcome is not None:
                     # `P12-10`. A `deny` is one of the three decisions this card
                     # offers, and it reported itself as `bad_decision` — the
@@ -1185,7 +1240,7 @@ class ToolApprovalStore:
             )
             for approval_id in in_session:
                 if not self._pending[approval_id].held_by_run:
-                    self._pending.pop(approval_id, None)
+                    access_ended(self._pending.pop(approval_id, None))
         self._announce_expired(expired)
         return carried_taint
 

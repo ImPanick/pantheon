@@ -5123,3 +5123,26 @@ A command was ended after five minutes on the machine and half a minute later he
 ### What stays
 
 A machine set up earlier has the old gate until its setup script is run again, and is told apart by what it answers. A job whose watching process was killed on the machine is followed to its end, but how it ended is not known. On Windows a stop ends the job at once, without the half minute.
+
+---
+
+## D-2026-12-27-10 — Access a person can give is asked for on the card of the thing it is for
+
+*Rows `B3040`–`B3046`. The owner, 2026-12-26: "When Apollo needs elevated permissions or privilege.. It should ask for it. Not be outright denied."; 2026-12-25, on zones and out-of-band: "these are protected and rule based boundaries. They shouldnt be auto-piloted."*
+
+**Decided:** where the person in front of Apollo could lift what stops it, it asks there and then, once, on the card that also holds the plan. Pantheon words the ask from the sealed call. A yes covers that plan and ends with it; *from now on* is a box of its own, off. Someone who can't lift it is told who can, by Pantheon and not by the model. What protects other people, or a boundary somebody drew, stays a refusal and never becomes a button.
+
+### Why
+
+The plan was approved first and refused afterwards, and a model then described the way out in words of its own, two steps of six wrong. A right is best judged beside the exact thing it is for: a settings page asks for all of root to run two commands.
+
+### What was weighed
+
+- **A second card for the access.** Two questions for one job teach a person to press yes twice.
+- **Tick *any command as root* and carry on.** One press for good, asked at the moment a person least wants to read. It is there, as a separate box.
+- **A list of extra sudo lines for the change account.** Every later fix, playbook and Autopilot run would inherit them.
+- **Ask for everything that refuses.** An admin's setting, an account's rights, an airgap and a hold file are there against exactly this moment.
+
+### What stays
+
+About twenty more refusals could be asked on the spot and still only say who can and where: a login linked to nothing, a certificate seen for the first time, a folder outside the project, a tool an admin switched off for everybody among them. `pantheon-once` stays on a machine as an empty account.

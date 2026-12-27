@@ -21,6 +21,7 @@ import logging
 from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+from src import access_asks as Q
 from src import host_jobs as J
 from src import infra_plan as P
 
@@ -83,7 +84,10 @@ async def take_up(plan_id: str, job_id: str) -> bool:
     async with P._said_to_run(plan_id):
         result = await J.wait_for(job)
         if name.startswith("job:"):
-            title, said = await _go_on(plan, job, int(name[4:]), result, away)
+            run = _run(plan, job)
+            run.access = await asyncio.to_thread(Q.kept, plan["saved"].get(P.LENT), plan["owner"])      # `B3040`
+            async with P.lending(run):
+                title, said = await _go_on(run, plan, job, int(name[4:]), result, away)
     if name.startswith("back:"):
         await asyncio.to_thread(P.let_go, plan_id)          # it is this one's to carry on, and not running
         try:
@@ -120,7 +124,7 @@ async def _came_late(plan_id: str, job: Dict[str, Any]) -> None:
 
 
 def _host(job: Dict[str, Any]) -> Dict[str, Any]:
-    return {"id": job["host_id"], "name": job["host_name"]}
+    return J.way({"id": job["host_id"], "name": job["host_name"]}, job)
 
 
 def _run(plan: Dict[str, Any], job: Dict[str, Any]) -> P._Run:
@@ -129,10 +133,10 @@ def _run(plan: Dict[str, Any], job: Dict[str, Any]) -> P._Run:
     return run
 
 
-async def _go_on(plan: Dict[str, Any], job: Dict[str, Any], n: int, result: Dict[str, Any], away: timedelta) -> Tuple[str, str]:
+async def _go_on(run: P._Run, plan: Dict[str, Any], job: Dict[str, Any], n: int, result: Dict[str, Any], away: timedelta) -> Tuple[str, str]:
     """From the end of step `n`: the rest of the plan, or its way back. A title and a sentence
     for the person."""
-    run, results = _run(plan, job), plan["results"]
+    results = plan["results"]
     got = await run.answered({"n": n, "root": job["root"]}, _host(job), job["command"], result, f"job:{n}")
     row = next((r for r in results if r.get("step") == n), None)
     if row is None:
@@ -183,11 +187,12 @@ async def _as_approved(plan: Dict[str, Any], run: P._Run, n: int, went_well: boo
     card, what = plan["card"], plan["plan"]
     whole = await asyncio.to_thread(P._db, lambda db: P._map(db, run.owner, run.agent))
     _, steps, checks = P.fit(what, whole)
+    P.as_lent(steps, checks, run.access)
     for s in steps[:n]:
         if s.get("moves"):
             run.moved(s["moves"], s["moves"]["to"])
     problem, zones = await P.still_as_seen(what, steps, checks, whole, run.owner, card.get("targets"), P.edges(card),
-                                           ((card.get("drawing") or {}).get("digest") or ""))
+                                           ((card.get("drawing") or {}).get("digest") or ""), run.access)
     rest = steps[n:] if went_well else []
     if not problem:
         for act in [a for s in rest for a in (s, s.get("undo")) if a]:

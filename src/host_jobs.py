@@ -66,6 +66,8 @@ KEPT = timedelta(days=14)
 FOLLOW_SECONDS = 20.0
 SHOWN_CHARS = 6_000
 OPEN = ("sent", "running")
+#: How a machine, and its sign-in, say that what a person lent one plan is over (`netagent/change.py`, `src/host_ssh.py`).
+LENT_IS_OVER = ("or its time is over", "is over, or was taken back")
 
 #: What hears of a job as it goes: the running tool's card in a chat.
 _hears: contextvars.ContextVar = contextvars.ContextVar("host_job_hears", default=None)
@@ -148,7 +150,7 @@ def _begin(host: Dict[str, Any], command: str, root: bool, job: Dict[str, Any]) 
 
     def work(db):
         db.add(HostLongJob(id=key, host_id=str(host.get("id") or ""), host_name=str(host.get("name") or ""), command=command,
-                           root=root, account=I.account(job.get("owner")), session_id=job.get("session"), agent_id=str(job.get("agent") or ""),
+                           root=root, lent=str(host.get("lent") or "") if root else "", account=I.account(job.get("owner")), session_id=job.get("session"), agent_id=str(job.get("agent") or ""),
                            plan_id=job.get("plan"), step=int(job.get("step") or 0), back=bool(job.get("back")), undo=str(job.get("undo") or ""),
                            state="sent", began_at=_now(), spoken_at=_now()))
         db.commit()
@@ -190,9 +192,24 @@ def _wait_of(host: Dict[str, Any], most: int) -> int:
     return min(most, RUNNER_WAIT) if host.get("backend") == "runner" else most
 
 
+def way(host: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
+    """The machine as this job's own account is signed in to: the one a person lent root to
+    for one plan runs its jobs, and alone may stop them (`B3040`)."""
+    return {**host, "lent": row["lent"]} if row.get("lent") else host
+
+
 async def _ask(host: Dict[str, Any], line: str, root: bool) -> Dict[str, Any]:
     from src import hosts as H
-    return await H._sent(host, line, root=root)
+    got = await H._sent(host, line, root=root)
+    if not (root and host.get("lent") and line.startswith(("@ended ", "@never "))) or got.get("long"):
+        return got
+    # What was lent may be over, with the way in it had. Its jobs are read by the change account
+    # from then on, and as nothing can start on it any more, that one's word is the last.
+    over = any(said in str(got.get("error") or "") for said in LENT_IS_OVER)
+    if not over and not line.startswith("@ended "):
+        return got
+    known = await H._sent({k: v for k, v in host.items() if k != "lent"}, line, root=False)
+    return known if known.get("long") and (over or known["long"] != "unknown") else got
 
 
 async def _start(host: Dict[str, Any], key: str, command: str, root: bool) -> Optional[Dict[str, Any]]:
@@ -419,7 +436,7 @@ async def look(host: Dict[str, Any], key: str, *, root: bool) -> Dict[str, Any]:
     row = await asyncio.to_thread(load, key)
     if row and row["state"] not in OPEN:
         return {"state": row["state"], "result": json.loads(row["result"] or "{}")}
-    got = await _ask(host, f"@ended {key}", root)
+    got = await _ask(way(host, row or {}), f"@ended {key}", root)
     stands = got.get("long")
     if stands in ("ended", "lost"):
         result = _ended(got, row, host)
@@ -443,7 +460,7 @@ async def wait_for(row: Dict[str, Any]) -> Dict[str, Any]:
         host = await asyncio.to_thread(H.load, row["host_id"])
         if host is None:
             return await _over(row, "lost", {"exit_code": 1, "unknown": True, "error": f"“{row['host_name']}” is not set up here any more, so how it ended is not known."})
-        return await _follow(host, row, None, patient=True) or dict(NEVER)
+        return await _follow(way(host, row), row, None, patient=True) or dict(NEVER)
 
 
 # ── stopping one ─────────────────────────────────────────────────────────────
@@ -462,7 +479,7 @@ async def stop(user: Optional[str], admin: bool, job_id: str, *, sure: bool) -> 
     if not sure:
         raise JobRefused(public(row)["stop_says"], 409)
     await asyncio.to_thread(_write, job_id, stopped_by=user or "")
-    got = await _ask(host, f"@stop {job_id}", bool(row["root"]))
+    got = await _ask(way(host, row), f"@stop {job_id}", bool(row["root"]))
     stands = got.get("long")
     await asyncio.to_thread(record_access_audit, "host_job_stopped", actor=user or "", actor_id="", subject="host", subject_id=row["host_id"],
                             detail={"host": row["host_name"], "command": row["command"][:2000], "plan": row["plan_id"] or "", "step": row["step"],
@@ -530,7 +547,10 @@ async def _say_alone(row: Dict[str, Any], result: Dict[str, Any]) -> None:
     from src.agent_tools.hosts_tools import _audit
     owner = await asyncio.to_thread(owner_of, row["account"])
     host = await asyncio.to_thread(H.load, row["host_id"]) or {"id": row["host_id"], "name": row["host_name"]}
-    await asyncio.to_thread(_audit, host, owner, row["agent_id"] or None, row["step"] or 0, row["command"], result, tier="root" if row["root"] else "change")
+    await asyncio.to_thread(_audit, host, owner, row["agent_id"] or None, row["step"] or 0, row["command"], result, tier="once" if row["lent"] else "root" if row["root"] else "change")
+    if row["lent"]:         # nothing comes after it, so what a person lent it goes back (`B3040`)
+        from src.access_asks import over_there
+        await over_there(host, row["lent"], owner or "")
     ok = not result.get("error") and result.get("exit_code") == 0
     how = "It is done." if ok else str(result.get("error") or f"It failed (exit {result.get('exit_code')}).")
     await asyncio.to_thread(tell, owner, f"A job on “{row['host_name']}” has ended", f"{row['command'][:200]}\n{how} What was to come after it did not run.", row["id"])
@@ -565,7 +585,7 @@ async def _clear_up() -> None:
         db.commit()
         out: Dict[Any, List[str]] = {}
         for r in db.query(HostLongJob).filter(HostLongJob.settled.is_(True), HostLongJob.cleared.is_(False), HostLongJob.state == "ended").limit(500):
-            out.setdefault((r.host_id, bool(r.root)), []).append(r.id)
+            out.setdefault((r.host_id, bool(r.root) and not r.lent), []).append(r.id)      # what was lent is over by now
         return out
     for (host_id, root), ids in (await asyncio.to_thread(_db, work)).items():
         if time.monotonic() < _clear_later.get(host_id, 0.0):
@@ -596,4 +616,4 @@ async def follow_loop() -> None:
 
 
 __all__ = ["JobRefused", "follow_loop", "going", "heard_by", "leave", "leaving", "load", "look", "of_plans", "older", "owner_of", "public", "renew", "run", "settle", "shown", "stop",
-           "tell", "took", "wait_for"]
+           "tell", "took", "wait_for", "way"]

@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2143 | 78 | 0 | **1897** |
-| **Total** | | **2638** | **95** | **3** | **2372** |
+| Backlog | Bugs and hardening found in flight | 2150 | 78 | 0 | **1904** |
+| **Total** | | **2645** | **95** | **3** | **2379** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Apollo asks for the access it lacks (2026-12-27)
+
+**2645 tracked, 2379 done.** `B3040`–`B3046`. The owner's plan to update a machine was approved and then refused for want of root: *"When Apollo needs elevated permissions or privilege.. It should ask for it. Not be outright denied."* The card of a plan now asks for what the plan lacks and the person may give (root for those commands, a way in, a newer setup, a login, the vault), and the same plan carries on after the yes. A tool behind the person's own Shell or Web switch asks the same way. What protects others or was drawn as a boundary still refuses: out-of-band and separated networks, the hold file, airgaps, an account's rights, an admin's settings.
 
 **2638 tracked, 2372 done.** `B3060`–`B3066`. A command a person approved runs to its own end on its machine, whatever it is and however long it takes. A connection that breaks, or a Pantheon that is restarted, changes nothing for it: Pantheon finds it again and the plan goes on, and no step runs twice. It is watched as it goes, and stopped with a warning first. What isn't known is said not to be. Machines set up earlier need their setup script once more.
 
@@ -25427,3 +25431,10 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B3064** **A step that asked “Continue? [y/N]” was waited for without a word.** `netagent/change.py`: a question nobody can answer is known for one and shown. Of what a job says the beginning and the latest are kept, and a key whose first line fell to the cut is hidden whole. `tests/test_a_long_job_runs_to_its_end.py`.
 - [x] **B3065** **A way back that was cut off could not be found again.** `src/infra_plan.py`: *Put it back* never said which plan it was for, so the name of its running job was kept nowhere and the machine's history had no plan beside it. `tests/test_a_job_on_a_host_is_followed_to_its_end.py`.
 - [x] **B3066** **Nobody was told that a machine set up earlier still cuts jobs off.** `src/host_jobs.py`, `src/host_ssh.py`: Test says so with the one thing to do, and such a machine works as it did until then. Where systemd is set to end whatever a login started, the setup script leaves these accounts out of it. `tests/test_a_long_job_runs_to_its_end.py`.
+- [x] **B3040** **A plan that needed root was approved first and refused afterwards.** The owner, 2026-12-26 (quoted in the progress entry). Its card now asks for that too: root for the commands on it, for that plan, given with a login used once. The machine holds it to exactly those (`netagent/change.py --once`, `src/host_ssh.gate_script`) and takes it back once the plan is over and its last job has ended (`B3060`), at a refusal, or by its own clock. A plan carried on after a restart keeps it, and a job on it can be stopped. *From now on* is a box of its own, off. `src/access_asks.py`, `routes/access_ask_routes.py`, `static/js/accessAsk.js`. `D-2026-12-27-10`. `tests/test_apollo_asks_for_the_access_it_lacks.py`, `tests/test_the_network_page_in_a_browser.py::test_a_plan_asks_for_the_access_it_lacks_where_it_is_answered`.
+- [x] **B3041** **A machine set up by an older Pantheon failed a long job after the yes.** It is asked before the card is drawn, and the card offers to bring that setup up to date. `src/access_asks.look_first`.
+- [x] **B3042** **A machine on the map nobody let Apollo into was a refusal and six steps in Settings.** The card asks for a way in, with the key the machine shows, and carries on with the plan. Not on an out-of-band network, one kept apart, or one that isn't trusted. `src/access_asks.openable`.
+- [x] **B3043** **A login kept for one agent, or a locked vault, ended the job for another.** The card asks for it, for that plan. `src/vault.lent`.
+- [x] **B3044** **With Shell or Web search off, the assistant was refused and the person had to find the switch and say it all again.** A tool only the person's own switch keeps off asks when it is used, for that answer. One the person's words name is in the model's list from the start, and a model going in circles is handed it once: two local models of three had never looked for it. Every other reason a tool is off refuses as before. `src/tool_policy.TurnToolAccess.askable`. `tests/test_a_switched_off_tool_asks_when_a_job_needs_it.py`.
+- [x] **B3045** **What Apollo said to do about a refusal was the model's guess.** Who can lift it, and where, stands under the answer in Pantheon's own words. `src/access_asks.answer_line`.
+- [x] **B3046** **Two attacks on all of this before it was merged.** Closed: root taken back under a command, a long job or a way back that still ran on it, what a child run is handed, a project agent's own list, a right taken away between the card and the yes, a setup that breaks off half way, a card refused after the access was given, one plan using another's, names and commands that speak for the card, and a device picking the program. Each has a test in the two files above.

@@ -541,11 +541,14 @@ def setup_infra_routes() -> APIRouter:
     async def put_plan_back(plan_id: str, request: Request):
         from src import infra as I
         from src import infra_plan as P
+        from src.access_asks import AskFirst
         user = require_user(request)
         if not request_is_a_person(request):
             return _refused(ONLY_A_PERSON, 403)
         try:
             said = await P.put_back(user, plan_id)
+        except AskFirst as r:       # `B3040`: what it needs, for the page to ask
+            return JSONResponse({"detail": r.sentence, "key": r.key, "asks": r.asks}, status_code=r.status)
         except I.InfraRefused as r:
             return _refused(r.sentence, r.status)
         return await _do(request, lambda db, who: said)

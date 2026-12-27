@@ -1660,6 +1660,7 @@ class HostLongJob(Base):
     host_name = Column(String, nullable=False, default="")
     command = Column(Text, nullable=False)
     root = Column(Boolean, nullable=False, default=False)
+    lent = Column(String, nullable=False, default="")      # what it runs as root on, where a person lent one plan that (`B3040`)
     account = Column(String, nullable=False, default="", index=True)
     session_id = Column(String, nullable=True)
     agent_id = Column(String, nullable=False, default="")
