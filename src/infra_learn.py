@@ -65,11 +65,11 @@ async def learn(session_id: Optional[str], owner: Optional[str], url: str, model
         if got["state"] == "applied":
             made.append({"name": " ".join(str(data["name"]).split()), "change": got["change"]})
     if made:
-        await asyncio.to_thread(_tell, owner, [m["name"] for m in made])
+        await asyncio.to_thread(_tell, owner, [m["name"] for m in made], session_id)
     return made
 
 
-def _tell(owner: Optional[str], names: List[str]) -> None:
+def _tell(owner: Optional[str], names: List[str], session_id: Optional[str] = None) -> None:
     from src import notifications
     from src.owner_ids import account_id_of
     who = account_id_of(owner)
@@ -77,7 +77,7 @@ def _tell(owner: Optional[str], names: List[str]) -> None:
         shown = ", ".join(f"“{n}”" for n in names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
         notifications.file([who], kind="infra", actor_id=None, title=f"On your infrastructure map: {shown}",
                            body="From what you said in a chat. Change or undo it in Settings.",
-                           link="#/infrastructure")
+                           link="#/infrastructure", subject=f"chat:{session_id}" if session_id else "")
 
 
 __all__ = ["learn"]

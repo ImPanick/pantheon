@@ -880,6 +880,9 @@ the next one is cut.
 
 ### Fixed
 
+- **A labeled chat's words stay off push and mail** (2026-12-27, `B2643`). A notification about one, what it
+  changed on your network, or a goal with a label says only that something waits. Your inbox in Pantheon
+  keeps the words.
 - **Search finds what you asked about, and says so when it can't** (2026-12-26, `B3080`, `B3081`).
   The bundled SearXNG was seven months old: most of its engines had stopped answering, and one read
   only the first word of a search. It is current now. Pages about something else are left out before a
@@ -937,7 +940,6 @@ the next one is cut.
   It used to keep working on the others until they restarted.
 - **`docker compose restart` keeps the workstation reachable** (2026-12-25, `B2757`). It used to be cut
   off until the next `down` and `up`.
-
 - **Android image choice survives an unavailable runtime and an open browser preview**
   (2026-11-09, `B2104`). Selecting the Google Play developer image saves the preference
   before a VM can boot; polling and reopening the page keep it. Android execution still
