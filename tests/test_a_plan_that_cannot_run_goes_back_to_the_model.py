@@ -81,18 +81,19 @@ def test_a_plan_with_no_steps_is_answered_with_one_on_that_very_thing(monkeypatc
         P.parse(shape(name=name))
 
 
-def test_a_fix_that_would_be_denied_goes_back_with_the_word_it_lacks(monkeypatch):
-    """`B2917`. `journalctl --vacuum-time=7d` and `systemctl start nginx` were right, and ended in “Permission denied”."""
+def test_a_fix_that_would_be_denied_has_the_word_it_lacks_on_its_card(monkeypatch):
+    """`B2917`. `journalctl --vacuum-time=7d` and `systemctl start nginx` were right, and ended in “Permission denied”.
+    Sent back to the model with the word to add, a small one asked the person in words instead (`B3040`)."""
     from src import hosts as H
     from src.agent_tools import hosts_tools as HT
     host = {"id": "h", "name": "box", "backend": "ssh",
             "options": {"elevate": ["/usr/bin/journalctl --vacuum-time=7d", "/usr/bin/systemctl start nginx"]}}
-    for name, value in (("may_use", lambda *a: True), ("pick", lambda *a, **k: host), ("may_change", lambda *a, **k: True)):
+    for name, value in (("may_use", lambda *a: True), ("pick", lambda *a, **k: host), ("load_by_name", lambda *a: host), ("may_change", lambda *a, **k: True)):
         monkeypatch.setattr(H, name, value)
     monkeypatch.setattr(HT, "_admin", lambda owner: False)
     fix = {"action": "fix", "host": "box", "found": "full", "steps": ["journalctl --vacuum-time=7d", "systemctl start nginx"], "check": {"verb": "disk"}}
-    said = HT.early(fix, "ada")
-    assert json.loads(said.split("Write “steps” as: ")[1]) == ["sudo -n journalctl --vacuum-time=7d", "sudo -n systemctl start nginx"]
-    assert HT.early({**fix, "steps": json.loads(said.split("as: ")[1])}, "ada") is None
-    host["backend"] = "netagent"        # an agent there runs as whom its owner started it
     assert HT.early(fix, "ada") is None
+    card = HT.card_summary(fix, "ada")
+    assert [s["command"] for s in card["steps"]] == ["sudo -n journalctl --vacuum-time=7d", "sudo -n systemctl start nginx"] and "asks" not in card
+    host["backend"] = "netagent"        # an agent there runs as whom its owner started it
+    assert HT.early(fix, "ada") is None and [s["command"] for s in HT.card_summary(fix, "ada")["steps"]] == fix["steps"]

@@ -343,6 +343,19 @@ def test_a_fix_asks_too_and_never_for_good(once, monkeypatch):
     assert out["exit_code"] == 0 and f.exists() and _left(once) == [], out
 
 
+def test_a_fix_that_leaves_the_word_out_asks_and_runs_what_its_card_said(once, monkeypatch):
+    monkeypatch.setattr(H, "_needs_root", lambda part: part.startswith("touch"))
+    f = once["dir"] / "made-as-root"
+    fix = {"action": "fix", "host": "rack-box", "found": "The disk is full", "title": "Clear the log", "steps": [f"touch {f}"]}
+    card = _card(fix, "host")
+    assert [s["command"] for s in card.shown["steps"]] == [f"sudo -n touch {f}"] == ["".join(c) for c in card.shown["asks"][0]["commands"]]
+    body = {"machines": {"rack-box": once["typed"]["machines"]["Rack"]}}
+    assert _give(once, card, body).status_code == 200
+    tiers = _signed(monkeypatch)
+    out = _go(card, fix, "host")
+    assert out["exit_code"] == 0 and f.exists() and "once" in tiers and f"sudo -n touch {f}" in out["output"], out
+
+
 def test_a_machine_nobody_let_apollo_into_is_let_in_on_the_card(once, shut, monkeypatch):  # noqa: F811
     a, _, plan = _upgrade(once)
     card = _card(plan)

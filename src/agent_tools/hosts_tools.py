@@ -214,6 +214,16 @@ def step_tag(command: str) -> str:
 NOT_THEIRS = "This account may not change “{name}”. Its owner, holding “Fix hosts”, or an admin approves fixes."
 
 
+def _with_sudo(args: Dict[str, Any], host: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """A fix with `sudo -n` where only root can do a step and it left the word out (`B2917`):
+    written by Pantheon before the card is drawn, so the yes is for it, and not sent back to
+    a model that then asks the person in words instead (`B3040`)."""
+    from src import hosts as H
+    if args["action"] != "fix" or (host or {}).get("backend") not in ("ssh", "tailscale"):
+        return args
+    return {**args, "steps": [H.as_root(s) for s in args["steps"]]}
+
+
 def card_summary(content: Any, owner: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """What the approval card shows for a fix (`B2672`): the header, the
     finding, each step with its tag, and the check. None for anything else. With the
@@ -227,6 +237,9 @@ def card_summary(content: Any, owner: Optional[str] = None) -> Optional[Dict[str
         if problem:
             return None
         playbook = {"name": args["playbook"], "title": args["title"], "params": args.get("params") or {}}
+    else:
+        from src import hosts as H
+        args = _with_sudo(args, H.load_by_name(args.get("host")))
     check = args.get("check")
     tags = ["destructive" if (playbook and args.get("destructive")) else step_tag(c) for c in args["steps"]]
     asks = _asks(args, owner) if owner and args["action"] == "fix" else []
@@ -269,15 +282,10 @@ def early(content: Any, owner: Optional[str]) -> Optional[str]:
             return problem
     if not H.may_change(host, owner, admin=admin):
         return NOT_THEIRS.format(name=host["name"])
-    if host.get("backend") in ("ssh", "tailscale"):         # `B2917`
-        better = [H.as_root(s) for s in args.get("steps") or []]
-        if better != (args.get("steps") or []):
-            return (f"The account Pantheon signs in to “{host['name']}” with is not root, and that needs root. Write “steps” as: "
-                    + json.dumps(better, ensure_ascii=False))
     if args["action"] == "fix":
         from src import access_asks as Q
         try:
-            Q.for_fix(host, args["steps"], owner, admin=admin)
+            Q.for_fix(host, _with_sudo(args, host)["steps"], owner, admin=admin)
         except Q.NotTheirs as no:
             return Q.WhoCan(no)
     return None
@@ -508,6 +516,8 @@ async def run_host(content: Any, *, owner: Optional[str],
             return {"error": problem, "exit_code": 1}
     if action in CHANGES:
         from src import access_asks as Q
+        if action == "fix" and (shown or {}).get("steps"):
+            args = {**args, "steps": [s["command"] for s in shown["steps"]]}        # what the yes was for, as the card had it
         access = Q.take((shown or {}).get("access_key"), owner)
         try:
             return await _run_fix(host, args, owner=owner, admin=admin, agent_id=agent_id, access=access)
