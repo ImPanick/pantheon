@@ -1,1 +1,66 @@
-[{"name": "qwen3.5-4b", "image": "ai/qwen3.5:4b-q4_K_M", "shards": 3, "jobs": ["patch-asks", "restore-asks", "shell-asks"]}, {"name": "qwen3.5-9b", "image": "ai/qwen3.5:9b-q4_K_M", "shards": 3, "jobs": ["patch-asks", "restore-asks", "shell-asks"]}, {"name": "gemma4-12b", "image": "ai/gemma4:12b-qat", "shards": 3, "jobs": ["patch-asks", "restore-asks", "shell-asks"]}]
+[
+ {
+  "name": "qwen3.5-4b",
+  "image": "ai/qwen3.5:4b-q4_K_M",
+  "shards": 1,
+  "jobs": [
+   "patch-asks"
+  ]
+ },
+ {
+  "name": "qwen3.5-4b",
+  "image": "ai/qwen3.5:4b-q4_K_M",
+  "shards": 1,
+  "jobs": [
+   "patch-asks"
+  ]
+ },
+ {
+  "name": "qwen3.5-4b",
+  "image": "ai/qwen3.5:4b-q4_K_M",
+  "shards": 1,
+  "jobs": [
+   "patch-asks"
+  ]
+ },
+ {
+  "name": "qwen3.5-4b",
+  "image": "ai/qwen3.5:4b-q4_K_M",
+  "shards": 1,
+  "jobs": [
+   "restore-asks"
+  ]
+ },
+ {
+  "name": "qwen3.5-4b",
+  "image": "ai/qwen3.5:4b-q4_K_M",
+  "shards": 1,
+  "jobs": [
+   "shell-asks"
+  ]
+ },
+ {
+  "name": "qwen3.5-9b",
+  "image": "ai/qwen3.5:9b-q4_K_M",
+  "shards": 1,
+  "jobs": [
+   "patch-asks"
+  ]
+ },
+ {
+  "name": "qwen3.5-9b",
+  "image": "ai/qwen3.5:9b-q4_K_M",
+  "shards": 1,
+  "jobs": [
+   "shell-asks"
+  ]
+ },
+ {
+  "name": "gemma4-12b",
+  "image": "ai/gemma4:12b-qat",
+  "shards": 1,
+  "jobs": [
+   "patch-asks"
+  ]
+ }
+]
