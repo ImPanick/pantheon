@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2136 | 78 | 0 | **1890** |
-| **Total** | | **2631** | **95** | **3** | **2365** |
+| Backlog | Bugs and hardening found in flight | 2143 | 78 | 0 | **1897** |
+| **Total** | | **2638** | **95** | **3** | **2372** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,8 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+**2638 tracked, 2372 done.** `B3060`–`B3066`. A command a person approved runs to its own end on its machine, whatever it is and however long it takes. A connection that breaks, or a Pantheon that is restarted, changes nothing for it: Pantheon finds it again and the plan goes on, and no step runs twice. It is watched as it goes, and stopped with a warning first. What isn't known is said not to be. Machines set up earlier need their setup script once more.
 
 ### Two faults of the switch work, found by an outside look and closed (2026-12-26)
 
@@ -25418,3 +25420,10 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2931** **"Is everything all right?" was one call for each machine.** `host` `diagnose` with `all`, or with names, asks them at once; alike answers are told together and one that didn't answer is named. A change never goes that way. `tests/test_one_question_goes_to_every_machine_at_once.py`.
 - [x] **B2923** **A switch was told to keep a change before anybody had checked it.** The device's own timer was ended as soon as Pantheon could sign in again, so a change that let it in and broke the VLAN it was for was kept if Pantheon stopped during the checks. `src/command_lines.py`, `src/infra_plan.py`: the timer runs until every check has passed; a failed check goes back by the device's own line where its maker has one, and what somebody else typed meanwhile stays. `tests/test_a_switch_keeps_its_own_timer_until_the_checks_passed.py`.
 - [x] **B2924** **The card said “reversible” beside `qm destroy --purge`.** `src/shell_reading.py`: removing a virtual machine, a container, a volume, a pool, a snapshot or a backup, and wiping or formatting a disk with the makers' own tools, is destructive on the card, and to a mode that asks only for what can't be undone. `tests/test_removing_a_machine_or_a_disk_is_said_on_the_card.py`.
+- [x] **B3060** **Any command that took longer than five minutes was cut off on its machine, and called failed.** `netagent/change.py`, `src/host_jobs.py`: `B2920` helped only commands known by name, for two hours, once a machine was set up again. Every approved command is now a job of its machine, held by a small process there, with no time limit and no more rights than before. It is sent as base64, since an older gate's shell ran what stood in `$(...)`. Room for its end is taken before it starts, so a full disk loses nothing. `tests/test_a_long_job_runs_to_its_end.py`. `D-2026-12-27-01`.
+- [x] **B3061** **A plan said a step had failed, or began to undo it, when nobody knew how it had ended.** `src/host_jobs.py`, `src/infra_plan.py`: a job is over when its machine says so. One that was never heard to start is told never to, and only then is it said that nothing ran. Nothing is put back under a job that may still run, and a machine that was restarted in the middle is said to have been. `tests/test_a_job_on_a_host_is_followed_to_its_end.py`.
+- [x] **B3062** **A plan was lost with the Pantheon that carried it out.** `src/infra_resume.py`: each job is written down before it is sent, one copy of Pantheon finds those nobody waits for, and the plan goes on from the true end of the step it was on, only as it was approved and within an hour. No step is sent twice. `tests/test_a_job_on_a_host_is_followed_to_its_end.py`, with a Pantheon killed for real.
+- [x] **B3063** **Nothing was seen of a long step until it ended, and nobody could stop it.** `static/js/hostJob.js`, `routes/host_routes.py`: what it says, for how long, and Stop, in the chat, on the Network page and in Settings → Host access. Stop says first what stopping halfway can leave, ends all that the job started, and the way back waits for that. Only a person who may change the machine can. `tests/test_a_job_on_a_host_is_shown_as_it_runs.py`, `tests/test_a_job_on_a_host_in_a_browser.py`.
+- [x] **B3064** **A step that asked “Continue? [y/N]” was waited for without a word.** `netagent/change.py`: a question nobody can answer is known for one and shown. Of what a job says the beginning and the latest are kept, and a key whose first line fell to the cut is hidden whole. `tests/test_a_long_job_runs_to_its_end.py`.
+- [x] **B3065** **A way back that was cut off could not be found again.** `src/infra_plan.py`: *Put it back* never said which plan it was for, so the name of its running job was kept nowhere and the machine's history had no plan beside it. `tests/test_a_job_on_a_host_is_followed_to_its_end.py`.
+- [x] **B3066** **Nobody was told that a machine set up earlier still cuts jobs off.** `src/host_jobs.py`, `src/host_ssh.py`: Test says so with the one thing to do, and such a machine works as it did until then. Where systemd is set to end whatever a login started, the setup script leaves these accounts out of it. `tests/test_a_long_job_runs_to_its_end.py`.

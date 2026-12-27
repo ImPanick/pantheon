@@ -540,7 +540,7 @@ async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optiona
     failed = False
     refused = False
     for n, command in enumerate(args["steps"], 1):
-        result = await H.change(host, command)
+        result = await H.change(host, command, job={"owner": owner, "agent": agent_id, "step": n})
         await asyncio.to_thread(_audit, host, owner, agent_id, n, command, result,
                                 args.get("playbook_id"), held)
         # What a command prints may hold a password, as a log may (`hosts._shaped`).

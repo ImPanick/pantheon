@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2920`. An update, a backup or a copy is not cut off after five minutes, nor by a
-connection that breaks: it runs on the host as a job of its own, and Pantheon asks how it
-ended. `dpkg` stopped in the middle leaves a machine half installed.
+"""`B2920`, `B3060`. An approved command is a job of the machine it runs on: it is not cut off
+by a clock, by a connection that breaks or by a Pantheon that ends, and what is said of it is
+what the machine says. The owner, 2026-12-26: *"Yes, fix the cut-off"*.
 
 Everything started here is `echo`, `sleep`, `exit` or `true`, in a folder of the test's own."""
 from __future__ import annotations
 
-import asyncio
+import base64
 import json
 import os
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,49 +24,78 @@ from src import hosts as H
 
 ROOT = Path(__file__).resolve().parents[1]
 KEY = "b" * 32
+posix = pytest.mark.skipif(os.name == "nt", reason="needs a POSIX shell")
+linux = pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="needs /proc")
 
 
 @pytest.fixture()
 def here(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(C, "HOLD_PATHS", (tmp_path / "hold",))
-    monkeypatch.setattr(H, "LONG_ASK_SECONDS", 0.2)
+    monkeypatch.setattr(C, "_job_folders", lambda: [C._guard_dir()])
     return tmp_path
 
 
-def start(do, minutes=5, key=KEY):
-    return C.run("@long " + json.dumps({"id": key, "do": do, "minutes": minutes}))
+def sent_as(key, do, wait=0.0):
+    return "@long " + base64.b64encode(json.dumps({"id": key, "do": do, "wait": wait}).encode()).decode()
 
 
-def ended(key=KEY, most=8.0):
+def start(do, key=KEY, wait=0.0):
+    return C.run(sent_as(key, do, wait))
+
+
+def ended(key=KEY, most=10.0):
     ends = time.monotonic() + most
     while time.monotonic() < ends:
-        got = C.run(f"@ended {key}")
+        got = C.run(f"@ended {key} 0.5")
         if got.get("long") != "running":
             return got
-        time.sleep(0.05)
     raise AssertionError("still running")
 
 
-def test_it_outlives_what_a_change_may_take_and_says_how_it_ended(here):
+def watched(do, key=KEY):
+    """A job whose watcher is a thread of this process, so its patience can be set."""
+    sheet = C._Sheet.new(key, {"state": "starting", "at": time.monotonic(), "since": time.time(), "boot": C._boot(), "seq": 0, "output": ""})
+    threading.Thread(target=C._watch, args=(json.dumps({"path": str(sheet.path), **C.prepared(do)}).encode(),), daemon=True).start()
+    return sheet
+
+
+# ── on the machine ───────────────────────────────────────────────────────────
+
+@posix
+def test_no_clock_cuts_it_off_whatever_the_command_is(here, monkeypatch):
+    monkeypatch.setattr(C, "TIMEOUT_SECONDS", 1)
     assert start("sleep 1.6; echo all of it")["long"] == "running"
-    assert C.run(f"@ended {KEY}")["long"] == "running"
     got = ended()
     assert (got["exit_code"], got["output"].strip()) == (0, "all of it")
-    assert C.run("sleep 1.6", timeout=1)["timed_out"] is True       # the same thing as an ordinary change
-    start("exit 7", key="c" * 32)
-    assert ended("c" * 32)["exit_code"] == 7
-    assert start("echo again").get("allowed") is False              # one name, one job
+    assert C.run("sleep 1.6", timeout=1)["timed_out"] is True       # the same thing as it was
+    assert start("exit 7", key="c" * 32, wait=5) | {"ran_for": 0} == {"allowed": True, "stderr": "", "exit_code": 7, "v": 2, "output": "", "asks": "",
+                                                                      "ran_for": 0, "long": "ended", "signal": 0, "stopped": False}
 
 
+@posix
 def test_it_goes_on_when_the_connection_that_asked_is_gone(here):
     """As a forced command runs it: that process answers and ends, and the job does not."""
     said = subprocess.run([sys.executable, "-m", "netagent.change"], cwd=ROOT, capture_output=True, text=True, timeout=20, env={
-        **os.environ, "HOME": str(here), "SSH_ORIGINAL_COMMAND": "@long " + json.dumps({"id": KEY, "do": f"sleep 1; echo done > {here}/f"})})
+        **os.environ, "HOME": str(here), "SSH_ORIGINAL_COMMAND": sent_as(KEY, f"sleep 1; echo done > {here}/f")})
     assert json.loads(said.stdout)["long"] == "running" and not (here / "f").exists()
     assert ended()["exit_code"] == 0 and (here / "f").read_text() == "done\n"
 
 
+@posix
+def test_one_name_is_one_job_for_good(here):
+    f = here / "f"
+    assert start(f"echo once >> {f}", wait=5)["long"] == "ended"
+    assert start(f"echo once >> {f}", wait=5)["allowed"] is False
+    assert C.run(f"@done {KEY}")["long"] == "cleared" and (here / C.GUARD_DIR / f"{KEY}.job").stat().st_size == 1, "what it said is gone, its name is not"
+    assert C.run(f"@ended {KEY}")["long"] == "cleared" and start(f"echo once >> {f}")["allowed"] is False
+    late = "d" * 32
+    assert C.run(f"@ended {late}")["long"] == "unknown"
+    assert C.run(f"@never {late}")["long"] == "never" and start(f"echo once >> {f}", key=late)["allowed"] is False
+    assert C.run(f"@never {KEY}")["long"] == "cleared" and f.read_text() == "once\n"
+
+
+@posix
 def test_the_guard_and_the_hold_are_asked_before_it_starts(here, monkeypatch):
     asked = []
 
@@ -76,29 +107,299 @@ def test_the_guard_and_the_hold_are_asked_before_it_starts(here, monkeypatch):
         assert start("true")["rule"] == "r" and asked == ["true"]
     for not_one in ("@guarded {}", ""):
         assert start(not_one)["allowed"] is False
-    assert not list((here / C.GUARD_DIR).glob("*.running"))
+    assert C.run("@long nonsense!")["allowed"] is False and C.run("@ended ../../x")["allowed"] is False and C.run("@stop")["allowed"] is False
+    assert C.run(C.WATCH).get("long") is None, "the watcher is not a thing to be sent"
+    assert not list((here / C.GUARD_DIR).glob("*.job")) if (here / C.GUARD_DIR).exists() else True
     (here / "hold").touch()
     assert start("true")["held"] is True
 
 
+@posix
+def test_a_hold_hides_nothing_of_a_job_and_lets_it_be_stopped(here):
+    start("echo begun; sleep 30")
+    time.sleep(0.5)         # held before it began, it would not have begun
+    (here / "hold").touch()
+    assert C.run(f"@ended {KEY}", also_held=True)["long"] == "running" and C.run("true")["held"] is True and C.run("@state " + KEY)["held"] is True
+    assert C.run(f"@stop {KEY}")["long"] == "running"
+    got = ended()
+    assert got["stopped"] and got["signal"] == signal.SIGTERM and got["output"] == "begun\n"
+
+
+@posix
+def test_what_it_says_is_there_as_it_says_it(here):
+    start("echo one; sleep 1.5; echo two")
+    first = C.run(f"@ended {KEY} 5 0")
+    assert first["long"] == "running" and first["output"] == "one\n"
+    then = C.run(f"@ended {KEY} 5 {first['seq']}")
+    assert (then["long"], then["output"]) == ("ended", "one\ntwo\n")
+
+
+def test_however_much_it_says_the_beginning_and_the_latest_are_kept():
+    said = C._Said()
+    said.add(b"Reading package lists\n\x1b[1mDone\x1b[0m\n")
+    for n in range(40):
+        said.add(f"\r{n * 2}% of the image".encode())
+    said.add(b"\rpulled\r\n")
+    for n in range(200_00):
+        said.add(b"line %d\n" % n)
+    said.add("half a l\u00edne".encode())
+    text = said.text()
+    assert text.startswith("Reading package lists\nDone\npulled\nline 0\n") and text.endswith("line 19999\nhalf a l\u00edne")
+    assert "characters left out]" in text and len(text) < C.SAID_FIRST + C.SAID_LAST + 200
+    endless = C._Said()
+    for _ in range(50):
+        endless.add(b"x" * 65536)
+    assert len(endless.text()) <= C.SAID_LAST
+
+
+@pytest.mark.parametrize("said,asks", [
+    ("Do you want to continue? [Y/n] ", True), ("*** nginx.conf (Y/I/N/O/D/Z) [default=N] ? ", True), ("Are you sure (yes/no)?", True),
+    ("Enter the new value: ", True), ("[sudo] password for ada: ", True), ("Press ENTER to go on", True), ("Overwrite?", True), ("Proceed (y/N)\n", True),
+    ("Copying the disk: ", False), ("Progress: [ 50%]", False), ("[Connecting to deb.example.org]", False), ("Is it up? Yes.\n", False), ("done\n", False), ("", False)])
+def test_a_question_nobody_can_answer_is_known_for_one(said, asks):
+    one = C._Said()
+    one.add(b"before\n" + said.encode())
+    assert bool(one.question()) is asks
+
+
+@posix
+def test_one_that_waits_for_an_answer_is_named_while_it_waits(here, monkeypatch):
+    monkeypatch.setattr(C, "ASKS_AFTER_SECONDS", 0.5)
+    real, now = time.monotonic, [0.0]
+    monkeypatch.setattr(C, "time", SimpleNamespace(monotonic=lambda: real() + now[0], time=time.time, sleep=time.sleep))
+    watched("printf 'Restart services now? [Y/n] '; sleep 30")
+    time.sleep(0.6)
+    for _ in range(3):      # it is looked at every few seconds
+        now[0] += 6
+        time.sleep(0.8)
+    got = C.run(f"@ended {KEY}")
+    assert got["long"] == "running" and got["asks"] == "Restart services now? [Y/n]"
+    C.run(f"@stop {KEY}")
+    assert ended()["stopped"]
+
+
+@posix
+def test_one_that_ended_at_a_question_says_which(here):
+    """Its input is empty, so most that ask give up at once."""
+    got = start("printf 'Replace the file? [y/N] '; read answer || exit 3", wait=5)
+    assert got["exit_code"] == 3 and got["asks"] == "Replace the file? [y/N]"
+
+
+@posix
+def test_stopping_ends_all_it_started_and_waits_until_it_has(here, monkeypatch):
+    monkeypatch.setattr(C, "STOP_SECONDS", 1.0)
+    watched(f"trap '' TERM; (trap '' TERM; echo $$ > {here}/pid; sleep 41) & sleep 41; sleep 41")
+    time.sleep(0.6)
+    assert C.run(f"@stop {KEY} 0")["long"] == "running"
+    time.sleep(0.4)
+    assert C.run(f"@ended {KEY}")["stopping"] is True, "it is asked first, and not said to be over yet"
+    got = ended()
+    assert got["stopped"] and got["signal"] == signal.SIGKILL
+    left = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+    assert "sleep 41" not in left
+
+
+@linux
+def test_what_it_let_go_in_the_background_is_ended_with_it(here):
+    """Its parent is gone, so it hangs on nothing of the job any more, and works on."""
+    log = here / "log"
+    start(f"(while :; do echo tick >> {log}; sleep 0.1; done &); sleep 43")
+    time.sleep(0.6)
+    C.run(f"@stop {KEY}")
+    assert ended()["stopped"]
+    had = log.read_text()
+    time.sleep(0.5)
+    assert had and log.read_text() == had
+
+
+@linux
+def test_one_whose_shell_was_killed_is_not_over_while_the_rest_works(here):
+    """As a machine short of memory ends one process of many."""
+    start(f"sleep 2.5; echo $? > {here}/never &\n(sleep 2; echo late > {here}/f) & kill -9 $$")
+    time.sleep(1.2)
+    assert C.run(f"@ended {KEY}")["long"] == "running"
+    got = ended()
+    assert got["signal"] == signal.SIGKILL and (here / "f").read_text() == "late\n"
+
+
+@posix
+def test_a_name_is_there_whole_or_not_at_all(here, monkeypatch):
+    """With a slow disk the first look came before the first word, and read as “it never started”."""
+    synced, looks = os.fsync, []
+
+    def slow(fd):
+        looks.append(C.run(f"@ended {KEY}")["long"])
+        synced(fd)
+    monkeypatch.setattr(C.os, "fsync", slow)
+    start("true", wait=5)
+    assert set(looks[:2]) == {"unknown"} and "never" not in looks
+    assert not list(C._guard_dir().glob("*.new"))
+    monkeypatch.undo()
+    monkeypatch.setenv("HOME", str(here))
+    monkeypatch.setattr(C, "_job_folders", lambda: [C._guard_dir()])
+    sheet = C._Sheet.find(KEY)
+    sheet.path.write_bytes(b"\0" * (C._HEAD + 2 * C._COPY))
+    got = C.run(f"@ended {KEY}")
+    assert got.get("long") is None and got["v"] == 2, "what can't be read is not said to be anything"
+
+
+@posix
+def test_a_stop_that_comes_first_keeps_it_from_starting(here):
+    assert C.run(f"@stop {KEY}")["long"] == "never" and start("true")["allowed"] is False
+    assert C.run(f"@stop {KEY}")["long"] == "never" and C.run(f"@ended {KEY}")["long"] == "never", "and it stays so"
+    start("sleep 3", key="d" * 32)
+    began = time.monotonic()
+    assert C.run("@ended " + "d" * 32 + " nan")["long"] == "running" and time.monotonic() - began < 1
+
+
+@linux
+def test_what_may_not_be_ended_is_said_and_not_called_over(here, monkeypatch):
+    monkeypatch.setattr(C, "STOP_SECONDS", 0.2)
+    real, ahead = time.monotonic, [0.0]
+    monkeypatch.setattr(C, "time", SimpleNamespace(monotonic=lambda: real() + ahead[0], time=time.time, sleep=time.sleep))
+    job = here / "job"
+
+    def kill(pid, sig):         # as another account's process answers
+        if sig and pid != int(job.read_text()):
+            raise PermissionError()
+        os_kill(pid, sig)
+    os_kill = os.kill
+    sheet = watched(f"echo $$ > {job}; sleep 42; true")
+    time.sleep(0.6)
+    monkeypatch.setattr(C.os, "kill", kill)
+    monkeypatch.setattr(C.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=""))
+    sheet.ask_to_stop()
+    for _ in range(4):
+        time.sleep(0.7)
+        ahead[0] += 20
+    got = C._stands(sheet.read())
+    assert got["long"] == "running" and got["cant_stop"], got
+    monkeypatch.undo()
+    for pid in C._tree([p for p, *_ in C._processes()]):
+        try:
+            if b"sleep\x0042" in Path(f"/proc/{pid}/cmdline").read_bytes():
+                os_kill(pid, signal.SIGKILL)
+        except OSError:
+            continue
+
+
+@linux
 def test_one_cut_off_by_a_restart_is_not_called_running(here, monkeypatch):
-    start("sleep 2")
-    time.sleep(0.2)
+    start("echo begun; sleep 3")
+    time.sleep(1.4)
     monkeypatch.setattr(C, "_boot", lambda: "another start")
     got = C.run(f"@ended {KEY}")
-    assert got["long"] == "lost" and "not known" in got["output"]
+    assert got["long"] == "lost" and got["restarted"] and got["output"] == "begun\n", "as far as it was heard"
     assert C.run("@ended " + "d" * 32)["long"] == "unknown"
 
 
-@pytest.mark.parametrize("command,long", [
-    ("sudo -n apt-get -y upgrade", True), ("apt-get update && apt-get -y dist-upgrade", True), ("DEBIAN_FRONTEND=noninteractive apt-get install -y nginx", True),
-    ("sudo -n dnf -y upgrade --security", True), ("pacman -Syu --noconfirm", True), ("vzdump 101 --mode snapshot", True), ("rsync -a /a/ /b/", True),
-    ("qmrestore /x.vma.zst 901", True), ("docker compose pull", True), ("softwareupdate -i -a", True),
-    ("systemctl restart nginx", False), ("apt-get clean", False), ("qm snapshot 101 before", False), ("zfs list", False), ("docker restart web", False),
-    ("ip addr show dev eth0", False), ("journalctl --vacuum-time=7d", False)])
-def test_what_takes_long_is_known_by_its_name(command, long):
-    assert H.takes_long(command) is long
+@linux
+def test_ending_the_watcher_ends_neither_the_job_nor_the_truth(here):
+    start("sleep 2; true")
+    time.sleep(0.5)
+    state = C._Sheet.find(KEY).read()
+    os.kill(state["pid"], signal.SIGKILL)
+    time.sleep(0.2)
+    got = C.run(f"@ended {KEY}")
+    assert got["long"] == "running" and got["unwatched"]
+    time.sleep(2)
+    got = C.run(f"@ended {KEY}")
+    assert got["long"] == "lost" and not got["restarted"], "it ended, and nobody saw how"
 
+
+@linux
+def test_a_machine_that_shuts_down_writes_down_how_its_jobs_ended(here):
+    """A shutdown asks every process to end: the watcher stays until the job has."""
+    start("echo begun; sleep 30")
+    time.sleep(0.5)
+    state = C._Sheet.find(KEY).read()
+    os.kill(state["pid"], signal.SIGTERM)
+    os.killpg(state["job_pid"], signal.SIGTERM)
+    got = ended()
+    assert (got["long"], got["signal"], got["stopped"], got["output"]) == ("ended", signal.SIGTERM, False, "begun\n")
+
+
+@linux
+def test_another_process_with_the_same_number_is_not_the_job(here):
+    sheet = C._Sheet.new(KEY, {"state": "running", "at": time.monotonic(), "since": time.time(), "boot": C._boot(), "seq": 1, "output": "", "pid": os.getpid(),
+                               "born": C._born(os.getpid())})
+    assert C.run(f"@ended {KEY}")["long"] == "running"
+    sheet.write({**sheet.read(), "n": 2, "born": "1"})
+    assert C.run(f"@ended {KEY}")["long"] == "lost"
+
+
+@posix
+def test_a_full_disk_neither_stops_a_job_nor_loses_its_end(here, monkeypatch):
+    """The room its end is written in is taken before it starts. Where even that is not there it
+    is kept in memory: clearing a full disk is what a job is for."""
+    memory = here / "memory"
+    memory.mkdir()
+    monkeypatch.setattr(C, "_job_folders", lambda: [here / "full", memory])
+    assert start("echo cleared", wait=5)["output"] == "cleared\n" and (memory / f"{KEY}.job").exists()
+    assert start("echo cleared")["allowed"] is False
+    size = (memory / f"{KEY}.job").stat().st_size
+    sheet = C._Sheet.find(KEY)
+    assert sheet.write({"n": 9, "state": "ended", "output": "é\"\n" * 5000, "seq": 1}, sure=True) and sheet.path.stat().st_size == size, "never more than it took"
+    tries = []
+
+    def note(**end):
+        tries.append(end)
+        return len(tries) > 2
+    monkeypatch.setattr(C.time, "sleep", lambda s: None)
+    C._write_end(note, exit_code=0)
+    assert len(tries) == 3 and tries[-1] == {"sure": True, "state": "ended", "exit_code": 0}
+
+
+def test_a_write_cut_off_in_the_middle_leaves_the_one_before(here):
+    sheet = C._Sheet.new(KEY, {"state": "running", "seq": 1})
+    sheet.write({"n": 2, "state": "running", "seq": 2})
+    sheet.write({"n": 3, "state": "running", "seq": 3})
+    assert sheet.read()["seq"] == 3
+    with open(sheet.path, "r+b") as f:
+        f.seek(C._HEAD + C._COPY + 80)
+        f.write(b"half")
+    assert sheet.read()["seq"] == 2
+
+
+@posix
+def test_a_gate_from_before_jobs_runs_nothing_of_what_it_is_sent(here):
+    """Such a gate hands the line to its shell, and a shell runs `$(...)` inside the quotes of JSON."""
+    do = f"echo $(touch {here}/ran)"
+    subprocess.run(["/bin/sh", "-c", sent_as(KEY, do)], capture_output=True)
+    assert not (here / "ran").exists()
+    subprocess.run(["/bin/sh", "-c", "@long " + json.dumps({"id": KEY, "do": do})], capture_output=True)
+    assert (here / "ran").exists(), "which is why it is not sent that way"
+
+
+@posix
+def test_the_network_agent_starts_it_by_its_own_rules(here):
+    from netagent import execute as X
+    on = X.ExecPolicy(enabled=True, cwd=str(here))
+
+    def go(policy, do, key):
+        return C.guarded(sent_as(key, do, 5), lambda *a: {}, detach=False, prepare=lambda c: X.prepared(c, policy=policy))
+    assert go(on, "pwd", KEY)["output"].strip() == os.path.realpath(here)
+    assert go(X.ExecPolicy(enabled=False), "pwd", "e" * 32)["refused_by"] == "not-enabled"
+    assert C.run("@ended " + "e" * 32)["long"] == "unknown", "a refusal takes no name"
+
+
+@posix
+@pytest.mark.parametrize("kills,kept,wrote", [("b true", 'as 2 "root" "pantheon-change"', "KillExcludeUsers=root pantheon-change pantheon-root"), ("b false", "", None), ("", "", None)])
+def test_a_machine_that_ends_what_a_login_started_leaves_its_jobs(tmp_path, kills, kept, wrote):
+    """systemd's `KillUserProcesses=yes` would end a job with the connection that asked for it."""
+    from src import host_ssh as S
+    (tmp_path / "bin").mkdir()
+    for name, does in (("busctl", f"case \"$*\" in *KillUserProcesses) echo '{kills}';; *) echo '{kept}';; esac"), ("systemctl", f'echo "$*" >> {tmp_path}/told')):
+        (tmp_path / "bin" / name).write_text(f"#!/bin/sh\n{does}\n")
+        (tmp_path / "bin" / name).chmod(0o755)
+    lines = S._jobs_stay(("pantheon-change", "pantheon-root")).replace("/etc/", f"{tmp_path}/etc/")
+    subprocess.run(["/bin/sh", "-euc", lines], check=True, env={**os.environ, "PATH": f"{tmp_path}/bin:{os.environ['PATH']}"})
+    conf = tmp_path / "etc/systemd/logind.conf.d/60-pantheon.conf"
+    assert (conf.read_text().splitlines()[-1] if conf.exists() else None) == wrote
+    assert (tmp_path / "told").exists() is bool(wrote)
+
+
+# ── as root ──────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("wrote,runs", [
     ("qm resize 101 scsi0 +20G", "sudo -n qm resize 101 scsi0 +20G"),
@@ -116,99 +417,3 @@ def test_what_only_root_can_do_is_asked_as_root(wrote, runs):
     "systemctl is-active nginx", "systemctl status nginx", "journalctl -u nginx", "curl -X POST 'http://a/?x=1&qm start 1'", "touch /tmp/a", "echo 'open"])
 def test_everything_else_is_left_as_it_was_written(same):
     assert H.as_root(same) == same
-
-
-def _through(monkeypatch, sent):
-    monkeypatch.setattr(H, "_sent", sent)
-    monkeypatch.setattr(H, "backend_refusal", lambda *a: None)
-    from src import oob, zones
-    monkeypatch.setattr(oob, "host_refusal", lambda *a, **k: None)
-    monkeypatch.setattr(zones, "host_refusal", lambda *a, **k: None)
-    return lambda command: asyncio.run(H.change({"name": "box", "backend": "ssh"}, command))
-
-
-def test_pantheon_waits_through_a_connection_that_breaks(here, monkeypatch):
-    lines = []
-
-    async def sent(host, line, *, root):
-        lines.append(line.split()[0])
-        if len(lines) in (2, 3):
-            return {"error": "The connection was lost.", "exit_code": 255}
-        return C.run(line.replace("rsync", "sleep 1; echo"))
-    got = _through(monkeypatch, sent)("rsync the lot")
-    assert got["exit_code"] == 0 and got["output"].strip() == "the lot" and "long" not in got
-    assert lines[0] == "@long" and set(lines[1:]) == {"@ended"}
-
-
-def test_a_host_set_up_before_it_runs_it_the_way_it_did(here, monkeypatch):
-    lines = []
-
-    async def sent(host, line, *, root):
-        lines.append(line.split()[0])
-        return {"allowed": False, "error": "That is not a guarded change."} if line.startswith("@") else {"allowed": True, "exit_code": 0, "output": "ok"}
-    assert _through(monkeypatch, sent)("apt-get -y upgrade")["output"] == "ok" and lines == ["@long", "apt-get"]
-
-
-def test_one_that_never_reached_the_host_is_not_called_unknown(here, monkeypatch):
-    async def sent(host, line, *, root):
-        return ({"error": "The connection was lost.", "exit_code": 255} if line.startswith("@long") else
-                {"allowed": True, "exit_code": 1, "output": "No job by that name was started here.", "long": "unknown"})
-    got = _through(monkeypatch, sent)("apt-get -y upgrade")
-    assert "nothing was run" in got["error"] and not got.get("unknown")
-
-
-def _clock(monkeypatch):
-    now, really = [0.0], asyncio.sleep
-
-    async def sleep(seconds, *a):
-        now[0] += seconds
-        await really(0)
-    monkeypatch.setattr(H.asyncio, "sleep", sleep)
-    monkeypatch.setattr(H, "time", SimpleNamespace(monotonic=lambda: now[0], time=time.time))
-    return now
-
-
-def test_a_machine_that_never_answers_is_not_waited_for_for_two_hours(here, monkeypatch):
-    async def sent(host, line, *, root):
-        return {"error": "“box” is not reachable: Connection refused.", "exit_code": 1}
-    now = _clock(monkeypatch)
-    got = _through(monkeypatch, sent)("apt-get -y upgrade")
-    assert "Connection refused" in got["error"] and got["unknown"] and now[0] < 90
-
-
-def test_a_hold_does_not_hide_how_a_job_ended(here, monkeypatch):
-    start("sleep 1.5; echo all")
-    time.sleep(0.5)         # held before it began, it would not have begun
-    (here / "hold").touch()
-    assert C.run(f"@ended {KEY}")["long"] == "running" and ended()["output"].strip() == "all"
-    assert C.run("@ended " + KEY, also_held=True)["long"] == "ended" and C.run("true")["held"] is True and C.run("@state " + KEY)["held"] is True
-
-    async def sent(host, line, *, root):        # a host set up before it answered while held
-        return {"allowed": True, "exit_code": 0, "long": "running"} if line.startswith("@long") else {"allowed": False, "error": C.HELD, "held": True}
-    now = _clock(monkeypatch)
-    got = _through(monkeypatch, sent)("apt-get -y upgrade")
-    assert got["unknown"] and "goes on there by itself" in got["error"] and now[0] < 90
-
-
-def test_nothing_was_run_is_only_said_once_it_would_have_begun(here, monkeypatch):
-    """The connection broke, and the host was slow to begin what it had been sent."""
-    asked = []
-
-    async def sent(host, line, *, root):
-        if line.startswith("@long"):
-            return {"error": "The connection was lost.", "exit_code": 255}
-        asked.append(line)
-        return ({"allowed": True, "exit_code": 1, "output": "No job", "long": "unknown"} if len(asked) < 3 else
-                {"allowed": True, "exit_code": 0, "output": "it ran", "stderr": "", "long": "ended"})
-    _clock(monkeypatch)
-    assert _through(monkeypatch, sent)("apt-get -y upgrade")["output"] == "it ran"
-
-
-def test_another_process_with_the_same_number_is_not_the_job(here):
-    folder = C._guard_dir()
-    going = {"since": time.time(), "until": time.time() + 7200, "boot": C._boot(), "pid": os.getpid()}
-    (folder / f"{KEY}.running").write_text(json.dumps({**going, "born": C._born(os.getpid())}))
-    assert C.run(f"@ended {KEY}")["long"] == "running"
-    if C._born(os.getpid()):
-        (folder / f"{KEY}.running").write_text(json.dumps({**going, "born": "1"}))
-        assert C.run(f"@ended {KEY}")["long"] == "lost"

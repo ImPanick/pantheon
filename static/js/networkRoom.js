@@ -19,6 +19,7 @@ import { createSideChat } from './apolloTaskChat.js';
 import { KEY, ZONE } from './infraMap.js';
 import { MOVE_THRESHOLD } from './windowDrag.js';
 import { STATE_WORDS, isPlan, overlay, planCard } from './infraPlan.js';
+import { refreshUnder } from './hostJob.js';   // `B3063`
 import { btn, createSurface, el, icon, when } from './infraSurface.js';
 import { drawZone, itIsSo, mayKeep, putInZone, zoneForm } from './infraZones.js';
 import * as Store from './infraStore.js';
@@ -460,16 +461,21 @@ export function createNetworkRoom(host) {
     // An approved card becomes a plan of its own as it starts.
     const next = live && live.id !== _shut ? live
       : kept || (_plan && _plan.state === 'waiting' && plans[0]?.title === _plan.title ? plans[0] : _going ? _plan : null);
-    const sig = JSON.stringify([next, plans.map((p) => [p.id, p.state])]);
-    if (sig === _planSig) return;
+    // What a job says as it runs is refreshed in its box; the plan is drawn again only when it is another.
+    const jobs = ((next && next.results) || []).map((r) => r.live).filter(Boolean);
+    const sig = JSON.stringify([next, plans.map((p) => [p.id, p.state])], (k, v) => (k === 'live' && v ? [v.id, v.stopping, !!v.asks] : v));
+    if (sig === _planSig) { refreshUnder(parts.plan, jobs); return; }
     _planSig = sig;
     _plan = next && next.id !== _shut ? next : null;
     if (_known) _drawDrift();
     _drawPlan();
     _drawPlans(plans);
     surface.redraw();
-    if (_plan && _plan.state === 'running') _watch();
+    if (_goes()) _watch();
   }
+
+  /** Whether it runs, or a job of it still does on its machine after it was stopped. */
+  const _goes = () => !!_plan && (_plan.state === 'running' || (_plan.results || []).some((r) => r.live));
 
   const _tellPlan = async (r) => {
     if (r.ok) _takePlans(r.data.plans);
@@ -484,7 +490,7 @@ export function createNetworkRoom(host) {
       await _tellPlan(await Store.ask('GET', '/api/infrastructure/plans'));
       _watching = 0;
       if (!parts.plan.isConnected) return;
-      if (_going || (_plan && _plan.state === 'running')) _watch();
+      if (_going || _goes()) _watch();
       else surface.refresh();
     }, PLAN_MS);
   }

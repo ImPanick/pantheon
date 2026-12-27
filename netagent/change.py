@@ -25,11 +25,18 @@ everyone out. Sent as the one command `@guarded {json}`; `@keep <id>` keeps it
 and `@state <id>` says what became of it. An older copy of this file runs
 neither: the shell has no command by that name, so nothing changes.
 
-**The long job** (`B2920`). An update, a backup or a copy can take an hour, and one
-cut off halfway is worse than one never started: `dpkg` stopped in the middle leaves a
-machine half installed. `@long {json}` runs one command to its end in a process of its
-own, whatever becomes of the connection that asked, and `@ended <id>` says how it is
-going or how it ended. The hold, the guard and the account are the same.
+**The job** (`B2920`, `B3060`). An update, a backup or a copy can take hours, and one cut
+off halfway is worse than one never started: `dpkg` stopped in the middle leaves a
+machine half installed. So every approved command is a job of this machine's own:
+`@long <payload>` starts it in a process that nothing else holds, with no time limit, and
+answers at once, or with how it ended where that is soon. `@ended <id>` says how it stands
+and what it has said so far; `@stop <id>` ends it and all it started; `@never <id>` makes
+sure one that was not heard to start never will; `@done <id>...` clears what was kept of
+it. One name is one job: a second start of it is refused. The hold, the guard and the
+account are the same.
+
+How a job stands is kept in one small file of a fixed size, taken before the job starts,
+so a disk that fills up later can't lose how it ended.
 
 It is the forced command of a change certificate (`SSH_ORIGINAL_COMMAND`), the
 command Tailscale SSH is sent (its argument), and what the runner calls for a
@@ -37,17 +44,20 @@ change job. Stdlib only; prints one JSON object.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import platform
 import re
 import signal
+import stat
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 try:
     from netagent import guard
@@ -66,8 +76,6 @@ HELD = ("This host is held by its owner (/etc/pantheon/hold exists), so it makes
 
 #: How long a change waits to be kept before the host puts it back.
 GUARD_SECONDS = (20, 600)
-#: How long a long job may run, in minutes, and how much of its end is kept.
-LONG_MINUTES = (1, 240)
 GUARD_DIR = ".pantheon-guard"
 GUARD_KEPT_SECONDS = 7 * 86400
 _GUARD_ID = re.compile(r"^[0-9a-f]{32}\Z")
@@ -102,11 +110,9 @@ def run(command: str, *, hold_paths: Optional[Sequence[Path]] = None, also_held:
     verdict = guard.check(command)
     if not verdict.allowed:
         return {"allowed": False, "error": verdict.reason, "rule": verdict.rule}
-    env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "HOME", "USER",
-                                                         "LOGNAME", "SYSTEMROOT", "TZ")}
-    env.setdefault("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    how = prepared(command)
     try:
-        code, out, err = finish(_argv(command), timeout, env=env)
+        code, out, err = finish(how["argv"], timeout, env=how["env"])
     except subprocess.TimeoutExpired as late:
         return {"allowed": True, "exit_code": 124, "timed_out": True, "output": _truncate(str(late.output or "")),
                 "stderr": f"stopped after {timeout} seconds"}
@@ -115,9 +121,18 @@ def run(command: str, *, hold_paths: Optional[Sequence[Path]] = None, also_held:
     return {"allowed": True, "exit_code": code, "output": _truncate(out), "stderr": _truncate(err)}
 
 
+def prepared(command: str) -> Dict[str, object]:
+    """What starts `command` here: its words, its environment, its folder."""
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "HOME", "USER",
+                                                         "LOGNAME", "SYSTEMROOT", "TZ")}
+    env.setdefault("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    return {"argv": _argv(command), "env": env, "cwd": None}
+
+
 def only_asks(command: str) -> bool:
-    """`@ended <id>` says how a job stands and changes nothing, so a host that is held answers it."""
-    return command.startswith("@ended ")
+    """What a host that is held still answers: how a job stands, and what only ends or
+    clears up what Pantheon itself started there."""
+    return command.startswith(("@ended ", "@never ", "@stop ", "@done "))
 
 
 def finish(argv: List[str], timeout: float, *, env: Dict[str, str], cwd: Optional[str] = None) -> Tuple[int, str, str]:
@@ -167,14 +182,18 @@ def _refused(sentence: str) -> Dict[str, object]:
     return {"allowed": False, "error": sentence}
 
 
-def guarded(line: str, execute: Callable[..., Dict[str, object]], *, detach: bool) -> Dict[str, object]:
+def guarded(line: str, execute: Callable[..., Dict[str, object]], *, detach: bool,
+            prepare: Callable[[str], Dict[str, object]] = prepared) -> Dict[str, object]:
     """`@guarded {"id", "do", "undo", "seconds"}`, `@keep <id>` or `@state <id>`.
     `execute` runs one command the way this host runs any (its hold, its guard,
     its account). What a timer is doing is a file's name, moved in one step, so
-    a keep and a timer that meet cannot both win."""
+    a keep and a timer that meet cannot both win. `prepare` gives what starts a job
+    (`@long`), or this host's refusal of it."""
     verb, _, rest = line.partition(" ")
-    if verb in ("@long", "@ended"):
-        return _long(verb, rest, execute, detach=detach)
+    if verb == "@long":
+        return _start_job(rest, prepare, detach=detach)
+    if verb in ("@ended", "@never", "@stop", "@done"):
+        return _about_job(verb, rest.split())
     if verb == "@guarded":
         try:
             ask = json.loads(rest)
@@ -230,55 +249,526 @@ def guarded(line: str, execute: Callable[..., Dict[str, object]], *, detach: boo
     return _answer(0 if state == "kept" else 1, state, guard=state)
 
 
-# ── the long job ─────────────────────────────────────────────────────────────
+# ── the job ──────────────────────────────────────────────────────────────────
 
-def _long(verb: str, rest: str, execute: Callable[..., Dict[str, object]], *, detach: bool) -> Dict[str, object]:
-    """`@long {"id", "do", "minutes"}` starts it and answers at once; `@ended <id>`
-    answers how it stands. `running` and `ended` are a file's name, as a timer's is."""
-    if verb == "@long":
+WATCH = "--watch"
+#: How a job stands, on its file: a first byte that asks it to stop, then two copies of a
+#: fixed size, written in turn, so one cut off in the middle of a write leaves the other.
+_HEAD, _COPY = 16, 64_000
+#: How much of what it says is kept: how it began, and the latest.
+SAID_FIRST, SAID_LAST = 2_000, 9_000
+#: How long a start may be on its way before it is one that never happened.
+START_SECONDS = 20.0
+#: How long it says nothing on an open question before that is called one.
+ASKS_AFTER_SECONDS = 20.0
+#: How long what is stopped has to end by itself.
+STOP_SECONDS = 30.0
+WAIT_MOST = 25.0
+_CONTROL = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_ASKS = re.compile(r"\[y(?:es)?/n(?:o)?\]|\(y(?:es)?/n(?:o)?\b[^)]*\)|\(y/i/n/o/d/z\)|\bpress\b.{0,40}\b(?:enter|return|key)\b"
+                   r"|\b(?:password|passphrase|passcode|passwort)\b[^\n]{0,60}:\s*\Z", re.I)
+_OPEN = re.compile(r"\?\s*\Z|\b(?:enter|type|select|choose|choice|input|continue|confirm|answer)\b[^\n]{0,80}[:>]\s*\Z", re.I)
+
+
+class _Said:
+    """What a job says, as it says it: the first lines and the latest, a line that is drawn
+    over again kept as it is now, and no more than that however much there is."""
+
+    def __init__(self) -> None:
+        self.first: List[str] = []
+        self.last: List[str] = []
+        self.line, self.left_out = "", 0
+        self._first = self._last = 0
+        self.count, self.at = 0, time.monotonic()
+        self._lock = threading.Lock()
+
+    def add(self, data: bytes) -> None:
+        text = _CONTROL.sub("", data.decode("utf-8", "replace").replace("\r\n", "\n"))
+        with self._lock:
+            self.count, self.at = self.count + 1, time.monotonic()
+            *whole, rest = (self.line + text).split("\n")
+            for line in whole:
+                self._keep(self._over(line)[-SAID_LAST:])
+            self.line = self._over(rest)[-SAID_LAST:]
+
+    @staticmethod
+    def _over(line: str) -> str:
+        """A progress bar writes a line, goes back, and writes it again."""
+        body, back = line.rstrip("\r"), line.endswith("\r")
+        return body.rpartition("\r")[2] + ("\r" if back else "")
+
+    def _keep(self, line: str) -> None:
+        line = line.rstrip("\r")
+        if not self.last and not self.left_out and self._first + len(line) < SAID_FIRST:
+            self.first.append(line)
+            self._first += len(line) + 1
+            return
+        self.last.append(line)
+        self._last += len(line) + 1
+        while self._last > SAID_LAST and len(self.last) > 1:
+            gone = self.last.pop(0)
+            self._last -= len(gone) + 1
+            self.left_out += len(gone) + 1
+
+    def text(self) -> str:
+        with self._lock:
+            more = [f"… [{self.left_out} characters left out]"] if self.left_out else []
+            return "\n".join([*self.first, *more, *self.last, self.line.rstrip("\r")])
+
+    def question(self, *, over: bool = False) -> str:
+        """The question it stands at, or "": a line left open that asks something. `over`:
+        it has ended, so the last thing it said is looked at whether left open or not."""
+        with self._lock:
+            open_ = self.line.strip()
+            last = open_ or next((ln.strip() for ln in reversed(self.last or self.first) if ln.strip()), "")
+        if not last or "%" in last or not (_ASKS.search(last) or (open_ or over) and _OPEN.search(last)):
+            return ""
+        return last[-300:]
+
+
+class _Taken(Exception):
+    """A job by that name is here, or was said never to be."""
+
+
+class _Sheet:
+    """The file that says how one job stands."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    @classmethod
+    def new(cls, key: str, state: Dict[str, Any]) -> "_Sheet":
+        """Take its name and all the room it will ever need, now. Where the home folder is
+        full, in memory: a full disk is what a job may be there to clear."""
+        why: OSError = OSError("no folder")
+        for folder in _job_folders():
+            if cls.find(key):
+                raise _Taken()
+            path, made = folder / f"{key}.job", cls(folder / f"{key}.{os.urandom(4).hex()}.new")
+            try:        # whole before it has its name, so nobody ever reads half of one
+                with open(made.path, "xb") as f:
+                    f.write(b"\0" * (_HEAD + 2 * _COPY))
+                    f.flush()
+                    os.fsync(f.fileno())
+                if not made.write({**state, "n": 1}, sure=True):
+                    raise OSError("could not write")
+                os.link(made.path, path)
+            except FileExistsError:
+                raise _Taken() from None
+            except OSError as e:
+                why = e
+                continue
+            finally:
+                made.path.unlink(missing_ok=True)
+            first = cls.find(key)
+            if first and first.path != path:        # given up this very moment, in the other folder
+                path.unlink(missing_ok=True)
+                raise _Taken()
+            return cls(path)
+        raise why
+
+    @classmethod
+    def find(cls, key: str) -> Optional["_Sheet"]:
+        return next((cls(f / f"{key}.job") for f in _job_folders() if (f / f"{key}.job").exists()), None)
+
+    def read(self) -> Optional[Dict[str, Any]]:
+        """Its latest whole copy; None for a name that was given up (`@never`). One that
+        can't be read is an OSError: how it stands is not known then."""
+        for _ in range(3):
+            raw = self.path.read_bytes()
+            if len(raw) < _HEAD:
+                return {"state": "cleared"} if raw else None
+            both = []
+            for at in (_HEAD, _HEAD + _COPY):
+                size, body = raw[at:at + 8], raw[at + 72:at + _COPY]
+                if size.isdigit() and hashlib.sha256(body[:int(size)]).hexdigest().encode() == raw[at + 8:at + 72]:
+                    both.append(json.loads(body[:int(size)]))
+            if both:
+                return max(both, key=lambda s: s["n"])
+            time.sleep(0.02)        # caught between two writes
+        raise OSError("no whole copy")
+
+    def write(self, state: Dict[str, Any], *, sure: bool = False) -> bool:
+        """In the room it has already, over the older copy. Whether it is there."""
+        body = json.dumps(state, ensure_ascii=False).encode("utf-8", "replace")
+        while len(body) > _COPY - 72:
+            state = {**state, "output": str(state.get("output"))[-len(str(state.get("output"))) // 2:]}
+            body = json.dumps(state, ensure_ascii=False).encode("utf-8", "replace")
+        whole = f"{len(body):08d}{hashlib.sha256(body).hexdigest()}".encode() + body
         try:
-            ask = json.loads(rest)
-            key, do = str(ask["id"]), str(ask["do"]).strip()
-            minutes = min(max(int(ask.get("minutes") or 60), LONG_MINUTES[0]), LONG_MINUTES[1])
-        except (ValueError, KeyError, TypeError):
-            return _refused("That is not a long job.")
-        if not _GUARD_ID.match(key) or not do or do.startswith("@"):
-            return _refused("That is not a long job.")
-        verdict = guard.check(do)       # said now, and asked again where it runs
-        if not verdict.allowed:
-            return {"allowed": False, "error": verdict.reason, "rule": verdict.rule}
-        if detach and _ends_with_us():
-            return _refused(ENDS_WITH_US.replace("keep a timer that puts a change back", "finish a long job"))
+            with open(self.path, "r+b") as f:
+                f.seek(_HEAD + (int(state["n"]) % 2) * _COPY)
+                f.write(whole)
+                f.flush()
+                if sure:
+                    os.fsync(f.fileno())
+        except OSError:
+            return False
+        return True
+
+    def ask_to_stop(self) -> None:
+        if (self.read() or {}).get("state") in ("starting", "running"):     # a name alone stays what it is
+            with open(self.path, "r+b") as f:
+                f.write(b"\1")
+
+    def asked_to_stop(self) -> bool:
         try:
-            folder = _guard_dir()
-            _tidy(folder)
-            if any(folder.glob(f"{key}.*")):
-                return _refused("That job was started here already.")
-            with open(os.open(folder / f"{key}.running", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-                json.dump({"since": time.time(), "until": time.time() + minutes * 60, "boot": _boot()}, f)
-            _leave_running(lambda: _to_its_end(folder, key, do, minutes * 60, execute), detach)
-        except OSError as e:
-            return _refused(f"This host could not start it as a job of its own ({e.__class__.__name__}), so nothing was run.")
-        return _answer(0, "Started.", long="running")
-    key = rest.strip()
-    if not _GUARD_ID.match(key):
+            with open(self.path, "rb") as f:
+                return f.read(1) == b"\1"
+        except OSError:
+            return False
+
+    def clear(self) -> None:
+        """Keep the name, so no late start can take it, and nothing it said."""
+        os.truncate(self.path, 1)
+
+
+def _job_folders() -> List[Path]:
+    """Where jobs are written down: this account's own folder, then one in memory."""
+    out = []
+    try:
+        out.append(_guard_dir())
+    except OSError:
+        pass        # a home that can't be written to: memory is left
+    shm = Path("/dev/shm")
+    if hasattr(os, "getuid") and shm.is_dir():
+        mine = shm / f"pantheon-jobs-{os.getuid()}"
+        try:
+            mine.mkdir(mode=0o700, exist_ok=True)
+            is_ = mine.lstat()
+            if stat.S_ISDIR(is_.st_mode) and is_.st_uid == os.getuid() and not is_.st_mode & 0o077:
+                out.append(mine)    # anyone may make a folder there, so only one that is ours alone
+        except OSError:
+            pass
+    return out
+
+
+def _payload(text: str) -> Dict[str, Any]:
+    """`@long`'s own words: plain JSON, or the same in base64, which is how Pantheon sends
+    it. A gate from before jobs gives the whole line to its shell, and a shell runs what
+    stands in `$(...)` inside the quotes of JSON."""
+    text = text.strip()
+    return json.loads(text if text.startswith("{") else base64.b64decode(text, validate=True))
+
+
+def _seconds(said: object) -> float:
+    wait = float(said)      # type: ignore[arg-type]
+    return min(wait, WAIT_MOST) if wait > 0 else 0.0        # what is no number at all is not above 0
+
+
+def _start_job(rest: str, prepare: Callable[[str], Dict[str, Any]], *, detach: bool) -> Dict[str, Any]:
+    try:
+        ask = _payload(rest)
+        key, do = str(ask["id"]), str(ask["do"]).strip()
+        wait = _seconds(ask.get("wait") or 0)
+    except (ValueError, KeyError, TypeError):
         return _refused("That is not a long job.")
-    folder = _guard_dir()
+    if not _GUARD_ID.match(key) or not do or do.startswith("@"):
+        return _refused("That is not a long job.")
+    verdict = guard.check(do)
+    if not verdict.allowed:
+        return {"allowed": False, "error": verdict.reason, "rule": verdict.rule}
+    if detach and _ends_with_us():
+        return _refused(ENDS_WITH_US.replace("keep a timer that puts a change back", "finish a job by itself"))
+    how = prepare(do)
+    if how.get("allowed") is False:
+        return how
+    sheet = None
     try:
-        return {**json.loads((folder / f"{key}.ended").read_text()), "long": "ended"}
-    except (OSError, ValueError):
-        pass        # not ended, or never here: the next question says which
+        for folder in _job_folders():
+            _tidy(folder)
+        sheet = _Sheet.new(key, {"state": "starting", "at": time.monotonic(), "since": time.time(), "boot": _boot(), "seq": 0, "output": ""})
+        _leave_watcher(json.dumps({"path": str(sheet.path), **how}).encode())
+    except _Taken:
+        return _refused("That job was started here already.")
+    except OSError as e:
+        if sheet:
+            sheet.path.unlink(missing_ok=True)
+        return _refused(f"This host could not start it as a job of its own ({e.__class__.__name__}: {e.strerror or e}), so nothing was run.")
+    return _how_it_stands(sheet, wait, None)
+
+
+def _leave_watcher(spec: bytes) -> None:
+    """A second process of this file, which outlives this one, the connection and a restart
+    of whatever runs this. What it is to run goes in by its input, and is on no disk."""
+    here = Path(__file__).resolve()
+    env, words = dict(os.environ), [str(here)]
+    if __name__.startswith("netagent") or __package__ == "netagent":
+        words = ["-m", "netagent.change"]
+        env["PYTHONPATH"] = str(here.parent.parent)
+    more: Dict[str, Any] = {"start_new_session": True}
+    if os.name == "nt":
+        more = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    proc = subprocess.Popen([sys.executable, *words, WATCH], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, env=env, cwd=os.path.abspath(os.sep), **more)
     try:
-        ask = json.loads((folder / f"{key}.running").read_text())
-    except (OSError, ValueError):
-        return _answer(1, "No job by that name was started here.", long="unknown")
-    if time.time() > float(ask["until"]) + 60 or ask.get("boot") != _boot() or ask.get("pid") and not _alive(int(ask["pid"]), ask.get("born")):
-        try:        # it may have ended between the two looks
-            return {**json.loads((folder / f"{key}.ended").read_text()), "long": "ended"}
-        except (OSError, ValueError):
-            pass    # it left no ending: said below
-        return _answer(1, "It was cut off, by a restart or by hand, and how far it got is not known.", long="lost")
-    return _answer(0, f"Running for {int(time.time() - float(ask['since']))} seconds.", long="running")
+        proc.stdin.write(spec)
+        proc.stdin.close()
+    except OSError:
+        pass        # it ended before it read: the sheet says that nothing was started
+    threading.Thread(target=proc.wait, daemon=True).start()     # where this process stays, so none is left a zombie
+
+
+def _watch(spec: bytes) -> int:
+    """The process that stays with one job: runs it, keeps what it says, writes down how it
+    stands, ends it when asked to, and has no time limit of its own. What ends everything
+    on the machine asks it to end too; it stays to write down how the job ended."""
+    ask = json.loads(spec)
+    sheet = _Sheet(Path(ask["path"]))
+    try:
+        state = sheet.read()
+    except OSError:
+        return 1
+    if not state or state["state"] != "starting" or time.monotonic() - float(state["at"]) > START_SECONDS:
+        return 1        # said to have never started by now, so it must not
+    said, me = _Said(), os.getpid()
+    state.update(state="running", pid=me, born=_born(me))
+
+    def note(sure: bool = False, **more: object) -> bool:
+        state.update(more)
+        state["n"] = int(state["n"]) + 1
+        return sheet.write(state, sure=sure)
+    if not note(sure=True):
+        return 1
+    try:
+        more = {} if os.name == "nt" else {"start_new_session": True}
+        proc = subprocess.Popen(ask["argv"], cwd=ask.get("cwd"), env=ask["env"], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **more)
+    except (OSError, ValueError) as e:
+        return _write_end(note, exit_code=127, output=f"could not start: {e}")
+    note(job_pid=proc.pid, job_born=_born(proc.pid))
+
+    def listen() -> None:
+        while True:
+            data = os.read(proc.stdout.fileno(), 65536)
+            if not data:
+                return
+            said.add(data)
+    ears = threading.Thread(target=listen, daemon=True)
+    ears.start()
+    ending: Optional[_Ending] = None
+    seen, wrote, looked, worked, pause = 0, time.monotonic(), 0.0, None, 0.02
+    while True:
+        gone = proc.poll() is not None
+        if gone and (ending.over() if ending else proc.returncode >= 0 or _born(proc.pid) or not _tree([proc.pid], itself=False)):
+            break           # one ended from outside is not over while what it was doing goes on
+        now = time.monotonic()
+        if ending is None and sheet.asked_to_stop():
+            ending = _Ending(proc, str(state.get("job_born") or ""))
+            note(stopping=True, seq=int(state["seq"]) + 1)
+        elif ending is not None and ending.go_on() and not state.get("cant_stop"):
+            note(cant_stop=True, seq=int(state["seq"]) + 1)
+        asks = state.get("asks") or ""
+        if now - looked >= 5.0:
+            looked = now
+            used = _work(proc.pid)
+            asks = said.question() if now - said.at >= ASKS_AFTER_SECONDS and used == worked else ""
+            worked = used
+        if said.count != seen and now - wrote >= 1.0 or asks != (state.get("asks") or "") or now - wrote >= 60:
+            seen, wrote = said.count, now
+            note(output=said.text(), quiet_since=said.at, asks=asks, seq=int(state["seq"]) + 1)
+        time.sleep(pause)
+        pause = min(pause * 1.3, 0.5)
+    ears.join(3.0)          # what it left running keeps its output open, and is not waited for
+    code = proc.returncode
+    return _write_end(note, ran_for=int(time.monotonic() - float(state["at"])), output=said.text(), exit_code=code if code >= 0 else 128 - code, signal=-code if code < 0 else 0,
+                      asks=said.question(over=True) if code else "", stopped=ending is not None)
+
+
+def _write_end(note: Callable[..., bool], **end: object) -> int:
+    """How it ended, on the disk for sure. Tried until it is: it is the one thing nobody
+    else can say."""
+    until, pause = time.monotonic() + 7 * 86400, 0.2
+    while not note(sure=True, state="ended", **end) and time.monotonic() < until:
+        time.sleep(pause)
+        pause = min(pause * 2, 60.0)
+    return 0
+
+
+class _Ending:
+    """Stopping a job: it and all it started are asked to end, and what has not after
+    `STOP_SECONDS` is ended. `sudo` passes the asking on; the rest of what runs as root is
+    ended through `sudo` where this account may do that."""
+
+    def __init__(self, proc: "subprocess.Popen[bytes]", born: str = "") -> None:
+        self.proc, self.since, self.forced = proc, time.monotonic(), 0.0
+        self.known: Dict[int, str] = {proc.pid: born}
+        self._look()
+        self._send(signal.SIGTERM)
+
+    def _look(self) -> None:
+        for pid in _tree([p for p, born in self.known.items() if _born(p) in ("", born)]):      # not a number given again
+            self.known.setdefault(pid, _born(pid))
+
+    def _left(self) -> List[int]:
+        return [p for p, born in self.known.items() if p != self.proc.pid and _alive(p, born)]
+
+    def over(self) -> bool:
+        self._look()
+        return not self._left()
+
+    def _send(self, sig: int) -> None:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.proc.pid)], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+            return
+        no = []
+        for pid in ([self.proc.pid] if self.proc.poll() is None else []) + self._left():
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                continue
+            except PermissionError:
+                no.append(str(pid))
+        if no:
+            try:
+                subprocess.run(["sudo", "-n", "kill", f"-{int(sig)}", *no], capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
+            except (OSError, subprocess.TimeoutExpired):
+                pass        # it may not: `go_on` says what is left
+
+    def go_on(self) -> bool:
+        """Once more round. Whether something is left that this account can't end."""
+        self._look()
+        now = time.monotonic()
+        if now - self.since < STOP_SECONDS:
+            return False
+        if now - self.forced >= 5.0 and self.forced <= self.since + STOP_SECONDS + 30:
+            self.forced = now
+            self._send(getattr(signal, "SIGKILL", signal.SIGTERM))
+            return False
+        return now - self.since > STOP_SECONDS + 15
+
+
+def _processes() -> Iterator[Tuple[int, int, int, int]]:
+    """Every process: its number, its parent's, the first of its session (or of its group,
+    where a machine tells no more), and the time it has worked."""
+    if Path("/proc/self/stat").exists():
+        for one in Path("/proc").iterdir():
+            if one.name.isdigit():
+                try:
+                    has = (one / "stat").read_text(errors="replace").rpartition(")")[2].split()
+                    if has[0] != "Z":
+                        yield int(one.name), int(has[1]), int(has[3]), int(has[11]) + int(has[12])
+                except (OSError, IndexError, ValueError):
+                    continue        # ended while it was looked at
+        return
+    if os.name == "nt":
+        return
+    try:
+        said = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid="], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    for line in said.splitlines():
+        has = line.split()
+        if len(has) == 3 and all(t.isdigit() for t in has):
+            yield int(has[0]), int(has[1]), int(has[2]), 0
+
+
+def _tree(roots: Sequence[int], *, itself: bool = True) -> Set[int]:
+    """`roots` and all they started: what hangs on them, and what was let go in the
+    background and is still in the session one of them began."""
+    under: Dict[int, List[int]] = {}
+    for pid, parent, first, _ in _processes():
+        under.setdefault(parent, []).append(pid)
+        if first not in (0, pid, parent):
+            under.setdefault(first, []).append(pid)
+    out, todo = set(), list(roots)
+    while todo:
+        pid = todo.pop()
+        if pid not in out:
+            out.add(pid)
+            todo += under.get(pid, [])
+    return out if itself else out - set(roots)
+
+
+def _work(root: int) -> int:
+    """The time a job and all it started have worked: one that waits for an answer works none."""
+    mine = _tree([root])
+    return sum(work for pid, _, _, work in _processes() if pid in mine)
+
+
+def _about_job(verb: str, words: List[str]) -> Dict[str, Any]:
+    if not words or not all(_GUARD_ID.match(w) for w in (words if verb == "@done" else words[:1])):
+        return _refused("That is not a long job.")
+    if verb == "@done":
+        for key in words:
+            sheet = _Sheet.find(key)
+            try:
+                if sheet and (sheet.read() or {}).get("state") == "ended":
+                    sheet.clear()
+            except OSError:
+                continue        # it goes with its week
+        return _answer(0, "Cleared.", long="cleared", v=2)
+    key = words[0]
+    sheet = _Sheet.find(key)
+    if sheet is None:
+        if verb not in ("@never", "@stop"):      # a stop that comes before the start keeps it from starting
+            return _answer(1, "No job by that name was started here.", long="unknown", v=2, boot=_boot())
+        for folder in _job_folders():
+            given_up = folder / f"{key}.job"
+            try:
+                os.close(os.open(given_up, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                other = next((f / given_up.name for f in _job_folders() if f != folder and (f / given_up.name).exists()), None)
+                if other:       # it started this very moment, in the other folder
+                    given_up.unlink(missing_ok=True)
+                    break
+                return _answer(1, "It never started here, and won't.", long="never", v=2)
+            except FileExistsError:
+                break       # it started this very moment
+            except OSError:
+                continue
+        sheet = _Sheet.find(key)
+        if sheet is None:
+            return _answer(1, "No job by that name was started here.", long="unknown", v=2, boot=_boot())
+    if verb == "@stop":
+        try:
+            sheet.ask_to_stop()
+        except OSError as e:
+            return _answer(1, f"The stop could not be passed on here ({e}).", v=2)
+    try:
+        wait = _seconds(words[1]) if len(words) > 1 else 0.0
+        seen = int(words[2]) if len(words) > 2 else None
+    except ValueError:
+        return _refused("That is not a long job.")
+    return _how_it_stands(sheet, wait, seen)
+
+
+def _how_it_stands(sheet: _Sheet, wait: float, seen: Optional[int]) -> Dict[str, Any]:
+    """How a job stands: now, or once there is more to say than `seen`, `wait` at most."""
+    until, pause = time.monotonic() + wait, 0.03
+    while True:
+        try:
+            state = sheet.read()
+        except OSError as e:
+            return _answer(1, f"How it stands can't be read here now ({e}).", v=2)      # asked again: nothing is said of it
+        got = _stands(state)
+        if (got["long"] != "running" or seen is not None and state and int(state["seq"]) > seen
+                or time.monotonic() >= until):
+            return got
+        time.sleep(pause)
+        pause = min(pause * 1.5, 0.3)
+
+
+def _stands(state: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if state is None:
+        return _answer(1, "It never started here, and won't.", long="never", v=2)
+    if state["state"] == "cleared":
+        return _answer(1, "It ended here, and what was kept of it was cleared.", long="cleared", v=2)
+    more: Dict[str, Any] = {"v": 2, "output": state.get("output") or "", "asks": state.get("asks") or "",
+                               "ran_for": state.get("ran_for") or max(0, int(time.monotonic() - float(state["at"])))}
+    if state["state"] == "ended":
+        return {"allowed": True, "stderr": "", "exit_code": state.get("exit_code"), **more, "long": "ended",
+                "signal": state.get("signal") or 0, "stopped": bool(state.get("stopped"))}
+    restarted = state.get("boot") != _boot() or time.monotonic() < float(state["at"])
+    if state["state"] == "starting" and not restarted:
+        if time.monotonic() - float(state["at"]) > START_SECONDS + 5:
+            return _answer(1, "It could not be started here.", long="never", v=2)
+    elif restarted or not _alive(int(state["pid"]), state.get("born")):
+        if not restarted and state.get("job_pid") and _alive(int(state["job_pid"]), state.get("job_born")):
+            return {**_answer(0, ""), **more, "long": "running", "seq": state["seq"], "unwatched": True}
+        return {**_answer(1, ""), **more, "ran_for": 0, "long": "lost", "restarted": restarted}
+    quiet = time.monotonic() - float(state.get("quiet_since") or state["at"])
+    return {**_answer(0, ""), **more, "long": "running", "seq": state["seq"], "quiet": max(0, int(quiet)),
+            "stopping": bool(state.get("stopping")), "cant_stop": bool(state.get("cant_stop"))}
 
 
 def _boot() -> str:
@@ -290,38 +780,60 @@ def _boot() -> str:
 
 
 def _born(pid: int) -> str:
-    """When a process began, where the machine says: a number alone is given again after a restart."""
+    """When a process began, where the machine says: a number alone is given again."""
+    if os.name == "nt":
+        return _windows_process(pid)[1]
     try:
-        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19]
+        return Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2].split()[19]
     except (OSError, IndexError):
+        pass        # gone, or a machine without /proc
+    if Path("/proc/self/stat").exists():
+        return ""
+    try:
+        return subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=10,
+                              stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
         return ""
 
 
 def _alive(pid: int, born: object = "") -> bool:
-    if os.name == "nt":         # no question there: a signal of 0 is Ctrl+C. The job is a thread of this very process
-        return pid == os.getpid()
-    if born and _born(pid) != born:
-        return False
+    if os.name == "nt":         # a signal of 0 is Ctrl+C there
+        there, when = _windows_process(pid)
+        return there and (not born or when == born)
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2].split()
+        return state[0] != "Z" and (not born or state[19] == born)
+    except (OSError, IndexError):
+        pass        # gone, or a machine without /proc: asked the plain way
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except OSError:
-        return True         # there, and another account's
-    return True
+        pass            # there, and another account's
+    return not born or _born(pid) == born
 
 
-def _to_its_end(folder: Path, key: str, do: str, seconds: int, execute: Callable[..., Dict[str, object]]) -> None:
-    going = folder / f"{key}.running"
-    begun = folder / f"{key}.begun"
-    begun.write_text(json.dumps({**json.loads(going.read_text()), "pid": os.getpid(), "born": _born(os.getpid())}))
-    os.rename(begun, going)
-    result = execute(do, seconds)
-    done = folder / f"{key}.ending"
-    done.write_text(json.dumps(result))
-    os.chmod(done, 0o600)
-    os.rename(done, folder / f"{key}.ended")
-    going.unlink(missing_ok=True)
+def _windows_process(pid: int) -> Tuple[bool, str]:
+    """Whether a process is there, and when it began, as Windows says it."""
+    import ctypes       # Windows alone, and there from the start
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x1000, False, pid)     # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False, ""
+    try:
+        code, times = wintypes.DWORD(), [wintypes.FILETIME() for _ in range(4)]
+        kernel.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel.GetProcessTimes(handle, *(ctypes.byref(t) for t in times))
+        return code.value == 259, f"{times[0].dwHighDateTime}-{times[0].dwLowDateTime}"      # STILL_ACTIVE
+    finally:
+        kernel.CloseHandle(handle)
 
 
 ENDS_WITH_US = ("This host ends everything an account started when it signs out (KillUserProcesses in logind.conf), so it "
@@ -417,6 +929,11 @@ def _leave_running(work: Callable[[], None], detach: bool) -> None:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args == [WATCH]:         # this file's own second process: never a command that was sent
+        for name in ("SIGTERM", "SIGHUP", "SIGINT"):
+            if hasattr(signal, name):
+                signal.signal(getattr(signal, name), lambda *_: None)       # not SIG_IGN, which the job would inherit
+        return _watch(sys.stdin.buffer.read())
     command = " ".join(args) if args else os.environ.get("SSH_ORIGINAL_COMMAND", "")
     # A timer has to outlive this process, which ends with its answer.
     result = run(command, detach=True) if command.startswith("@") else run(command)

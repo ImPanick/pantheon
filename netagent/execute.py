@@ -160,16 +160,8 @@ def _ps_quote(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def run(command: str, *, policy: ExecPolicy, elevated: bool = False,
-        timeout: Optional[int] = None, cwd: Optional[str] = None,
-        ceiling: int = MAX_TIMEOUT) -> Dict[str, object]:
-    """Run it, or say precisely why not. Never raises.
-
-    The order of the checks is the design: **the guard runs before anything
-    else**, including before the enabled check, so that a refusal for a nuclear
-    command says so even on an agent where execution is switched off. An operator
-    turning exec on should not discover the boundary afterwards.
-    """
+def refusal(command: str, *, policy: ExecPolicy, elevated: bool = False) -> Optional[Dict[str, object]]:
+    """Why this agent will not run it, or None."""
     verdict = guard.check(command)
     if not verdict.allowed:
         logger.warning("refused (%s): %s", verdict.rule, verdict.normalised[:200])
@@ -190,8 +182,38 @@ def run(command: str, *, policy: ExecPolicy, elevated: bool = False,
                          f"The list is set where the agent was started and cannot "
                          f"be changed from Pantheon.",
                 "exit_code": None}
+    return None
 
-    limit = max(1, min(int(timeout or DEFAULT_TIMEOUT), ceiling))
+
+def prepared(command: str, *, policy: ExecPolicy, elevated: bool = False, cwd: Optional[str] = None) -> Dict[str, object]:
+    """`B3060`. What starts it as a job of its own (`netagent/change.py`), by the same
+    checks, folder and environment as `run`; or the refusal."""
+    no = refusal(command, policy=policy, elevated=elevated)
+    if no:
+        return no
+    if elevated and IS_WINDOWS:
+        return {"allowed": False, "refused_by": "not-elevatable", "exit_code": None,
+                "error": "A command that asks Windows for more rights can't run as a job of its own, since somebody has to say yes there."}
+    workdir = cwd or policy.cwd or str(Path.home())
+    if not os.path.isdir(workdir):
+        return {"allowed": False, "refused_by": "bad-cwd", "error": f"{workdir!r} is not a directory", "exit_code": None}
+    return {"argv": _elevated_argv(command, "") if elevated else _argv(command), "env": {**os.environ}, "cwd": workdir}
+
+
+def run(command: str, *, policy: ExecPolicy, elevated: bool = False,
+        timeout: Optional[int] = None, cwd: Optional[str] = None) -> Dict[str, object]:
+    """Run it, or say precisely why not. Never raises.
+
+    The order of the checks is the design: **the guard runs before anything
+    else**, including before the enabled check, so that a refusal for a nuclear
+    command says so even on an agent where execution is switched off. An operator
+    turning exec on should not discover the boundary afterwards.
+    """
+    no = refusal(command, policy=policy, elevated=elevated)
+    if no:
+        return no
+
+    limit = max(1, min(int(timeout or DEFAULT_TIMEOUT), MAX_TIMEOUT))
     workdir = cwd or policy.cwd or str(Path.home())
     if not os.path.isdir(workdir):
         return {"allowed": False, "refused_by": "bad-cwd",

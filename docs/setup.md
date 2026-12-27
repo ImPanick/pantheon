@@ -2421,9 +2421,24 @@ box before you press *Go*.
 is done and checked before the second is touched, and it stops at the first that fails, so a bad update reaches one machine
 and not forty. The card lists them all, with how far it got.
 
-**Jobs that take long.** An upgrade, a copy or a scrub can run for hours. The machine carries it on by itself, so closing
-the chat, pressing *Stop* or restarting Pantheon doesn't cut it off. Apollo waits for its end before the next step. If the
-plan was stopped meanwhile, the steps after it don't run, and *Put it back* waits until the job has ended.
+**Jobs that take long.** An upgrade, a backup, a disk move, a download: whatever you say yes to, the machine runs it to its
+own end, for as long as that takes. You see what it says as it goes, in the chat and on **Network**, and every job that runs
+now is listed at the top of **Settings → Host access**.
+
+| What happens in the middle | What Apollo does |
+|---|---|
+| The connection breaks, or the machine doesn't answer | The job goes on there. Pantheon keeps asking, and the plan goes on once it answers. |
+| Pantheon restarts or crashes | The job goes on there. Pantheon finds it again and carries on with the plan. After more than an hour away it only writes down how that step ended, tells you, and leaves the rest to you. |
+| The machine itself restarts | The step is said to be cut off, and how far it got to be unknown. |
+| It asks something, like *Continue? [y/N]* | Nobody can answer there. The question is shown, so you can stop it and ask for it in another way. |
+| You press **Stop** on the job | You are told first what that can leave behind. It gets half a minute to end by itself, and the way back waits until it really has. |
+| You press *Stop* in the chat | The plan stops, and the job goes on. You are told how it ended, and *Put it back* works from then on. |
+
+A job is never sent twice. Of what it says, the beginning and the latest part are kept, with passwords taken out as
+everywhere else. A machine set up before this keeps working as it did, which means that a job of more than five minutes is still cut
+off there. **Test** under Host access says so. Set it up again once: press the machine on **Network**, then *Set up again*, or run its
+setup script again. A machine with a runner or its own network agent needs the new `netagent` folder instead, and a restart
+of it.
 
 **What changed?** *"What changed on the file server this week?"* lists every plan and fix with the day, who approved it and
 how it ended. *Save the record* on a plan keeps it as a page: what was planned, what each step did, what proved it, and
@@ -2599,7 +2614,8 @@ reached by SSH instead.
 3. On the host, with this repository's `netagent` folder:
    `python3 -m netagent.runner --enroll pantheon-runner.txt`, delete the
    file, then keep `python3 -m netagent.runner` running (a systemd unit or
-   a scheduled task). `--hold` keeps it connected and refusing every
+   a scheduled task). In a systemd unit write `KillMode=process`, so that a
+   restart of the runner leaves a job of a plan to run to its end. `--hold` keeps it connected and refusing every
    question.
 
 **Tailscale SSH.** For hosts already on your tailnet: Pantheon joins it as

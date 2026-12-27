@@ -205,6 +205,32 @@ def setup_host_routes() -> APIRouter:
         return Response(body, media_type="application/octet-stream",
                         headers={"Cache-Control": "no-store"})
 
+    # ── jobs (`B3063`) ─────────────────────────────────────────────────────
+
+    @router.get("/jobs")
+    async def host_jobs_going(request: Request):
+        """What runs now on the hosts this person may change, as far as it is."""
+        from src import host_jobs as J
+        person, admin = await _person(request)
+        return {"jobs": await asyncio.to_thread(J.going, person, admin)}
+
+    @router.post("/jobs/{job_id}/stop")
+    async def stop_host_job(job_id: str, request: Request):
+        """A person ends a job on a host. Without `sure`, what that can leave behind."""
+        from src import host_jobs as J
+        from src.auth_helpers import request_is_a_person
+        person, admin = await _person(request)
+        if not request_is_a_person(request):
+            raise HTTPException(403, "Only a person stops a job on a host.")
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        try:
+            return {"job": await J.stop(person, admin, job_id, sure=isinstance(body, dict) and body.get("sure") is True)}
+        except J.JobRefused as no:
+            raise HTTPException(no.status, no.sentence)
+
     # ── the outbound runner (`B2667`) ──────────────────────────────────────
 
     @router.get("/runner")
@@ -399,7 +425,11 @@ def setup_host_routes() -> APIRouter:
         if result.get("error"):
             return {"ok": False, "sentence": f"“{host['name']}” did not answer: {result['error']}"}
         count = len(result.get("verbs") or [])
-        return {"ok": True, "sentence": f"“{host['name']}” answers {count} diagnose questions.",
+        from src import host_jobs as J
+        sentence = f"“{host['name']}” answers {count} diagnose questions."
+        if await asyncio.to_thread(H.may_change, host, person, admin=admin) and await J.older(host):     # `B3061`
+            sentence += f" It cuts off a job that takes longer than a few minutes. {J.renew(host)}"
+        return {"ok": True, "sentence": sentence,
                 "verbs": result.get("verbs") or []}
 
     @router.get("/{host_id}/history")

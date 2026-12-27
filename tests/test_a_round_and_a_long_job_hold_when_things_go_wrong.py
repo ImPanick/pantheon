@@ -187,15 +187,19 @@ async def main():
 
 def test_nothing_is_put_back_under_a_job_that_still_runs():
     out = _walk(r'''
+import base64
 lines, job = [], {"now": "running"}
 
 async def sent(host, line, *, root):
     lines.append(line)
+    base = {"allowed": True, "exit_code": 0, "v": 2, "seq": 1}
     if line.startswith("@long"):
-        return {"allowed": True, "exit_code": 0, "output": "Started.", "long": "running"}
+        do = json.loads(base64.b64decode(line[6:]))["do"]
+        lines.append(do)
+        return {**base, "output": "", "long": "running"} if "rsync" in do else {**base, "output": "ok", "long": "ended"}
     if line.startswith("@ended"):
-        return ({"allowed": True, "exit_code": 0, "output": "copied", "stderr": "", "long": "ended"} if job["now"] == "ended" else
-                {"error": "gone", "exit_code": 255} if job["now"] == "silent" else {"allowed": True, "exit_code": 0, "output": "Running", "long": "running"})
+        return ({**base, "output": "copied", "stderr": "", "long": "ended"} if job["now"] == "ended" else
+                {"error": "gone", "exit_code": 255} if job["now"] == "silent" else {**base, "output": "copying", "long": "running"})
     return {"allowed": True, "exit_code": 0, "output": "ok"}
 
 async def main():

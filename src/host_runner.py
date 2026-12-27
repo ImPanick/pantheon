@@ -340,11 +340,18 @@ def _shape(answer: Any) -> Dict[str, Any]:
     return answer
 
 
-async def run_change(host: Dict[str, Any], command: str) -> Dict[str, Any]:
+def _forget(job_id: str) -> None:
+    from core.database import HostJob
+    with _db() as db:
+        db.query(HostJob).filter(HostJob.id == job_id).delete(synchronize_session=False)
+        db.commit()
+
+
+async def run_change(host: Dict[str, Any], command: str, *, timeout: float = CHANGE_SECONDS) -> Dict[str, Any]:
     """`B2672`. One approved change, run by `host`'s runner through its change
     gate (`netagent/change.py`), which it answers only when started with
     `--allow-change`. Never raises."""
-    return await run(host, "", command, tier="change", timeout=CHANGE_SECONDS)
+    return await run(host, "", command, tier="change", timeout=timeout)
 
 
 async def run(host: Dict[str, Any], verb: str, arg: str = "", *,
@@ -361,6 +368,8 @@ async def run(host: Dict[str, Any], verb: str, arg: str = "", *,
         while time.monotonic() < deadline:
             answer = await asyncio.to_thread(_result, job_id)
             if answer is not None:
+                if tier == "change" and arg.startswith("@"):     # `B3060`: a question about a job, asked for as long as it runs
+                    await asyncio.to_thread(_forget, job_id)
                 return _shape(answer)
             await asyncio.sleep(0.25)
     except asyncio.CancelledError:
