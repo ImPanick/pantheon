@@ -127,7 +127,7 @@ def _edit_in_place(existing, ev: dict) -> str:
     """Change in the server's copy what changed here, and nothing else. Gives
     what went wrong, or "".
 
-    `B2943`. The copy was replaced by one built from the ten things Pantheon
+    `B2953`. The copy was replaced by one built from the ten things Pantheon
     keeps, so a new title took the guests, the organizer, the alarms, the time
     zone and the moved occurrences with it, for everyone who had the event. The
     server is told which copy was edited: one that changed meanwhile is read and
@@ -173,7 +173,7 @@ def push_event(calendars, local_cal_id: str, ev: dict, *, delete: bool = False,
         return {"ok": False, "error": "remote calendar not found"}
     remote_url = str(getattr(remote, "url", "") or "")
 
-    # `B2943`. "It isn't there" and "the server did not say" are two answers. On
+    # `B2953`. "It isn't there" and "the server did not say" are two answers. On
     # the second a delete was called done and an edit was written as a new event,
     # over whatever the server had under that name.
     from caldav.lib.error import NotFoundError

@@ -679,7 +679,7 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
                     ev.dtend = _ensure_positive_duration(ev.dtstart, ev.dtend, True)
                 else:
                     ev.dtend, _eu = _parse_event_dt(args["dtend"])
-            # `B2943`: an edit made on one occurrence gives that one's times.
+            # `B2953`: an edit made on one occurrence gives that one's times.
             starts, ends = times_for_the_series(
                 before, uid, ev.dtstart if ev.dtstart != before.dtstart else None,
                 ev.dtend if ev.dtend != before.dtend else None, _eff_all_day)

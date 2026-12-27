@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2943`. A repeating event opened from one of its later days keeps its first ones.
+"""`B2953`. A repeating event opened from one of its later days keeps its first ones.
 
 The event form and a drag name the occurrence they were made on and send that
 occurrence's times. They were stored as the series' own, so a new title saved

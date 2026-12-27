@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2944`. An airgapped space's edge holds for its chats, not only for Apollo's lines.
+"""`B2954`. An airgapped space's edge holds for its chats, not only for Apollo's lines.
 
 *An airgapped space shares nothing in or out* is asked here of the rest of
 Pantheon as well: a turn's memory pass, the skills it learns, the person's

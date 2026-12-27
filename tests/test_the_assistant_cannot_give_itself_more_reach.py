@@ -377,7 +377,7 @@ def _gate_before_p7_02(context, tool_name, content):
         return True, None
     tainted = context.external_untrusted_context_seen
     capabilities = capabilities_for_action(tool_name, content)
-    # `B2942`: on the default rung a clean run asks before it deletes, and only then.
+    # `B2952`: on the default rung a clean run asks before it deletes, and only then.
     deleting = not tainted and context.rung not in _ASKING_RUNGS
     if deleting and (not capabilities.known or tool_name == "host_shell"):
         return True, None

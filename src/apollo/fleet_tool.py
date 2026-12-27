@@ -101,7 +101,7 @@ def _do(db, owner: str, task, agent_id: Optional[str], args: Dict[str, Any]) -> 
     if action == "propose_agent":
         from src.apollo import gaps as G, spaces as S
         if S.edge_of(S._all(db, owner), task.space_id):
-            # `B2944`: the need and the reason would go to an admin and a builder outside.
+            # `B2954`: the need and the reason would go to an admin and a builder outside.
             return _out("This goal is in an airgapped space, so what it needs isn't told outside it. "
                         "Carry on with an agent that is already there, or lead one for this goal."), []
         row, made = G.propose(db, owner, need=args.get("need"), why=args.get("why"), task=task, from_agent=me)

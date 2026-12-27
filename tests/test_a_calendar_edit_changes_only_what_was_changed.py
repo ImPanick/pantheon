@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2943`. An edit to a synced event is made in the server's own copy of it.
+"""`B2953`. An edit to a synced event is made in the server's own copy of it.
 
 The copy was replaced by one built from the ten things Pantheon keeps, so
 everything else in it went: guests, organizer, alarms, time zone, occurrences

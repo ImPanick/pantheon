@@ -2064,7 +2064,7 @@ class McpManager:
         return False
 
     def declared_destructive(self, qualified_name: Any) -> bool:
-        """`B2942`. Whether a connected tool's own server says it deletes or
+        """`B2952`. Whether a connected tool's own server says it deletes or
         overwrites (`destructiveHint: true`) and the operator hasn't said it
         only reads. Said by nobody, it is a guess and not made here."""
         parts = split_mcp_tool_name(qualified_name)

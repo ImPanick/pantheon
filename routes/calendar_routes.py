@@ -1326,7 +1326,7 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
                     ev.location = data.location
                 starts, _s_utc = _parse_dt_pair(data.dtstart) if data.dtstart is not None else (None, False)
                 ends, _e_utc = _parse_dt_pair(data.dtend) if data.dtend is not None else (None, False)
-                # `B2943`: an edit made on one occurrence gives that one's times.
+                # `B2953`: an edit made on one occurrence gives that one's times.
                 starts, ends = times_for_the_series(ev, uid, starts, ends, data.all_day)
                 # The form sends the rule with every save; the one it had is no new one.
                 new_rule = data.rrule is not None and data.rrule != (ev.rrule or "")

@@ -45,7 +45,7 @@ def _gate_before_p7_03(context, tool_name, content=None):
         return True, None
     capabilities = capabilities_for_action(tool_name, content)
     if not context.external_untrusted_context_seen:
-        # `B2942` is the one thing the default rung gained since: what deletes
+        # `B2952` is the one thing the default rung gained since: what deletes
         # or overwrites asks here too, and nothing else does. The server's shell
         # is registered so whatever it runs, and none of this sweep's commands do.
         if (not capabilities.known or ToolEffect.DESTRUCTIVE not in capabilities.effects

@@ -92,7 +92,7 @@ def refusal(chat, db=None) -> Optional[str]:
 
 
 def _in_an_airgapped_space(db, chat) -> bool:
-    """`B2944`. An airgapped Apollo space is its owner's alone."""
+    """`B2954`. An airgapped Apollo space is its owner's alone."""
     from src.apollo.spaces import edge_of_chat
     return edge_of_chat(db, getattr(chat, "owner", None), getattr(chat, "id", None)) is not None
 

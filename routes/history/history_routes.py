@@ -557,7 +557,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
         return parse_set(row[0]) if row and row[0] else []
 
     def _keep_the_space_of(source_id: str, fork_id: str, owner) -> None:
-        """`B2944`. A fork of a chat in an Apollo space is in that space: a copy
+        """`B2954`. A fork of a chat in an Apollo space is in that space: a copy
         outside an airgap would be a way out. Off the event loop."""
         from src.apollo.spaces import keep_chat_in, space_of_chat
         db = SessionLocal()

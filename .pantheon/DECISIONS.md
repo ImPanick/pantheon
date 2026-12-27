@@ -5104,7 +5104,7 @@ NX-OS and anything that only talks like a Cisco have no timer. The card says so,
 
 ## D-2026-12-26-08 — What deletes or overwrites asks, whatever the chat has read
 
-*Rows `B2940` to `B2945`. The owner, 2026-12-26: "What this list ultimately gives up front is refinement."*
+*Rows `B2950` to `B2955`. The owner, 2026-12-26: "What this list ultimately gives up front is refinement."*
 
 **Decided:**
 
@@ -5124,4 +5124,4 @@ NX-OS and anything that only talks like a Cisco have no timer. The card says so,
 
 ### What stays
 
-Clearing scratch files asks in Manual too, unless the chat is told to allow it. A backup made before `B2945` holds the chats' rows as they were then. A package upgrade and a disk that grows are not called destructive, as `B2924` has it: they remove nothing, though neither has an opposite.
+Clearing scratch files asks in Manual too, unless the chat is told to allow it. A backup made before `B2955` holds the chats' rows as they were then. A package upgrade and a disk that grows are not called destructive, as `B2924` has it: they remove nothing, though neither has an opposite.

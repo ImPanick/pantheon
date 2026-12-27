@@ -87,7 +87,7 @@ class TurnPolicy:
       log_user_text          the person's words and a tool's arguments may be
                              written to the server log
       other_spaces           the turn may reach what is outside its own Apollo
-                             space (`B2944`; off inside an airgap)
+                             space (`B2954`; off inside an airgap)
     """
 
     keeps_history: bool = True
@@ -127,7 +127,7 @@ KEPT_APART = TurnPolicy(
     tts_cache=False, vision_cache=False, cross_chat_tools=False,
     external_side_effects=True, log_user_text=False,
 )
-#: `B2944`. A chat inside an airgapped Apollo space: "shares nothing in or
+#: `B2954`. A chat inside an airgapped Apollo space: "shares nothing in or
 #: out". It is kept like any chat and keeps Apollo's own tool, whose lines
 #: have a store of their own there (`src/apollo/knows.py`); what the person's
 #: other chats teach and learn does not cross its edge.
@@ -197,7 +197,7 @@ def session_policy(sess) -> TurnPolicy:
 
 
 def inside_an_airgap(session_id, owner) -> bool:
-    """`B2944`. Whether a chat is inside an airgapped Apollo space. A read that
+    """`B2954`. Whether a chat is inside an airgapped Apollo space. A read that
     fails is answered yes, which only ever withholds."""
     if not session_id or not owner:
         return False

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2943`. The event form, opened and saved in the real app, in a zone whose clock changes.
+"""`B2953`. The event form, opened and saved in the real app, in a zone whose clock changes.
 
 What a person did not touch is not sent: a new title says nothing of the time,
 the zone or the repeat rule. What they did touch is sent with the offset of

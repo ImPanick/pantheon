@@ -28,7 +28,7 @@ class FakeEvent:
     def __init__(self, url="https://p69-caldav.icloud.com/123/calendars/home/evt-1.ics"):
         self.url = url
         self.etag = '"abc123"'
-        # Another app's copy, as `caldav` hands it over (`B2943`: it is edited).
+        # Another app's copy, as `caldav` hands it over (`B2953`: it is edited).
         self.data = build_event_ical(_ev())
         self.raw_data = self.data.encode()
         self.saved = False

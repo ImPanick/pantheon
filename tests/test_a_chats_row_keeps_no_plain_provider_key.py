@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2945`. The provider key a chat is sent with is sealed in the chat's row.
+"""`B2955`. The provider key a chat is sent with is sealed in the chat's row.
 
 `COMPLIANCE.md` C9 says provider keys are encrypted at rest. A chat's own
 `sessions.headers` is held to it here as the endpoint's copy is, and the

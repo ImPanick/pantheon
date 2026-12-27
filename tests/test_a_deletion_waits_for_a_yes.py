@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2942`. What deletes or overwrites waits for a yes, whatever the chat has read.
+"""`B2952`. What deletes or overwrites waits for a yes, whatever the chat has read.
 
 A chat is told *"a step that deletes or overwrites something still asks"*, in
 Manual and in Auto. Held here to every tool that deletes, whether or not the

@@ -1152,7 +1152,7 @@ async def do_manage_tasks(content: str, owner: Optional[str] = None, session_id:
                 status="active",
                 output_target=args.get("output_target", "session"),
                 crew_member_id=crew_id,
-                # `B2944`: one set up inside an airgap answers in that chat, so it runs inside too.
+                # `B2954`: one set up inside an airgap answers in that chat, so it runs inside too.
                 session_id=session_id if not current_policy().other_spaces else None,
             )
             # `B1873`. A crew member with a zone runs the task on that clock
@@ -1927,7 +1927,7 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
 
     body = args.get("body")
     query = args.get("query") or None
-    # `B2944`. The routes answer a person, who may open any chat of theirs. A
+    # `B2954`. The routes answer a person, who may open any chat of theirs. A
     # turn outside an airgapped space may not, by name or in a list.
     sealed = await asyncio.to_thread(_airgapped_chats, owner)
     outside = {"error": "That reaches a chat in one of the person's airgapped spaces, which shares nothing with "

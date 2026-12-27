@@ -19,7 +19,7 @@ import {
   _isCalBgImage, _calBgImageUrl, _calBgCss, _cssColor, _cssUrlEscape,
   _calReadableTextColor,
   _ds, _addDays, _shiftDT, whenFields, _localDateOf, _firstOccurrenceKey,
-  ownRuleOption,   // `B2943`
+  ownRuleOption,   // `B2953`
 } from './calendar/utils.js';
 import { BOARDS_CAL, boardHash, createBoardDates } from './calendar/boardDates.js';   // `B2713`
 

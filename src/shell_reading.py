@@ -777,7 +777,7 @@ _REMOVERS = {
     "cryptsetup": {"luksformat", "erase", "lukserase", "lukskillslot", "luksremovekey"}, "nvme": {"format", "sanitize", "delete-ns"},
     "restic": {"forget", "prune"}, "borg": {"delete", "prune"}, "proxmox-backup-client": {"forget", "prune"},
     "vim-cmd": {"vmsvc/destroy", "vmsvc/snapshot.removeall"},
-    "pveceph": {"destroy", "purge"}, "pulumi": {"destroy"}, "etcdctl": {"del"}, "vault": {"delete", "destroy"},   # `B2941`
+    "pveceph": {"destroy", "purge"}, "pulumi": {"destroy"}, "etcdctl": {"del"}, "vault": {"delete", "destroy"},   # `B2951`
 }
 #: The command lines of clouds and of what is kept there, which name an act the same way.
 _CLOUDS = frozenset("aws gcloud gsutil az gh glab doctl hcloud linode-cli oci ibmcloud flyctl fly heroku vercel netlify "
@@ -3506,7 +3506,7 @@ class _Judge:
             self._remote(rest[1:])
             return
         if plain[0] == "run" and name != "docker-compose":
-            # `B2942`. What it runs is read where the host's own files are in it;
+            # `B2952`. What it runs is read where the host's own files are in it;
             # what it does to its own copy of the image goes when it ends.
             at = next(j for j, w in enumerate(args) if w.text == "run")
             options, rest = _run_options(args[at + 1:])

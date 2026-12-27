@@ -171,7 +171,7 @@ def _goal(db, owner: str, session_id: str, *, name: str, disabled: Iterable[str]
     title = f"Code: {name}".strip()[:T.TITLE_MAX] if name else "Code chat"
     from src.apollo.spaces import space_of_chat
     goal = T.create(db, owner, title=title, kind=KIND, started_by="person",
-                    space_id=space_of_chat(db, owner, session_id),        # `B2944`: its team works where the chat is
+                    space_id=space_of_chat(db, owner, session_id),        # `B2954`: its team works where the chat is
                     brief="The Code window's chat. Its sub-tasks are its team; their reports "
                           "come back to the chat.",
                     lead={"name": "Code chat", "role": "The Code window's chat, which hands "

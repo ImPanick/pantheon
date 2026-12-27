@@ -809,7 +809,7 @@ jobs:
           path: ${{ runner.temp }}/network
           if-no-files-found: ignore
           retention-days: 7
-      # `B2943`. The event form, in a zone whose clock changes: a new title moves nothing.
+      # `B2953`. The event form, in a zone whose clock changes: a new title moves nothing.
       - run: python -m pytest -q -rs tests/test_an_events_form_in_a_browser.py
         env:
           PANTHEON_REQUIRE_BROWSER: "1"

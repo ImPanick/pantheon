@@ -442,12 +442,12 @@ the next one is cut.
 
 ### Changed — read this before upgrading
 
-- **A step that deletes or overwrites something asks first, in every chat** (2026-12-26, `B2942`). In
+- **A step that deletes or overwrites something asks first, in every chat** (2026-12-26, `B2952`). In
   Manual and in Auto, whether or not the chat has read anything from outside. *Allow for this chat*
   answers it for the rest of a chat, and a hired agent you allowed to delete doesn't ask. **A scheduled
   prompt that deletes now waits for your yes at each run**, which it did only after reading something from
   outside. For one that shouldn't, make the deletion a step of a workflow, or hire an agent allowed to delete.
-- **Chats' provider keys are sealed at the first start** (2026-12-26, `B2945`). Nothing to do. Going back
+- **Chats' provider keys are sealed at the first start** (2026-12-26, `B2955`). Nothing to do. Going back
   to an older version after that means picking the model again in each chat.
 
 - **A scheduled `pantheon-backup snapshot` needs a passphrase now** (2026-12-25, `B2451`). Without one
@@ -864,15 +864,15 @@ the next one is cut.
 
 ### Fixed
 
-- **Editing a synced event keeps its guests, organizer and alarms** (2026-12-26, `B2943`). Only what you
+- **Editing a synced event keeps its guests, organizer and alarms** (2026-12-26, `B2953`). Only what you
   changed is changed on the calendar server. A repeating event opened from one of its later days no
   longer starts there once saved.
-- **An airgapped space keeps to itself in all of Pantheon** (2026-12-26, `B2944`): memory, skills, search,
+- **An airgapped space keeps to itself in all of Pantheon** (2026-12-26, `B2954`): memory, skills, search,
   sharing, forks and scheduled runs.
-- **"Reversible" on a card means it** (2026-12-26, `B2941`). A script, or a program Pantheon doesn't know,
+- **"Reversible" on a card means it** (2026-12-26, `B2951`). A script, or a program Pantheon doesn't know,
   is marked destructive.
 - **Check-ins and goals made from an alert or an issue ask as a chat does** once other people's words are in
-  them (2026-12-26, `B2940`).
+  them (2026-12-26, `B2950`).
 
 - **Going to another board as a card closed could leave you on the old one.** The card's
   drawer says it closed a moment after it does, and the page then wrote the old board's

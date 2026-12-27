@@ -258,7 +258,7 @@ def set_airgap(db, owner: str, space_id: Any, on: bool, *, move_lines=None) -> A
         if before[sid] != after[sid]:
             move_lines(owner, sid, before[sid], after[sid])
     if row.airgapped:
-        # `B2944`: what its chats said is no longer found by meaning from outside.
+        # `B2954`: what its chats said is no longer found by meaning from outside.
         try:
             from src.chat_vector import chat_index
             for session_id in sealed_chats(db, owner):
@@ -292,7 +292,7 @@ def remove(db, owner: str, space_id: Any) -> None:
     from src.apollo import knows
     if knows.lines_in(owner, row.id, edge_of(spaces, row.id)):
         raise ApolloRefused("Apollo still keeps lines there. Forget them first.", 409)
-    # `B2944`. Its chats outlive it: inside an airgap they would be open to the
+    # `B2954`. Its chats outlive it: inside an airgap they would be open to the
     # rest from then on, so they go first. Any other's are ordinary chats after.
     from core.database import ChatMessage, Session as DbSession
     chats = db.query(DbSession).filter(DbSession.owner == owner, DbSession.apollo_space_id == row.id)
@@ -483,7 +483,7 @@ SEALED_CHAT = ("That chat is in an airgapped space, which shares nothing in or o
 
 
 def space_of_chat(db, owner: Optional[str], session_id: Optional[str]) -> Optional[str]:
-    """`B2944`. The space any chat of `owner` belongs to, None for the open: the
+    """`B2954`. The space any chat of `owner` belongs to, None for the open: the
     one it says (`sessions.apollo_space_id`: a space's chat, its earlier
     conversations, a fork of either, a goal's chat), else the one whose chat or
     whose task's chat it is."""
@@ -502,7 +502,7 @@ def space_of_chat(db, owner: Optional[str], session_id: Optional[str]) -> Option
 
 
 def edge_of_chat(db, owner: Optional[str], session_id: Optional[str]) -> Optional[str]:
-    """`B2944`. The airgapped space whose edge a chat is inside, or None."""
+    """`B2954`. The airgapped space whose edge a chat is inside, or None."""
     if not owner or not session_id:
         return None
     spaces = _all(db, owner)
@@ -512,7 +512,7 @@ def edge_of_chat(db, owner: Optional[str], session_id: Optional[str]) -> Optiona
 
 
 def sealed_chats(db, owner: Optional[str]) -> List[str]:
-    """`B2944`. The ids of `owner`'s chats inside an airgap: what no chat
+    """`B2954`. The ids of `owner`'s chats inside an airgap: what no chat
     outside may find, read or change, and what is not indexed by meaning."""
     if not owner:
         return []
@@ -528,7 +528,7 @@ def sealed_chats(db, owner: Optional[str]) -> List[str]:
 
 
 def keep_chat_in(db, session_id: Optional[str], space_id: Optional[str]) -> None:
-    """`B2944`. Say on a chat that it belongs to `space_id`."""
+    """`B2954`. Say on a chat that it belongs to `space_id`."""
     if not session_id or not space_id:
         return
     from core.database import Session as DbSession

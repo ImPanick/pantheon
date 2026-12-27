@@ -146,7 +146,7 @@ def _cases():
 
 
 def _deletes(tool, content):
-    """`B2942`. Known to delete or overwrite; the server's own shell, which is
+    """`B2952`. Known to delete or overwrite; the server's own shell, which is
     registered so whatever it runs, by the one command in the spread that does."""
     capabilities = capabilities_for_action(tool, content)
     return (capabilities.known and ToolEffect.DESTRUCTIVE in capabilities.effects

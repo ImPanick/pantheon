@@ -69,7 +69,7 @@ def refusal(db, chat) -> Optional[str]:
     if getattr(chat, "label_set", None):
         return "A labeled chat can't be shared as a copy."
     from src.apollo.spaces import edge_of_chat
-    if edge_of_chat(db, getattr(chat, "owner", None), getattr(chat, "id", None)):   # `B2944`
+    if edge_of_chat(db, getattr(chat, "owner", None), getattr(chat, "id", None)):   # `B2954`
         return "This chat is in an airgapped space, which shares nothing, so it stays yours alone."
     return None
 

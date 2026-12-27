@@ -30,7 +30,7 @@ def _database():
     Base.metadata.create_all(
         engine,
         tables=[DbSession.__table__, DbChatMessage.__table__,
-                *(t.__table__ for t in (CrewMember, ApolloSpace, ApolloTask))],    # `B2944`: a fork stays in its space
+                *(t.__table__ for t in (CrewMember, ApolloSpace, ApolloTask))],    # `B2954`: a fork stays in its space
     )
     return engine, sessionmaker(bind=engine, autocommit=False, autoflush=False)
 

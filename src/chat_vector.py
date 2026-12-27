@@ -194,7 +194,7 @@ class ChatVectorIndex:
                         # `B2411`: a labeled chat is never in the index.
                         ChatMessage.sealed.isnot(True), Session.label_set.is_(None))
                 .all())
-        # `B2944`: nor one in an airgapped Apollo space.
+        # `B2954`: nor one in an airgapped Apollo space.
         from src.apollo.spaces import sealed_chats
         sealed = {sid for who in {r[3] for r in rows} for sid in sealed_chats(db, who)}
         rows = [r for r in rows if r[2] not in sealed]

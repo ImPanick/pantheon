@@ -521,7 +521,7 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
                             by_uid.setdefault(str(comp.get("uid", "")) or str(uuid.uuid4()), []).append(comp)
                         for uid_val, comps in by_uid.items():
                             seen_uids.add(uid_val)
-                            # `B2943`. A moved occurrence is a VEVENT of its own
+                            # `B2953`. A moved occurrence is a VEVENT of its own
                             # under the series' uid: read as one more event, it
                             # took the series' place in the row they share.
                             comp = main_event(comps)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2941`. "Reversible" on a card is a promise, so it is made only where it is known.
+"""`B2951`. "Reversible" on a card is a promise, so it is made only where it is known.
 
 The tag is reversible for a command known to look or to have a plain opposite,
 or for a known program with its way back on the card. A script, a program

@@ -144,7 +144,7 @@ class _FakeRemoteEvent:
         self.etag = '"v1"'
         self.pushed = pushed
 
-    def load(self):   # `B2943`: the server's own copy is what gets edited
+    def load(self):   # `B2953`: the server's own copy is what gets edited
         self.data = self.pushed.stored
         self.raw_data = self.data.encode()
 

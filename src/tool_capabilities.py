@@ -563,7 +563,7 @@ def _mcp_declared_read_only(tool_name: str) -> bool:
 
 
 def _mcp_declared_destructive(tool_name: Any) -> bool:
-    """`B2942`. A connected server's tool that says itself it deletes or
+    """`B2952`. A connected server's tool that says itself it deletes or
     overwrites. A claim that can only add a question."""
     if not isinstance(tool_name, str) or not tool_name.startswith("mcp__"):
         return False
@@ -2117,7 +2117,7 @@ _METHOD_TOOLS = frozenset({"api_call", "app_api"})
 
 
 def _request_removes(tool_name: str, content: Any) -> bool:
-    """`B2942`. Whether the request deletes: by its method, or by an address that
+    """`B2952`. Whether the request deletes: by its method, or by an address that
     says so (`POST …/bulk-delete`). Read as the tool reads it, an envelope and
     the form in lines (`integration`, then `METHOD path`) included."""
     from src.infra_plan import _REMOVES

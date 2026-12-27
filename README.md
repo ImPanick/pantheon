@@ -324,7 +324,7 @@ lands and test it on my own machines. The repository is the evidence:
 went **269 → 266**: 84 rows filed against 87 closed, a file-to-close ratio of **0.966**. That's new
 work held open until it's been tested by hand, not a pile of defects; on 2026-11-11 I closed 177 rows
 on CI evidence, every test each one names passing. Of the last 40 rows filed
-(`B2817`–`B2945`), **none** is on the ship line, the short list of things that would stop a
+(`B2817`–`B2955`), **none** is on the ship line, the short list of things that would stop a
 stranger relying on this repository ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so

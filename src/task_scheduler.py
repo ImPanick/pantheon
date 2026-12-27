@@ -2090,7 +2090,7 @@ def _waited_words(seconds: float) -> str:
 
 
 def _apollo_space_of_run(task_id: str | None) -> tuple:
-    """`B2944`. `(space, whether it is inside an airgap)` for a scheduled task that
+    """`B2954`. `(space, whether it is inside an airgap)` for a scheduled task that
     is a run of an Apollo goal, or that writes into a chat of a space.
     `(None, False)` for every other task. A read that fails holds the run apart,
     which only ever withholds."""
@@ -6363,7 +6363,7 @@ class TaskScheduler:
         them (`src/apollo/label_scope.py`). Everything else runs as before."""
         from src.apollo import label_scope
         from src.nobody_mode import INSIDE_AN_AIRGAP, OPEN, turn_scope
-        # `B2944`: a goal's run in an airgapped space keeps to it, as a turn there does.
+        # `B2954`: a goal's run in an airgapped space keeps to it, as a turn there does.
         _space, sealed = _apollo_space_of_run(getattr(task, "id", None))
         with turn_scope(INSIDE_AN_AIRGAP if sealed else OPEN):
             return await self._execute_llm_task_in_labels(task, db, run_id=run_id)
@@ -6502,7 +6502,7 @@ class TaskScheduler:
                 model=model,
                 owner=task.owner,
                 folder="Tasks",
-                apollo_space_id=_apollo_space_of_run(task.id)[0],   # `B2944`
+                apollo_space_id=_apollo_space_of_run(task.id)[0],   # `B2954`
                 created_at=_utcnow(),
                 updated_at=_utcnow(),
             )

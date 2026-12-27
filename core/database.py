@@ -605,7 +605,7 @@ class EncryptedText(TypeDecorator):
 
 
 class EncryptedJSON(EncryptedText):
-    """`B2945`. A JSON object sealed as `EncryptedText` seals a string, so a key
+    """`B2955`. A JSON object sealed as `EncryptedText` seals a string, so a key
     rotation and the "is everything sealed" checks cover it with the rest. An
     empty one holds no secret and is kept as it is."""
     cache_ok = True
@@ -648,7 +648,7 @@ class Session(TimestampMixin, Base):
     folder = Column(String, nullable=True, default=None)
     
     # Headers stored as JSON
-    # The provider's key goes with the model the chat is on (`B2945`: sealed).
+    # The provider's key goes with the model the chat is on (`B2955`: sealed).
     headers = Column("headers_sealed", EncryptedJSON, default=dict)
     # Where it stood before, always empty now. It stays because an older
     # Pantheon started on this database reads it: such a chat asks for its model
@@ -684,7 +684,7 @@ class Session(TimestampMixin, Base):
     # another chat and never what a chat starts at.
     approval_mode = Column(String, nullable=True)
     crew_member_id = Column(String, nullable=True)  # links to crew_members.id
-    # `B2944`. The Apollo space the chat was held in, kept when the space starts
+    # `B2954`. The Apollo space the chat was held in, kept when the space starts
     # a new conversation and when the chat is forked. NULL: none, or the top layer.
     apollo_space_id = Column(String, nullable=True, index=True)
     # `B2411`. The chat's sensitivity labels as one canonical key, sorted and
@@ -3955,7 +3955,7 @@ class Memory(Base):
     )
 
 def _migrate_add_session_apollo_space(bind=None):
-    """`B2944`. Say on each chat which Apollo space it was held in: the space's
+    """`B2954`. Say on each chat which Apollo space it was held in: the space's
     own chat, its tasks' chats, and its earlier conversations, which nothing
     tied to it but their name (`src/apollo/conversations._file_as_earlier`:
     "Apollo · <space>, Dec 3, 2026"). On any database, once: when the column
@@ -5796,7 +5796,7 @@ class CalendarEvent(TimestampMixin, Base):
     remote_href = Column(String, nullable=True)        # CalDAV object URL for updates/deletes
     remote_etag = Column(String, nullable=True)        # Last seen CalDAV ETag, when available
     caldav_sync_pending = Column(String, nullable=True) # create | update | delete retry marker
-    # `B2943`. JSON of what the server's copy said when it and this row last
+    # `B2953`. JSON of what the server's copy said when it and this row last
     # agreed, so a push writes what was changed here since and nothing else.
     remote_seen = Column(Text, nullable=True)
 
@@ -6078,7 +6078,7 @@ def init_db():
     """
     _migrate_model_endpoints()
     Base.metadata.create_all(bind=engine)
-    _migrate_add_session_apollo_space()          # `B2944`: before the next adds the column bare
+    _migrate_add_session_apollo_space()          # `B2954`: before the next adds the column bare
     _migrate_add_missing_columns()               # `B2458`: Postgres, before any read
     # `B2411`. First, before anything below reads a session through the ORM,
     # whose SELECT names these columns.
@@ -6197,7 +6197,7 @@ def init_db():
     _migrate_encrypt_email_passwords()
     _migrate_encrypt_signatures()
     _migrate_encrypt_endpoint_keys()
-    _migrate_seal_chat_keys()          # `B2945`
+    _migrate_seal_chat_keys()          # `B2955`
     _migrate_encrypt_mcp_env()
     _migrate_backfill_task_folders()
     _migrate_reclassify_admin_refusals()
@@ -6213,7 +6213,7 @@ def _migrate_add_label_columns(bind=None):
     wanted = {
         "sessions": (("label_set", "VARCHAR"), ("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),
                      ("compartment", "VARCHAR"),                           # `B2427`
-                     ("headers_sealed", "TEXT")),                          # `B2945`
+                     ("headers_sealed", "TEXT")),                          # `B2955`
         "chat_messages": (("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),),
         "chat_tags": (("sealed_display", "TEXT"),),
         "chat_tag_events": (("sealed_detail", "TEXT"),),
@@ -6848,7 +6848,7 @@ def _migrate_encrypt_endpoint_keys():
 
 
 def _migrate_seal_chat_keys(bind=None):
-    """`B2945`. Move the provider keys the chats' rows hold in plain text to the
+    """`B2955`. Move the provider keys the chats' rows hold in plain text to the
     sealed column. Asked at every start, since an older Pantheon run on the same
     database in between writes the plain one. On SQLite the pages the keys stood
     on are wiped too, and so is the write-ahead log, or the file would go on

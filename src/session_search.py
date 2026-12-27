@@ -468,7 +468,7 @@ def search_session_messages(
     given — carries `{"meaning": bool, "sentence": str}`, the sentence the
     search box shows the person.
 
-    `B2944`. `for_a_chat` is a search another chat makes, not the person at
+    `B2954`. `for_a_chat` is a search another chat makes, not the person at
     their search box: it finds nothing said inside an airgapped Apollo space.
     """
     query = (query or "").strip()

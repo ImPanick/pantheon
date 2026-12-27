@@ -119,7 +119,7 @@ async def list_sessions(content: str, session_id: Optional[str] = None, owner: O
             db_rows = {r.id: r for r in db.query(DbSession).filter(
                 DbSession.id.in_(list(sessions))).all()} if sessions else {}
             from src.apollo.spaces import sealed_chats
-            for sealed in sealed_chats(db, owner):   # `B2944`: an airgapped space's chats are not listed
+            for sealed in sealed_chats(db, owner):   # `B2954`: an airgapped space's chats are not listed
                 sessions.pop(sealed, None)
             label_names = {}
             if apollo_reach:
@@ -373,7 +373,7 @@ async def manage_session(content: str, session_id: Optional[str] = None, owner: 
                                            DbSession.label_set.is_(None))   # `B2413`
         if owner is not None:
             query = query.filter(_owned(DbSession, owner))
-        if edge_of_chat(db, owner, target_sid):   # `B2944`
+        if edge_of_chat(db, owner, target_sid):   # `B2954`
             query = query.filter(DbSession.id.is_(None))
         return query
 
@@ -572,7 +572,7 @@ def _is_labeled(sess) -> bool:
 
 
 def _is_airgapped(sess) -> bool:
-    """`B2944`. Whether a chat is inside an airgapped Apollo space."""
+    """`B2954`. Whether a chat is inside an airgapped Apollo space."""
     from src.nobody_mode import inside_an_airgap
     return inside_an_airgap(getattr(sess, "id", None), getattr(sess, "owner", None))
 

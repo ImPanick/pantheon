@@ -137,7 +137,7 @@ def _run(monkeypatch, model_replies, **kwargs):
     )
 
 
-#: `B2942`. A deletion waits for a yes in any run but one whose person hired it
+#: `B2952`. A deletion waits for a yes in any run but one whose person hired it
 #: to delete, so the cards below are read off such a run.
 MAY_DELETE = {"tool_policy": ToolPolicy(allow_effects=frozenset({"destructive"}))}
 
