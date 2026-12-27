@@ -1114,6 +1114,7 @@ def known_to(lot: Optional[int], saved: Dict[str, str], names: set) -> Dict[str,
 class _Run:
     """One plan being carried out: where from, as whom, and what was learned."""
     plan_id = ""
+    access: Any = None                        # what the person gave on the card (`B3040`)
 
     def __init__(self, owner: Optional[str], session_id: Optional[str], agent: Optional[str],
                  station_workspace: Optional[str]):
@@ -1132,7 +1133,6 @@ class _Run:
         self.held: Dict[int, Any] = {}        # step -> its change, while the device's own timer runs (`B2923`)
         self.did: List[Dict[str, Any]] = []   # what each step changed on the spare
         self.at: Dict[str, str] = {}          # host -> the address a step gave it (`B2788`)
-        self.access: Any = None               # what the person gave on the card (`B3040`)
 
     def may_be_root(self, host: Dict[str, Any], root: bool) -> Dict[str, Any]:
         return self.access.on(host) if self.access and root else host
