@@ -28,7 +28,9 @@ def walk(router):
         if hasattr(c, "effective_candidates"):
             walk(c)
             continue
-        at = getattr(c, "path_format", "") or getattr(c.starlette_route, "path", "")
+        own = getattr(c, "starlette_route", None) or getattr(c, "original_route", None)
+        # From FastAPI 0.168 a route waits to be built, and holds its whole path compiled.
+        at = c.compiled_path[1] if hasattr(c, "compiled_path") else getattr(c, "path_format", "") or getattr(own, "path", "")
         path = re.sub(r"\{[^}]*\}", "7", at)
         paths.update({path, path + "/", path + "/more", path[:-1], path.upper()})
 for r in routers:
@@ -45,7 +47,7 @@ for path in sorted(paths):
             if r.matches(scope()) != plain:
                 different.append([kind, method, root + path])
             passed_by += plain[0].value == 0
-RESULT.update(routers=len(routers), paths=len(paths), different=different[:10], quick=sum("matches" in vars(r) for r in routers))
+RESULT.update(routers=len(routers), paths=len(paths), different=different[:10], quick=sum("matches" in vars(r) or hasattr(r, "_matches_prefix") for r in routers))
 '''
 
 
@@ -69,14 +71,15 @@ def _app(routers=30):
 
 def test_a_request_looks_at_the_patterns_of_its_own_router(monkeypatch):
     from fastapi import routing
-    tried, matches = [], routing._EffectiveRouteContext.matches
-    monkeypatch.setattr(routing._EffectiveRouteContext, "matches",
-                        lambda self, scope: tried.append(self.path_format) or matches(self, scope))
+    tried, candidates = [], routing._IncludedRouter.effective_candidates
+    monkeypatch.setattr(routing._IncludedRouter, "effective_candidates",
+                        lambda self: tried.append(self.original_router.prefix) or candidates(self))
     app = _app()
     build_routes(app)
     client = TestClient(app)
+    tried.clear()
     assert client.get("/r29/4/tea").json() == {"item": "tea"}
-    assert {t.split("/")[1] for t in tried} == {"r29"}
+    assert set(tried) == {"/r29"}
     tried.clear()
     assert client.get("/page").json() == {"at": "page"} and tried == []
 
