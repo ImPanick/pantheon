@@ -24,15 +24,18 @@ export const AUTOPILOT = [
   ['auto', 'Auto', 'Apollo hands Ready cards to goals itself.'],
 ];
 export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'];
-export const KINDS = ['task', 'bug', 'feature', 'chore', 'idea', 'research', 'seo', 'crm', 'ops', 'docs'];
+export const KINDS = ['task', 'bug', 'feature', 'chore', 'idea', 'research', 'seo', 'crm', 'ops', 'docs', 'story', 'epic'];   // the last two `B2710`
 export const ROLES = ['viewer', 'commenter', 'editor', 'admin'];   // commenter `B2556`
 /** What a board shows: every card, the suggested ones, or the scheduled ones. */
 export const SHOWS = [
   ['all', 'All', 'Every card on the board.'],
   ['suggested', 'Suggested', 'Cards Apollo or an agent put forward that nobody has started.'],
   ['scheduled', 'Scheduled', 'Cards with a due date, soonest first.'],
+  // `B2712`: only on a board worked in sprints or phases (`boardsPlanModel.js`).
+  ['stage', 'Running', 'Cards in the sprint or phase that is running.'],
 ];
-export const LAYOUTS = ['columns', 'list'];
+/** How the board is laid out: columns, a list, its plan, or a month (`B2712`). */
+export const LAYOUTS = ['columns', 'list', 'plan', 'calendar'];
 
 // ── the page's address ──────────────────────────────────────────────────────
 
@@ -119,20 +122,32 @@ export function scheduled(card, view) {
   return !!(card && !card.archived && card.due) && columnOf(card, view) !== 'done';
 }
 
+/** Whether the card is in the sprint or phase that is running (`B2712`). */
+export function inRunning(card, view) {
+  const run = ((view && view.stages) || []).find((s) => s.state === 'active');
+  return !!(run && card && card.stage_id === run.id);
+}
+
+/** A card the columns and the list show: not archived, and not an epic, which
+ *  is worked through its stories and lives in the plan (`B2712`). */
+const _live = (c) => !c.archived && c.kind !== 'epic';
+
 /** Whether `card` belongs in what the board shows (`all`, `suggested`, `scheduled`). */
 export function shows(card, show, view) {
   if (show === 'suggested') return suggested(card, view);
   if (show === 'scheduled') return scheduled(card, view);
+  if (show === 'stage') return inRunning(card, view);
   return true;
 }
 
 /** How many live cards each of All, Suggested and Scheduled holds. */
 export function showCounts(view) {
-  const live = ((view && view.cards) || []).filter((c) => !c.archived);
+  const live = ((view && view.cards) || []).filter(_live);
   return {
     all: live.length,
     suggested: live.filter((c) => suggested(c, view)).length,
     scheduled: live.filter((c) => scheduled(c, view)).length,
+    stage: live.filter((c) => inRunning(c, view)).length,
   };
 }
 
@@ -141,12 +156,12 @@ export function showCounts(view) {
  *  WIP limit is passed. */
 export function lanes(view, filter = '', me = '', show = 'all') {
   const cols = (view && view.columns) || [];
-  const cards = ((view && view.cards) || []).filter((c) => !c.archived && matches(c, filter, me) && shows(c, show, view));
+  const cards = ((view && view.cards) || []).filter((c) => _live(c) && matches(c, filter, me) && shows(c, show, view));
   const by = new Map(cols.map((c) => [c.id, []]));
   for (const c of cards) if (by.has(c.column_id)) by.get(c.column_id).push(c);
   return cols.map((col) => {
     const list = by.get(col.id).sort((a, b) => (a.rank - b.rank) || (a.number - b.number));
-    const live = ((view && view.cards) || []).filter((c) => c.column_id === col.id && !c.archived).length;
+    const live = ((view && view.cards) || []).filter((c) => c.column_id === col.id && _live(c)).length;
     return { column: col, cards: list, count: live, over: !!col.wip_limit && live > col.wip_limit };
   });
 }
@@ -293,7 +308,7 @@ export function dueWords(iso, now = Date.now()) {
  *  most recently touched. */
 export function rows(view, filter = '', me = '', show = 'all') {
   const cards = ((view && view.cards) || [])
-    .filter((c) => !c.archived && matches(c, filter, me) && shows(c, show, view));
+    .filter((c) => _live(c) && matches(c, filter, me) && shows(c, show, view));
   const out = cards.map((c) => ({ card: c, column: columnOf(c, view), progress: progress(c, view) }));
   const touched = (r) => Date.parse(r.card.updated_at || r.card.created_at || '') || 0;
   if (show === 'scheduled') {
@@ -358,5 +373,5 @@ export function boardLine(b) {
 
 export default {
   COLUMN_KINDS, AUTOPILOT, PRIORITIES, KINDS, ROLES, SHOWS, LAYOUTS, ROUTE_PREFIX, isBoardsRoute, parseRoute, routeFor,
-  may, matches, columnOf, suggested, scheduled, shows, showCounts, lanes, stepsOf, progress, foldSteps, ago, dueWords, rows, dropPlace, lamp, waitsOnMe, bump, checklist, holder, initials, actions, nextWait, touches, boardLine,
+  may, matches, columnOf, suggested, scheduled, inRunning, shows, showCounts, lanes, stepsOf, progress, foldSteps, ago, dueWords, rows, dropPlace, lamp, waitsOnMe, bump, checklist, holder, initials, actions, nextWait, touches, boardLine,
 };

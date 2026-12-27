@@ -135,6 +135,6 @@ cat <<'NEXT'
      run is green:
        git fetch --tags && git checkout vX.Y.Z
        docker compose pull --ignore-pull-failures && docker compose up -d
-     (`pull_policy: always` only fires at container CREATION, so the explicit
-      pull is what actually moves the image.)
+     (`up` leaves an image it already has under that name alone, so the
+      explicit pull is what always moves the image.)
 NEXT

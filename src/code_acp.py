@@ -42,6 +42,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from src.background_tasks import spawn_tracked
+
 logger = logging.getLogger(__name__)
 
 #: An outside agent's process title; the terminal panel leaves these out.
@@ -429,7 +431,7 @@ class Session:
                 if data:
                     self._buf.extend(data)
                     for msg in self._lines():
-                        asyncio.ensure_future(self._dispatch(msg))
+                        spawn_tracked(self._dispatch(msg))
                 if not got.get("running", True):
                     self.why_ended = self.why_ended or await self._stderr_tail()
                     break

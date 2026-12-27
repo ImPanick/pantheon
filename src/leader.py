@@ -19,6 +19,10 @@ cleanly gives the lease up, so the next one takes it at once.
 one copy by definition: every duty runs as it always has, at startup, in the
 order `app.py` gives it. Only a server database (`DATABASE_URL` that is not
 SQLite) asks the lease.
+
+Every copy also keeps a row of its own beside that lease (`copy:<its name>`),
+renewed on the same beat, so another copy can tell work a stopped copy left
+behind from work a living one is doing (`copy_is_gone`).
 """
 from __future__ import annotations
 
@@ -26,6 +30,7 @@ import asyncio
 import logging
 import os
 import socket
+import time
 import uuid
 from datetime import timedelta
 from typing import Awaitable, Callable, Optional
@@ -37,6 +42,8 @@ logger = logging.getLogger(__name__)
 LEASE = "duties"
 HOLD_FOR = timedelta(seconds=30)
 RENEW_EVERY = 10.0
+#: A copy's own row is named this and then its `REPLICA_ID`.
+COPY = "copy:"
 
 #: This copy, as the lease names it. `PANTHEON_REPLICA_ID` overrides it so an
 #: operator can read the holder as the pod or task name.
@@ -61,7 +68,10 @@ def _own_address() -> str:
 
 REPLICA_ADDRESS = _own_address()
 
-_state = {"leader": False}
+#: `until`: this copy's lease runs out then, by its own two clocks (the wall's,
+#: which goes on while a machine is suspended, and the monotonic one, which no
+#: clock change moves).
+_state = {"leader": False, "until": None}
 _became_leader: Optional[asyncio.Event] = None
 _renewer: Optional[asyncio.Task] = None
 
@@ -73,7 +83,16 @@ def alone() -> bool:
 
 
 def is_leader() -> bool:
-    return alone() or _state["leader"]
+    """Whether this copy may start work only one copy may run. No longer than
+    the lease it last renewed: a copy that was suspended, or cut off from the
+    database, for longer than that may have been replaced meanwhile, and only
+    its next renewal can tell."""
+    return alone() or (_state["leader"] and _lease_runs())
+
+
+def _lease_runs() -> bool:
+    until = _state.get("until")
+    return until is None or (time.time() < until[0] and time.monotonic() < until[1])
 
 
 def _try_hold(me: str = REPLICA_ID) -> bool:
@@ -108,6 +127,36 @@ def _try_hold(me: str = REPLICA_ID) -> bool:
         return True
 
 
+def _say_here(me: str = REPLICA_ID) -> None:
+    """Renew this copy's own row, and clear those of copies gone for a day."""
+    from sqlalchemy import delete
+    from core.database import LeaderLease, SessionLocal, utcnow_naive
+    now = utcnow_naive()
+    with SessionLocal() as db:
+        row = db.get(LeaderLease, COPY + me)
+        if row is None:
+            db.add(LeaderLease(name=COPY + me, holder=me, since=now, address=REPLICA_ADDRESS,
+                               expires_at=now + HOLD_FOR))
+        else:
+            row.expires_at = now + HOLD_FOR
+        db.execute(delete(LeaderLease).where(LeaderLease.name.startswith(COPY))
+                   .where(LeaderLease.expires_at < now - timedelta(days=1))
+                   .execution_options(synchronize_session=False))
+        db.commit()
+
+
+def copy_is_gone(name: Optional[str]) -> bool:
+    """Whether the copy called `name` has stopped: it gave its row up, or has
+    not renewed it for as long as a lease lasts, twice over. Never on SQLite,
+    and never this copy."""
+    if alone() or name == REPLICA_ID:
+        return False
+    from core.database import LeaderLease, SessionLocal, utcnow_naive
+    with SessionLocal() as db:
+        row = db.get(LeaderLease, COPY + str(name or ""))
+        return row is None or row.expires_at + HOLD_FOR < utcnow_naive()
+
+
 def _mark_taken(me: str = REPLICA_ID) -> None:
     """Stamp `since` when this copy takes over from another holder."""
     from core.database import LeaderLease, SessionLocal, utcnow_naive
@@ -122,7 +171,7 @@ def _give_up(me: str = REPLICA_ID) -> None:
     from sqlalchemy import delete
     from core.database import LeaderLease, SessionLocal
     with SessionLocal() as db:
-        db.execute(delete(LeaderLease).where(LeaderLease.name == LEASE)
+        db.execute(delete(LeaderLease).where(LeaderLease.name.in_((LEASE, COPY + me)))
                    .where(LeaderLease.holder == me))
         db.commit()
 
@@ -166,15 +215,24 @@ async def _hold_loop() -> None:
     assert _became_leader is not None
     while True:
         try:
+            await asyncio.to_thread(_say_here)
+        except Exception as exc:  # noqa: BLE001 — said again at the next beat
+            logger.warning("Could not tell the other copies this one is here: %s", exc)
+        asked = (time.time(), time.monotonic())    # the lease runs from before it was asked
+        try:
             held = await asyncio.to_thread(_try_hold)
         except Exception as exc:  # noqa: BLE001 — the database is away; ask again
             logger.warning("Could not reach the database to %s the duties lease: %s",
                            "renew" if _state["leader"] else "ask for", exc)
             held = None
         if held:
+            _state["until"] = tuple(t + HOLD_FOR.total_seconds() for t in asked)
             if not _state["leader"]:
                 _state["leader"] = True
-                await asyncio.to_thread(_mark_taken)
+                try:
+                    await asyncio.to_thread(_mark_taken)
+                except Exception as exc:  # noqa: BLE001 — only the time it says it took over
+                    logger.warning("Could not stamp when the duties lease changed hands: %s", exc)
                 logger.info("This copy (%s) holds the duties lease and runs the scheduled work.",
                             REPLICA_ID)
                 _became_leader.set()
@@ -214,9 +272,8 @@ async def stop() -> None:
         await task
     except BaseException:  # noqa: BLE001 — cancelled, as asked
         pass
-    if _state["leader"]:
-        _state["leader"] = False
-        try:
-            await asyncio.to_thread(_give_up)
-        except Exception as exc:  # noqa: BLE001 — it runs out in HOLD_FOR anyway
-            logger.warning("Could not give the duties lease up: %s", exc)
+    _state["leader"] = False
+    try:
+        await asyncio.to_thread(_give_up)
+    except Exception as exc:  # noqa: BLE001 — it runs out in HOLD_FOR anyway
+        logger.warning("Could not give the duties lease up: %s", exc)

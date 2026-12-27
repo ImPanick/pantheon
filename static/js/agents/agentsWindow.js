@@ -33,6 +33,7 @@
 import * as Modals from '../modalManager.js?v=20261009census';
 import { makeWindowDraggable } from '../windowDrag.js';
 import * as Api from './agentsApi.js';
+import * as Lens from './agentsLens.js';
 
 export const MODAL_ID = 'agents-modal';
 
@@ -40,6 +41,13 @@ export const MODAL_ID = 'agents-modal';
 export const SECTION_PREVIEW = 6;
 /** How many hires the strip shows before *Show more*. */
 export const STRIP_PREVIEW = 7;
+/** `B2701`. How many rows a group shows before *Show more* in the list view,
+ *  and how many cards the one list of *No groups* shows. */
+export const LIST_PREVIEW = 10;
+export const FLAT_PREVIEW = 24;
+/** `B2702`. Where the hall's sort, grouping, view and quick filters are kept
+ *  between visits, on this browser only. */
+export const LENS_KEY = 'pantheon-agents-lens';
 
 export const AGENT_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" '
   + 'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" '
@@ -90,6 +98,13 @@ let _stripAll = false;
 let _teamsAll = false;
 let _everyone = false;
 let _busy = false;
+// `B2700`–`B2703`. How the hall is looked at (`agentsLens.js`), the facts each
+// agent is sorted by (worked out once per answer from the server, never per
+// keystroke), *Shuffle*'s seed, and the one lens menu that is open.
+let _lens = _readLens();
+let _index = null;
+let _seed = (Date.now() >>> 0) || 1;
+let _openMenu = null;
 
 // ── small builders ──────────────────────────────────────────────────────────
 
@@ -109,6 +124,19 @@ function _button(cls, text, onClick, { title } = {}) {
 }
 
 function _clear(node) { while (node && node.firstChild) node.removeChild(node.firstChild); }
+
+function _readLens() {
+  try {
+    const raw = globalThis.localStorage && globalThis.localStorage.getItem(LENS_KEY);
+    return Lens.cleanLens(raw ? JSON.parse(raw) : null);
+  } catch (_) { return Lens.cleanLens(null); }
+}
+
+function _saveLens() {
+  try {
+    if (globalThis.localStorage) globalThis.localStorage.setItem(LENS_KEY, JSON.stringify(_lens));
+  } catch (_) { /* a private window refuses storage; the lens still holds for this visit */ }
+}
 
 function _say(text, { error = false } = {}) {
   if (!_win) return;
@@ -138,15 +166,12 @@ function _initial(name) {
 
 // ── the pure parts (exported for the tests) ──────────────────────────────────
 
-/** Which agents a query and a chip leave, in the catalogue's own order. */
-export function filterAgents(agents, query, section) {
-  const q = String(query || '').trim().toLowerCase();
-  return (agents || []).filter((a) => {
-    if (section && a.section !== section) return false;
-    if (!q) return true;
-    return [a.name, a.tagline, a.section_label, (a.tools || []).join(' ')]
-      .join(' ').toLowerCase().includes(q);
-  });
+/** Which agents a query, a chip and the quick filters leave, in the
+ *  catalogue's own order. `B2703`: every word of the query has to appear
+ *  somewhere in the agent (`agentsLens.findAgents`), so *"weekly sales"* finds
+ *  a weekly sales report whose tagline puts the words the other way round. */
+export function filterAgents(agents, query, section, facets = [], index = null) {
+  return Lens.findAgents(agents, { query, section, facets, index });
 }
 
 /** Sections in the hall's order, each with the agents a filter left — empty
@@ -218,11 +243,13 @@ async function _load() {
   if (!_win) return false;
   if (!res.ok) { _say(res.refusal.sentence, { error: true }); return false; }
   _data = res.data;
+  _index = Lens.indexAgents(_data);
   return true;
 }
 
 function _render() {
   if (!_win) return;
+  _closeMenu();
   _clear(_win.body);
   if (!_data) {
     _win.body.appendChild(_el('p', 'agents-empty', 'Reading the hall…'));
@@ -259,6 +286,13 @@ function _renderHall() {
   head.appendChild(_el('h5', 'agents-h', _everyone ? "Everyone's agents" : 'Your agents'));
   const right = _el('div', 'agents-strip-right');
   right.appendChild(_el('span', 'agents-count', `${hires.length} summoned`));
+  // `B2702`. The strip in the order a person asks for.
+  if (hires.length > 1) {
+    right.appendChild(_lensMenu({
+      key: 'hire-sort', label: 'Order', options: Lens.HIRE_SORTS, value: () => _lens.hireSort,
+      onPick: (id) => { _lens = { ..._lens, hireSort: id }; _saveLens(); _render(); },
+    }));
+  }
   if (hires.length > STRIP_PREVIEW) {
     right.appendChild(_button('agents-link', _stripAll ? 'Show less' : `Show more (${hires.length - STRIP_PREVIEW})`,
       () => { _stripAll = !_stripAll; _render(); }));
@@ -280,7 +314,8 @@ function _renderHall() {
       'No agents summoned yet. Pick one below — it works on its own schedule and reports back.'));
   } else {
     const grid = _el('div', 'agents-grid');
-    (_stripAll ? hires : hires.slice(0, STRIP_PREVIEW)).forEach((h) => grid.appendChild(_hireCard(h)));
+    const ordered = Lens.sortHires(hires, _lens.hireSort);
+    (_stripAll ? ordered : ordered.slice(0, STRIP_PREVIEW)).forEach((h) => grid.appendChild(_hireCard(h)));
     strip.appendChild(grid);
   }
   body.appendChild(strip);
@@ -316,6 +351,7 @@ function _renderHall() {
     tools.appendChild(_button('agents-btn agents-new', '+ New agent', () => openWorkshop({ text: null })));
   }
   body.appendChild(tools);
+  body.appendChild(_lensBar());
   const chips = _el('div', 'agents-chips');
   chips.setAttribute('role', 'tablist');
   chips.setAttribute('aria-label', 'Sections');
@@ -350,34 +386,273 @@ function _renderCatalogue() {
   // **Hired** on a card is this person's own hire, also in an admin's Everyone view.
   const hiredIds = new Set((_data.hires || []).filter((h) => h.owner === _data.me)
     .map((h) => h.agent_id));
-  const left = filterAgents(_data.agents, _query, _section);
-  const groups = groupBySection(_data.sections, left);
+  const all = _data.agents || [];
+  // `B2700`–`B2703`: found, then sorted, then grouped — each step reads the
+  // facts `indexAgents` worked out when the hall was read.
+  const left = filterAgents(all, _query, _section, _lens.facets, _index);
+  const sorted = Lens.sortAgents(left, _lens.sort, { index: _index, seed: _seed });
+  const groups = Lens.groupAgents(sorted, _lens.group,
+    { sections: _data.sections, families: _data.families, index: _index });
+  const narrowed = !!(_query.trim() || _section || _lens.facets.length);
+  if (narrowed && all.length) {
+    const sum = _el('p', 'agents-lens-summary');
+    sum.setAttribute('role', 'status');
+    sum.appendChild(_el('span', '', `Showing ${left.length} of ${all.length} agents`));
+    sum.appendChild(_button('agents-link', 'Clear', () => {
+      _query = ''; _section = ''; _lens = { ..._lens, facets: [] }; _saveLens(); _render();
+    }, { title: 'Clear the search, the section and the quick filters' }));
+    cat.appendChild(sum);
+  }
   if (!groups.length) {
-    cat.appendChild(_el('p', 'agents-empty', 'No agent matches that. Try fewer words.'));
+    cat.appendChild(_el('p', 'agents-empty', _lens.facets.length && !_query.trim()
+      ? 'No agent passes every filter you ticked. Untick one.'
+      : 'No agent matches that. Try fewer words.'));
     return;
   }
+  const list = _lens.view === 'list';
+  const flat = _lens.group === 'none';
+  const preview = flat ? FLAT_PREVIEW : (list ? LIST_PREVIEW : SECTION_PREVIEW);
   for (const g of groups) {
-    const sec = _el('section', 'agents-section');
-    sec.dataset.section = g.id;
+    const sec = _el('section', `agents-section${flat ? ' agents-section-flat' : ''}`);
+    if (_lens.group === 'section') sec.dataset.section = g.id;
+    sec.dataset.group = g.id;
     const head = _el('div', 'agents-section-head');
     const h = _el('h5', 'agents-h', g.label);
     h.appendChild(_el('span', 'agents-section-count', String(g.agents.length)));
     head.appendChild(h);
-    const open = _expanded.has(g.id) || !!_query;
-    if (g.agents.length > SECTION_PREVIEW && !_query) {
-      head.appendChild(_button('agents-link', open ? 'Show less' : `Show more (${g.agents.length - SECTION_PREVIEW})`,
-        () => { if (open) _expanded.delete(g.id); else _expanded.add(g.id); _renderCatalogue(); }));
+    const key = `${_lens.group}:${g.id}`;
+    const open = _expanded.has(key) || !!_query;
+    if (g.agents.length > preview && !_query) {
+      head.appendChild(_button('agents-link', open ? 'Show less' : `Show more (${g.agents.length - preview})`,
+        () => { if (open) _expanded.delete(key); else _expanded.add(key); _renderCatalogue(); }));
     }
     sec.appendChild(head);
-    const grid = _el('div', 'agents-grid');
-    (open ? g.agents : g.agents.slice(0, SECTION_PREVIEW))
-      .forEach((a) => grid.appendChild(_agentCard(a, hiredIds.has(a.id))));
+    const grid = _el('div', list ? 'agents-grid agents-list' : 'agents-grid');
+    (open ? g.agents : g.agents.slice(0, preview))
+      .forEach((a) => grid.appendChild(_agentCard(a, hiredIds.has(a.id), _lensNote(a))));
     sec.appendChild(grid);
     cat.appendChild(sec);
   }
 }
 
-function _agentCard(a, hired) {
+/** `B2700`. The one fact a sort orders by, on the card, so a person can see
+ *  why the order is what it is. Nothing for a sort the card already shows. */
+function _lensNote(a) {
+  const f = _index && _index.get(a.id);
+  if (!f) return '';
+  switch (_lens.sort) {
+    case 'newest': return `Wave ${f.wave}`;
+    case 'recent':
+      if (!f.hired) return 'Not summoned';
+      return f.lastRun ? `Ran ${_when(new Date(f.lastRun).toISOString())}` : 'Not run yet';
+    case 'cautious':
+    case 'handsoff':
+      return f.allowed ? `${f.allowed} thing${f.allowed === 1 ? '' : 's'} without asking` : 'Asks before everything';
+    case 'quick': return `Up to ${f.minutes} min a run`;
+    case 'toolkit': return `${f.tools} tool${f.tools === 1 ? '' : 's'}`;
+    default: return '';
+  }
+}
+
+// ── the lens bar (`B2700`–`B2702`) ───────────────────────────────────────────
+
+const LENS_ICONS = {
+  sort: '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
+  group: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>'
+    + '<rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
+  shuffle: '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
+  cards: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>'
+    + '<rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+};
+
+function _icon(name) {
+  const span = _el('span', 'agents-lens-icon');
+  span.setAttribute('aria-hidden', 'true');
+  // Constants above, never server text.
+  span.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    + `stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LENS_ICONS[name] || ''}</svg>`;
+  return span;
+}
+
+function _closeMenu({ focus = false } = {}) {
+  const m = _openMenu;
+  if (!m) return;
+  _openMenu = null;
+  if (typeof document.removeEventListener === 'function') document.removeEventListener('click', m.away, true);
+  if (m.menu.parentNode) m.menu.parentNode.removeChild(m.menu);
+  m.trigger.setAttribute('aria-expanded', 'false');
+  m.wrap.classList.remove('agents-lens-open');
+  if (focus && typeof m.trigger.focus === 'function') m.trigger.focus();
+}
+
+/** A trigger that names what it sets and its value, and opens a menu of
+ *  choices each with a line saying what it does. `multi` ticks several and
+ *  stays open. Escape closes it and gives the focus back to its trigger. */
+function _lensMenu({ key, label, options, value, onPick, multi = false, icon = '', count = null }) {
+  const wrap = _el('span', 'agents-lens');
+  wrap.dataset.lens = key;
+  const trigger = _el('button', 'agents-lens-btn');
+  trigger.type = 'button';
+  // The Escape arbiter (`ui.js` `peelInnerLayer`) hides an open
+  // `[data-popover-open]` and un-expands the `…Btn` its `…Menu` id names.
+  const stem = `agentsLens${key.replace(/(^|-)(\w)/g, (_m, _d, c) => c.toUpperCase())}`;
+  trigger.id = `${stem}Btn`;
+  trigger.setAttribute('aria-haspopup', 'menu');
+  trigger.setAttribute('aria-expanded', 'false');
+  if (icon) trigger.appendChild(_icon(icon));
+  trigger.appendChild(_el('span', 'agents-lens-k', label));
+  const shown = _el('span', 'agents-lens-v');
+  trigger.appendChild(shown);
+  const badge = _el('span', 'agents-lens-n');
+  if (multi) trigger.appendChild(badge);
+  trigger.appendChild(_el('span', 'agents-lens-caret', '▾'));
+  const paint = () => {
+    if (multi) {
+      const n = count ? count() : 0;
+      shown.textContent = n ? '' : 'Everything';
+      badge.textContent = n ? String(n) : '';
+      badge.hidden = !n;
+      trigger.title = n ? `${label}: ${n} quick filter${n === 1 ? '' : 's'} on` : `${label}: everything`;
+    } else {
+      const opt = options.find((o) => o.id === value()) || options[0];
+      shown.textContent = opt.label;
+      badge.hidden = true;
+      trigger.title = `${label}: ${opt.label}`;
+    }
+  };
+  paint();
+  const open = () => {
+    _closeMenu();
+    const menu = _el('div', 'agents-lens-menu');
+    menu.id = `${stem}Menu`;
+    menu.dataset.popoverOpen = '1';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', label);
+    const opts = [];
+    const tick = () => opts.forEach(({ node, id }) => {
+      const on = multi ? (value() || []).includes(id) : value() === id;
+      node.setAttribute('aria-checked', String(on));
+      node.classList.toggle('agents-lens-on', on);
+    });
+    for (const o of options) {
+      const node = _el('button', 'agents-lens-opt');
+      node.type = 'button';
+      node.setAttribute('role', multi ? 'menuitemcheckbox' : 'menuitemradio');
+      node.dataset.option = o.id;
+      node.appendChild(_el('span', 'agents-lens-check', '✓'));
+      const words = _el('span', 'agents-lens-words');
+      words.appendChild(_el('span', 'agents-lens-opt-label', o.label));
+      if (o.hint) words.appendChild(_el('span', 'agents-lens-opt-hint', o.hint));
+      node.appendChild(words);
+      node.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        onPick(o.id);
+        paint();
+        if (multi) tick(); else _closeMenu({ focus: true });
+      });
+      opts.push({ node, id: o.id });
+      menu.appendChild(node);
+    }
+    if (multi && (value() || []).length) {
+      menu.appendChild(_button('agents-link agents-lens-clear', 'Untick all', () => {
+        onPick(null); tick(); paint();
+      }));
+    }
+    tick();
+    menu.addEventListener('keydown', (e) => {
+      const items = opts.map((o) => o.node);
+      const at = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        _closeMenu({ focus: true });
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        const next = items[(at + step + items.length) % items.length];
+        if (next && next.focus) next.focus();
+      }
+    });
+    const away = (e) => {
+      const t = e && e.target;
+      if (t && typeof wrap.contains === 'function' && wrap.contains(t)) return;
+      _closeMenu();
+    };
+    wrap.appendChild(menu);
+    wrap.classList.add('agents-lens-open');
+    trigger.setAttribute('aria-expanded', 'true');
+    _openMenu = { wrap, trigger, menu, away };
+    if (typeof document.addEventListener === 'function') document.addEventListener('click', away, true);
+    const first = opts.find((o) => o.node.getAttribute('aria-checked') === 'true') || opts[0];
+    if (first && first.node.focus) first.node.focus();
+  };
+  trigger.addEventListener('click', (e) => {
+    e.preventDefault();
+    const isOpen = _openMenu && _openMenu.wrap === wrap && _openMenu.menu.style.display !== 'none';
+    if (isOpen) _closeMenu({ focus: true });
+    else open();
+  });
+  wrap.appendChild(trigger);
+  return wrap;
+}
+
+/** Sort, Group and Show, the Cards/List switch, and *Shuffle* — one row under
+ *  the search box. Each pick redraws the catalogue alone; the search box,
+ *  the chips and the strip stay as they are. */
+function _lensBar() {
+  const bar = _el('div', 'agents-lens-bar');
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', 'Sort and filter the agents');
+  const sortMenu = _lensMenu({
+    key: 'sort', label: 'Sort', icon: 'sort', options: Lens.SORTS, value: () => _lens.sort,
+    onPick: (id) => { _lens = { ..._lens, sort: id }; _saveLens(); _renderCatalogue(); },
+  });
+  bar.appendChild(sortMenu);
+  bar.appendChild(_lensMenu({
+    key: 'group', label: 'Group', icon: 'group', options: Lens.GROUPS, value: () => _lens.group,
+    onPick: (id) => { _lens = { ..._lens, group: id }; _saveLens(); _renderCatalogue(); },
+  }));
+  bar.appendChild(_lensMenu({
+    key: 'show', label: 'Show', icon: 'filter', options: Lens.FACETS, multi: true,
+    value: () => _lens.facets, count: () => _lens.facets.length,
+    onPick: (id) => {
+      _lens = { ..._lens, facets: id === null ? [] : Lens.toggleFacet(_lens.facets, id) };
+      _saveLens(); _renderCatalogue();
+    },
+  }));
+  const seg = _el('div', 'agents-lens-seg');
+  seg.setAttribute('role', 'group');
+  seg.setAttribute('aria-label', 'Layout');
+  for (const [id, words] of [['cards', 'Cards'], ['list', 'List']]) {
+    const b = _button('agents-lens-seg-btn', '', () => {
+      _lens = { ..._lens, view: id }; _saveLens();
+      seg.querySelectorAll('.agents-lens-seg-btn').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.view === id)));
+      _renderCatalogue();
+    }, { title: id === 'cards' ? 'Show the agents as cards' : 'Show the agents as a compact list' });
+    b.dataset.view = id;
+    b.setAttribute('aria-pressed', String(_lens.view === id));
+    b.appendChild(_icon(id));
+    b.appendChild(_el('span', '', words));
+    seg.appendChild(b);
+  }
+  bar.appendChild(seg);
+  const dice = _button('agents-lens-btn agents-lens-shuffle', '', () => {
+    _seed = ((_seed * 1103515245 + 12345) >>> 0) || 1;
+    _lens = { ..._lens, sort: 'shuffle' }; _saveLens();
+    const v = sortMenu.querySelector('.agents-lens-v');
+    if (v) v.textContent = 'Shuffle';
+    _renderCatalogue();
+  }, { title: 'Shuffle the hall into a fresh order, to come across agents you have not seen' });
+  dice.appendChild(_icon('shuffle'));
+  dice.appendChild(_el('span', 'agents-lens-k', 'Shuffle'));
+  bar.appendChild(dice);
+  return bar;
+}
+
+function _agentCard(a, hired, note = '') {
   const card = _button('agents-card', '', () => _openAgent(a.id));
   card.dataset.agent = a.id;
   card.setAttribute('aria-label', `${a.name}${hired ? ', summoned' : ''}. ${a.tagline}`);
@@ -392,6 +667,7 @@ function _agentCard(a, hired) {
   card.appendChild(_el('span', 'agents-card-name', a.name));
   card.appendChild(_el('span', 'agents-card-tag', a.tagline));
   card.appendChild(_el('span', 'agents-card-when', a.starts_on));
+  if (note) card.appendChild(_el('span', 'agents-card-lens', note));
   if (a.fit) card.appendChild(_fitBadge(a.fit));
   // `B1448`. A mark on the card when this person's model lacks what it needs;
   // the detail page says what.
@@ -1344,6 +1620,7 @@ function _teardown() {
   _stopPoll();
   if (!_win) return;
   const modal = _win.modal;
+  _closeMenu();
   _win = null;
   _view = { kind: 'hall' };
   _busy = false;
@@ -1394,11 +1671,14 @@ export function isAgentsOpen() { return !!_win; }
 export const _test = {
   win: () => _win,
   state: () => ({ view: _view.kind, query: _query, section: _section, everyone: _everyone,
-    data: _data }),
+    data: _data, lens: { ..._lens } }),
   openAgent: _openAgent,
   openHire: _openHire,
   stopPoll: () => _stopPoll(),
-  reset: () => { _query = ''; _section = ''; _expanded = new Set(); _stripAll = false; _everyone = false; },
+  reset: () => {
+    _query = ''; _section = ''; _expanded = new Set(); _stripAll = false; _everyone = false;
+    _lens = Lens.cleanLens(null);
+  },
 };
 
 export default { openAgents, closeAgents, isAgentsOpen, MODAL_ID };

@@ -795,7 +795,40 @@ async def sync_config(client: WorkstationClient) -> Dict[str, Any]:
         if held.get("mode") != mode:
             held = await gate.set_mode(mode)
         daemon["network_gate"] = held
+    await _sync_closed(client, gate, daemon)
     return daemon
+
+
+# `B2791`. What a workstation that can't close the out-of-band network says.
+# Every command waits on it: a shell is the one door nothing else watches.
+CLOSED_NOT_HELD = ("This workstation can't keep the out-of-band network closed to the commands run in it, so nothing "
+                   "runs there. Rebuild it (docker compose up -d --build), turn sudo off if it is a machine of its own, "
+                   "or take the out-of-band mark off that network in Settings → Networks.")
+
+
+async def _sync_closed(client: WorkstationClient, gate, daemon: Dict[str, Any]) -> None:
+    """`B2791`. The out-of-band ranges, held in the kernel by whoever stands in
+    front of the workstation, before anything runs in it. The gate and the VM
+    host hold them against root; a container without its gate only against its
+    accounts, which counts only while `sudo` is off."""
+    from src.networks import closed_ranges, oob_networks
+    want = closed_ranges()
+    if gate is not None:
+        held = daemon["network_gate"]
+        if "closed" in held and held["closed"] != want:
+            held = daemon["network_gate"] = await gate.set_closed(want)
+        by = "host" if held.get("closed") == want else "none"
+    else:
+        if "closed" in daemon and (daemon["closed"] or []) != want:
+            daemon.update(await client.config(closed=want))
+        by = daemon.get("closed_by") if daemon.get("closed") == want else "none"
+        if by == "accounts" and daemon.get("sudo") is not False:
+            by = "none"
+    daemon["closed_held_by"] = by if want else None
+    # A zone kept apart (`B2797`) is refused by name all the same; only the
+    # out-of-band network stops everything until the kernel holds it.
+    if want and by == "none" and oob_networks():
+        raise WorkstationError("unavailable", CLOSED_NOT_HELD)
 
 
 # Images of your own: the last map the VM host refused, with its sentence and

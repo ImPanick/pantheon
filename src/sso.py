@@ -563,7 +563,7 @@ def linked_kinds(auth_manager, username: str) -> list:
 
 
 def resolve(auth_manager, cfg: Dict[str, Any], subject: str, claims: Dict[str, Any],
-            kind: str) -> Tuple[str, bool]:
+            kind: str, app_state: Any = None) -> Tuple[str, bool]:
     """(username, made) for a checked sign-in, or SSOError."""
     name = account_for(auth_manager, subject)
     made = False
@@ -580,6 +580,10 @@ def resolve(auth_manager, cfg: Dict[str, Any], subject: str, claims: Dict[str, A
         if name in auth_manager.users or name in auth_manager.held_names:
             raise SSOError(f"An account named {name} already exists. Its person can link this "
                            "sign-in under Settings > Account.")
+        from src.account_data import held_or_owned
+        if held_or_owned(name, auth_manager, app_state):
+            raise SSOError(f"An earlier account's data is still kept under the name {name}. An admin "
+                           "can erase it under Settings > Users > Left behind.")
         if not auth_manager.create_user(name, secrets.token_urlsafe(48)):
             raise SSOError("Pantheon couldn't make an account for this sign-in.")
         link(auth_manager, name, subject)

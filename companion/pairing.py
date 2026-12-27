@@ -13,10 +13,8 @@ import os
 import re
 import secrets
 import socket
-import uuid
 from urllib.parse import urlsplit
 
-import bcrypt
 
 
 PAIRING_VERSION = 1
@@ -166,23 +164,14 @@ def mint_token(owner: str, name: str = "companion") -> tuple[str, str]:
     are persisted. Mirrors routes/api_token_routes.py so cookie- and
     companion-minted tokens are indistinguishable to the auth middleware.
     """
-    from core.api_tokens import TOKEN_PREFIX_LEN, mint_raw_token
-    from core.database import get_db_session, ApiToken
-
-    raw_token = mint_raw_token()
-    token_hash = bcrypt.hashpw(raw_token.encode(), bcrypt.gensalt()).decode()
-    token_id = str(uuid.uuid4())[:8]
+    from core.api_tokens import LONG_TOKEN_DAYS, mint_token as mint_row
+    from core.database import get_db_session
 
     with get_db_session() as db:
-        db.add(ApiToken(
-            id=token_id,
-            owner=owner,
-            name=name,
-            token_hash=token_hash,
-            token_prefix=raw_token[:TOKEN_PREFIX_LEN],
-            scopes=COMPANION_SCOPE,
-            is_active=True,
-        ))
+        # `B2741`: a phone is paired again once a year, not every 90 days.
+        row, raw_token = mint_row(db, owner=owner, name=name, scopes=COMPANION_SCOPE,
+                                  days=LONG_TOKEN_DAYS)
+        token_id = row.id
     return token_id, raw_token
 
 

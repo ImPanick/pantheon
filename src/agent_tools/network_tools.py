@@ -157,13 +157,16 @@ def interfaces_text(answer: Dict[str, Any], *, logins: Optional[Dict[str, str]] 
             if n.name in logins:
                 lines.append(f"  sign in there with the vault login “{logins[n.name]}” "
                              "(agent_browser login, or shell_with_login) — you never see its values.")
+        if any(n.apart or n.trust == N.OOB for n in nets):      # `B2790`, `B2797`
+            lines.append("An out-of-band network is the person's way back in, one of the highest-privilege networks there is: nothing "
+                         "goes there but its consoles. `infra zones` says what may talk to a zone kept apart.")
         lines.append("Check whether a host answers with network reach {host} {port}. An "
                      "untrusted network is listed only.")
     else:
         lines.append("")
         lines.append("No networks are declared. An admin declares them (with their trust) in "
                      "Settings → Networks; where an admin allows it, each person declares their "
-                     "own in Settings → My networks.")
+                     "own in Settings → My infrastructure.")
     scope = N.current_scope()
     if scope is not None:
         named = sorted(scope - {N.OUTSIDE})

@@ -152,7 +152,7 @@ export const SUBMENUS = {
     label: 'Agents',
     filter: 'Search agents…',
     async load() {
-      const data = await _json('/api/agents');
+      const data = await _json('/api/agents?lean=1');
       if (!data) return { rows: [], empty: 'The Agents hall could not be read. Try again in a moment.' };
       const mine = (data.hires || []).filter((h) => h.owner === data.me).map((h) => h.agent_id);
       const now = summon.getSummoned();

@@ -28,14 +28,17 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.apollo.errors import ApolloRefused
 from src.boards import goals as G
+from src.boards import planning as P
 from src.boards import service as S
 from src.boards.errors import BoardRefused
 
 logger = logging.getLogger(__name__)
 
 ACTIONS = ("boards", "new_board", "list", "get", "add", "update", "move", "comment", "claim",
-           "release", "plan", "note", "tick", "link", "propose", "delegate", "issues")
-READ_ACTIONS = frozenset({"boards", "list", "get"})
+           "release", "plan", "note", "tick", "link", "propose", "delegate", "issues",
+           # `B2710`: an epic with its stories, and the board's sprints or phases.
+           "plan_epic", "stages", "add_stage", "update_stage", "start_stage", "finish_stage")
+READ_ACTIONS = frozenset({"boards", "list", "get", "stages"})
 WRITE_ACTIONS = frozenset(ACTIONS) - READ_ACTIONS
 NO_OWNER = "The board acts for a signed-in person only."
 CHAT_AGENT = "chat"
@@ -117,8 +120,71 @@ def _board_ref(db, actor: S.Actor, which: Any):
     raise BoardRefused("There's no board called " + want + ". Ask for action boards to see them.", 404)
 
 
+EPIC_WORDS = {"draft": "a plan waits for the person's yes", "planning": "being planned", "empty": "no stories yet",
+              "todo": "not started", "doing": "under way", "finished": "every story done", "done": "closed"}
+
+
+def _stage_line(s: Dict[str, Any]) -> str:
+    """A sprint or phase in a line, as `_board_text` and `stages` say it."""
+    state = {"planned": "planned", "active": "running", "done": "finished"}[s["state"]]
+    bits = [f"{s['name']} ({state}, {s['from']} to {s['to']})"]
+    if s["total"]:
+        bits.append(f"{s['done']}/{s['total']} cards done")
+    if s["points"]:
+        bits.append(f"{s['points_done']}/{s['points']} points")
+    if s.get("days_left") is not None:
+        bits.append(f"{s['days_left']} day{'s' if s['days_left'] != 1 else ''} left after today")
+    if s["late_days"]:
+        bits.append(f"{s['late_days']} day{'s' if s['late_days'] != 1 else ''} over")
+    if s["slip_days"] > 0:
+        bits.append(f"{s['slip_days']} days later than first planned")
+    if s.get("over_pace"):
+        bits.append("more than the board usually finishes")
+    if s.get("goal"):
+        bits.append("goal: " + s["goal"])
+    return " · ".join(bits)
+
+
+def _plan_lines(view: Dict[str, Any]) -> List[str]:
+    """How the board is worked, and where its plan is now (`B2710`)."""
+    m = view.get("method") or "flow"
+    if m == "flow":
+        return []
+    word = P.STAGE_KIND[m]
+    lines = [f"Way of working: {m} ({word}s of {view['sprint_days']} days)." if m == "agile"
+             else "Way of working: waterfall (phases in order; a card's phase has to be open to work it)."]
+    rows = view.get("stages") or []
+    show = [s for s in rows if s["state"] != "done"][:4]
+    lines += [_stage_line(s) for s in show]
+    if not any(s["state"] == "active" for s in rows):
+        lines.append(f"No {word} is running.")
+    pace = view.get("pace")
+    if pace:
+        lines.append("Usually finishes about " + (f"{pace['points']} points" if pace["points"] else f"{pace['cards']} cards")
+                     + " a sprint.")
+    lines += [w["words"] for w in view.get("waits") or []]
+    return lines
+
+
+def _named_stages(view: Dict[str, Any]) -> None:
+    names = {s["id"]: s["name"] for s in view.get("stages") or []}
+    for c in view.get("cards") or []:
+        c["stage"] = names.get(c.get("stage_id"))
+
+
 def _card_line(c: Dict[str, Any]) -> str:
+    e = c.get("epic")
+    if e:       # an epic isn't in a column; its progress is its stories'
+        return (f"{c['ref']} epic: {c['title']} · {EPIC_WORDS[e['state']]}"
+                + (f" · {e['done']}/{e['total']} stories done" if e["total"] else "")
+                + (f" · {e['points_done']}/{e['points']} points" if e["points"] else ""))
     bits = [f"{c['ref']} [{c.get('column') or '?'}] {c['title']}"]
+    if c.get("kind") == "story":
+        bits.append("story")
+    if c.get("points") is not None:
+        bits.append(f"{c['points']} point{'s' if c['points'] != 1 else ''}")
+    if c.get("stage"):
+        bits.append("in " + c["stage"])
     if c.get("priority") and c["priority"] != "none":
         bits.append(c["priority"])
     if c.get("labels"):
@@ -130,7 +196,7 @@ def _card_line(c: Dict[str, Any]) -> str:
     acc = c.get("acceptance") or []
     if acc:
         bits.append(f"{c.get('acceptance_done', 0)}/{len(acc)} done")
-    if c.get("proposal"):
+    if c.get("proposal") and not c["proposal"].get("epic_plan"):
         bits.append("lead proposed")
     return " · ".join(bits)
 
@@ -140,7 +206,8 @@ def _board_text(view: Dict[str, Any], *, cards: bool = True) -> str:
                      + ")" for c in view.get("columns") or [])
     head = (f"{view['key']} {view['name']} (you are {view['role']}; autopilot {view['autopilot']}"
             + (f"; project {view['project_path']}" if view.get("project_path") else "") + ")")
-    lines = [head, "Columns: " + cols]
+    lines = [head, "Columns: " + cols, *_plan_lines(view)]
+    _named_stages(view)
     if view.get("guidance"):
         lines.append("Guidance: " + view["guidance"])
     if cards:
@@ -180,14 +247,19 @@ def _card_text(c: Dict[str, Any]) -> str:
                      + (f"; asks: {g['question']}" if g.get("question") else "")
                      + (f"; next: {g['next_step']}" if g.get("next_step") else "")
                      + (f"; outcome: {g['outcome']}" if g.get("outcome") else ""))
-    if c.get("proposal"):
+    if c.get("proposal") and not c["proposal"].get("epic_plan"):
         p = c["proposal"]
         lines.append("Proposed lead: " + str(p.get("lead_agent") or (p.get("lead") or {}).get("name") or "?")
                      + (f" ({p['why']})" if p.get("why") else ""))
     for link in c.get("links") or []:
         lines.append(f"{link['kind'].replace('_', ' ')} {link['ref']} {link['title']}")
+    if c.get("parent"):
+        lines.append(f"part of {c['parent']['ref']} {c['parent']['title']}")
+    if c.get("shut"):
+        lines.append("Not open yet: " + c["shut"])
     for s in c.get("sub_cards") or []:
-        lines.append(f"sub-card {s['ref']} {s['title']}")
+        lines.append(f"{'story' if c.get('epic') else 'sub-card'} {s['ref']} [{s.get('column') or '?'}] {s['title']}"
+                     + (f" · {s['points']} points" if s.get("points") else ""))
     for m in (c.get("comments") or [])[-8:]:
         lines.append(f"{m['author']}: {m['body']}")
     return "\n".join(lines)
@@ -207,7 +279,7 @@ def _do(db, actor: S.Actor, args: Dict[str, Any], auth_manager: Any = None) -> T
     if a == "new_board":
         b = S.create_board(db, actor, name=args.get("name") or args.get("title"), key=args.get("key"),
                            project_path=args.get("project"), guidance=args.get("guidance"),
-                           autopilot=args.get("autopilot"))
+                           autopilot=args.get("autopilot"), method=args.get("method"))
         return "Made the board.\n" + _board_text(S.view(db, actor, b.id), cards=False), None
     if a == "list":
         b = _board_ref(db, actor, args.get("board"))
@@ -228,6 +300,7 @@ def _do(db, actor: S.Actor, args: Dict[str, Any], auth_manager: Any = None) -> T
                           kind=args.get("kind"), priority=args.get("priority"), labels=args.get("labels"),
                           column=args.get("column"), parent=args.get("parent"),
                           acceptance=args.get("acceptance"), due=args.get("due"),
+                          stage=args.get("stage"), points=args.get("points"), starts=args.get("starts"),
                           source="agent" if actor.is_agent else args.get("source"))
         out = S.card_view(db, actor, card.id)
         said = f"Filed {out['ref']} in {out['column']}."
@@ -237,12 +310,18 @@ def _do(db, actor: S.Actor, args: Dict[str, Any], auth_manager: Any = None) -> T
         return said, None
     if a == "update":
         fields = {k: v for k, v in (args.get("fields") or {}).items()} if isinstance(args.get("fields"), dict) \
-            else {k: v for k, v in args.items() if k in S.EDIT_FIELDS}
+            else {k: v for k, v in args.items() if k in S.EDIT_FIELDS | {"stage", "parent"}}
+        # A model names a sprint and an epic as it reads them.
+        if "stage" in fields:
+            fields["stage_id"] = fields.pop("stage")
+        if "parent" in fields:
+            fields["parent_id"] = fields.pop("parent")
         if not fields:
             # An update that names nothing a card has used to answer "Updated."
             # and change nothing, so the model believed it had moved the work on.
             raise BoardRefused("Nothing to change. A card's fields are: "
-                               + ", ".join(sorted(S.EDIT_FIELDS)) + ".")
+                               + ", ".join(sorted((S.EDIT_FIELDS - {"stage_id", "parent_id"})
+                                                  | {"stage", "parent"})) + ".")
         card = S.update_card(db, actor, card_ref, fields)
         return "Updated.\n" + _card_text(S.card_view(db, actor, card.id)), None
     if a in ("plan", "note"):
@@ -299,9 +378,60 @@ def _do(db, actor: S.Actor, args: Dict[str, Any], auth_manager: Any = None) -> T
         if got.get("why") and not got.get("run"):
             said += " " + got["why"]
         return said, got.get("run")
+    if a in ("plan_epic", "stages", "add_stage", "update_stage", "start_stage", "finish_stage"):
+        return _plan(db, actor, a, args), None
     if a == "issues":
         raise BoardRefused("Issues reach the network, so they sync through the board tool itself.")
     raise BoardRefused("The board's actions are: " + ", ".join(ACTIONS) + ".")
+
+
+def _plan(db, actor: S.Actor, a: str, args: Dict[str, Any]) -> str:
+    """The planning actions (`src/boards/planning.py`, `B2710`)."""
+    if a == "plan_epic":
+        card = args.get("card") or args.get("epic") or args.get("id")
+        board_id = None if card else _board_ref(db, actor, args.get("board")).id
+        got = P.plan_epic(db, actor, board_id, card=card, title=args.get("title"), body=args.get("body"),
+                          stories=args.get("stories"), why=args.get("why"), priority=args.get("priority"))
+        key = got["board"].key
+        n = len(got["stories"])
+        said = [f"{key}-{got['epic'].number} {got['epic'].title}: planned as {n} stor{'y' if n == 1 else 'ies'}."]
+        said += [f"  {key}-{c.number} {c.title}" for c in got["stories"]]
+        said += [f"  left out, already open: {x['ref']} {x['title']}" for x in got["left_out"]]
+        said.append("It is a draft: the stories wait until the person presses Use this plan on the epic. "
+                    "Planning it again replaces the draft." if got["draft"] else "The stories are on the board now.")
+        return "\n".join(said)
+    b = _board_ref(db, actor, args.get("board"))
+    which = args.get("stage") or args.get("sprint") or args.get("phase")
+    if a == "stages":
+        view = S.view(db, actor, b.id)
+        if view["method"] == "flow":
+            return ("This board is on Flow: no sprints or phases. Its owner can set it to Agile or Waterfall in "
+                    "Board settings.")
+        return "\n".join([_plan_lines(view)[0], *(_stage_line(s) for s in view["stages"]),
+                          *(w["words"] for w in view["waits"])])
+    if a == "add_stage":
+        s = P.add_stage(db, actor, b.id, name=args.get("name") or args.get("title"), goal=args.get("goal"),
+                        days=args.get("days"), starts_on=args.get("starts"), ends_on=args.get("due"))
+        return f"{s.name} is planned."
+    if a == "update_stage":
+        names = {"starts": "starts_on", "due": "ends_on"}
+        fields = {names.get(k, k): args[k] for k in ("name", "goal", "days", "starts", "due") if k in args}
+        if not fields:
+            raise BoardRefused("Nothing to change. A sprint or phase has: name, goal, days, starts, due.")
+        return f"{P.update_stage(db, actor, b.id, which, fields).name} is changed."
+    if a == "start_stage":
+        got = P.start_stage(db, actor, b.id, which or "next")
+        return (f"{got['stage'].name} is running, {got['ready']} card{'s' if got['ready'] != 1 else ''} moved to Ready"
+                + (f", {got['waiting']} waiting for room there" if got["waiting"] else "") + ".")
+    got = P.finish_stage(db, actor, b.id, which or "current", carry=args.get("carry"))
+    said = f"{got['stage'].name} is finished: {got['summary']['done']} of {got['summary']['total']} cards done."
+    if got["carried"]:
+        said += f" {got['carried']} went on to " + (got["next"].name if got["next"] is not None
+                                                    and str(args.get("carry") or "").lower() != "backlog"
+                                                    else "the backlog") + "."
+    if got["opened"]:
+        said += f" {got['next'].name} is open."
+    return said
 
 
 def run_sync(owner: str, args: Dict[str, Any], session_id: Any = None,
@@ -312,7 +442,8 @@ def run_sync(owner: str, args: Dict[str, Any], session_id: Any = None,
         actor = actor_for(db, owner, session_id, agent_id)
         text, run = _do(db, actor, args)
         db.commit()
-        if str(args.get("action") or "").strip().lower() in ("add", "move"):
+        if str(args.get("action") or "").strip().lower() in ("add", "move", "plan_epic", "start_stage",
+                                                                "finish_stage"):
             from src.boards.pulse import nudge
             nudge()         # a new Inbox card is triaged, a Ready one started, now
         return {"output": text, "exit_code": 0}, run

@@ -8,6 +8,7 @@ from src import sealing
 from core.platform_compat import safe_chmod
 
 from core.atomic_io import atomic_write_json
+from core.shared_store import first_key, holding
 
 logger = logging.getLogger(__name__)
 
@@ -26,15 +27,9 @@ class APIKeyManager:
             safe_chmod(self.key_file, 0o600)
             with open(self.key_file, 'rb') as f:
                 return f.read()
-        else:
-            key = sealing.new_key()
-            with open(self.key_file, 'wb') as f:
-                f.write(key)
-            # This key decrypts every stored provider credential, so restrict it
-            # to the owner (0o600) — it must not be group/world-readable. No-op
-            # on Windows (files there are ACL-restricted to the user already).
-            safe_chmod(self.key_file, 0o600)
-            return key
+        # This key decrypts every stored provider credential, so it is the
+        # owner's alone (0o600), and the one two first callers both use.
+        return first_key(self.key_file, sealing.new_key)[0]
     
     #: What this key's values are sealed for (`src.sealing`).
     PURPOSE = "provider-key"
@@ -114,9 +109,10 @@ class APIKeyManager:
         saves raced for the same path — the exact hazard `core/atomic_io`'s
         docstring describes and solves with a random suffix.
         """
-        keys = self._load_raw()
-        keys[provider] = self.encrypt_api_key(api_key)
-        atomic_write_json(self.api_keys_file, keys, preserve_unreadable=True)
+        with holding(self.api_keys_file):      # another provider's key saved at once stays
+            keys = self._load_raw()
+            keys[provider] = self.encrypt_api_key(api_key)
+            atomic_write_json(self.api_keys_file, keys, preserve_unreadable=True)
 
     def load(self) -> Dict[str, str]:
         """Load and decrypt API keys"""

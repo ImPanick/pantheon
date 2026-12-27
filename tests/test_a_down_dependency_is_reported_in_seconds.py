@@ -74,6 +74,37 @@ def test_a_workstation_that_is_not_there_is_reported_in_seconds():
     assert sentence == f"The workstation at {base} did not answer. Is it running?"
 
 
+@pytest.mark.parametrize("streamed", [False, True])
+def test_a_workstation_is_not_called_down_for_a_pause_of_our_own(tmp_path, monkeypatch, streamed):
+    """`B2762`. The connection's three seconds run on this process's clock. When
+    this process is what stood still, the workstation is asked again, and what
+    was asked happens once."""
+    from asyncio.selector_events import BaseSelectorEventLoop
+
+    from src import workstation_client as wc
+    from tests.helpers.workstation_daemon import running_workstation
+
+    monkeypatch.setattr(wc, "_CONNECT_S", 0.2)
+    real, held = BaseSelectorEventLoop._sock_connect, []
+
+    def paused(self, fut, sock, address):
+        real(self, fut, sock, address)
+        if not held:
+            held.append(address)
+            time.sleep(0.5)
+
+    monkeypatch.setattr(BaseSelectorEventLoop, "_sock_connect", paused)
+    account, said = wc.account_for(None), []
+    with running_workstation(tmp_path) as ws:
+        client = wc.WorkstationClient(ws.url, ws.token)
+        result = asyncio.run(client.exec(
+            account, "echo once >> ran.txt; cat ran.txt",
+            on_output=(lambda kind, text: said.append(text)) if streamed else None))
+    assert held, "the pause never happened, so this proved nothing"
+    assert result["exit_code"] == 0 and result["stdout"] == "once\n"
+    assert said == (["once\n"] if streamed else [])
+
+
 def test_a_slow_answer_still_gets_the_calls_own_timeout():
     """The cap is on the connection only: an exec or a VM starting keeps its wait."""
     from src.workstation_client import _CONNECT_S, _timeouts

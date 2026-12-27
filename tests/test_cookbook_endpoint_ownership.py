@@ -220,7 +220,7 @@ def _serve_through_the_route(monkeypatch, tmp_path, cmd, repo_id="org/model"):
         return True
 
     world.create_subprocess_shell = _launch
-    world.create_task = scheduled.append
+    monkeypatch.setattr(cookbook_routes, "spawn_tracked", scheduled.append)
     monkeypatch.setattr(cookbook_routes, "TMUX_LOG_DIR", tmp_path / "tmux")
     monkeypatch.setattr(cookbook_routes, "require_operator", lambda request: None)
     monkeypatch.setattr(cookbook_routes, "_binary_available", _have)

@@ -288,6 +288,9 @@ function buildFixture(document) {
     // `B1475`, 2026-10-26. Settings → My networks: each person's own, beside
     // the logins they link to.
     'my-networks',
+    // `B2660`, 2026-12-22. Settings → Host access: the hosts Apollo may
+    // diagnose, each person's own and every one for an admin.
+    'hosts',
     'tools',
     'users',
     'embeddings',
@@ -303,6 +306,9 @@ function buildFixture(document) {
     'agents',
     // `B2554`, 2026-12-11. Settings → Access review: every share, an admin's.
     'access',
+    // `B2745`, 2026-12-25. Settings → Audit trail: who did what, whether the
+    // record was changed, and where it is sent. An admin's.
+    'audit',
     // `P20-02`, 2026-09-30. The Workstation panel: in the Admin group, visible
     // to a non-admin who may use it (their status and their reset).
     'workstation',
@@ -435,6 +441,7 @@ function moduleSource(relativePath) {
       'git',        // `P25-02` — see the fixture list above
       'vault',      // `P27-03` — see the fixture list above
       'my-networks', // `B1475` — see the fixture list above
+      'hosts',      // `B2660` — see the fixture list above
       'tools',
       'users',
       'embeddings',
@@ -442,6 +449,7 @@ function moduleSource(relativePath) {
       'telemetry',  // `B2595` — see the fixture list above
       'agents',     // `P24-15` — see the fixture list above
       'access',     // `B2554` — see the fixture list above
+      'audit',      // `B2745` — see the fixture list above
       'workstation', // `P20-02` — see the fixture list above
       'system',
     ].join(','),
@@ -477,7 +485,7 @@ function moduleSource(relativePath) {
     // admin-only route. Integrations is still admin-controlled and not hidden.
     ['tools', 'users', 'embeddings', 'networks', 'system',
       'services', 'added-models', 'ai', 'voice', 'search', 'reminders',
-      'forge', 'access', 'telemetry'].every(id => context.isAdminOnlySettingsTab(id))
+      'forge', 'access', 'audit', 'telemetry'].every(id => context.isAdminOnlySettingsTab(id))
       // `B2555`: Notifications is everyone's, push card included.
       && ['integrations', 'workstation', 'appearance', 'account', 'notifications']
         .every(id => !context.isAdminOnlySettingsTab(id)),

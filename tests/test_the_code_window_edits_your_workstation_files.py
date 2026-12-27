@@ -161,6 +161,25 @@ def test_a_save_over_a_changed_or_deleted_file_is_refused_with_what_is_there_now
     assert gone.status_code == 409 and gone.json()["detail"]["gone"] is True
 
 
+def test_two_saves_at_once_from_the_same_text_are_one_save_and_one_409(code):
+    """Two windows on one file: the second is told, not written over the first."""
+    import httpx
+    root = _project("ann", {"b.txt": "one\n"})
+
+    async def both():
+        transport = httpx.ASGITransport(app=code.client.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
+            return await asyncio.gather(*(c.post("/api/code/file", headers=_as("ann"), json={
+                "project": root, "path": "b.txt", "text": text, "base": _sha("one\n")})
+                for text in ("left\n", "right\n")))
+
+    came = asyncio.run(both())
+    assert sorted(r.status_code for r in came) == [200, 409], [r.text for r in came]
+    [saved] = [r for r in came if r.status_code == 200]
+    now = code.client.get("/api/code/file", params={"project": root, "path": "b.txt"}, headers=_as("ann")).json()
+    assert now["sha256"] == saved.json()["sha256"]
+
+
 def test_two_people_never_see_each_others_projects(code):
     anns = _project("ann", {"secret.py": "KEY = 1\n"})
     _project("cal", {"cal.py": "x = 1\n"})

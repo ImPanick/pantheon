@@ -32,6 +32,10 @@ How each one is controlled, and by whom, is in the [capabilities reference](capa
 - The agent's own live Firefox on a separate screen, with its own tabs and address bar
 - Screen grounding with numbered marks; *Computer Use* mode, accepted once behind a warning, so steps
   inside your own workstation run without a card — a command that deletes or overwrites still asks
+- *Use the VM*: a job asked for in the VM, in a chat, a goal, a hand-off or a schedule, is done on its screen and
+  not in a shell, and the screen comes up beside the chat so you can watch
+- A power switch for your own VM: agents turn it on when a job needs it, restart it and turn it off, and you are
+  told each time; the VM window has the same switch
 - Devices: Android phones, foldables and tablets on Google's emulator, or a mobile view without hardware acceleration
 
 ## Workspace
@@ -49,6 +53,10 @@ How each one is controlled, and by whom, is in the [capabilities reference](capa
   [Channel](review/voyage-channel-1440.png), [Mintchat at phone width](review/voyage-mintchat-390.png).
   Every palette at a glance: [desktop](review/palette-picker-1400.png),
   [phone](review/palette-picker-390.png). These five are earlier captures, before the cockpit's material.
+- Boards: a Kanban that Apollo and the agents work, with each board run your way. Flow moves cards when
+  they are ready; Agile fills short sprints from a backlog; Waterfall opens one phase after another.
+  Epics hold stories, a plan and a calendar show what falls when, and Apollo breaks a goal into stories
+  for your yes. Each word says what it means where you meet it
 
 ## Code
 - The Code window: a CodeMirror 6 editor on a project in your workstation, with its terminal,

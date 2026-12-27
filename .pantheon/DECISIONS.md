@@ -4485,3 +4485,617 @@ the code, but a dependency could start to, so the window is thirty days, as `orj
 
 A fixed Pillow release (pin it, delete the entry; the audit fails on a stale entry), any caller of
 `ImageMath` with a divide or modulo, or the review date.
+
+---
+
+## D-2026-12-22-02 — SSH reaches a host by a five-minute certificate, which amends `D-2026-09-11-01`
+
+*Rows `B2663`–`B2665`, phase H2 of the host-access plan. The owner, 2026-12-19, on the plan's three
+ways in: "Why not options for all 3?"; 2026-12-22: "Knock them out, and you have my yes on SSH
+certificates - imports." And 2026-12-20: "All encryption should incorporate post-quantum".*
+
+**Decided:** Pantheon may reach a host over SSH, but only with a certificate it signs for one call.
+`D-2026-09-11-01` refused *host SSH credentials in the container* because such a credential
+*survives the container and works from anywhere*. A certificate made this way is neither, so the
+refusal stands for stored keys and does not cover this:
+
+- **It does not survive.** A new key pair is made for each call, signed for five minutes (one minute
+  back for clock skew) and deleted with the call's folder. What Pantheon keeps is the CA's private
+  key, sealed with the install key like every other secret, never shown again, and never on a host.
+- **It does not work from anywhere.** The principal is the host (`pantheon-diag-<id>`), so a
+  certificate for one host opens no other; it carries `force-command` of the diagnose table, so it
+  runs nothing else; it carries no PTY or forwarding; and an admin can pin `source-address`.
+- **A host decides what it trusts**, on its side of the boundary: its setup script, which its owner
+  reads and runs as root, trusts the CA for one account through `AuthorizedPrincipalsFile` and reads
+  a revocation list that a timer fetches every five minutes. Removing a host revokes its key id; a
+  replaced or rolled-over CA key is revoked by key.
+- **Post-quantum or nothing.** A call offers only hybrid key exchange (`mlkem768x25519-sha256`,
+  `sntrup761x25519-sha512`), and a host that agrees to none is refused, not reached classically. An
+  admin can require ML-KEM alone. OpenSSH has no released post-quantum signature, so the CA and
+  certificates are Ed25519 (or the owner's imported key); what a recording could later break is the
+  session key, and that is the half protected now.
+- **Imports.** An admin may import the owner's own CA (Ed25519, ECDSA, or RSA of 3072 bits or more,
+  passphrase taken once and stripped), so hosts already trusting it need no new key.
+
+**What it costs:** a host keeps a trust line and a timer it did not have, and a stolen CA key signs
+for every host until it is rolled over — the same blast radius as the install key that seals it.
+**What would reopen it:** a released OpenSSH post-quantum signature (move the CA to it), or a need
+for any tier but diagnose (H5 adds a change tier through its own principal and its own approval).
+
+---
+
+## D-2026-12-22-03 — the outbound runner requires ML-KEM through a TLS process of its own
+
+*Rows `B2666`–`B2668`, phase H3 of the host-access plan. The owner, 2026-12-22: "Knock them out";
+2026-12-20: "All encryption should incorporate post-quantum".*
+
+**Decided:** a host that dials Pantheon does so over mutual TLS 1.3 with ML-DSA-65 certificates from
+a runner CA Pantheon keeps sealed, and the key exchange must be X25519MLKEM768: a runner or a
+listener that cannot agree to it fails the handshake. Both ends therefore need OpenSSL 3.5; a host
+without it is reached by SSH (`D-2026-12-22-02`), which needs only OpenSSH 9.0 for sntrup761.
+
+**Why a process of its own.** Python 3.14's `ssl` cannot set key-exchange groups
+(`SSLContext.set_groups` is 3.15) and OpenSSL 3.5 still accepts X25519 when asked. The only way to
+require the hybrid group today is OpenSSL's configuration (`Groups = X25519MLKEM768`), which is
+process-wide; Pantheon's own process makes TLS connections that must not be narrowed (a model
+server, a mail server, Postgres). So the listener is `src/host_runner_tls.py`, a stdlib process
+started with that configuration, holding only its certificate, and relaying each connection to
+Pantheon on loopback with the peer's name and serial and a per-start secret. The runner does the
+same on the host by starting itself again. When the image moves to Python 3.15, `set_groups` is used
+in both places as well; the process stays, because it costs little and keeps the listener's key out
+of Pantheon's memory.
+
+**What it costs:** a port to publish, a second process, and OpenSSL 3.5 on every runner host.
+**What would reopen it:** Python 3.15 in the image and on hosts (fold the listener back in if
+wanted), or a reason to accept a runner without ML-KEM — which the owner's standing ask rules out.
+
+---
+
+## D-2026-12-22-04 — a host fix asks every time, and is approved once, as a whole
+
+*Rows `B2672`–`B2674`, phase H5 of the host-access plan. The owner, 2026-12-19: "Apollo, post card
+creation, can also alert the user "error detected" and can resolve any/all issues as need be";
+2026-12-22: "Knock them out".*
+
+**Decided:** a change to a host is the `host` tool's `fix` action: the finding, the exact commands
+and the check. It waits for its own card on every rung, tainted or not, and no standing yes covers
+it: not a task's or chat's earlier yes, Auto, Computer Use, a hire's table, a person's allow rule or
+Apollo's earned trust (`tool_capabilities.asks_every_time`). The card offers `approve_once`, which
+runs exactly the sealed commands and lifts the gate for nothing after them, and Dismiss; Edit is a
+dismissal plus the corrected steps sent back, which return as a new card because the seal binds the
+commands. On the host the change runs through `netagent/change.py`: the hold file, the compiled
+guard, then the command as the change account, root only through its sudoers list.
+
+**Why every time.** What a fix runs was written by a model that read the alert text and the host's
+own logs, both outside content. Autopilot (phase H8) is the one way past, and only through
+playbooks.
+
+**What it costs:** a card per fix, also for someone who would trust Apollo with more. **What would
+reopen it:** Autopilot, which is its own decision.
+
+## D-2026-12-22-05 — a group's fix card is answered by anyone the group lets fix the host
+
+*Rows `B2675`–`B2677`, phase H6 of the host-access plan, as approved on 2026-12-22 ("Knock them
+out"): "A group-owned host's card goes to its members with change rights, and the first to answer
+wins."*
+
+**Decided:** on a group's host, the group's owners and managers may approve fixes and its members
+may diagnose; the group's owner (or an admin) changes that per person and per host, and *Fix hosts*
+(`can_change_hosts`) is still required. An alert on a group's host opens the goal of the first of
+them (owners first, by when they joined). `POST /api/tasks/{id}/runs/{run_id}/answer`, until now
+the task owner's alone, also takes an answer from someone else, for one kind of card only: a
+`host` fix, on a group's host, that this person may fix as the run's owner would resolve it
+(`hosts.may_answer_fix`). The approval stays sealed to the owner, single use and bound to the exact
+commands, so the first answer wins and every later one is a 409. A member's answer is an
+access-audit row naming who answered whose run. Nothing else about another person's run is
+readable or answerable.
+
+**Why not the goal owner alone:** a group runs a host together, and a fix that waits on one person
+who is away is the outage the group exists to avoid.
+
+**What it costs:** whoever answers acts in the goal owner's run, under the goal owner's reach to the
+host; the audit names them. **What would reopen it:** a fix card that should go to the group as a
+whole rather than through one member's goal, which would need group-owned goals.
+
+## D-2026-12-22-06 — a playbook's commands are known before it is proposed
+
+*Rows `B2678`–`B2680`, phase H7 of the host-access plan, as approved on 2026-12-22 ("Knock them
+out"): "Each host has named actions with fixed command templates, parameters from a fixed set, and
+a verify check … Under Autopilot, Apollo can only pick a playbook and fill its parameters."*
+
+**Decided:** a playbook's parameters are choices from a list, never free text: the playbook's own
+(the journal's 1, 3, 7, 14 or 30 days) or one its host's owner keeps (services, containers, VM and
+container ids). So every command line a host's playbooks can produce is enumerable, and the ones
+run as root are written into the host's sudoers drop-in one by one, with no wildcard, beside the
+owner's own list (at most 200). A starter playbook's template is code; a host's own playbook is
+named by an id carrying a digest of its definition, so a card proposed before an edit is refused
+after it rather than running the new commands. A play is a fix: it asks every time, as
+`D-2026-12-22-04` decided; Autopilot (phase H8) is where a play may run without a card.
+
+**What it costs:** a host's owner lists its services and containers, and re-runs its setup script
+after changing them. **What would reopen it:** a parameter that has to be free text, such as a
+path; that would need its own escaping and its own sudoers rule, and is not offered.
+
+## D-2026-12-22-07 — Autopilot: a host's playbooks run without a card inside a window
+
+*Rows `B2681`–`B2684`, phase H8 of the host-access plan. The owner, 2026-12-19: "and can even be
+selected into an "Autopilot mode" where it automatically acts because the user is, say, on
+vacation"; 2026-12-22: "Knock them out", on the plan's defaults (decisions 2 to 5 and 9).*
+
+**Decided:** a person opens a window over named hosts, for at most 14 days. Inside it, a `host`
+`play` of one of those hosts' playbooks that removes nothing runs without a card, for the run of
+anyone who may fix that host. A `fix` of commands a model wrote, and a playbook that removes things,
+keep their card. One change in flight per host, at most 3 an hour per host, one host per run; past
+a limit the play is asked as a card. A failed step, a failed check or a refusing host stops
+Autopilot on that host until someone turns it back on, and two failed fixes do too; the person and
+their backup are paged. Turned on only by a person holding `can_auto_approve` and
+`can_autopilot_hosts`, for hosts they may fix (a group's host: its owner), on their acceptance of
+its warning (`AutoApproveAcceptance.subject = "autopilot"`), re-checked at every call; never by a
+token. Off never asks: Apollo's pane, every notice, Settings, the admin's switch for every window,
+and the host's hold file. Only the copy holding the `duties` lease acts. It is the fifth amendment
+to FORBIDDEN Part 2's post-external gate.
+
+**The adversary:** whoever wrote the alert or a log line the lead reads can choose which of a
+host's non-removing playbooks runs, with which listed value. `D-2026-12-22-06` bounds that to
+commands known in advance.
+
+**What it costs:** an outage can be met by the wrong playbook, at most three times an hour per host
+before a person is asked. **What would reopen it:** a destructive playbook under Autopilot (decision
+3 says never), or a free-form fix under it (decision 2 says never).
+
+---
+
+## D-2026-12-24-02 — What an agent may write on a person's infrastructure map
+
+*Rows `B2720`–`B2723`. The owner, 2026-12-24: "As Apollo talks to the user, it can also add endpoints
+like this based on conversation (like memory)".*
+
+**Decided:** Apollo writes an entry on its own only when its name and its address are both in the
+person's own messages in that chat, near each other. Everything else a model asks to write is a
+suggestion the person adds or dismisses. No tool can link a login.
+
+### Why hold it to their words
+
+An agent reads pages, files, mail and what services answer. A false entry is a name that points
+somewhere else, and the next "check it" or sign-in would go there. The server already seals each
+message a person sends (`tool_approval_scopes.seal_person_message`), so what they typed can be told
+from what only stands in the transcript. An attached file's text is cut off, and a guest's words in
+someone's chat are not its owner's.
+
+### What was weighed
+
+- **Ask before every write.** Safe, and a card for each machine in a sentence that names five. The
+  change can be undone from the card, and it opens no door, so the card would buy little.
+- **Trust the model and scan for injection.** A model that was fooled is the one that would be asked.
+- **A drawing library.** The Workbench's canvas joins an outgoing port to an incoming one and has no box
+  in a box, and a new library would be weight for a layout of two hundred lines. The map draws its own
+  SVG and shares the Workbench's zoom and fit.
+
+### What an entry never does
+
+It grants no reach. An untrusted network is still never connected to, a run's scope and the LAN switch
+still hold, a host is still reached by whoever Host access says, and a login still asks the way its
+owner set it.
+
+---
+
+## D-2026-12-25-01 — A backup is sealed or it is not made
+
+*Rows `B2451`, `B2452`.*
+
+**Decided:** `pantheon-backup snapshot` seals by default and refuses to run without a passphrase;
+`--plain` is the only way to an unsealed one. The key is derived from the passphrase and used with
+AES-256-GCM, so there is no public key in it for a quantum computer to break. The move of the
+account files (`B2452`) keeps no retired copy, unlike `B2453`, because that copy would be the plain
+secrets.
+
+**What it costs:** a scheduled backup from before this stops, with an error that says why, until it is
+given a passphrase, and a lost passphrase loses the backup. Going back past the account move means
+restoring the backup taken before it. **What would reopen it:** a way to hold a recovery key off the
+machine that needs no passphrase on it.
+
+---
+
+## D-2026-12-25-02 — A day untouched ends a session, ninety days ends a token
+
+*Rows `B2740`, `B2741`.*
+
+**Decided:** both limits ship on, at values that interrupt little, and an admin sets either. Only a
+person's own input keeps a session alive; a page that polls does not. An upgrade starts every
+session's clock and gives no existing token an end date.
+
+**What it costs:** someone who comes back after a day away signs in again, and a script on a new token
+stops after ninety days unless it was given longer. The self check says so two weeks ahead.
+**What would reopen it:** a framework an operator must meet that names its own number.
+
+---
+
+## D-2026-12-25-03 — Admin changes are recorded at the gate, and four trails share one writer
+
+*Rows `B2745`, `B2746`.*
+
+**Decided:** the admin gates mark the request and one place writes the row, so a new admin route is
+covered without anyone remembering to add it. Never a request body; a settings value only when it is a
+switch, a number or a listed short choice. An erased person's sign-in rows are blanked with their
+hashes kept, and a later chained row names each one; a blank row that nothing names is a break. Rows
+from before the upgrade are counted as unchecked and never given a hash afterwards.
+
+**What it costs:** one row per admin change for six years, and a sign-in row now holds the client's
+address. **What would reopen it:** auditing reads of unlabeled data, which is far more rows and needs a
+retention of its own.
+
+---
+
+## D-2026-12-25-04 — The copy outside is what proves the chain, and only a signed-in admin says where it goes
+
+*Row `B2747`.*
+
+**Decided:** someone who can write the whole database can remake a chain, so rows leave with their
+hashes for a system the admin chooses. Delivery is at least once and in order, and retention waits for
+it. No address is filled in. The assistant and API tokens cannot add, change or remove a destination,
+and a stored credential is not sent to a changed address. No switch turns certificate checks off; a
+private authority is added instead. Plain TCP, UDP and `http://` stay possible because Wazuh's own
+listener takes no TLS, and the form says what each gives up.
+
+**What it costs:** a destination that is down for long holds old rows in the database, and a row can
+arrive twice; `row_hash` identifies the repeat. **What would reopen it:** a log server that requires
+client certificates.
+
+---
+
+## D-2026-12-25-05 — `up` never replaces an image that is already there
+
+*Rows `B2750`, `B2361`.*
+
+**Decided:** no `pull_policy` in the compose files. `up` downloads the published image when there is
+none, builds when nothing is published, and leaves an existing one alone; `docker compose pull` is how a
+published image replaces a local one. Measured on four Compose versions. The version moves ahead as
+soon as a release is out.
+
+**What it costs:** someone who built 0.3.0 before its release must run `pull` once. **What would reopen
+it:** a Compose change to the unset default.
+
+---
+
+## D-2026-12-25-06 — Images are signed keyless, and CI starts what ships
+
+*Rows `B2751`–`B2754`.*
+
+**Decided:** Sigstore keyless signing tied to `docker-publish.yml`, with no key to hold; an image
+without an SBOM and full provenance gets no name; pull requests sign with a throwaway key and write to
+no public log. CI starts Compose, the chart and the host-access tests from one set of images.
+
+**What it costs:** each publish is entered in Sigstore's public log, and the signatures are ECDSA, not
+post-quantum, because no registry standard has one; that matters for forging a signature on the day,
+not for anything recorded now. VM and phone guests, GPUs, arm64, Swarm and the operator's own proxy stay
+unproven by CI. **What would reopen it:** a registry signing standard with ML-DSA.
+
+---
+
+## D-2026-12-25-10 — "Use the VM" means its screen, and its power switch needs no card
+
+*Rows `B2760`–`B2763`. The owner, 2026-12-25: "if the user requests the Agent to use the VM instead of any
+CLI... the LLM should do so. Thats one of the reasons we put it in. The user can watch the job get done", and
+"It should be able to power cycle the VM as well... It should notify the User, but ultimately it should be able
+to power on/off and reboot the VM as it needs to."*
+
+**Decided:** a person's plain ask for the VM is read from their own words by the server and held for that job: the
+tools that would do the work unseen are off, and `computer` is on. The VM's own power switch files a notice and raises
+no card.
+
+### Why the server holds it, and not a sentence in the prompt
+
+The prompt already said to use the desktop when the person asks to watch, two lines above a stronger rule to prefer the
+shell, and models followed the stronger one. A tool that is off can't be preferred. The refusal says why and what to do,
+so a model of any size gets there. Only the person's messages are read; a page that says "use the VM" moves nothing.
+
+### What was weighed
+
+- **Every mention of the VM is an ask.** "Install it on the VM" may be a target. Such a message is told to the model,
+  which judges, and nothing is withheld.
+- **Leave the ask to the composer's switches.** Chat mode sends Shell as off without showing it, and Shell governs the
+  desktop, so the plainest ask was refused with "turn Shell on". Words for this job beat a switch for every job, for the
+  screen alone: no shell comes back.
+- **A card for the power switch.** He asked for none. What a card would have caught is a restart under someone's work,
+  so that is what is checked instead: who holds the screen, what is running, what else of theirs is in there, what is open.
+- **Give the switch the feature's own on and off.** An admin's *off* is a decision about who may use a workstation, and
+  no agent reverses it.
+
+### What a restart does to the job that asked for it
+
+The step answers when the VM is back, with its screen, so the job goes on from the next round and nothing has to be
+resumed. A reboot typed inside the VM ends the machine and the host starts it again with its settings; the step in
+flight says so, and a click aimed at the screen that went away is not sent.
+
+**What would reopen it:** a person losing work to an agent's restart that the checks let through, or a hypervisor
+that can restart one person's part of a shared machine.
+
+---
+
+## D-2026-12-25-07 — One plan, one yes, and what may put a network back
+
+*Rows `B2727`, `B2728`. The owner, 2026-12-25: "then apollo can access everything it needs ... and the
+vault is where the credentials get injected in for Apollo to fully (and I mean fully) automate NetOps."*
+
+**Decided:** a change to a person's infrastructure is one plan on one card. It names things on the map,
+in order, with the way back and the proof. It asks every time, in every mode. A step is a command through
+the host's own gate or a web request to the thing's own address, signed in with the login linked to it.
+None of the rules a step meets is widened.
+
+### Why one card and not one a step
+
+Setting a service up and opening a port to it crosses three machines. A card a step would ask about the
+second before the person can see what the first is for, and a no in the middle leaves the first standing.
+The whole plan can be judged, and undone, as one thing.
+
+### Why it asks even in Auto
+
+The map says what is where, and an agent reads pages and answers from those same machines. `B2672` already
+holds a host fix to its own card for that reason. A plan reaches further than a fix, so it is held the same.
+Autopilot stays what it was: playbooks a person listed, on hosts they named.
+
+### Why the timer is on the host
+
+A rule that cuts Pantheon off also cuts off the undo. So the host is given the undo before the change is
+made, and keeps a clock Pantheon has to stop by signing in again. It survives a restart. A web API has
+nothing to keep a clock in, and the card says that rather than leave it to be found out.
+
+### What was weighed
+
+- **A module per product.** Each firewall and hypervisor has one somewhere. The owner's names are examples,
+  and a list of products is out of date the day it is written. The model knows the APIs; Pantheon gives it
+  an address, a sealed login and a card.
+- **Any command as root on a host.** It would let a plan do everything, and make the card the only thing
+  between a poisoned page and root. The lines listed on the host stay the limit. Moving it is the owner's
+  choice to make: he made it later the same day, for hosts a person picks (`D-2026-12-25-09`).
+- **Undoing the step that failed too.** Its undo may remove what stood there before it. The outcome names it
+  instead.
+
+---
+
+## D-2026-12-25-09 — Any command as root, for approved plans, on hosts a person picks
+
+*Row `B2731`. The owner, 2026-12-25, asked whether a plan keeps to each host's list or may run anything as
+root on hosts he picks, with his look at the plan as the only safeguard: "Any root command".*
+
+**Decided:** a switch on each host, off by default. On a host with it on, a step of a plan a person approved
+may run any command as root. Every other host keeps its list, and so does everything that is not such a plan.
+
+### Why an account of its own
+
+Giving the change account all of `sudo` would have been one line. A fix, a playbook and Autopilot use that
+account too, and nobody was asked about those. With a third account the host tells them apart: only a
+certificate made for a plan's step opens it, and taking the switch back closes it at once, whether or not
+the machine was set up again. Over Tailscale SSH there is no certificate; the tailnet policy has to let that
+account in, and `docs/setup.md` says what that means.
+
+### Why the word has to be on the card
+
+The person's look is the safeguard, so what is root has to be where they look. A step runs from that account
+only if `sudo` stands in the text they were shown, and the card marks it. A command that builds the word as it
+runs gets the ordinary account and fails.
+
+### What stays
+
+The guard compiled into the host's gate still refuses what it refuses for everyone (formatting a disk, a
+restart, a new user account), and the hold file still stops everything. The first is
+now said before the card, not halfway through the plan. Neither is a wall against a plan that is root, which could
+remove them: `THREAT_MODEL.md` says so.
+
+---
+
+## D-2026-12-25-08 — The map is one drawing, let in with one press, and told in sentences
+
+*Rows `B2724`–`B2726`, `B2729`, `B2730`. The owner, 2026-12-25: "Drag-And-Drop then Label. Then, I'd like
+them to "link" vault credentials, not the actual credentials"; "store its state in a way an LLM would find
+most useful".*
+
+**Decided:** Network and Settings → My infrastructure are two seats at one map: the same rows, the same
+drawing code, the same undo. A machine lets Apollo in through a login used once, by the person, after they
+said yes to its key. What a model reads of the map is sentences with the facts already worked out.
+
+### Why sentences
+
+Measured, not judged by eye: `scripts/network_map_suite.py` asks questions with one right answer over the
+same map written five ways, and has a model draft real plans that the real parser and the real map accept or
+refuse.
+
+| Model (4-bit, on a CPU runner) | What a turn is told now | All of it, in sentences | A line each | A tree | JSON | Calls it would carry out |
+|---|---|---|---|---|---|---|
+| Qwen2.5 1.5B | 18 | 13 | 8 | 8 | 8 | 8 of 8 |
+| Qwen2.5 3B | 19 | 14 | 6 | 10 | 11 | 5 of 8 |
+| Llama 3.2 3B | 16 | 10 | 9 | 9 | 12 | 8 of 8 |
+| Qwen3 4B | 15 | 13 | 10 | 7 | 10 | 8 of 8 |
+| Qwen3 8B | 22 | 15 | 9 | 8 | 14 | 6 of 8 |
+
+*Right of 22 questions, over two maps of about twenty things; a call counts when it is the right one and Pantheon would carry it out.*
+
+Small models lost the thread in a tree and in JSON: what is inside what, and which address a service without
+one answers at, had to be worked out on the way. So the text says it: "runs in", "answers at", "how to change
+it". Only what a turn names is told in full, and past 40 things the list is one short line each.
+
+### What was weighed
+
+- **A separate network document.** Two copies of one network disagree by the second week.
+- **The Workbench's canvas.** It joins an outgoing port to an incoming one and has no box in a box.
+- **Saving the first login for Apollo to sign in with.** It would work, and it would be root's password in use
+  every day. The accounts the setup script makes have a list of what they may do.
+
+---
+
+## D-2026-12-25-20 — The out-of-band network is closed to everything but its consoles
+
+*Rows `B2790`–`B2795`. The owner, 2026-12-25: "inform Apollo that this network is one of the highest
+privilege networks... and MUST be safeguarded and protected"; "Plan for being platform agnostic tbh....
+so let's include as much as we can".*
+
+**Decided:** an out-of-band network is a mark an admin puts on a network. From then on nothing of the agent's
+goes there except through a console a person set up, and the kernel holds that where Pantheon runs the
+machine the command runs on. Consoles are off until they are turned on.
+
+### Why closed first and opened by one door
+
+A console is the way in to everything and has nothing of its own to protect it: no command has an exit code,
+whoever is signed in stays signed in, and a break at the wrong moment is a boot loader. A list of things Apollo
+must not do there would always miss one. So the network is closed to every tool, one added tomorrow
+included, and the one door knows what a console is.
+
+### What the door asks
+
+- A person at a screen sets a console up and says yes to its key. No tool, token or schedule can.
+- Lines that look are an allow-list, by the family of the command line and never by a brand.
+- What can't be taken back is never typed by Apollo at all, rehearsed or not.
+- Pantheon does not type into a session that is someone else's, a question, or a boot loader.
+
+### Old gear
+
+Post-quantum key exchange is asked for as everywhere. Much management gear can't. Refusing it all would leave a
+person with the vendor's own client and none of this; quietly allowing it would break the rule this
+product makes. So it is a choice, off as shipped: an admin sets how far (`consoles_old_gear`), then a person
+says so for each thing. An older SSH key exchange exposes a session someone records now to a computer that may
+exist later. Telnet exposes the login and the session today to anyone on that network, who can also type
+along, so Apollo changes nothing over it. SSH that only SHA-1 opens is refused either way.
+
+### What was weighed
+
+- **A serial break.** Not offered: on most gear it is the door to password recovery.
+- **IPMI.** Not offered: its login can be taken from it by anyone who can reach it.
+- **A list of products.** What a product is called says little about what its firmware does.
+
+---
+
+## D-2026-12-25-21 — A change on a console is rehearsed on a spare, or a person types it
+
+*Row `B2796`. The owner, 2026-12-25: "zero destructive commands unless backed up by tested blast radius, and
+other failsafes".*
+
+**Decided:** *tested* means Pantheon saw it happen on a device of the same model and version that a person
+marked as a spare. The evidence is tied to the exact lines, undo and checks, the device's serial number, model and
+version, and what the map says depends on it, and lapses after seven days. Without it nothing is typed.
+
+### What it does not show
+
+A spare is not the real one: what is plugged in, and configuration the two don't share, is not tested. The card says
+how many lines differ. A device with no spare, one the map shows nothing hanging on, and one the way back runs through
+are a person's to change; Apollo writes the lines out.
+
+### Why nothing is saved
+
+After a change the running configuration is new and the saved one is not. A restart brings the old one
+back, which is the last way out when everything else failed. Saving it is the person's.
+
+---
+
+## D-2026-12-25-22 — A drawn zone is what is wanted, and its edge moves only on a person's Go
+
+*Rows `B2797`–`B2799`, `B2786`–`B2789`. The owner, 2026-12-25: "The moment that gets drawn, Apollo should verify the change, and
+then make the change where applicable"; asked whether it waits or runs by itself, "Wait for my Go"; "these
+are protected and rule based boundaries. They shouldnt be auto-piloted."*
+
+**Decided:** drawing a zone, a line or a thing in a zone says what the network should be. Apollo looks at what is
+there, prepares one plan and waits. That plan is the only way an edge changes: not a fix, a playbook, a schedule,
+Autopilot, another agent, Auto mode, or a host where any command may run as root.
+
+### Why the plan is prepared without being asked for
+
+Finding out what is there and what would have to change costs nothing and changes nothing. The drawing has to rest for twenty
+seconds first, so a slip of the hand starts nothing.
+
+### What is said, and never more
+
+- A zone reads *not in place yet* until a plan ran or the person says it is so, and *holds* only when each try was held.
+- A card says *closes* only of a rule that can do nothing else. What can't be read says so.
+- An edge is on the person's firewall, router and switches. Pantheon holds Apollo to it and tries it; it is not the wall.
+
+### What reading a command can't hold
+
+A program beside Pantheon with its own way into the firewall (an MCP server somebody added), a script whose text
+doesn't show what it does, a name that only DNS turns into the firewall's address, and, in an approved plan, a shell
+that hides its command on a host with any command as root. `THREAT_MODEL.md` lists them.
+
+---
+
+## D-2026-12-26-01 — A question may be read as root, where a person ticks it, and by nothing else
+
+*Row `B2902`. The owner, 2026-12-25: "Give Apollo ALL of the tools and skills necessary for full DcOps/NetOps".*
+
+**Decided:** a host answers a fixed table of questions, and those marked in that table for it may run as root on
+a host whose person ticked *Questions may read what only root can*. The box is offered ticked when Apollo is let
+into a new machine, in sight, above the button that does it. On every host there already is, it is off.
+
+### Why
+
+Firewall rules, disk health, memory slots and backup logs answer only root, and they are most of what an operator
+looks at first. Without this, "is the disk failing?" came back as "permission denied", and the ways round it were
+worse: running the agent as root, or a card for a command that only looks.
+
+### What holds it
+
+The sudoers file names one program with one word and no wildcard. The program belongs to root, starts isolated from
+the folder and the environment it is called in, reads the question the way it always did, and answers only a marked
+one; there is no command in it to send and no path. The mark that lets it ask at all is a file the setup script makes
+and takes away with the box.
+
+### What was weighed
+
+- **Listing the commands in sudoers.** `smartctl *` as root writes to a disk; every program would need its own safe
+  form, kept in two places.
+- **Reading as root everywhere.** It grants something on machines whose people were asked about something else.
+- **The account a plan runs as root from.** It is for changes, behind a card. A look has no card, so it gets no door
+  a change could use.
+
+---
+
+## D-2026-12-26-02 — What a maker's gear takes, and what only looks there, is held in code, not told to a model
+
+*Row `B2904`. The owner, 2026-12-25: "include as much as we can"; 2026-12-24: "Dont use my examples as absolutes".*
+
+**Decided:** a sheet says how to work one maker's gear, and is text a model reads. How a login is used there and
+which requests only look are `src/infra_gear.py`, by the sheet's name, from the maker's own documents. What is not
+in it is signed in to as before, and looked at by a GET that holds no word that does something. The gate reads the
+sheets that ship and never one a person or a model wrote.
+
+### Why
+
+`read` runs without a card because it can't change anything, and that was not so: on a Palo Alto a GET commits, on a
+Synology it restarts the box, on Junos and Technitium it deletes. The other way round, an Arista, a Nexus, a Kea and a
+Zabbix answer no question without a POST, so a model that did as told got nowhere. Neither can be left to a sentence
+in a prompt. A session's token is made, carried and ended here for the same reason: a model that signs in itself sees
+what it signs in with.
+
+### What was weighed
+
+- **A plugin or a vendor's SDK for each.** Forty dependencies and their updates, some of them not free, to send
+  requests this product can already send.
+- **Sheets in every prompt.** 41 of them are 110,000 characters. Each comes with the thing it fits, when it is named:
+  two at most, under 3,000 characters each.
+- **Refusing every POST in `read`.** Safe, and it leaves the most common switches in data centers unreadable.
+
+### What stays
+
+The sheets were read in the documents and tried against stand-ins that answer as those say. A real box can differ by
+version. A sheet names the version it was read in so that a wrong answer can be traced.
+
+---
+
+## D-2026-12-26-03 — A switch's command line is worked by Pantheon, and the model writes only the lines
+
+*Rows `B2910`, `B2911`, `B2916`. The owner, 2026-12-25: "Give Apollo ALL of the tools and skills necessary for full DcOps/NetOps etc..."; on boundaries: "They shouldnt be auto-piloted."*
+
+**Decided:** a plan names the lines to type and the lines that undo them. Signing in, entering configuration, the device's own put-back timer, proving the way in still works, keeping the change and saving it are `src/command_lines.py`, one dialect each in `src/cli_dialects.py`. Erasing, restarting, firmware, accounts, keys, and the way Pantheon signs in are refused whatever the plan says. A thing in an out-of-band network is not reached this way at all.
+
+### Why
+
+The lines that cut a person off from a switch are ordinary ones, and the order of the lines around them (timer first, save last) is what makes them survivable. A small model gets that order wrong some of the time, and once is enough. The makers' timers put a change back even when Pantheon is the thing that was cut off.
+
+### What was weighed
+
+- **A library that speaks to every maker.** It carries its own sign-in and its own idea of what is safe, and the guards on consoles would have to be written a second time around it.
+- **Letting the model type, as on a console.** Every line would need its own yes, and a change half typed is the worst state a switch can be in.
+- **Allowing old key exchanges because many switches have no other.** The owner asked for post-quantum or hybrid. It stays refused until he says otherwise twice: *Old gear*, and a tick on that one device.
+
+### What stays
+
+NX-OS and anything that only talks like a Cisco have no timer. The card says so, and the change is typed back if a check fails. None of it has met a real switch.
+
+**Changed the same day (`B2923`):** the change was kept as soon as Pantheon could sign in again, before the plan's checks, so one that let it in and broke what it was for stayed if Pantheon then stopped. The timer now runs five minutes instead of three and is ended last, once every check has passed. That holds for a plan's last steps, on three devices at most: a device has one timer, and what other kinds of step take can't be told.

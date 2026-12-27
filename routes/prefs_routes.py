@@ -4,6 +4,7 @@ import json
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Request
 from core.atomic_io import atomic_write_json
+from core.shared_store import Read, holding, merged
 from src.auth_helpers import get_current_user
 from src.constants import USER_PREFS_FILE
 from services.tts.personal_voice import (
@@ -28,18 +29,39 @@ def _load():
     try:
         with open(PREFS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            return data if isinstance(data, dict) else {}
+            return _as_read(data) if isinstance(data, dict) else {}
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
 
 
+def _as_read(prefs: dict) -> dict:
+    """*prefs* with what they were when read, so a save can tell the caller's
+    change from what somebody else saved since."""
+    out = Read(prefs)
+    out.as_read = json.dumps(prefs)
+    return out
+
+
 def _save(prefs):
-    atomic_write_json(PREFS_FILE, prefs, indent=2, preserve_unreadable=True)
+    """Everyone's preferences are this one file, written by the page's own
+    saves on the event loop and by syncs, scheduled tasks and account changes
+    on worker threads. What the caller changed since it read goes onto the file
+    as it is now; a dict that came from anywhere else replaces it."""
+    as_read = getattr(prefs, "as_read", None)
+    with holding(PREFS_FILE):
+        if as_read is not None:
+            now = _load()
+            if getattr(now, "as_read", None) != as_read:
+                prefs = merged(json.loads(as_read), prefs, now)
+        atomic_write_json(PREFS_FILE, prefs, indent=2, preserve_unreadable=True)
 
 
 def _load_for_user(user: Optional[str] = None) -> dict:
     """Load preferences for a specific user."""
-    all_prefs = _load()
+    return _as_read(_of_user(_load(), user))
+
+
+def _of_user(all_prefs: dict, user: Optional[str]) -> dict:
     users = all_prefs.get("_users")
     if isinstance(users, dict):
         if user is None:
@@ -65,7 +87,18 @@ def _load_for_user(user: Optional[str] = None) -> dict:
 
 def _save_for_user(user: Optional[str], prefs: dict):
     """Save preferences for a specific user."""
-    all_prefs = _load()
+    with holding(PREFS_FILE):
+        all_prefs = _load()
+        as_read = getattr(prefs, "as_read", None)
+        if as_read is not None:
+            was, now = json.loads(as_read), _of_user(all_prefs, user)
+            if user is not None and was and user not in (all_prefs.get("_users") or {}):
+                return      # erased or renamed since it was read: not made again
+            prefs = merged(was, prefs, now)
+        _put_for_user(user, prefs, all_prefs)
+
+
+def _put_for_user(user: Optional[str], prefs: dict, all_prefs: dict) -> None:
     if user is None:
         # Auth disabled. If the store is already multi-user (e.g. auth was
         # turned off on a deployment that previously ran multi-user), writing
@@ -104,7 +137,6 @@ def _save_for_user(user: Optional[str], prefs: dict):
         # Preserve the flat single-user object as inert legacy data while
         # creating the first named-owner namespace. In particular, historical
         # fallback values must not be deleted or copied into the new owner.
-        all_prefs = dict(all_prefs)
         all_prefs["_users"] = {}
     all_prefs["_users"][user] = prefs
     _save(all_prefs)

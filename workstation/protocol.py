@@ -201,6 +201,9 @@ ROUTES: Dict[str, Tuple[str, str]] = {
     "health": ("GET", "/v1/health"),
     # Admin settings the daemon enforces itself. Body: any of {"sudo": bool,
     # "network": one of NETWORK_MODES (`P20-06`, added),
+    # "closed": [range, ...] refused in every mode (`B2791`, added); the answer
+    # has "closed", the list held, or null, and "closed_by": "host" (outside
+    # every machine), "accounts" (for its accounts) or "none",
     # "admins": [account, ...] — the accounts admitted to every person's
     # projects folder (`B1424`, added)}.
     # Answers the effective settings, the same shape `health` reports them in.
@@ -239,6 +242,21 @@ ROUTES: Dict[str, Tuple[str, str]] = {
     # share one system (their display and desktop session, started again).
     # Nobody else's is touched. A daemon older than the route answers 404.
     "restart": ("POST", "/v1/users/{account}/restart"),
+    # The power switch of the account's own workstation (the owner,
+    # 2026-12-25: Apollo "should be able to power on/off and reboot the VM as
+    # it needs to"). {"action": one of POWER_ACTIONS, "by": one of HOLDERS}
+    # -> {"account", "state": one of POWER_STATES, "scope": one of
+    #     RESTART_KINDS, "held": bool, "acted": the action or null,
+    #     "working": int, "windows": [str], "procs": int, "holder"}
+    # `scope` is "machine" where the person has a machine of their own and
+    # "desktop" where accounts share one system: there `off` is refused and
+    # `restart` starts their desktop again, nobody else's. `status` looks and
+    # never starts anything. A machine turned `off` stays off (`held`): every
+    # other route answers `powered_off` until `on` or `restart`, so a screen
+    # left open doesn't boot it again. For an "agent", `off` and `restart` are
+    # `busy` while a person holds the screen, and wait up to `POWER_WAIT_S` for
+    # a command in flight. A daemon older than the route answers 404.
+    "power": ("POST", "/v1/users/{account}/power"),
     # {"command": str, "shell": "bash"|"python", "cwd": str|None,
     #  "timeout_s": float, "env": {str: str}, "stdin": str|None,
     #  "stream": bool}
@@ -747,6 +765,11 @@ STARTING_POINT_ACTIONS = ("status", "save", "forget")
 STARTING_POINT_SCOPES = ("home", "machine")
 # What `ROUTES["restart"]` started again.
 RESTART_KINDS = ("desktop", "machine")
+# `ROUTES["power"]`, added.
+POWER_ACTIONS = ("status", "on", "off", "restart")
+POWER_STATES = ("on", "off")
+POWER_WAIT_S = 20.0
+MAX_POWER_WINDOWS = 20
 # Every action takes coordinates in the screenshot's own pixels; the screen is
 # a fixed size, so there is no scaling for either side to get wrong.
 INPUT_ACTIONS = (
@@ -954,7 +977,9 @@ GATE_ROUTES: Dict[str, Tuple[str, str]] = {
     # not remembered; `self_test` is one of GATE_SELF_TESTS.
     "health": ("GET", "/v1/network"),
     # {"mode": one of NETWORK_MODES} -> the health answer, after the rules are
-    # in force. Needs the gate's token.
+    # in force. Needs the gate's token. `B2791`, added: {"closed": [range, ...]}
+    # beside it or alone, refused in every mode; `health` answers "closed", the
+    # list the kernel holds, or null when it holds none that was asked for.
     "mode": ("POST", "/v1/network"),
 }
 # `refused`: a connection to a test address the mode excludes (192.0.2.1, a
@@ -1038,6 +1063,11 @@ ERRORS: Dict[str, int] = {
     "busy": 409,          # a person holds the display (`control`)
     "usb_ejected": 409,   # USB lease revoked; reconnect rather than retry it
     "license": 409,       # SDK terms require explicit acceptance by a person
+    # The person's machine is off because somebody turned it off (`ROUTES["power"]`).
+    "powered_off": 409,
+    # It restarted while the request was in it, and is up again: whether that
+    # last step finished is not known.
+    "restarted": 409,
     "too_large": 413,
     "unavailable": 503,   # no display, or the account could not be made
     "internal": 500,
@@ -1150,6 +1180,8 @@ __all__ = [
     "STARTING_POINT_ACTIONS", "STARTING_POINT_SCOPES",
     # Restart (2026-11-16), added.
     "RESTART_KINDS",
+    # Power (2026-12-25), added.
+    "MAX_POWER_WINDOWS", "POWER_ACTIONS", "POWER_STATES", "POWER_WAIT_S",
     # Placement (2026-11-17), added.
     "DEFAULT_PLACEMENT", "MAX_PLACEMENT_PEOPLE", "PLACEMENTS", "SHARED_MACHINE",
     # `B1747`, added.

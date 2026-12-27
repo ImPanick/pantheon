@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import asyncio
+import functools
 import os
 import re
 import logging
@@ -1558,6 +1559,105 @@ class TelemetrySource(TimestampMixin, Base):
     options = Column(Text, nullable=True)
 
 
+class ManagedHost(TimestampMixin, Base):
+    """`B2660`, host-access phase H1. A machine Apollo may reach to diagnose
+    and, later, change (`src/hosts.py`). Owned by a person (`owner`, the
+    username, so `account_data` erases it with them) or by a group
+    (`group_id`, with `owner` left empty). `backend` says how it is reached;
+    what that backend needs and is not secret (an SSH port, a pinned host
+    key, the principals) is `options`, as JSON, so a later backend needs no
+    new column. The credential is sealed at rest and `key_rotation` finds
+    it by its type. New table: `create_all` is its migration."""
+    __tablename__ = "managed_hosts"
+
+    id = Column(String, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    owner = Column(String, nullable=True, index=True)      # a person's username, or empty
+    group_id = Column(String, nullable=True, index=True)   # a group's id, or empty
+    backend = Column(String, nullable=False, default="netagent")
+    address = Column(String, nullable=False)              # the netagent's base address; a host name later
+    secret = Column(EncryptedText, nullable=True)          # the netagent's token; later a backend's key
+    options = Column(Text, nullable=True)                  # JSON; never a secret
+    instances = Column(Text, nullable=True)                # JSON list: telemetry `instance` names it answers to
+    enabled = Column(Boolean, default=True, nullable=False)
+
+
+class HostAutopilotWindow(Base):
+    """`B2681`, host-access phase H8. A time Apollo may run a set of hosts'
+    playbooks without asking (`src/host_autopilot.py`). It starts and ends
+    on its own clock (at most 14 days), covers only the hosts named, and is
+    on only while an `AutoApproveAcceptance` row (`subject = "autopilot"`,
+    `subject_id` = this id) says who accepted which warning. `state` is JSON:
+    per host, its failures and whether it was halted and why. Never deleted,
+    so what ran under it stays answerable. New table: `create_all` is its
+    migration."""
+    __tablename__ = "host_autopilot_windows"
+
+    id = Column(String, primary_key=True, index=True)
+    created_by = Column(String, nullable=False, index=True)   # the person, as signed in
+    host_ids = Column(Text, nullable=False)                    # JSON list
+    starts_at = Column(DateTime, nullable=False)
+    ends_at = Column(DateTime, nullable=False)
+    backup = Column(String, nullable=True)                     # a person paged too
+    state = Column(Text, nullable=True)                        # JSON, per host
+    ended_at = Column(DateTime, nullable=True)
+    ended_by = Column(String, nullable=True)
+    end_reason = Column(String, nullable=True)
+    digest_at = Column(DateTime, nullable=True)                # the last daily digest sent
+    created_at = Column(DateTime, default=utcnow_naive, nullable=False)
+
+
+class HostAutopilotAction(Base):
+    """`B2681`. One playbook Autopilot ran: which window, host and playbook,
+    with what, for which run, and how it ended. What the limits count (one in
+    flight per host, three an hour) and what the digest reads."""
+    __tablename__ = "host_autopilot_actions"
+
+    id = Column(String, primary_key=True, index=True)
+    window_id = Column(String, nullable=False, index=True)
+    host_id = Column(String, nullable=False, index=True)
+    host_name = Column(String, nullable=False)
+    playbook = Column(String, nullable=False)
+    params = Column(Text, nullable=True)                       # JSON
+    run_key = Column(String, nullable=True, index=True)        # the run (chat) it acted for
+    owner = Column(String, nullable=True)
+    started_at = Column(DateTime, default=utcnow_naive, nullable=False)
+    finished_at = Column(DateTime, nullable=True)
+    outcome = Column(String, nullable=True)                    # fixed | failed | refused | unverified
+
+
+class HostJob(Base):
+    """`B2666`, host-access phase H3. One question for a host reached by the
+    outbound runner (`src/host_runner.py`): queued by whichever copy of
+    Pantheon was asked, claimed by the copy the runner is connected to, and
+    answered there. `result` is the host's JSON answer. New table:
+    `create_all` is its migration."""
+    __tablename__ = "host_jobs"
+
+    id = Column(String, primary_key=True, index=True)
+    host_id = Column(String, nullable=False, index=True)
+    tier = Column(String, nullable=False, default="diag")   # diag; change from H5
+    verb = Column(String, nullable=False, default="")
+    arg = Column(String, nullable=False, default="")
+    status = Column(String, nullable=False, default="queued", index=True)  # queued, sent, done
+    result = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
+                        nullable=False)
+    finished_at = Column(DateTime, nullable=True)
+
+
+class HostRunnerLink(Base):
+    """`B2666`. When a host's runner was last connected, and what it said of
+    itself: kept apart from `managed_hosts` so a heartbeat never writes over
+    an owner's edit."""
+    __tablename__ = "host_runner_links"
+
+    host_id = Column(String, primary_key=True, index=True)
+    seen_at = Column(DateTime, nullable=True)
+    connected = Column(Boolean, default=False, nullable=False)
+    about = Column(Text, nullable=True)   # JSON: system, version, library, held
+
+
 class TelemetryTarget(TimestampMixin, Base):
     """`B2621`. A device the bundled store polls through a collector (SNMP,
     blackbox, IPMI, Redfish, Proxmox) because it cannot push its own
@@ -1574,6 +1674,31 @@ class TelemetryTarget(TimestampMixin, Base):
     secret = Column(EncryptedText, nullable=True)    # community, v3 auth or BMC password, PVE token
     secret2 = Column(EncryptedText, nullable=True)   # SNMPv3 privacy password
     enabled = Column(Boolean, default=True, nullable=False)
+
+
+class AuditDestination(TimestampMixin, Base):
+    """`B2747`. A system outside Pantheon that the audit trails are sent to: a
+    SIEM, a log server, a collector (`src/audit_forward.py`). Instance-level
+    like a telemetry source, so it has no `owner`. The credential is sealed at
+    rest and `key_rotation` finds it by its type. How far it has got is
+    `cursor`, one event id per kind of audit row, moved only once the far end
+    took them. New table: `create_all` is its migration."""
+    __tablename__ = "audit_destinations"
+
+    id = Column(String, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    kind = Column(String, nullable=False)            # syslog | splunk | elastic | otlp | webhook
+    address = Column(String, nullable=False)         # host:port for syslog, an address for the rest
+    options = Column(Text, nullable=True)            # JSON: transport, format, index, a CA certificate; never a secret
+    auth = Column(String, nullable=False, default="none")  # none | bearer | basic | api_key | splunk
+    username = Column(String, nullable=True)
+    secret = Column(EncryptedText, nullable=True)    # token, API key or password
+    enabled = Column(Boolean, default=True, nullable=False)
+    cursor = Column(Text, nullable=True)             # JSON: {kind of row: the last events.id taken}
+    sent_rows = Column(Integer, default=0, nullable=False)
+    last_sent_at = Column(DateTime, nullable=True)
+    failing_since = Column(DateTime, nullable=True)
+    last_error = Column(Text, nullable=True)
 
 
 class McpServer(TimestampMixin, Base):
@@ -1710,6 +1835,9 @@ class ApiToken(TimestampMixin, Base):
     scopes = Column(String, nullable=False, default="chat")
     is_active = Column(Boolean, default=True)
     last_used_at = Column(DateTime, nullable=True)
+    # `B2741`. When it stops working, naive UTC. NULL never lapses: every
+    # token made before this column, and one an admin chose to keep for good.
+    expires_at = Column(DateTime, nullable=True)
 
 
 class Webhook(TimestampMixin, Base):
@@ -1725,6 +1853,13 @@ class Webhook(TimestampMixin, Base):
     last_triggered_at = Column(DateTime, nullable=True)
     last_status_code = Column(Integer, nullable=True)
     last_error = Column(String, nullable=True)
+    # Whose events it hears. NULL is every chat here: a webhook an admin added,
+    # and every one from before this column. An account's id is that person's
+    # own chats: one added by somebody who runs the instance and is no admin.
+    only_for_id = Column(String(36), nullable=True)
+    # Added by the agent, whose address was checked as a public one: delivery
+    # holds it to that, where a person's own may be on the LAN (`B692`).
+    public_only = Column(Boolean, nullable=True)
 
 
 # `B1467`. `UserTool` / `UserToolData` ("user-created sandboxed mini-apps")
@@ -2381,6 +2516,157 @@ class PersonNetworks(TimestampMixin, Base):
 
     account  = Column(String, primary_key=True)
     networks = Column(Text, nullable=False, default="[]")
+
+
+class InfraEntry(TimestampMixin, Base):
+    """`B2720`. One thing on a person's own map of their infrastructure
+    (`src/infra.py`): a machine, or a service on one by port, and what it runs
+    inside. Filed under the account (`account_of`), as `person_networks` is.
+    `login` is the id of an item in that person's own vault, never anything in
+    it. `links` (JSON, `{to, label}`) is what it is connected to in the drawing
+    and `x`, `y` where the person put it there. `seen` is what the last check
+    found, as JSON. New table: `create_all` is its migration."""
+    __tablename__ = "infra_entries"
+    __table_args__ = (UniqueConstraint("account", "name_key", name="uq_infra_entry_name"),)
+
+    id = Column(String, primary_key=True, index=True)
+    account = Column(String, nullable=False, index=True)
+    name = Column(String, nullable=False)
+    name_key = Column(String, nullable=False)              # the name, casefolded: one of each per person
+    address = Column(String, nullable=False, default="")   # an address or a host name; "" is its parent's
+    port = Column(Integer, nullable=True)
+    scheme = Column(String, nullable=False, default="")    # https | http | tcp; "" is found out
+    path = Column(String, nullable=False, default="")      # the page a check asks for
+    inside_id = Column(String, nullable=True)              # the entry it runs inside
+    kind = Column(String, nullable=False, default="")
+    links = Column(Text, nullable=False, default="[]")
+    login = Column(String, nullable=False, default="")
+    notes = Column(Text, nullable=False, default="")
+    source = Column(String, nullable=False, default="settings")
+    seen = Column(Text, nullable=True)
+    x = Column(Float, nullable=True)
+    y = Column(Float, nullable=True)
+
+
+class InfraZones(TimestampMixin, Base):
+    """`B2788`. What is known of the network under a person's zones (`src/zones.py`),
+    as JSON: `done`, the drawing it was last brought to; `found`, what the last
+    check got through; `by_hand`, what a plan left for them, by zone. `account` is ""
+    for the install's own zones. New table: `create_all` is its migration."""
+    __tablename__ = "infra_zones"
+
+    account = Column(String, primary_key=True)
+    done = Column(Text, nullable=False, default="{}")
+    found = Column(Text, nullable=False, default="{}")
+    by_hand = Column(Text, nullable=False, default="{}")
+
+
+class InfraChange(TimestampMixin, Base):
+    """`B2720`. One change to a person's map, or one that waits for their yes
+    (`state` `proposed`): who made it, by which door and in which
+    chat, and the entries before and after as JSON. What `infra.undo`
+    reads. New table: `create_all` is its migration."""
+    __tablename__ = "infra_changes"
+
+    id = Column(String, primary_key=True, index=True)
+    account = Column(String, nullable=False, index=True)
+    action = Column(String, nullable=False)                # add | update | remove
+    name = Column(String, nullable=False)
+    before = Column(Text, nullable=False, default="[]")
+    after = Column(Text, nullable=False, default="[]")
+    by = Column(String, nullable=False, default="you")     # you | apollo
+    via = Column(String, nullable=False, default="settings")
+    state = Column(String, nullable=False, default="applied")
+    session_id = Column(String, nullable=True)
+
+
+class InfraPlan(TimestampMixin, Base):
+    """`B2727`. One plan a person approved for their infrastructure: the plan
+    as approved, the card they said yes to, what each step answered, and what
+    it put on their map (`src/infra_plan.py`). Never a login's value: a plan
+    says `{secret}`, and what came back is scrubbed. New table: `create_all`
+    is its migration."""
+    __tablename__ = "infra_plans"
+
+    id = Column(String, primary_key=True, index=True)
+    account = Column(String, nullable=False, index=True)
+    session_id = Column(String, nullable=True)
+    title = Column(String, nullable=False)
+    plan = Column(Text, nullable=False)
+    card = Column(Text, nullable=False, default="{}")
+    results = Column(Text, nullable=False, default="[]")
+    saved = Column(Text, nullable=False, default="{}")     # plain ids a later undo needs
+    made = Column(Text, nullable=False, default="[]")      # infra_changes ids
+    state = Column(String, nullable=False, default="running")   # infra_plan.STATES
+    said = Column(Text, nullable=False, default="")
+
+
+class InfraConsole(TimestampMixin, Base):
+    """`B2794`. The console of one thing on a person's map (`src/consoles.py`):
+    how it is reached, the key kept for the way there, what answered when a
+    person set it up, and what Apollo may do on it. No secret: the logins are
+    the ones linked to the things. New table: `create_all` is its migration."""
+    __tablename__ = "infra_consoles"
+
+    entry_id = Column(String, primary_key=True)            # infra_entries.id: the thing it is the console of
+    account = Column(String, nullable=False, index=True)
+    way = Column(Text, nullable=False)                     # JSON: {way: ssh, via, port, suffix, first, host_key, classical}
+    #                                                        or {way: serial, device, baud}
+    family = Column(String, nullable=False)                # console_words.FAMILIES
+    apollo = Column(String, nullable=False, default="look")    # consoles.APOLLO: nothing | look | change
+    open_prompt = Column(Boolean, nullable=False, default=False)   # a person said it never asks for a login
+    twin = Column(Boolean, nullable=False, default=False)  # a spare to rehearse on
+    facts = Column(Text, nullable=False, default="{}")     # name, serial, model, version, as it answered
+    tested_at = Column(DateTime, nullable=True)
+
+
+class InfraCommandLine(TimestampMixin, Base):
+    """`B2911`. The command line of one thing on a person's map, over SSH on an
+    ordinary network (`src/command_lines.py`): the key a person compared, what
+    answered, and what Apollo may do there. No secret: the login is the one linked
+    to the thing. New table: `create_all` is its migration."""
+    __tablename__ = "infra_command_lines"
+
+    entry_id = Column(String, primary_key=True)            # infra_entries.id
+    account = Column(String, nullable=False, index=True)
+    way = Column(Text, nullable=False)                     # JSON: {at, port, host_key, classical}
+    family = Column(String, nullable=False, default="show")     # console_words.FAMILIES, as its prompt says
+    apollo = Column(String, nullable=False, default="look")     # consoles.APOLLO: nothing | look | change
+    facts = Column(Text, nullable=False, default="{}")     # name, model, version, os (cli_dialects), timer
+    tested_at = Column(DateTime, nullable=True)
+
+
+class InfraConfigCopy(TimestampMixin, Base):
+    """`B2916`. One kept copy of a switch's, router's or firewall's configuration
+    (`src/config_copies.py`). It holds password hashes and keys, so it is sealed at rest;
+    an admin at a screen may read it whole, and a model never. New table: `create_all`
+    is its migration."""
+    __tablename__ = "infra_config_copies"
+
+    id = Column(String, primary_key=True)
+    account = Column(String, nullable=False, index=True)
+    entry_id = Column(String, nullable=False, index=True)      # infra_entries.id
+    taken_at = Column(DateTime, nullable=False)
+    seen_at = Column(DateTime, nullable=False)                 # last looked at and still this
+    why = Column(String, nullable=False)                       # config_copies.WHY
+    digest = Column(String, nullable=False)
+    lines = Column(Integer, nullable=False, default=0)
+    sealed = Column(EncryptedText, nullable=False)
+
+
+class InfraRehearsal(TimestampMixin, Base):
+    """`B2796`. One rehearsal Pantheon ran on a spare (`src/console_trials.py`):
+    the exact lines, on which device, and how each part ended. A change to the
+    real one stands on it, and only on it. New table: `create_all` is its
+    migration."""
+    __tablename__ = "infra_rehearsals"
+
+    id = Column(String, primary_key=True, index=True)
+    account = Column(String, nullable=False, index=True)
+    digest = Column(String, nullable=False, index=True)    # of the lines, the undo, the checks and what they ran on
+    title = Column(String, nullable=False)
+    passed = Column(Boolean, nullable=False, default=False)
+    said = Column(Text, nullable=False, default="[]")      # JSON: {said: what each part answered, did: what each step changed}
 
 
 class GitIdentity(TimestampMixin, Base):
@@ -3302,6 +3588,11 @@ class Board(TimestampMixin, Base):
     # `B2556`: the group whose budget the board's goals spend, pulse and
     # autopilot included; NULL spends no group's (`src/group_budget.py`).
     group_id      = Column(String(36), nullable=True, index=True)
+    # `B2710`: how the board's work is planned (`src/boards/planning.py`):
+    # NULL or `flow`, `agile` (sprints) or `waterfall` (phases). `sprint_days`
+    # is a new sprint's length; NULL is two weeks.
+    method        = Column(String(16), nullable=True)
+    sprint_days   = Column(Integer, nullable=True)
     members       = Column(Text, nullable=False, default="[]")
     next_number   = Column(Integer, nullable=False, default=1)
     seq           = Column(Integer, nullable=False, default=0)
@@ -3363,11 +3654,44 @@ class Card(TimestampMixin, Base):
     created_by  = Column(String, nullable=False)
     archived    = Column(Boolean, nullable=False, default=False, server_default=false())
     done_at     = Column(DateTime, nullable=True)
+    #: `B2710`: the sprint or phase the card is in (`BoardStage.id`), its size
+    #: in points, and the day its work starts (`due` is the day it ends).
+    stage_id    = Column(String(36), nullable=True, index=True)
+    points      = Column(Integer, nullable=True)
+    starts      = Column(DateTime, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("board_id", "number", name="uq_board_cards_board_number"),
         Index("ix_board_cards_board_column_rank", "board_id", "column_id", "rank"),
     )
+
+
+class BoardStage(TimestampMixin, Base):
+    """`B2710`. A stretch of a board's work, in order (`position`): a sprint on
+    an Agile board, a phase on a Waterfall one (`kind`). `state` is `planned`,
+    `active` or `done`; one stage of a board runs at a time. `starts_on` and
+    `ends_on` are calendar days (midnight UTC, `ends_on` included), set by a
+    person or when the stage starts; a planned stage with neither follows the
+    one before it for `days` (`planning.schedule`). `baseline_on` is where a
+    phase was first due to end, so a late plan can say by how much. `summary`
+    is JSON: what a finished stage got done."""
+    __tablename__ = "board_stages"
+
+    id          = Column(String(36), primary_key=True)
+    board_id    = Column(String, nullable=False, index=True)
+    owner       = Column(String, nullable=False, index=True)
+    kind        = Column(String(16), nullable=False)
+    name        = Column(String, nullable=False)
+    goal        = Column(Text, nullable=True)
+    position    = Column(Integer, nullable=False, default=0)
+    state       = Column(String(16), nullable=False, default="planned")
+    days        = Column(Integer, nullable=False, default=14)
+    starts_on   = Column(DateTime, nullable=True)
+    ends_on     = Column(DateTime, nullable=True)
+    baseline_on = Column(DateTime, nullable=True)
+    started_at  = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    summary     = Column(Text, nullable=True)
 
 
 class CardEvent(Base):
@@ -3561,6 +3885,9 @@ class Event(Base):
         Index("ix_events_kind_name_ts", "kind", "name", "ts"),
         Index("ix_events_owner_ts", "owner", "ts"),
         Index("ix_events_session_ts", "session_id", "ts"),
+        # `B2745`: the end of one audit chain, and what a destination has not
+        # had yet, are both one kind of row by id.
+        Index("ix_events_kind_id", "kind", "id"),
     )
 
 
@@ -3768,6 +4095,8 @@ def _migrate_add_events_name_column():
                      "ON events(kind, name, ts)")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_events_run_id "
                      "ON events(run_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_events_kind_id "
+                     "ON events(kind, id)")            # `B2745`
         conn.commit()
     except Exception as e:
         logging.getLogger(__name__).warning(f"events.name migration failed: {e}")
@@ -4688,6 +5017,11 @@ def _migrate_add_api_token_scopes_column():
             conn.execute("UPDATE api_tokens SET scopes = 'chat' WHERE scopes IS NULL OR scopes = ''")
             conn.commit()
             logging.getLogger(__name__).info("Migrated: added scopes column to api_tokens")
+        # `B2741`: NULL on every token already made, so none of them lapses.
+        if columns and "expires_at" not in columns:
+            conn.execute("ALTER TABLE api_tokens ADD COLUMN expires_at DATETIME")
+            conn.commit()
+            logging.getLogger(__name__).info("Migrated: added expires_at column to api_tokens")
     except Exception as e:
         logging.getLogger(__name__).warning(f"api_tokens.scopes migration failed: {e}")
     finally:
@@ -4784,8 +5118,8 @@ def _migrate_assign_legacy_owner():
                     m["owner"] = admin_user
                     changed = True
             if changed:
-                with open(mem_path, "w", encoding="utf-8") as f:
-                    _json.dump(memories, f, ensure_ascii=False, indent=2)
+                from core.atomic_io import atomic_write_text
+                atomic_write_text(mem_path, _json.dumps(memories, ensure_ascii=False, indent=2))
                 logger.info(f"Assigned {sum(1 for _ in memories)} legacy memories in memory.json to '{admin_user}'")
     except Exception as e:
         logger.warning(f"memory.json legacy migration failed: {e}")
@@ -5631,6 +5965,39 @@ def _column_default_sql(column, bind):
     return None
 
 
+#: The Postgres advisory lock `init_db` holds: any number no one else uses.
+_INIT_LOCK = 0x50414E5448454F4E       # "PANTHEON"
+
+
+def _one_copy_at_a_time(work):
+    """Copies of Pantheon that start together on one Postgres database make and
+    upgrade it one after another. Side by side, each saw a table missing and
+    made it, and all but the first stopped with an error. The lock is the
+    database's own and goes with the connection, so a copy that dies in the
+    middle leaves none. Nothing on SQLite, which is one copy's file."""
+    @functools.wraps(work)
+    def run(*args, **kwargs):
+        if engine.dialect.name != "postgresql":
+            return work(*args, **kwargs)
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            held = False
+            try:
+                conn.exec_driver_sql("SET lock_timeout = '300s'")
+                conn.exec_driver_sql(f"SELECT pg_advisory_lock({_INIT_LOCK})")
+                held = True
+            except Exception as exc:  # noqa: BLE001 — go on as one copy alone would
+                logger.warning("Could not wait for another copy to set the database up: %s", exc)
+            finally:
+                conn.exec_driver_sql("RESET lock_timeout")
+            try:
+                return work(*args, **kwargs)
+            finally:
+                if held:
+                    conn.exec_driver_sql(f"SELECT pg_advisory_unlock({_INIT_LOCK})")
+    return run
+
+
+@_one_copy_at_a_time
 def init_db():
     """
     Initialize the database by creating all tables.
@@ -5645,11 +6012,13 @@ def init_db():
     _migrate_add_owner_ids()                     # `B2551`, before any read
     _migrate_add_apollo_keep_going_columns()
     _migrate_add_collab_board_columns()          # `B2556`
+    _migrate_add_board_planning_columns()        # `B2710`
     _migrate_add_collab_document_columns()       # `B2557`
     _migrate_add_page_layout_columns()           # `B2558`
     _migrate_add_template_scope_columns()        # `B2559`
     _migrate_add_chat_author_column()            # `B2562`
     _migrate_add_goal_handoff_column()           # `B2567`
+    _migrate_add_webhook_scope_columns()
     _seed_sensitivity_labels()
     _migrate_switch_on_confidential()
     # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
@@ -5897,6 +6266,33 @@ def _migrate_add_collab_board_columns(bind=None):
         logging.getLogger(__name__).warning("board and group budget columns migration failed: %s", e)
 
 
+def _migrate_add_board_planning_columns(bind=None):
+    """`B2710`. How a board is planned (`boards.method`, `sprint_days`) and a
+    card's place in the plan (`board_cards.stage_id`, `points`, `starts`).
+    `board_stages` is a new table, so `create_all` makes it. Nullable and
+    idempotent, as `B2556`'s: a board made before this is on Flow, which is
+    what it always was."""
+    bind = bind or engine
+    wanted = {"boards": (("method", "VARCHAR(16)"), ("sprint_days", "INTEGER")),
+              "board_cards": (("stage_id", "VARCHAR(36)"), ("points", "INTEGER"),
+                              ("starts", "TIMESTAMP"))}
+    try:
+        tables = set(inspect(bind).get_table_names())
+        with bind.begin() as conn:
+            for table, columns in wanted.items():
+                if table not in tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for name, ddl in columns:
+                    if name not in have:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+            if "board_cards" in tables:
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_board_cards_stage_id "
+                                  "ON board_cards (stage_id)"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("board planning columns migration failed: %s", e)
+
+
 def _migrate_add_collab_document_columns(bind=None):
     """`B2557`. Who saved a document version (`document_versions.author_id`),
     and who wrote a comment and which one it answers
@@ -6004,6 +6400,23 @@ def _migrate_add_chat_author_column(bind=None):
                 conn.execute(text("ALTER TABLE chat_messages ADD COLUMN author_id VARCHAR(36)"))
     except Exception as e:
         logging.getLogger(__name__).warning("chat author column migration failed: %s", e)
+
+
+def _migrate_add_webhook_scope_columns(bind=None):
+    """Whose events a webhook hears and where it may be delivered
+    (`webhooks.only_for_id`, `webhooks.public_only`). NULL in both is what every
+    webhook did before: every chat, and an address on the LAN allowed."""
+    bind = bind or engine
+    try:
+        if "webhooks" not in set(inspect(bind).get_table_names()):
+            return
+        with bind.begin() as conn:
+            have = {c["name"] for c in inspect(conn).get_columns("webhooks")}
+            for name, kind in (("only_for_id", "VARCHAR(36)"), ("public_only", "BOOLEAN")):
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE webhooks ADD COLUMN {name} {kind}"))
+    except Exception as e:
+        logging.getLogger(__name__).warning("webhook scope column migration failed: %s", e)
 
 
 def _migrate_add_goal_handoff_column(bind=None):

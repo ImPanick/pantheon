@@ -24,11 +24,19 @@ the Code window's terminal panel shows it as a read-only tab while it runs.
 Its record says `where: "workstation"`; `sync_workstation()`, which the
 monitor awaits each tick, copies its output into the same log file and writes
 the same exit file, so everything below reads it as it reads a local job.
+
+With more than one copy of Pantheon the store is one file they share, and a
+job is a process of the copy that started it, so its record names that copy
+(`copy`): only that copy reads whether it still runs and continues the chat
+when it ends. A copy that has stopped leaves its jobs to the one holding the
+duties lease (`_ours`). A change to the file is made under a lock across
+copies (`_changing`).
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -83,6 +91,39 @@ def _load() -> Dict[str, Dict[str, Any]]:
 
 def _save(jobs: Dict[str, Dict[str, Any]]) -> None:
     atomic_write_json(str(_STORE), jobs, indent=2)
+
+
+@contextlib.contextmanager
+def _changing():
+    """Held from reading the store to writing it, so another copy's change in
+    between is not written over. Nothing on SQLite, where there is one copy."""
+    from src import leader
+    if leader.alone():
+        yield
+        return
+    from core.auth import _FileLock
+    _STORE.parent.mkdir(parents=True, exist_ok=True)
+    with _FileLock(str(_STORE) + ".lock"):
+        yield
+
+
+def _this_copy() -> Dict[str, str]:
+    from src import leader
+    return {} if leader.alone() else {"copy": leader.REPLICA_ID}
+
+
+def _ours(rec: Dict[str, Any]) -> bool:
+    """Whether this copy looks after ``rec``: it started it, or the copy that
+    did (or an older Pantheon, which named none) is gone and this one leads."""
+    from src import leader
+    if leader.alone() or rec.get("copy") == leader.REPLICA_ID:
+        return True
+    return leader.is_leader() and leader.copy_is_gone(rec.get("copy"))
+
+
+def _left_by_a_stopped_copy(rec: Dict[str, Any]) -> bool:
+    from src import leader
+    return not leader.alone() and rec.get("copy") != leader.REPLICA_ID
 
 
 def _pid_alive(pid: Optional[int]) -> bool:
@@ -239,12 +280,14 @@ def launch(command: str, session_id: str, cwd: Optional[str] = None,
         "followed_up": False,       # has the agent been re-invoked with the result?
         "log_path": str(log_path),
         "exit_path": str(exit_path),
+        **_this_copy(),
     }
     if start_token:
         rec["start_token"] = start_token
-    jobs = _load()
-    jobs[job_id] = rec
-    _save(jobs)
+    with _changing():
+        jobs = _load()
+        jobs[job_id] = rec
+        _save(jobs)
     return rec
 
 
@@ -284,10 +327,12 @@ def launch_workstation(command: str, session_id: str, *, owner: Optional[str], a
         "account": account,
         "proc_id": proc_id,
         "offset": 0,
+        **_this_copy(),
     }
-    jobs = _load()
-    jobs[job_id] = rec
-    _save(jobs)
+    with _changing():
+        jobs = _load()
+        jobs[job_id] = rec
+        _save(jobs)
     return rec
 
 
@@ -367,11 +412,15 @@ async def sync_workstation() -> None:
     jobs = _load()
     now = time.time()
     changed = False
+    followed = set()
     for rec in jobs.values():
         if not _in_workstation(rec):
             continue
         if rec.get("status") != "running" and not rec.get("close_wanted"):
             continue
+        if not _ours(rec):
+            continue
+        followed.add(rec.get("id"))
         try:
             changed = await _follow_one(rec, now) or changed
         except Exception as e:   # noqa: BLE001 — one job's trouble is not the others'
@@ -379,16 +428,17 @@ async def sync_workstation() -> None:
                 "bg job %s in the workstation not followed this tick: %s", rec.get("id"), e)
     if changed:
         # Merged into what is on disk now, so a job launched meanwhile stays.
-        fresh = _load()
-        for jid, rec in jobs.items():
-            if not (_in_workstation(rec) and jid in fresh):
-                continue
-            if fresh[jid].get("killed") and not rec.get("killed"):
-                # Killed while this tick read it: the kill stands.
-                fresh[jid]["offset"] = rec.get("offset", 0)
-                continue
-            fresh[jid] = rec
-        _save(fresh)
+        with _changing():
+            fresh = _load()
+            for jid, rec in jobs.items():
+                if not (jid in followed and jid in fresh):
+                    continue
+                if fresh[jid].get("killed") and not rec.get("killed"):
+                    # Killed while this tick read it: the kill stands.
+                    fresh[jid]["offset"] = rec.get("offset", 0)
+                    continue
+                fresh[jid] = rec
+            _save(fresh)
 
 
 def _read_output(rec: Dict[str, Any]) -> str:
@@ -423,11 +473,16 @@ def _prune(jobs: Dict[str, Dict[str, Any]], now: float) -> bool:
 def refresh() -> Dict[str, Dict[str, Any]]:
     """Reconcile every running job against disk. Marks done/failed (incl.
     timeout). Idempotent — safe to call from a poll loop. Returns the store."""
+    with _changing():
+        return _refresh()
+
+
+def _refresh() -> Dict[str, Dict[str, Any]]:
     jobs = _load()
     changed = False
     now = time.time()
     for rec in jobs.values():
-        if rec.get("status") != "running":
+        if rec.get("status") != "running" or not _ours(rec):
             continue
         exit_path = Path(rec.get("exit_path", ""))
         if exit_path.exists():
@@ -457,7 +512,9 @@ def refresh() -> Dict[str, Dict[str, Any]]:
             rec["ended_at"] = now
             rec["timed_out"] = True
             changed = True
-        elif not _pid_alive(rec.get("pid")) and not exit_path.exists():
+        elif (not _pid_alive(rec.get("pid"))
+              # A stopped copy's pid may be another program's here.
+              or (_left_by_a_stopped_copy(rec) and _owned(rec) != OWNED)) and not exit_path.exists():
             # Process vanished without writing an exit code (killed, OOM,
             # crash). Don't leave it "running" forever.
             rec["status"] = "failed"
@@ -482,14 +539,15 @@ def pending_followups() -> List[Dict[str, Any]]:
     drains these; mark_followed_up() flips the flag only on success."""
     jobs = refresh()
     return [r for r in jobs.values()
-            if r.get("status") in ("done", "failed") and not r.get("followed_up")]
+            if r.get("status") in ("done", "failed") and not r.get("followed_up") and _ours(r)]
 
 
 def mark_followed_up(job_id: str) -> None:
-    jobs = _load()
-    if job_id in jobs:
-        jobs[job_id]["followed_up"] = True
-        _save(jobs)
+    with _changing():
+        jobs = _load()
+        if job_id in jobs:
+            jobs[job_id]["followed_up"] = True
+            _save(jobs)
 
 
 def get(job_id: str) -> Optional[Dict[str, Any]]:
@@ -516,6 +574,11 @@ def kill(job_id: str) -> Optional[Dict[str, Any]]:
     closed with ``not_signalled``. One that cannot be identified is left
     running and unchanged, since it may still be the job and its result would
     be lost; the copy returned carries ``not_signalled`` to say so."""
+    with _changing():
+        return _kill_job(job_id)
+
+
+def _kill_job(job_id: str) -> Optional[Dict[str, Any]]:
     jobs = _load()
     rec = jobs.get(job_id)
     if rec is None:
@@ -527,7 +590,8 @@ def kill(job_id: str) -> Optional[Dict[str, Any]]:
         _save(jobs)
         return rec
     if rec.get("status") == "running":
-        whose = _owned(rec)
+        # Another copy's process has no pid here to ask about.
+        whose = _owned(rec) if _ours(rec) else UNVERIFIABLE
         if whose == UNVERIFIABLE:
             return {**rec, "not_signalled": whose}
         if whose == OWNED:

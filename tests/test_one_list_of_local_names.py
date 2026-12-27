@@ -118,8 +118,9 @@ ANSWERS: dict[str, set[str]] = {
 }
 # What the union added: the loopback aliases and metadata names one guard had
 # and another lacked, `::` for the eval wall, `.localhost` for the pinned resolve.
+# A calendar at a carrier-grade NAT address is for whoever may reach the LAN.
 NEWLY_REFUSED: dict[str, set[str]] = {
-    'caldav_sync.validate_caldav_url': {'ip6-loopback', 'metadata'},
+    'caldav_sync.validate_caldav_url': {'100.64.0.1', 'ip6-loopback', 'metadata'},
     'evals._is_loopback': {'::'},
     'outbound_fetch._public_http_url': {'ip6-localhost', 'ip6-loopback', 'localhost.'},
     'outbound_fetch._resolve_public_ips': {'a.localhost', 'ip6-localhost', 'ip6-loopback', 'localhost.'},

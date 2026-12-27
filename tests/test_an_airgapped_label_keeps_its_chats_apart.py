@@ -326,7 +326,7 @@ def test_main_backup_excludes_label_stores(world, stores, tmp_path, monkeypatch)
     monkeypatch.setattr(backup, "_BACKUP_DIR", root / "backups")
     monkeypatch.setattr(backup, "emit", lambda *a, **k: None)
     out = root / "backups" / "snap.tar.gz"
-    backup.cmd_snapshot(SimpleNamespace(out=str(out), include_research=False,
+    backup.cmd_snapshot(SimpleNamespace(out=str(out), plain=True, include_research=False,
                                         include_attachments=False, pretty=False))
     with tarfile.open(out) as tar:
         names = tar.getnames()

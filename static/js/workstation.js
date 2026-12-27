@@ -1282,6 +1282,70 @@ export async function confirmAndRestartMine(onGo) {
   return { ok: true, message: body.sentence || 'Your workstation started again.' };
 }
 
+/** `B2762`. Whether the person's own VM is on, what is open in it, and whether
+ *  it is a machine that can be turned off on its own. `null` when not known. */
+export async function readPower() {
+  try {
+    const res = await fetch('/api/workstation/power', { credentials: 'same-origin' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (_) { return null; }
+}
+
+async function setPower(action) {
+  let res;
+  try {
+    res = await fetch('/api/workstation/power', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+    });
+  } catch (_) {
+    return { ok: false, message: 'Pantheon did not answer. Try again.' };
+  }
+  if (!res.ok) return { ok: false, message: await readError(res) };
+  const body = await res.json().catch(() => ({}));
+  return { ok: true, message: body.sentence || '' };
+}
+
+/** Turn the person's own VM on. Never asks: nothing is lost by it. */
+export function powerOnMine() { return setPower('on'); }
+
+/** What a shut down would close, as a phrase, or ''. */
+export function whatIsOpen(power) {
+  const p = power || {};
+  const open = (Array.isArray(p.windows) ? p.windows : []).slice(0, 5).map((w) => `\u201c${w}\u201d`);
+  const more = (Array.isArray(p.windows) ? p.windows.length : 0) - open.length;
+  if (more > 0) open.push(`${more} more window${more === 1 ? '' : 's'}`);
+  if (p.terminals > 0) open.push(`${p.terminals} terminal${p.terminals === 1 ? '' : 's'}`);
+  if (p.working > 0) open.push(`${p.working} running command${p.working === 1 ? '' : 's'}`);
+  return open.join(', ');
+}
+
+/** Turn the person's own VM off, behind a question that names what is open in
+ *  it. Resolves `null` when they said no, else `{ ok, message }`. */
+export async function confirmAndPowerOffMine(onGo) {
+  const power = await readPower();
+  const open = whatIsOpen(power);
+  // A machine that starts from its image every time keeps nothing (`fresh`).
+  const fresh = !!(power && power.fresh);
+  const message = `${open ? `Open in it now: ${open}. Anything unsaved there is lost. ` : ''}`
+    + (fresh ? 'This VM starts from its image every time, so everything in it is erased when it turns off. '
+      : 'Your files and everything installed are kept. ')
+    + 'It stays off until you turn it on, or an '
+    + 'agent of yours needs it for a job you gave it.';
+  let ok = false;
+  try {
+    ok = uiModule && uiModule.styledConfirm
+      ? await uiModule.styledConfirm(message, {
+        title: 'Turn off your VM?', confirmText: 'Turn off', danger: fresh,
+      })
+      : window.confirm(`Turn off your VM?\n\n${message}`);
+  } catch (_) { ok = false; }
+  if (!ok) return null;
+  if (typeof onGo === 'function') onGo();
+  return setPower('off');
+}
+
 // ── `B1725` / `D-2026-11-01-02`: Computer Use ─────────────────────────────────
 //
 // No card for a step the agent takes inside this person's workstation, once

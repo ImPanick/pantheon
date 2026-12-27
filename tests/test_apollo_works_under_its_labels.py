@@ -437,7 +437,7 @@ def test_apollos_frame_names_a_labeled_goal_but_not_its_words(world):
     frame = json.dumps(frame_messages(db, "alice", home))
     db.close()
     assert "Recheck" in frame and "labeled Health" in frame
-    assert "150" not in frame
+    assert "150 over 95" not in frame   # the goal's ids are random and may hold "150"
     # Once the chat holds Health, the goal's question is in its frame.
     from src.chat_labels import change_labels
     db = world.db()

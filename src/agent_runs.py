@@ -19,8 +19,9 @@ import asyncio
 import json
 import logging
 import uuid
+import weakref
 from contextlib import contextmanager
-from typing import AsyncGenerator, Dict, Iterator, Optional
+from typing import AsyncGenerator, ContextManager, Dict, Iterator, Optional
 
 from src.route_locality import DisclosureRequired, RouteRefused
 
@@ -106,6 +107,24 @@ def _schedule_evict(session_id: str, expected_run: Optional[_Run] = None) -> Non
     run.evict_task = asyncio.create_task(_evict(run))
 
 
+# Whose turn a chat is preparing: the request's own asyncio task, from when it
+# is let in to when its run starts (`start`). Held weakly and read by whether
+# the task is done, so a turn that is refused or fails on the way holds nobody
+# up and nothing has to let go of it.
+_PREPARING: "weakref.WeakValueDictionary[str, asyncio.Task]" = weakref.WeakValueDictionary()
+
+
+def claim_turn(session_id: str) -> bool:
+    """Say that this request is preparing the chat's next turn. False while
+    another one is."""
+    me = asyncio.current_task()
+    other = _PREPARING.get(session_id)
+    if other is not None and other is not me and not other.done():
+        return False
+    _PREPARING[session_id] = me
+    return True
+
+
 def is_active(session_id: str) -> bool:
     r = _RUNS.get(session_id)
     return bool(r and r.status == "running")
@@ -136,25 +155,42 @@ def is_steerable(session_id: str) -> bool:
 # beside the lead, which never heard the words. Counted, so two holds on one
 # session (a lead run again before its last one let go) don't free each other.
 _STEERED_ELSEWHERE: Dict[str, int] = {}
+#: The same for every other run with no detached run here: a scheduled job, a
+#: hired agent's, the turn that takes up a finished background job.
+_RUNNING_ELSEWHERE: Dict[str, int] = {}
 
 
 @contextmanager
-def steerable_while(session_id: Optional[str]) -> Iterator[None]:
-    """While the block runs, a steer for `session_id` is taken: the caller's
-    stream reaches `stream_agent_loop` on that session, which drains it."""
+def _counted(held: Dict[str, int], session_id: Optional[str]) -> Iterator[None]:
     sid = str(session_id or "")
     if not sid:
         yield
         return
-    _STEERED_ELSEWHERE[sid] = _STEERED_ELSEWHERE.get(sid, 0) + 1
+    held[sid] = held.get(sid, 0) + 1
     try:
         yield
     finally:
-        left = _STEERED_ELSEWHERE.get(sid, 1) - 1
+        left = held.get(sid, 1) - 1
         if left > 0:
-            _STEERED_ELSEWHERE[sid] = left
+            held[sid] = left
         else:
-            _STEERED_ELSEWHERE.pop(sid, None)
+            held.pop(sid, None)
+
+
+def steerable_while(session_id: Optional[str]) -> ContextManager[None]:
+    """While the block runs, a steer for `session_id` is taken: the caller's
+    stream reaches `stream_agent_loop` on that session, which drains it."""
+    return _counted(_STEERED_ELSEWHERE, session_id)
+
+
+def running_while(session_id: Optional[str]) -> ContextManager[None]:
+    """While the block runs, `session_id` has a run at work (`is_running`)."""
+    return _counted(_RUNNING_ELSEWHERE, session_id)
+
+
+def is_running(session_id: str) -> bool:
+    """Whether any run is at work on this session, wherever it was started."""
+    return is_active(session_id) or is_steerable(session_id) or bool(_RUNNING_ELSEWHERE.get(session_id))
 
 
 def get_status(session_id: str) -> Optional[str]:
@@ -271,6 +307,7 @@ def start(session_id: str, agen: AsyncGenerator[str, None],
             prev_task = prev.task   # new run awaits this before it starts writing
         if prev.evict_task and not prev.evict_task.done():
             prev.evict_task.cancel()
+    _PREPARING.pop(session_id, None)      # the run says it is busy from here on
     run = _Run()
     run.steerable = bool(steerable)
     _RUNS[session_id] = run

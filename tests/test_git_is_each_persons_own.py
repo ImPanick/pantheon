@@ -140,6 +140,7 @@ def test_every_argument_reaches_git_as_one_word():
     lines = T.plan({"action": "commit", "message": "a; rm -rf ~ $(id)", "files": ["x y.txt"]},
                    {"name": "A", "email": "a@b.c"})
     import shlex
+    lines = [ln.removesuffix(")") for ln in lines]      # each runs in a shell of its own
     assert shlex.split(lines[1])[-2:] == ["--message", "a; rm -rf ~ $(id)"]
     assert shlex.split(lines[0])[-2:] == ["--", "x y.txt"]
     assert all("core.hooksPath=/dev/null" in ln and "core.fsmonitor=false" in ln for ln in lines)

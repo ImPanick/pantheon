@@ -20,7 +20,7 @@ def setup_telemetry_ingest_routes() -> APIRouter:
         from src import telemetry_receive as R
         try:
             token_id = R.check(request.state, request.headers.get("content-length"))
-            body = await request.body()
+            body = await R.read_body(request)
             status, content, media = await R.forward(door, body, dict(request.headers), token_id)
         except R.Refused as no:
             return PlainTextResponse(no.sentence, status_code=no.status)

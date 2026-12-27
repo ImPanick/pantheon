@@ -173,7 +173,7 @@ export function approvalOf(event) {
   const options = (Array.isArray(d.options) ? d.options : [])
     .map((o) => ({ label: String((o && (o.label || o.text)) || o || ''), decision: String((o && o.value) || '').toLowerCase() }))
     .filter((o) => o.label && o.decision);
-  return options.length ? { id: String(d.approval_id), question: String(d.question || 'Allow this?'), options } : null;
+  return options.length ? { id: String(d.approval_id), question: String(d.question || 'Allow this?'), options, ...(d.summary ? { summary: d.summary } : {}) } : null;
 }
 
 /** How the pane shows a phone from `GET /api/workstation/phone`. */

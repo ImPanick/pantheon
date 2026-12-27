@@ -100,6 +100,8 @@ class RunPlan:
     tagline: str = ""
     #: `D-2026-10-29-01` §1. The effects the hire's table sets to *allow*.
     allow_effects: frozenset = frozenset()
+    #: `B2761`. An Apollo goal whose person asked for it in the VM.
+    vm_asked: bool = False
 
 
 #: `D-2026-10-24-01`. A tool with any of these effects can carry data out of
@@ -418,7 +420,8 @@ def plan_for_task(db, task, run_id: Optional[str] = None) -> Optional[RunPlan]:
                    owner=hire.owner, inputs=inputs, project=hire.project,
                    sealed=lifts and is_sealed(tools, never), blind=lifts and is_blind(tools),
                    workspace=workspace_for(hire.owner, hire.project),
-                   tagline=manifest.tagline, allow_effects=allow)
+                   tagline=manifest.tagline, allow_effects=allow,
+                   vm_asked=bool(_apollo and _apollo.get("vm_asked")))
 
 
 # ── The report ──────────────────────────────────────────────────────────────

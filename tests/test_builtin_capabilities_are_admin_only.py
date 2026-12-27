@@ -191,8 +191,9 @@ async def test_the_listing_covers_every_tool_section(router):
     # Apollo's fleet (phase 5): + fleet.
     # `code-ide` P6 (`B2325`): + lsp. P7 (`B2327`): + debug. P9: + subtask.
     # P20 (`B2434`): + code. Pantheon Boards (`B2465`): + board.
-    # `B2572`: + collab. `B2595`: + telemetry.
-    assert len(expected) == 80
+    # `B2572`: + collab. `B2595`: + telemetry. `B2660`: + host.
+    # `B2722`: + infra.
+    assert len(expected) == 82
 
 
 # ── the loader and the flag ─────────────────────────────────────────────────

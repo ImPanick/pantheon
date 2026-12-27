@@ -34,6 +34,7 @@ preference.
 | `GET /discover` | devices that answer mDNS/SSDP on this segment — **off unless you turn it on** |
 | `GET /reach?target=…` | whether something is there, and which ports answered |
 | `GET /dns?target=…` | reverse lookup of an address, forward lookup of an allowed name |
+| `GET /diag?verb=…&arg=…` | one named read-only question about this machine (`diag.py`) — **off unless you turn it on** |
 
 `/neighbours` is **not a scan.** It reads the machine's own cache — devices it
 has exchanged traffic with recently. Nothing is probed and no packet is sent, so
@@ -83,6 +84,59 @@ Every route needs the token. `POST` returns **405** — changing firewall rules,
 router settings or DHCP is a different risk class from reading them, and bundling
 it in would mean the thing that describes your network can also break it
 (`P17-05`).
+
+## Diagnose questions
+
+`GET /diag` answers the questions in `diag.py` and nothing else: disk, inodes,
+memory, processes, failed services, one service's status or journal, errors
+since a time back, kernel warnings, listening ports, interfaces, routes, the
+OS, the clock, Docker containers and one container's logs or state, ZFS, a
+disk's SMART health, a Proxmox cluster. With no `verb` it lists them.
+
+Each is a fixed program and fixed flags, run without a shell, with at most one
+argument held to a pattern (a service name, a container name, a disk under
+`/dev`, a time back like `6h`). There is no parameter for a command or an
+address, so a read-only question cannot be turned into a write by how it is
+phrased. It is **off until you start the agent with `--allow-diag`**
+(`PANTHEON_NETAGENT_DIAG=1`); off, it answers 403 with the sentence saying so.
+
+The questions run as whoever started the agent. A question that needs more —
+another user's journal, a disk's SMART data, the Docker socket — answers the
+host's own refusal, which is the honest answer; give that account read access
+(the `systemd-journal` or `adm` group, say) rather than running the agent as
+root. The `docker` group is root on that machine, so think before adding it.
+
+The same table is the forced command an SSH certificate's diagnose principal
+runs: `python3 -m netagent.diag` reads the question from
+`SSH_ORIGINAL_COMMAND`.
+
+## The runner
+
+`python3 -m netagent.runner` answers the same table without listening on
+anything: it dials Pantheon (`PANTHEON_RUNNER_PORT` on the Pantheon side)
+and waits for questions, for a host behind NAT or one whose owner will not
+open a port. Pantheon issues its key and certificate; in Settings → Host
+access, add the host as *Runner*, press **Enroll**, and on the host:
+
+```
+python3 -m netagent.runner --enroll pantheon-runner.txt   # once; then delete the file
+python3 -m netagent.runner                                # keep it running
+python3 -m netagent.runner --hold                         # connected, refusing every question
+python3 -m netagent.runner --allow-change                 # also run fixes a person approved
+```
+
+With `--allow-change` it also runs the fixes a person approved in Pantheon,
+through the change gate (`netagent/change.py`): nothing while
+`/etc/pantheon/hold` exists, the compiled guard first, then the one command.
+Without it, it only answers diagnose questions.
+
+It keeps the key in `~/.pantheon-runner` (`--state-dir`), readable by its
+own account only. The connection is mutual TLS 1.3 with ML-DSA-65
+certificates and the X25519MLKEM768 key exchange; Python 3.14 cannot choose
+the group, so the runner starts itself again with an OpenSSL configuration
+that allows only that one. It needs OpenSSL 3.5 or later and says so on
+anything older. Enrolling the host again, or removing it, cuts the runner
+off within seconds.
 
 ## The allowlist
 

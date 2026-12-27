@@ -7,6 +7,7 @@ All modules should import from here instead of accessing files directly.
 """
 
 import copy
+import functools
 import json
 import time
 import logging
@@ -58,6 +59,15 @@ RETIRED_SETTING_KEYS = frozenset({"default_model_fallbacks"})
 WITHHELD_SETTING_LABELS = {"workstation_token": "the workstation's pairing key"}
 WITHHELD_SETTING_KEYS = frozenset(WITHHELD_SETTING_LABELS)
 
+# What the store keeps per mail account: each person's own writing style and
+# away message. Their owner reads and writes them through the mail routes, which
+# ask whose account it is; the settings answer is the whole instance's, so they
+# are left out of it. They stay in the backup, which restores them.
+PER_ACCOUNT_SETTING_KEYS = frozenset({
+    "email_writing_styles_by_account",
+    "email_auto_reply_by_account",
+})
+
 # Tiny TTL cache for settings/features. get_setting() is called on hot paths
 # (every chat, every preprocess); without this it re-parses the JSON each call.
 # Picks up edits within _CACHE_TTL seconds, which is fine for human-edited config.
@@ -108,8 +118,14 @@ def _owned_copy(value: Any) -> Any:
 # a real default for several keys. See `setting_is_explicit`.
 _UNSET = object()
 
+# Moves on every save, so a read that began before one doesn't put
+# what it read back in the cache after it: the setting just changed then
+# answered its old value for `_CACHE_TTL`.
+_saves = 0
+
 def _invalidate_caches():
-    global _settings_cache, _features_cache
+    global _settings_cache, _features_cache, _saves
+    _saves += 1
     _settings_cache = None
     _features_cache = None
 
@@ -446,7 +462,7 @@ DEFAULT_SETTINGS = {
     #   "trust": "trusted" | "untrusted", "enabled": true, "notes": "…"}]
     "networks": [],
     # `B1475`, `D-2026-10-25-04` §5. Whether each person may declare networks
-    # of their own (Settings → My networks), which direct their own runs beside
+    # of their own (Settings → My infrastructure), which direct their own runs beside
     # the install-wide list above. OFF: only that list exists, as always. An
     # admin sees every person's networks, and of a linked vault login only that
     # one is linked (`src/person_networks.py`).
@@ -589,6 +605,16 @@ DEFAULT_SETTINGS = {
     # `bash`, `python`, `shell_with_login` or `git` call that would run on
     # this machine is refused, for admins too (`src/command_place.py`).
     "agent_commands_only_in_workstation": False,
+    # `B2790`. Consoles over SSH or a serial cable, on the network an admin marked
+    # out-of-band (`src/oob.py`, `src/consoles.py`). OFF by default: until an
+    # admin turns it on, no console can be set up or opened. `consoles_stopped`
+    # is the stop for everything there; anyone who may write settings can press
+    # it, and only a person can lift it (`oob.person_only`).
+    "consoles_enabled": False,
+    "consoles_stopped": False,
+    # How far to go for gear that can't do a post-quantum key exchange: "" not at
+    # all, "ssh" a classical one, "clear" that and Telnet (`src/oob.old_gear`).
+    "consoles_old_gear": "",
     # `P17-11`. **Your** list, beside the agent's. The agent's nuclear denylist
     # is compiled into it, on the host, and nothing here can widen it — that is
     # the boundary. These two narrow what Pantheon will even ASK for, and are
@@ -683,6 +709,10 @@ DEFAULT_SETTINGS = {
     # them — see `_SELF_RESTRAINT_KEYS` in `src/agent_tools/admin_tools.py`:
     # a credential-stuffing throttle that prompt injection can raise is not a
     # throttle.
+    # `B2741`. The longest a new or extended API token may last, in days; 0 is
+    # no ceiling. In `_SELF_RESTRAINT_KEYS` too: a ceiling a prompt injection
+    # can lift is not one.
+    "api_token_max_days": 0,
     "auth_login_rate_limit": None,
     "auth_login_rate_window_seconds": None,
     "auth_signup_rate_limit": None,
@@ -1325,6 +1355,7 @@ def int_setting_ranges() -> dict[str, tuple[int, int]]:
         MIN_UPLOAD_BURST_LIMIT,
         MIN_UPLOAD_BURST_WINDOW_SECONDS,
     )
+    from core.api_tokens import MAX_DAYS_RANGE as API_TOKEN_MAX_DAYS_RANGE
     from src.events import RETENTION_DAYS_RANGE
     from src.research_workers import CAP_RANGE as RESEARCH_PARALLEL_CAP_RANGE
     from src.research_workers import CAP_SETTING as RESEARCH_PARALLEL_CAP_SETTING
@@ -1344,6 +1375,7 @@ def int_setting_ranges() -> dict[str, tuple[int, int]]:
         # trail's may also be unset (`INT_SETTINGS_UNSET_BY_NULL`).
         "events_retention_days": RETENTION_DAYS_RANGE,
         "auth_events_retention_days": RETENTION_DAYS_RANGE,
+        "api_token_max_days": API_TOKEN_MAX_DAYS_RANGE,
         # `P12-06`. The per-client upload burst gate — N uploads per W
         # seconds, not N uploads in flight, whatever it used to be called.
         "upload_burst_limit": (
@@ -1519,8 +1551,11 @@ def without_withheld_settings(settings: dict) -> dict:
 def for_browser(settings: dict) -> dict:
     """What a settings answer may carry to a page: the generic view, less the
     keys that are written from a browser and never read back into one
-    (`WITHHELD_SETTING_KEYS`, `P20-02`)."""
-    return without_withheld_settings(without_retired_settings(settings))
+    (`WITHHELD_SETTING_KEYS`, `P20-02`) and what belongs to one person's mail
+    account (`PER_ACCOUNT_SETTING_KEYS`)."""
+    return {key: value
+            for key, value in without_withheld_settings(without_retired_settings(settings)).items()
+            if key not in PER_ACCOUNT_SETTING_KEYS}
 
 # `P2-18`. Every switch ships ON, and `deep_research` was the one that did not.
 #
@@ -1571,8 +1606,41 @@ DEFAULT_FEATURES = {
 def load_settings() -> dict:
     """Load settings merged with defaults. Always returns a complete dict, and
     the caller owns it: assigning into it changes nothing anyone else reads
-    until it is passed to `save_settings` (`B957`)."""
-    return _owned_copy(_cached_settings())
+    until it is passed to `save_settings` (`B957`), which writes what the
+    caller changed and nothing else."""
+    return _as_read(_cached_settings())
+
+
+def _as_read(merged: dict) -> dict:
+    """The caller's own copy of what a store holds, with the store's
+    own beside it, so the save can tell what the caller changed. The original
+    is only ever replaced, never assigned into (`B957`), so it needs no copy."""
+    from core.shared_store import Read
+    owned = Read(_owned_copy(merged))
+    owned.as_read = merged
+    return owned
+
+
+def _keeping_others_changes(store: Callable[[], str], read: Callable[[], dict]):
+    """Around a save: one writer at a time, across threads and other
+    copies on the same files, and only the keys the caller changed since its
+    `load_*` go onto what the file holds now. Twenty callers write these two
+    files with `s = load(); s[k] = v; save(s)`, some with an `await` or a model
+    call between, and the later one used to put its whole older copy back over
+    whatever had been saved meanwhile. A plain dict (no `load_*` behind it) is
+    written as it is."""
+    def around(save):
+        @functools.wraps(save)
+        def held(values: dict):
+            from core.shared_store import holding, merged
+            with holding(store()):
+                as_read = getattr(values, "as_read", None)
+                if as_read is not None:
+                    _invalidate_caches()      # what the file says, not what it said
+                    values = merged(as_read, values, read())
+                return save(values)
+        return held
+    return around
 
 
 def _read_aloud_as_it_was(saved: dict) -> bool:
@@ -1601,7 +1669,7 @@ def _cached_settings() -> dict:
     caller outside this module.** `load_settings` copies it; `get_setting`
     copies only the value it hands back. `B957`."""
     global _settings_cache
-    now = time.monotonic()
+    now, saves = time.monotonic(), _saves
     if _settings_cache and (now - _settings_cache[0]) < _CACHE_TTL:
         return _settings_cache[1]
     try:
@@ -1635,7 +1703,8 @@ def _cached_settings() -> dict:
             exc.__class__.__name__, exc,
         )
         return dict(DEFAULT_SETTINGS)
-    _settings_cache = (now, merged)
+    if saves == _saves:
+        _settings_cache = (now, merged)
     return merged
 
 
@@ -1658,6 +1727,7 @@ def _serving_settings() -> dict:
     return _cached_settings()
 
 
+@_keeping_others_changes(lambda: SETTINGS_FILE, lambda: _cached_settings())
 def save_settings(settings: dict):
     """Persist settings to disk (atomic; see core.atomic_io).
 
@@ -1665,8 +1735,35 @@ def save_settings(settings: dict):
     written by ~20 read-modify-write call sites. `P3-16`.
     """
     from core.atomic_io import atomic_write_json
+    before = _stored(SETTINGS_FILE, DEFAULT_SETTINGS)
     atomic_write_json(SETTINGS_FILE, settings, indent=2, preserve_unreadable=True)
     _invalidate_caches()
+    _note_change("settings", before, {**DEFAULT_SETTINGS, **settings})
+
+
+def _stored(path: str, defaults: dict) -> dict | None:
+    """`B2746`. What `path` holds now, over the defaults, for the audit row
+    that says what a save changed; None when it cannot be read."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        return {**defaults, **saved} if isinstance(saved, dict) else None
+    except FileNotFoundError:
+        return dict(defaults)
+    except (OSError, ValueError):
+        return None
+
+
+def _note_change(store: str, before: dict | None, after: dict) -> None:
+    """`B2746`. The one place settings and features are saved is the one place
+    that says which of them changed and who did it (`src/settings_audit.py`)."""
+    if before is None:
+        return
+    try:
+        from src.settings_audit import note
+        note(store, before, after)
+    except Exception:  # noqa: BLE001 — the save is done; its record never undoes it
+        logger.warning("a %s change was saved and not recorded", store, exc_info=True)
 
 
 def get_setting(key: str, default: Any = None) -> Any:
@@ -2191,13 +2288,13 @@ def load_features() -> dict:
     """Load feature flags merged with defaults. The caller owns the dict it
     gets back — the same defect as `load_settings` had, on the same cache
     (`B957`): `POST /api/import` updates what this returns before it saves."""
-    return _owned_copy(_cached_features())
+    return _as_read(_cached_features())
 
 
 def _cached_features() -> dict:
     """The merged feature flags; never returned outside this module (`B957`)."""
     global _features_cache
-    now = time.monotonic()
+    now, saves = time.monotonic(), _saves
     if _features_cache and (now - _features_cache[0]) < _CACHE_TTL:
         return _features_cache[1]
     try:
@@ -2219,12 +2316,16 @@ def _cached_features() -> dict:
             exc.__class__.__name__, exc,
         )
         return dict(DEFAULT_FEATURES)
-    _features_cache = (now, merged)
+    if saves == _saves:
+        _features_cache = (now, merged)
     return merged
 
 
+@_keeping_others_changes(lambda: FEATURES_FILE, lambda: _cached_features())
 def save_features(features: dict):
     """Persist feature flags to disk (atomic). `preserve_unreadable`: `P3-16`."""
     from core.atomic_io import atomic_write_json
+    before = _stored(FEATURES_FILE, DEFAULT_FEATURES)
     atomic_write_json(FEATURES_FILE, features, indent=2, preserve_unreadable=True)
     _invalidate_caches()
+    _note_change("features", before, {**DEFAULT_FEATURES, **features})

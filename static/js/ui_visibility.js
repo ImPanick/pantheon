@@ -27,6 +27,7 @@ export const UI_VIS_MAP = {
   'tool-boards':         '#boards-section, #rail-boards',          // B2465
   'tool-calendar':       '#tool-calendar-btn, #rail-calendar',
   'tool-code':           '#tool-code-btn, #rail-code',             // code-ide P12
+  'tool-network':        '#tool-network-btn, #rail-network',       // B2724
   'tool-compare':        '#tool-compare-btn, #rail-compare',
   'tool-cookbook':       '#tool-cookbook-btn, #rail-cookbook',
   'tool-research':       '#tool-research-btn, #rail-research',
@@ -275,6 +276,12 @@ export const TOOL_VISIBILITY = Object.freeze({
   code: _tool({
     label: 'Code', doors: ['tool-code-btn', 'rail-code'],
     windows: ['code-ide-modal'], ui: 'tool-code',
+  }),
+  // `B2724`. Network, a page (`networkPage.js`). No switch of its own: the map
+  // is the person's, as Settings → My infrastructure is, and what Apollo may do
+  // with it is asked at each host, login and approval.
+  network: _tool({
+    label: 'Network', doors: ['tool-network-btn', 'rail-network'], ui: 'tool-network',
   }),
   workbench: _tool({
     label: 'Workbench', doors: ['tool-workbench-btn', 'rail-workbench'],

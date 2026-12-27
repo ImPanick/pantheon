@@ -29,6 +29,11 @@ secrets.env~
 !secrets.env.example
 /data/
 /logs/
+# `B2451`: a backup holds every secret, and so does what a restore set aside;
+# neither belongs in an image. Mirrored in .gitignore.
+/backups/
+/data.before-restore-*/
+/data.restoring-*/
 .git/
 .claude/
 .playwright-mcp/

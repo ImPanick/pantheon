@@ -22,6 +22,7 @@ function clearFreshComposerRestore() {
   const isEntityHash = /^#(?:document|note|image|email|event|task|skill|research)-/.test(hash)
     || /^#open=notes&note=/.test(hash)
     || /^#\/(code|boards)(\/|$)/.test(hash)   // the Code and Boards pages, not a chat
+    || hash === '#/workstation'   // the VM's window (`workstationScreen.js`), over the page as it is
     || /^#\/(documents|research|workflows)\//.test(hash);   // `B2557`: a shared thing's link
   const hasSessionTarget = !!(hash && !isEntityHash);
   if (hasSessionTarget) return;

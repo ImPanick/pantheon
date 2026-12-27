@@ -442,6 +442,8 @@ def _live_driver() -> str:
         ("skill_saved", "} else if (json.type === 'skill_saved') {"),
         # `B1326`: a down MCP server's note.
         ("mcp_unavailable", "} else if (json.type === 'mcp_unavailable') {"),
+        # `B2760`: the job is worked on the VM's screen.
+        ("vm_work", "} else if (json.type === 'vm_work') {"),
     ]
     dispatch = "\n".join(
         f"      {'if' if i == 0 else 'else if'} (json.type === '{name}') {_arm(anchor)}"
@@ -1357,3 +1359,31 @@ def test_a_down_mcp_server_is_said_above_the_reply_in_both_streams(sandbox):
         assert view["said"] and view["said"][0].startswith(
             "MCP server not answering: Typo server — Connection closed."), view
         assert view["order"].index("mcp-unavailable-note") < view["order"].index("msg"), view
+
+
+# ── `B2760`: a job asked for in the VM says so above its step, in both streams ─
+
+IN_THE_VM = [
+    {"type": "vm_work", "state": "watch", "fresh": True,
+     "text": "Working in the VM. You can watch, and take over any time."},
+    _budget(1, 0),
+    {"delta": "I opened the terminal."},
+    "[DONE]",
+]
+
+
+def test_work_in_the_vm_is_said_above_its_step_in_both_streams(sandbox):
+    out = _page(sandbox, """
+        const order = () => history.children.map((n) => String(n.className || '').split(' ')[0]);
+        const doors = () => history.querySelectorAll('.vm-work-note').filter((n) => n.textContent.endsWith('Watch in the VM')).length;
+        const events = %s;
+        runLive(events, []);
+        const live = { order: order(), doors: doors() };
+        clear();
+        let resumed = null;
+        await runResumed(events, [], { onEvent: (i) => { if (i === 2) resumed = { order: order(), doors: doors() }; } });
+        console.log(JSON.stringify({ live, resumed }));
+    """ % json.dumps(IN_THE_VM))
+    for view in (out["live"], out["resumed"]):
+        assert view["doors"] == 1, view
+        assert view["order"].index("vm-work-note") < view["order"].index("msg"), view

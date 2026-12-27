@@ -83,6 +83,7 @@ import { initConversation, toggleConversation } from './js/conversation.js';   /
 import spinnerModule from './js/spinner.js';
 import { initKeyboardShortcuts, KEYBIND_DEFAULTS, formatKeybind, ariaKeyshortcuts } from './js/keyboard-shortcuts.js';
 import { getSettings, getAuthStatus, getAuthFeatures, getDefaultChat } from './js/appConfig.js';
+import { startIdleSignOut } from './js/idleSignOut.js';   // `B2740`
 // `syncRailSide` is not named here: initSidebarLayout() publishes it as
 // window.syncRailSide, which is how the call sites left in this file reach
 // it. The direct binding existed only for the rail-gear handler that P1-05
@@ -252,6 +253,7 @@ function initRailHoverLabels() {
     'rail-workbench': 'Workbench',   // P22-02
     'rail-agents': 'Agents',         // P24-12
     'rail-code': 'Code',             // code-ide P12
+    'rail-network': 'Network',       // B2724
     'rail-boards': 'Boards',         // B2465
     'rail-settings': 'Settings',
   };
@@ -433,8 +435,22 @@ function initializeEventListeners() {
   // menu is on the Escape stack (`bindMenuDismiss`), and removed without it
   // its entry stayed until the next click, so the next Escape "closed" a menu
   // already gone and went no further: a window open behind stayed open.
+  //
+  // Performance (2026-12-23). While a reply streams the history scrolls itself
+  // every frame, and this asked the whole page (two searches of ~30,000
+  // nodes) on each of those scrolls: 250 ms of a 10 s reply in the shell's
+  // browser probe. Every one of these popups is a child of `<body>`
+  // (`chatRenderer.js` appends each there), so the body's own children are
+  // where to look, and the pills are only reset when a popup was there to
+  // close.
   function _sweepChatScrollPopups() {
-    document.querySelectorAll('.ctx-popup, .memory-used-detail, .msg-overflow-menu').forEach(p => dismissOrRemove(p));
+    const open = [];
+    for (const child of document.body.children) {
+      const c = child.classList;
+      if (c.contains('ctx-popup') || c.contains('memory-used-detail') || c.contains('msg-overflow-menu')) open.push(child);
+    }
+    if (!open.length) return;
+    open.forEach(p => dismissOrRemove(p));
     document.querySelectorAll('.memory-used-pill').forEach(p => { p._openDetail = null; });
   }
   el('chat-history').addEventListener('scroll', _sweepChatScrollPopups, { passive: true });
@@ -1232,6 +1248,22 @@ function initializeEventListeners() {
   const toolCodeBtn = el('tool-code-btn');
   if (toolCodeBtn) toolCodeBtn.addEventListener('click', () => { _codePage().then((p) => p.go()).catch(() => _routeCode()); });
 
+  // `B2724`. Network, the page a person draws their machines on and Apollo works
+  // from, at `#/network`. A page as Code is one: Back returns to the chat, and
+  // the module is fetched only when the address asks for it.
+  const _networkPage = () => import('./js/networkPage.js').then((m) => m.networkPage());
+  const _onNetworkRoute = () => /^#\/network(\/|$)/.test(window.location.hash);
+  const _networkPaged = () => document.documentElement.classList.contains('network-paged');
+  const _routeNetwork = () => _networkPage().then((p) => p.route()).catch((err) => {
+    console.error('The Network page did not load:', err);
+    uiModule.showError('The Network page did not load. Reload the page and try again.');
+  });
+  window.addEventListener('hashchange', () => { if (_onNetworkRoute() || _networkPaged()) _routeNetwork(); });
+  document.addEventListener('pantheon:session-changed', () => { if (_networkPaged() && !_onNetworkRoute()) _routeNetwork(); });
+  if (_onNetworkRoute()) _routeNetwork();
+  const toolNetworkBtn = el('tool-network-btn');
+  if (toolNetworkBtn) toolNetworkBtn.addEventListener('click', () => { _networkPage().then((p) => p.go()).catch(() => _routeNetwork()); });
+
   // Pantheon Boards (`B2465`). Apollo first: with Apollo's page up, the
   // sidebar's Boards and `#rail-boards` open the board in Apollo's deck; from
   // anywhere else they open Boards as its own page at `#/boards`
@@ -1246,6 +1278,15 @@ function initializeEventListeners() {
   window.addEventListener('hashchange', () => { if (_onBoardsRoute() || _boardsPaged()) _routeBoards(); });
   document.addEventListener('pantheon:session-changed', () => { if (_boardsPaged() && !_onBoardsRoute()) _routeBoards(); });
   if (_onBoardsRoute()) _routeBoards();
+  // `B2681`. An Autopilot notice opens Settings → Host access, where its
+  // window is, then drops its own address so a reload does not reopen it.
+  const _routeAutopilot = () => {
+    if (!/^#\/autopilot\/[0-9a-f]{32}$/.test(window.location.hash)) return;
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (settingsModule) settingsModule.open('hosts');
+  };
+  window.addEventListener('hashchange', _routeAutopilot);
+  _routeAutopilot();
   // One way in for the section's title, its rows and `#rail-boards`: `board`
   // is a row's board (`{id, key}`), or none for the board last open.
   const _openBoards = async (board = null) => {
@@ -1619,6 +1660,15 @@ function initializeEventListeners() {
         try {
           if (typeof window.__pantheonSetChatMode === 'function') window.__pantheonSetChatMode('chat');
         } catch (_) {}
+      }
+      // `B2740`: a browser nobody is at signs itself out, as the admin set it.
+      if (d.authenticated && d.username) {
+        startIdleSignOut({
+          minutes: d.session_idle_minutes,
+          leave: () => { window.location.href = '/login'; },
+          warn: (msg, opts) => uiModule.showToast(msg, opts),
+          calm: () => el('toast')?.classList.remove('show'),
+        });
       }
     })
     // `B1525`: an admin-only load waiting on this answer stops waiting; unknown asks.
@@ -3972,6 +4022,7 @@ function startPantheonApp() {
     'rail-workbench': 'tool-workbench-btn',   // P22-02
     'rail-agents':    'tool-agents-btn',      // P24-12
     'rail-code':      'tool-code-btn',        // code-ide P12
+    'rail-network':   'tool-network-btn',     // B2724
     'rail-boards':    'tool-boards-btn',      // B2465
     'rail-email':     'email-section-title',
   };

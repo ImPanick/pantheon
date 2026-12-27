@@ -489,6 +489,16 @@ def test_a_model_name_reaches_the_round_row_as_text(stats_sandbox):
     assert rows[0]["model"] == hostile
 
 
+def test_a_model_name_and_the_counts_reach_the_totals_as_text(stats_sandbox):
+    """The rows above the rounds are one template, and its figures come out of
+    the stored record: a name is words there and a count is a number."""
+    out = _stats(stats_sandbox, dict(MEASURED, model="local/<b>q</b>".replace("</b>", "<b>"),
+                                     input_tokens="<i>9<i>", context_percent="<u>3<u>"))
+    html = out["popup"]["rowsHtml"]
+    assert "&lt;b&gt;q&lt;b&gt;" in html, html
+    assert not [t for t in ("<b>", "<i>", "<u>") if t in html], html
+
+
 def test_a_turn_with_one_round_draws_no_round_block(stats_sandbox):
     """One bucket says nothing the Model and token rows above it do not already
     say, and a block that repeats its own summary is noise a reader learns to

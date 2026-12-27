@@ -177,21 +177,22 @@ CONVERSATIONS: List[Dict[str, Any]] = [
         "turns": [{
             "user": "In my workstation, start the Bramblewick menu site with a first page, "
                     "then serve it from a terminal on the desktop so I can watch it run.",
-            "allow_bash": True,
-            "expect_tools": ["write_file", "bash", "computer"],
+            # `B2760`: asked for in the workstation, to watch, so all of it is
+            # done on its screen; a shell or file call would be refused.
+            "expect_tools": ["computer"],
             "steps": [
-                {"think": "A folder in the workstation home, one HTML page with the menu, "
-                          "then serve it from a terminal on the desktop.",
-                 "call": "write_file",
-                 "args": {"path": "sites/bramblewick/index.html", "content": BRAMBLEWICK_PAGE}},
-                {"call": "bash",
-                 "args": {"command": "cd ~/sites/bramblewick && ls -l && wc -l index.html"}},
-                {"think": "The page is written. Opening a terminal on the desktop to serve it.",
+                {"think": "They want to watch, so this is done on the desktop: a terminal, the page, "
+                          "then the server.",
                  "call": "computer", "args": {"action": "key", "keys": "ctrl+alt+t"}},
                 {"call": "computer", "args": {"action": "wait", "ms": 3000}},
                 {"call": "computer",
                  "args": {"action": "type",
-                          "text": "cd ~/sites/bramblewick && head -n 12 index.html && python3 -m http.server 8080"}},
+                          "text": "mkdir -p ~/sites/bramblewick && cd ~/sites/bramblewick && "
+                                  "cat > index.html <<'END'\n" + BRAMBLEWICK_PAGE + "END\nclear\n"}},
+                {"think": "The page is written. Serving it from the same terminal.",
+                 "call": "computer",
+                 "args": {"action": "type",
+                          "text": "ls -l && head -n 12 index.html && python3 -m http.server 8080"}},
                 {"call": "computer", "args": {"action": "key", "keys": "Return"}},
                 {"call": "computer", "args": {"action": "wait", "ms": 4000}},
                 {"call": "computer", "args": {"action": "screenshot"}},

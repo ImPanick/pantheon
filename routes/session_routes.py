@@ -651,7 +651,7 @@ def setup_session_routes(
         if webhook_manager and not labeled:
             webhook_manager.fire_and_forget("session.created", {
                 "session_id": sid, "name": session.name, "model": model_to_use,
-            })
+            }, owner=user)
         # Fire event for automation tasks
         if not labeled:
             from src.event_bus import fire_event

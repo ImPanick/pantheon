@@ -813,7 +813,7 @@ body::after {{
 .evidence-list blockquote {{ margin: 0.25rem 0 0.25rem 1rem; padding-left: 0.75rem; border-left: 2px solid var(--border); color: var(--text-muted); font-size: 0.9em; }}
 .evidence-list .eid {{ font-family: monospace; font-size: 0.8em; opacity: 0.7; }}
 .evidence-list .esrc {{ font-size: 0.85em; opacity: 0.8; }}
-.sources-list a {{
+.sources-list a, .source-unlinked {{
   display: flex; align-items: baseline; gap: 0.5rem;
   padding: 0.35rem 0; font-size: 0.85rem;
   color: var(--text); text-decoration: none;
@@ -1965,12 +1965,18 @@ def generate_visual_report(
                     domain = domain[4:]
             except Exception:
                 domain = url
+            # Only a web page is a link, as in the evidence panel below: this
+            # page's policy allows inline script, so an address is not enough.
+            if str(url).lower().startswith(("http://", "https://")):
+                opened, closed = f'<a href="{html.escape(url)}" target="_blank" rel="noopener noreferrer">', "</a>"
+            else:
+                opened, closed = '<div class="source-unlinked">', "</div>"
             items.append(
-                f'<a href="{html.escape(url)}" target="_blank" rel="noopener noreferrer">'
+                f'{opened}'
                 f'<span class="snum">{i}.</span>'
                 f'<span>{title}</span>'
-                f'<span class="sdomain">{html.escape(domain)}</span>'
-                f'</a>'
+                f'<span class="sdomain">{html.escape(domain or "")}</span>'
+                f'{closed}'
             )
         sources_html = (
             '<div class="sources-panel">\n'
@@ -2052,11 +2058,11 @@ def generate_visual_report(
 def _json_for_script(value) -> str:
     """JSON-encode a value safe to embed inside a <script> block.
 
-    json.dumps doesn't escape '/', so a string containing the literal
-    substring '</script>' would terminate the script element early.
-    Escape the closing slash to keep the inline JSON inert as HTML.
+    A `<` inside a string can end the element (`</script>`) or stop it ending
+    (`<!--<script>`), so each is written as its escape, which reads back as
+    the same character.
     """
-    return json.dumps(value).replace("</", "<\\/")
+    return json.dumps(value).replace("<", "\\u003c")
 
 
 def json_dumps_str(s: str) -> str:

@@ -246,10 +246,20 @@ class TestGetContextLength:
         endpoint = "http://127.0.0.1:8000/v1/chat/completions"
         model = "Qwen/Qwen3-14B"
 
+        # The owner, 2026-12-23 ("Performance is horrible"): within a few
+        # seconds a turn reuses what the server said, so its several window
+        # reads ask once. After that the server is asked again, so a restart
+        # with another window is read.
+        clock = [1000.0]
+        monkeypatch.setattr(model_context.time, "monotonic", lambda: clock[0])
+
         first = model_context.get_context_length(endpoint, model)
+        again = model_context.get_context_length(endpoint, model)
+        clock[0] += model_context.LOCAL_CONTEXT_FRESH_S + 0.1
         second = model_context.get_context_length(endpoint, model)
 
         assert first == 8192
+        assert again == 8192
         assert second == 27000
         assert len(calls) == 2
 

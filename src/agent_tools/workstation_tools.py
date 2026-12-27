@@ -94,7 +94,7 @@ WORKSTATION_TOOLS: FrozenSet[str] = frozenset({
 # of the home or a directory where a file was expected is the file tool's own
 # answer, worded as the host tool words it.
 _STATION_FAILURES = frozenset({"off", "unconfigured", "not_permitted", "unavailable",
-                               "unauthorized", "internal", "busy"})
+                               "unauthorized", "internal", "busy", "powered_off", "restarted"})
 
 # The environment the host shell adds to its own (`_direct_fallback`), minus
 # `HOME`, which the daemon sets to the person's workstation home — and minus
@@ -1536,6 +1536,10 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
         # measured in `P20-01`), and `exec` and the file routes make the account
         # without one, so a person who only uses the shell does not pay for it.
         daemon = await sync_config(client)
+        # `B2762`. A VM somebody turned off is turned on for the work, and said.
+        from src import workstation_power
+        turned_on = await workstation_power.wake(client, account, owner, session_id=session_id, if_held=True)
+        workstation_power.note_use(account, session_id)
     except WorkstationError as e:
         return desc, _where(e.as_result(), account_for(owner))
     # `B1642`: a hire's projects folder, as the workstation names it.
@@ -1623,6 +1627,8 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
         desc = result.get("output") or result.get("error") or "edit_file"
     if said:
         sp.add_note(result, said)
+    if turned_on:
+        sp.add_note(result, turned_on)
     if st.co_editing and not result.get("error"):
         from src import code_claims
         for shown_path, theirs in st.co_editing:   # `B2591`

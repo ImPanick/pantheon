@@ -588,7 +588,7 @@ def test_ensure_mermaid_themes_from_the_palette_rather_than_a_pinned_literal(nod
     assert [c["theme"] for c in out["seen"]] == ["neutral", "neutral"], out["seen"]
     assert out["seen"][0].get("themeVariables") is None, out["seen"][0]
     assert out["seen"][1]["themeVariables"] == {"nodeBorder": "#666"}, out["seen"][1]
-    assert out["seen"][1]["securityLevel"] == "loose", out["seen"][1]
+    assert out["seen"][1]["securityLevel"] == "strict", out["seen"][1]
     assert out["seen"][1]["startOnLoad"] is False, out["seen"][1]
 
 

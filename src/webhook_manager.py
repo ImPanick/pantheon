@@ -325,37 +325,53 @@ class WebhookManager:
                 return encrypted
         return encrypted
 
-    def fire_and_forget(self, event: str, payload: dict):
-        """Schedule webhook fire from any context (sync or async). Never blocks."""
+    def fire_and_forget(self, event: str, payload: dict, *, owner: Optional[str] = None):
+        """Schedule webhook fire from any context (sync or async). Never blocks.
+
+        `owner` is whose chat the event is about: a webhook kept to one person
+        (`Webhook.only_for_id`) hears theirs and nobody else's."""
         if event not in ALLOWED_EVENTS:
             return
         try:
             asyncio.get_running_loop()
-            self._spawn_tracked(self.fire(event, payload))
+            self._spawn_tracked(self.fire(event, payload, owner=owner))
         except RuntimeError:
             # Called from a sync thread (e.g. sync FastAPI route in threadpool)
             if self._loop and self._loop.is_running():
-                asyncio.run_coroutine_threadsafe(self.fire(event, payload), self._loop)
+                asyncio.run_coroutine_threadsafe(
+                    self.fire(event, payload, owner=owner), self._loop)
 
-    async def fire(self, event: str, payload: dict):
-        """Fire webhooks matching the given event."""
+    async def fire(self, event: str, payload: dict, *, owner: Optional[str] = None):
+        """Fire webhooks matching the given event, each only what it may hear
+        (`Webhook.only_for_id`): an event that names no owner reaches the ones
+        that hear every chat."""
         if event not in ALLOWED_EVENTS:
             return
-        db = SessionLocal()
-        try:
-            webhooks = db.query(Webhook).filter(Webhook.is_active == True).all()
-            matching = [w for w in webhooks if event in w.events.split(",")]
-        finally:
-            db.close()
 
-        for wh in matching:
-            decrypted_secret = self._decrypt_secret(wh.secret)
-            self._spawn_tracked(self._deliver(wh.id, wh.url, decrypted_secret, event, payload))
+        def _matching() -> list:
+            db = SessionLocal()
+            try:
+                hooks = [w for w in db.query(Webhook).filter(Webhook.is_active == True).all()
+                         if event in w.events.split(",")]
+                if any(w.only_for_id for w in hooks):
+                    from src.owner_ids import account_id_of
+                    whose = account_id_of(owner)
+                    hooks = [w for w in hooks if not w.only_for_id or w.only_for_id == whose]
+                return [(w.id, w.url, self._decrypt_secret(w.secret), not w.public_only)
+                        for w in hooks]
+            finally:
+                db.close()
 
-    async def deliver_test(self, webhook_id: str, url: str, encrypted_secret: Optional[str]):
+        for hook_id, url, secret, allow_lan in await asyncio.to_thread(_matching):
+            self._spawn_tracked(self._deliver(hook_id, url, secret, event, payload,
+                                              allow_lan=allow_lan))
+
+    async def deliver_test(self, webhook_id: str, url: str, encrypted_secret: Optional[str],
+                           *, allow_lan: bool = True):
         """Public method for the test-webhook route."""
         decrypted = self._decrypt_secret(encrypted_secret)
-        await self._deliver(webhook_id, url, decrypted, "webhook.test", {"message": "Test ping from Pantheon"})
+        await self._deliver(webhook_id, url, decrypted, "webhook.test",
+                            {"message": "Test ping from Pantheon"}, allow_lan=allow_lan)
 
     async def _send_request(self, url: str, body: str, headers: dict,
                             ip: ipaddress._BaseAddress) -> httpx.Response:
@@ -370,18 +386,23 @@ class WebhookManager:
         ) as client:
             return await client.post(url, content=body, headers=headers)
 
-    async def _deliver(self, webhook_id: str, url: str, secret: Optional[str], event: str, payload: dict):
+    async def _deliver(self, webhook_id: str, url: str, secret: Optional[str], event: str,
+                       payload: dict, *, allow_lan: bool = True):
         """Internal delivery. Never call directly from outside this class (use deliver_test)."""
         # Re-validate URL at delivery time in case DB was tampered with, and
         # capture the exact IPs that passed the check so the connect can be
         # pinned to one of them (closes the DNS-rebinding TOCTOU: the check
         # below and the socket connect no longer resolve independently).
-        # `B692`: every stored webhook was saved by an admin (the routes and the
-        # admin tool are both admin-only), so the LAN is allowed here; what is
-        # never allowed — loopback, link-local, metadata — is refused again.
+        # `B692`: a webhook a person typed may be on the LAN; one the agent added
+        # was checked as a public address and is held to it here (`public_only`).
+        # What is never allowed — loopback, link-local, metadata — is refused
+        # again. Off the loop: each looks a name up, and a name server that does
+        # not answer holds its caller for seconds.
+        def _checked_ips() -> list:
+            validate_webhook_url(url, allow_lan=allow_lan)
+            return _validated_public_ips(url, allow_lan=allow_lan)
         try:
-            validate_webhook_url(url, allow_lan=True)
-            pinned_ips = _validated_public_ips(url, allow_lan=True)
+            pinned_ips = await asyncio.to_thread(_checked_ips)
         except ValueError as e:
             logger.warning(f"Webhook {webhook_id} has invalid URL, skipping: {e}")
             return

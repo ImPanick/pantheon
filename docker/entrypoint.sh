@@ -77,7 +77,7 @@ repair_tree_ownership() {
 repair_app_tree_ownership() {
     if [ -d /app ]; then
         find /app -xdev \
-            \( -path /app/data -o -path /app/logs -o -path /app/.ssh -o -path /app/.cache -o -path /app/.local \) -prune \
+            \( -path /app/data -o -path /app/logs -o -path /app/backups -o -path /app/.ssh -o -path /app/.cache -o -path /app/.local \) -prune \
             -o -not -uid "$PUID" -print0 2>/dev/null \
             | xargs -0 -r chown "$PUID:$PGID" 2>/dev/null || true
     fi
@@ -147,6 +147,9 @@ fi
 for dir in /app/data /app/logs /app/.ssh /app/.local; do
     repair_bind_mount_ownership "$dir"
 done
+# `B2451`. The app user writes its backups here (`scripts/pantheon-backup`).
+# The folder only: what is in it may be somebody else's to own.
+mkdir -p /app/backups 2>/dev/null && chown "$PUID:$PGID" /app/backups 2>/dev/null || true
 
 # The Forge installs vllm/etc. via `pip install --user`, which pulls
 # nvidia-cuda-* wheels into /app/.local but does not set CUDA_HOME or

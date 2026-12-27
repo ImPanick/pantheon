@@ -84,7 +84,7 @@ class _Hook:
     def __init__(self):
         self.fired = []
 
-    def fire_and_forget(self, event, payload):
+    def fire_and_forget(self, event, payload, **kw):
         self.fired.append(event)
 
 

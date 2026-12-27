@@ -299,4 +299,8 @@ def test_users_offers_no_shell_switch_and_says_where_the_shell_is(auth, tmp_path
             # `B2559`: publishing templates for everyone, last for the same reason.
             "can_publish_templates",
             # `B2595`: reading the linked telemetry, last for the same reason.
-            "can_query_telemetry"]
+            "can_query_telemetry",
+            # `B2660`: reaching hosts, last for the same reason.
+            "can_use_hosts", "can_change_hosts",
+            # `B2681`: turning on Autopilot for hosts, last for the same reason.
+            "can_autopilot_hosts"]

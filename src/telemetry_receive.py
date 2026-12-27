@@ -75,6 +75,17 @@ def check(state: Any, content_length: Optional[str]) -> str:
     return str(getattr(state, "api_token_id", "") or "?")
 
 
+async def read_body(request: Any) -> bytes:
+    """The push, read no further than the most a push may be: one sent in pieces
+    names no length for `check` to read."""
+    got = bytearray()
+    async for chunk in request.stream():
+        got += chunk
+        if len(got) > MAX_BODY_BYTES:
+            raise Refused(413, f"A push is at most {MAX_BODY_BYTES // (1024 * 1024)} MB.")
+    return bytes(got)
+
+
 async def forward(door: str, body: bytes, headers: Dict[str, str], token_id: str) -> Tuple[int, bytes, str]:
     """Hand `body` to the store's own receiver; (status, body, content type)."""
     import httpx

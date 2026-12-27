@@ -217,7 +217,8 @@ def setup_label_routes(session_manager=None, memory_manager=None, memory_vector=
     # ── Raising and lowering a chat's labels (`B2421`) ─────────────────────
 
     def _chat_owner(request: Request) -> str:
-        from src.auth_helpers import effective_user
+        from src.auth_helpers import effective_user, require_chat_api_token_scope
+        require_chat_api_token_scope(request)   # a token's owner is answered only to a chat token
         who = effective_user(request)
         if not who:
             raise HTTPException(401, "Sign in first.")

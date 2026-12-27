@@ -12,6 +12,7 @@ import uuid
 import json
 import csv
 import io
+import functools
 import os
 import inspect
 import httpx
@@ -24,6 +25,7 @@ from fastapi import APIRouter, Query, Depends, Response, HTTPException
 from typing import List, Dict, Optional
 
 from core.middleware import require_admin
+from core.shared_store import holds
 from src.url_safety import check_outbound_url
 from src.env_flags import env_flag
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
@@ -156,6 +158,19 @@ def _normalize_contact(contact: Dict) -> Dict:
         "phones": phones,
         "address": address,
     }
+
+
+def _one_at_a_time(fn):
+    """The address book is one file, written by routes on worker threads and by
+    the assistant's contact tool: each reads it, changes it and saves it with
+    nobody else's change in between. A CardDAV server keeps its own order, and
+    a request to one is not made holding anything."""
+    held = holds(lambda *args, **kwargs: LOCAL_CONTACTS_FILE)(fn)
+
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        return (fn if _carddav_configured() else held)(*args, **kwargs)
+    return run
 
 
 def _load_local_contacts() -> List[Dict]:
@@ -486,6 +501,7 @@ def _resolve_resource_url(uid: str) -> str:
     return _lookup() or _vcard_url(uid)
 
 
+@_one_at_a_time
 def _create_contact(name: str, email: str = "", address: str = "", phones: Optional[List[str]] = None) -> bool:
     """Add a new contact via CardDAV or local contacts."""
     email = (email or "").strip()
@@ -543,6 +559,7 @@ def _vcard_url(uid: str) -> str:
     return _carddav_base_url(cfg) + "/" + quote(uid, safe="") + ".vcf"
 
 
+@_one_at_a_time
 def _import_vcards(text: str) -> Dict:
     """Import a (possibly multi-card) .vcf blob. Each card is PUT to the
     CardDAV server PRESERVING its full original content (ADR/ORG/photo/
@@ -750,6 +767,7 @@ def _contacts_to_csv(contacts: List[Dict]) -> str:
     return out.getvalue()
 
 
+@_one_at_a_time
 def _update_contact(uid: str, name: str, emails: List[str], phones: List[str], address: str = "") -> bool:
     """Rewrite an existing contact via CardDAV or local contacts."""
     cfg = _get_carddav_config()
@@ -795,6 +813,7 @@ def _update_contact(uid: str, name: str, emails: List[str], phones: List[str], a
         return False
 
 
+@_one_at_a_time
 def _delete_contact(uid: str) -> bool:
     """Delete a contact via CardDAV or local contacts."""
     cfg = _get_carddav_config()

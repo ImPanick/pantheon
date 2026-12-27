@@ -2406,6 +2406,7 @@ export async function loadSessions() {
     // chat is restored behind the page, as on a reload of any other window.
     const _onCodePage = /^\/(code|boards)(\/|$)/.test(hashId);   // and Boards (`boardsPage.js`)
     if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onCodePage
+        || hashId === '/workstation'   // the VM's window, over the chat as it is
         || /^\/(documents|research|workflows)\//.test(hashId)) {   // `B2557`: an inbox link to something shared
       hashId = '';
     }

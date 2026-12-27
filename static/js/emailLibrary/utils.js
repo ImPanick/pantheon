@@ -5,6 +5,7 @@
 // no shared mutable references — safe to import anywhere.
 
 import { esc } from '../util/escapeHtml.js';
+import { outsideStyle, quietOutsideElement } from '../util/outsideHtml.js';
 
 // ── Talon-inspired multilingual quote-detection regexes ───────────
 // Borrowed (loosely) from Mailgun's `talon` library. These are partial
@@ -197,18 +198,31 @@ export function _initials(s) {
 // `data:` URLs on every known URL attribute, scrubs inline colour/font/
 // position styles so the theme can take over, and wraps highlight-bearing
 // inline tags in <mark> so they render legibly across themes.
+//
+// A mail keeps none of the app's own names either (`util/outsideHtml.js`): no
+// class, id or `data-*` but the three the folds and `style.css` read. Only an
+// `<img>` may name a file, because only an `<img>` waits for *Load image*
+// (`_prepareEmailInlineImages`); anything else loaded as the mail opened.
+const _MAIL_KEEPS = Object.freeze({
+  classes: (c) => /^gmail_[\w-]+$/.test(c),
+  attrs: Object.freeze({
+    id: (v) => /^(?:signature|divRplyFwdMsg)$/i.test(v),
+    'data-smartmail': (v) => v === 'gmail_signature',
+  }),
+  media: new Set(['IMG']),
+});
+
 function _sanitizeHtmlOnce(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   doc.querySelectorAll(
     'script, iframe, object, embed, form, style, link, ' +
-    'svg, math, base, meta, noscript, frame, frameset, applet, portal'
+    'svg, math, base, meta, noscript, frame, frameset, applet, portal, dialog'
   ).forEach(el => el.remove());
 
   const URL_ATTRS = ['href', 'src', 'xlink:href', 'srcset', 'action', 'formaction', 'background', 'poster', 'data'];
 
   const STRIP_CSS_PROPS = ['color', 'background', 'background-color',
-                           'font-family', 'font', '-webkit-text-fill-color',
-                           'position', 'z-index'];
+                           'font-family', 'font', '-webkit-text-fill-color'];
   const HIGHLIGHT_INLINE_TAGS = new Set(['SPAN', 'FONT', 'EM', 'B', 'I',
                                          'STRONG', 'SMALL', 'U']);
   const HAS_BG_COLOR = /background(?:-color)?\s*:\s*(?!\s*(?:transparent|none|inherit|initial)\b)[^;]+/i;
@@ -224,6 +238,7 @@ function _sanitizeHtmlOnce(html) {
         continue;
       }
     }
+    quietOutsideElement(el, _MAIL_KEEPS);
     el.removeAttribute('color');
     const bgcolor = el.getAttribute('bgcolor');
     el.removeAttribute('bgcolor');
@@ -234,12 +249,9 @@ function _sanitizeHtmlOnce(html) {
       ((style && HAS_BG_COLOR.test(style)) || (bgcolor && bgcolor !== 'transparent'));
     if (hadHighlight) _markedForHighlight.push(el);
     if (style) {
-      const kept = style.split(';').map(s => s.trim()).filter(decl => {
-        if (!decl) return false;
+      const kept = outsideStyle(style, STRIP_CSS_PROPS).split('; ').filter(decl => {
         const lower = _compactUrlSchemeValue(decl);
-        if (lower.includes('javascript:') || lower.includes('vbscript:') || lower.includes('data:') || lower.includes('expression(')) return false;
-        const prop = decl.split(':', 1)[0].trim().toLowerCase();
-        return !STRIP_CSS_PROPS.includes(prop);
+        return decl && !(lower.includes('javascript:') || lower.includes('vbscript:') || lower.includes('data:') || lower.includes('expression('));
       });
       if (kept.length) el.setAttribute('style', kept.join('; '));
       else el.removeAttribute('style');

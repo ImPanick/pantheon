@@ -450,7 +450,9 @@ def test_the_stacks_vm_host_asks_for_one_device_and_nothing_else_of_the_host():
     ws = cfg["services"]["workstation-vm"]
     assert ws["build"] == {"context": str(PKG), "dockerfile": "vm.Dockerfile"}
     assert ws["device_cgroup_rules"] == [f"c {vm.KVM_MAJOR}:{vm.KVM_MINOR} rwm"]
-    assert not ws.get("privileged") and not ws.get("cap_add") and not ws.get("ports")
+    # `NET_ADMIN` in a network namespace of its own, to close an out-of-band
+    # network (`B2791`); its QEMU runs without it (`vm.confined`).
+    assert not ws.get("privileged") and ws.get("cap_add") == ["NET_ADMIN"] and not ws.get("ports")
     assert not ws.get("devices") and ws.get("network_mode") in (None, "")
     mounts = [(m["type"], m["source"], m["target"], bool(m.get("read_only")))
               for m in ws["volumes"]]

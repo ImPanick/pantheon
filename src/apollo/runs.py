@@ -120,6 +120,42 @@ def swap_line(endpoint_url: Optional[str], model: Optional[str]) -> str:
         return ""
 
 
+def _on_it(manifest) -> str:
+    return f"{manifest.name} is on it."
+
+
+def say_what_unloads(scheduled_task_id: Any) -> None:
+    """The goal this run leads says what its model has to unload first
+    (`swap_line`), just before the run starts (`TaskScheduler.start_apollo_run`).
+    Here rather than in `prepare`: the server is asked with no transaction open,
+    so no change of anyone's waits on it."""
+    from core.database import ApolloTask, SessionLocal
+    from src.agents import hires as H
+    from src.agents.catalogue import get_agent
+    db = SessionLocal()
+    try:
+        hire = H.hire_for_task(db, scheduled_task_id)
+        task = apollo_task_for_hire(db, getattr(hire, "id", None))
+        manifest = get_agent(task.owner, task.lead_agent) if task is not None and task.lead_agent else None
+        if manifest is None or task.state != "working" or task.next_step != _on_it(manifest):
+            return
+        goal_id, line = task.id, _on_it(manifest)
+        url, model, _picked = goal_model(db, task.owner, task)
+        db.rollback()
+        swap = swap_line(url, model)
+        if not swap or len(line) + 1 + len(swap) > T.LINE_MAX:
+            return
+        (db.query(ApolloTask).filter(ApolloTask.id == goal_id, ApolloTask.state == "working",
+                                     ApolloTask.next_step == line)
+         .update({ApolloTask.next_step: f"{line} {swap}"}, synchronize_session=False))
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.debug("Could not say what %s's model unloads", scheduled_task_id, exc_info=True)
+    finally:
+        db.close()
+
+
 def pick_model(db, owner: str, task, endpoint_url: Any, model: Any) -> None:
     """Keep the model the person picked on the goal (its root), checked now:
     a model no endpoint lists is refused with the sentence that says so.
@@ -372,6 +408,28 @@ def apollo_task_for_hire(db, hire_id: Optional[str]):
     return db.query(ApolloTask).filter(ApolloTask.hire_id == hire_id).first()
 
 
+class AlreadyStarted(ApolloRefused):
+    """Another start of the goal went through while this one was on its way."""
+
+
+def _give_lead(db, task, hire, had: Optional[str]) -> None:
+    """Put this hire on the goal in place of `had`, the one it had when it was
+    read. When another start has put one on it since, this start is one too
+    many: its hire goes and nothing else is touched."""
+    from sqlalchemy.orm.attributes import set_committed_value
+    from core.database import ApolloTask
+    from src.agents import hires as H
+    db.flush()
+    given = db.query(ApolloTask).filter(
+        ApolloTask.id == task.id,
+        ApolloTask.hire_id.is_(None) if had is None else ApolloTask.hire_id == had,
+    ).update({ApolloTask.hire_id: hire.id}, synchronize_session=False)
+    if not given:
+        H.fire(db, hire)
+        raise AlreadyStarted("Its lead has just been started.", 409)
+    set_committed_value(task, "hire_id", hire.id)
+
+
 def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
             auth_manager: Any = None) -> Tuple[Optional[str], str]:
     """Make (or reuse) the lead's hire for `task` and say which scheduled task
@@ -439,6 +497,7 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
             H.fire(db, hire)       # the lead changed: the old hire goes
             hire = None
     if hire is None:
+        had = task.hire_id
         try:
             hire = H.make_hire(db, owner=owner, manifest=manifest,
                                inputs=inputs_for(manifest, task),
@@ -446,7 +505,7 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
                                auth_manager=auth_manager)
         except H.HireRefused as refused:
             raise ApolloRefused(refused.sentence, refused.status)
-        task.hire_id = hire.id
+        _give_lead(db, task, hire, had)
     elif hire.status == "attention":
         # Starting the goal again is this hire's switch back on. A hire that
         # was parked (its run came back empty twice, or it hit its runs for
@@ -470,11 +529,7 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
             first.session_id = task.session_id
     carrying = task.state == "working" and str(task.next_step or "").startswith(CARRYING_ON)
     # A lead sent back to its own plan (`keep_going`) keeps the step it carries on from.
-    on_it = f"{manifest.name} is on it."
-    swap = swap_line(chat_url, chat_model)
-    if swap and len(on_it) + 1 + len(swap) <= T.LINE_MAX:
-        on_it = f"{on_it} {swap}"
-    T.set_state(task, "working", next_step=task.next_step if carrying else on_it)
+    T.set_state(task, "working", next_step=task.next_step if carrying else _on_it(manifest))
     from src.apollo import progress as P
     P.note(db, task, None)        # a run is being started: nothing is stalled
     db.flush()
@@ -501,11 +556,17 @@ HANDS_LINES = (
 HANDS_DOWN_LINES = (
     "{who}'s workstation is off right now, so a command or a file write has nowhere to run. If "
     "the goal needs it, say so in your report rather than trying another way.")
+#: `B2761`. In place of `HANDS_LINES` on a goal asked for in the VM.
+HANDS_VM_LINES = (
+    "{who} asked for this goal to be done in the VM, their own workstation, on its screen, where they "
+    "can watch. Work it with `computer`: look, do one thing, look again. If the VM is off, turn it on "
+    "with `computer` power_on. Hand a part on only when it needs no hands, and say in your report what "
+    "the last screenshot showed.")
 HAND_TOOLS = frozenset({"bash", "python", "write_file", "edit_file", "apply_patch", "computer"})
 
 
 def apollo_brief(task, manifest, *, owner: Optional[str], plans: bool = False,
-                 hands: Optional[bool] = None, again: bool = False) -> str:
+                 hands: Optional[bool] = None, again: bool = False, vm: bool = False) -> str:
     """The lead's system prompt for an Apollo goal: Apollo's brief over the
     agent's runbook, which says how it works rather than what to do.
 
@@ -513,7 +574,8 @@ def apollo_brief(task, manifest, *, owner: Optional[str], plans: bool = False,
     (the board draws it, `progress.set_plan`). `hands`: True when the run holds
     a tool that works in the person's workstation and that workstation is up,
     False when it holds one and it is down, None when it holds none. `again`:
-    an earlier run of this lead left a plan, which rides in its context."""
+    an earlier run of this lead left a plan, which rides in its context. `vm`:
+    the person asked for this goal in the VM (`vm_request.brief_asks`)."""
     from src.agents.runtime import CARRY_HEADING, REPORT_HEADING
     who = owner or "the person"
     lines = [
@@ -531,7 +593,9 @@ def apollo_brief(task, manifest, *, owner: Optional[str], plans: bool = False,
         lines += [PLAN_LINES.format(who=who), ""]
         if again:
             lines += [PLAN_AGAIN_LINES, ""]
-    if hands is not None:
+    if vm:
+        lines += [HANDS_VM_LINES.format(who=who), ""]
+    elif hands is not None:
         lines += [(HANDS_LINES if hands else HANDS_DOWN_LINES).format(who=who), ""]
     lines += [
         "When you are done, your last message is your answer, and it ends with these sections:",
@@ -650,14 +714,16 @@ def apollo_plan_parts(db, hire, manifest) -> Optional[Dict[str, Any]]:
         # was sent back to it rather than to the person (`keep_going`).
         context.append(own_context_message("Pantheon's note on why this run started", nudge))
     team = F.plan_parts(db, task)
+    from src import vm_request
+    vm = vm_request.brief_asks(task.title, body, *str(said or "").splitlines())
     prompt = apollo_brief(task, manifest, owner=hire.owner, plans=True,
-                          hands=_hands(db, hire.owner, task), again=bool(earlier))
+                          hands=_hands(db, hire.owner, task), again=bool(earlier), vm=vm)
     if team["lines"]:
         prompt = prompt.replace("\n# Runbook", "\n" + "\n\n".join(team["lines"]) + "\n\n# Runbook", 1)
     return {"system_prompt": prompt,
             "context_messages": context + team["context_messages"],
             "ceiling": team["ceiling"], "fleet": team["fleet"], "plans": True,
-            "handed": team["handed"], "card": _works_a_card(db, task.id)}
+            "handed": team["handed"], "vm_asked": vm, "card": _works_a_card(db, task.id)}
 
 
 def _works_a_card(db, task_id: Any) -> bool:
@@ -693,6 +759,8 @@ def prepare_all(db, owner: str, task_ids: List[str], endpoint_url: Optional[str]
             continue
         try:
             run, _why = prepare(db, owner, t, endpoint_url=endpoint_url)
+        except AlreadyStarted:
+            continue
         except ApolloRefused as refused:
             T.set_state(t, "needs_you", question=refused.sentence)
             run = None

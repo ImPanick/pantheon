@@ -131,6 +131,18 @@ BRIDGE = """<script data-pantheon-design>(function () {
     b.style.display = 'block'; b.style.left = r.left + 'px'; b.style.top = r.top + 'px';
     b.style.width = Math.max(1, r.width) + 'px'; b.style.height = Math.max(1, r.height) + 'px';
   }
+  // The row and column of a CSS grid (a XAML Grid drawn) under a point.
+  function cellAt(t, x, y) {
+    var cs = getComputedStyle(t), r = t.getBoundingClientRect();
+    function index(list, gap, from, at) {
+      var sizes = String(list).split(' ').map(parseFloat).filter(function (n) { return n >= 0; });
+      var edge = from;
+      for (var i = 0; i < sizes.length; i++) { edge += sizes[i]; if (at < edge + gap / 2) return i; edge += gap; }
+      return Math.max(0, sizes.length - 1);
+    }
+    return { row: index(cs.gridTemplateRows, parseFloat(cs.rowGap) || 0, r.top + (parseFloat(cs.paddingTop) || 0), y),
+             col: index(cs.gridTemplateColumns, parseFloat(cs.columnGap) || 0, r.left + (parseFloat(cs.paddingLeft) || 0), x) };
+  }
   function byAt(at) { return at ? document.querySelector('[data-pd="' + String(at).replace(/[^0-9]/g, '') + '"]') : null; }
   function redraw() { var el = byAt(chosen); place(sel, el ? el.getBoundingClientRect() : null); }
   function post(m) { parent.postMessage(Object.assign({ pantheonDesign: 1 }, m), '*'); }
@@ -173,7 +185,8 @@ BRIDGE = """<script data-pantheon-design>(function () {
       var t = owner(document.elementFromPoint(d.x, d.y));
       if (!t || t === document.documentElement) { place(guide, null); post({ type: 'where', id: d.id, at: null }); return; }
       var r = t.getBoundingClientRect(), tag = t.tagName.toLowerCase();
-      var leaf = /^(img|input|br|hr|video|audio|iframe|canvas|svg|textarea|select|button|a|h[1-6]|p|span|label|b|i|em|strong|small|li)$/.test(tag);
+      // `code-ide` P35: a XAML control that holds nothing more says so.
+      var leaf = t.hasAttribute('data-pd-leaf') || /^(img|input|br|hr|video|audio|iframe|canvas|svg|textarea|select|button|a|h[1-6]|p|span|label|b|i|em|strong|small|li)$/.test(tag);
       var where = leaf ? (d.y < r.top + r.height / 2 ? 'before' : 'after')
         : (d.y < r.top + Math.min(12, r.height / 4) ? 'before' : d.y > r.bottom - Math.min(12, r.height / 4) ? 'after' : 'inside');
       if (tag === 'body' || tag === 'html') where = 'inside';
@@ -182,7 +195,9 @@ BRIDGE = """<script data-pantheon-design>(function () {
       if (where === 'inside') { guide.style.background = 'transparent'; guide.style.outline = '2px dashed Highlight'; }
       else { guide.style.background = 'Highlight'; guide.style.outline = 'none'; }
       place(guide, g);
-      post({ type: 'where', id: d.id, at: +t.getAttribute('data-pd'), place: where, tag: tag });
+      // `code-ide` P35: a drop inside a XAML Grid names the cell it lands in.
+      var cell = where === 'inside' && t.hasAttribute('data-pd-grid') ? cellAt(t, d.x, d.y) : null;
+      post({ type: 'where', id: d.id, at: +t.getAttribute('data-pd'), place: where, tag: tag, cell: cell });
     } else if (d.type === 'where-off') {
       place(guide, null);
     }
@@ -310,8 +325,8 @@ def picture(data_url: object) -> Tuple[bytes, str]:
 _FENCE = re.compile(r"```[a-zA-Z]*\s*\n([\s\S]*?)```")
 _STRIP_BLOCKS = re.compile(r"<(script|style|iframe|object|embed)\b[\s\S]*?</\1\s*>|<(script|style|iframe|object|embed)\b[^>]*/?>", re.I)
 _WRAPPERS = re.compile(r"<!doctype[^>]*>|</?(html|head|body)\b[^>]*>|<meta\b[^>]*>|<title>[\s\S]*?</title>", re.I)
-_HANDLERS = re.compile(r"\s+on[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", re.I)
-_JS_URLS = re.compile(r"""((?:href|src|action|formaction)\s*=\s*["']?)\s*javascript:[^"'\s>]*""", re.I)
+_HANDLERS = re.compile(r"(?<!\s)\s++on[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", re.I)
+_JS_URLS = re.compile(r"""((?:href|src|action|formaction)\s*=\s*+["']?)\s*javascript:[^"'\s>]*""", re.I)
 
 
 def clean_markup(text: str) -> str:

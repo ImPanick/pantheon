@@ -106,6 +106,10 @@ const PRIV_LABELS = {
   can_publish_templates: 'Publish templates for everyone',
   // `B2595`. Off for everyone until granted here or by a role; admins hold it.
   can_query_telemetry: 'Read telemetry',
+  // `B2660`. Off for everyone until granted here or by a role; admins hold it.
+  can_use_hosts: 'Reach hosts',
+  can_change_hosts: 'Fix hosts',
+  can_autopilot_hosts: 'Autopilot hosts',
 };
 
 // `B1195`, the owner's call (`D-2026-10-26-01` §6). What a switch takes that
@@ -123,6 +127,9 @@ const PRIV_TAKES = {
   // `B2102`: what it opens, and what it never does.
   can_create_groups: 'On lets them make a group of people and run it. Anyone can be added to a group by its owners or managers either way.',
   can_publish_templates: 'On lets them publish a document template, and the install\'s brand kit, for everyone here, and change or withdraw them. A group\'s owners and managers publish to their group either way.',
+  can_use_hosts: 'On lets their agent reach the hosts they own and their groups\' hosts, set up in Settings → Host access, and ask them diagnose questions: disk, services, logs. Diagnosing never changes a host.',
+  can_change_hosts: 'On lets them approve the fixes Apollo proposes for hosts they own: each one shows the exact commands, and runs only after they approve it.',
+  can_autopilot_hosts: 'On, with Auto-approve, lets them turn Autopilot on for hosts they may fix: for a window of up to 14 days, Apollo runs those hosts\u2019 playbooks without asking, never one that removes things.',
   can_query_telemetry: 'On lets their agent read the Prometheus or Grafana linked in Settings → Telemetry: every host\'s metrics, alerts and scrape targets. It never changes a host.',
   can_reach_private_mail: 'On lets their mail accounts reach a server on this machine or your private network, on any port. Off, they reach public mail servers on mail ports only. Cloud metadata addresses are refused either way.',
 };
@@ -299,8 +306,9 @@ async function loadLeftBehind() {
           <div class="admin-user-name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(title)}</div>
           <div class="admin-toggle-sub">${esc(sub)}</div>
         </div>
-        <button type="button" class="admin-btn-sm admin-btn-danger" style="font-size:11px;flex-shrink:0;">${esc(label)}</button>
+        ${onPress ? `<button type="button" class="admin-btn-sm admin-btn-danger" style="font-size:11px;flex-shrink:0;">${esc(label)}</button>` : ''}
       </div>`;
+    if (!onPress) return div;
     const btn = div.querySelector('button');
     btn.setAttribute('aria-label', `${label} ${title}`);
     btn.addEventListener('click', async () => {
@@ -316,6 +324,10 @@ async function loadLeftBehind() {
   }
   names.forEach(([name, info]) => {
     const left = Array.isArray(info && info.left) ? info.left.join(', ') : '';
+    if (info && info.account) {
+      held.appendChild(row(name, `Belongs to ${info.account}, who had this name before${left ? ` · ${left}` : ''}. It goes when ${info.account} is removed.`));
+      return;
+    }
     held.appendChild(row(name, left ? `Still holds: ${left}` : 'Held by a removed account', 'Erase', async () => {
       if (!await uiModule.styledConfirm(`Erase everything still filed under ${name}? This can't be undone, and the name is free again once nothing is left.`, { confirmText: 'Erase', danger: true })) return;
       const res = await fetch(`/api/auth/held-names/${encodeURIComponent(name)}/erase`, { method: 'POST', credentials: 'same-origin' });
@@ -877,6 +889,67 @@ function initRequire2fa() {
       msg.textContent = 'Pantheon did not answer. Nothing changed.';
     } finally {
       toggle.disabled = false;
+    }
+  });
+}
+
+// `B2740`: how long a browser may sit untouched. The value in force is read
+// from the policy everyone may read; changing it asks for the same password
+// as the switch above it.
+let sessionIdleNow = '';
+function showSessionIdle(minutes) {
+  const menu = el('adm-sessionIdle');
+  const value = String(minutes);
+  if (![...menu.options].some((o) => o.value === value)) {
+    // Set through the API to a length the menu does not offer: say it as it is.
+    const own = document.createElement('option');
+    own.value = value;
+    own.textContent = `After ${minutes} minutes`;
+    menu.appendChild(own);
+  }
+  menu.value = sessionIdleNow = value;
+}
+
+async function loadSessionIdle() {
+  if (!el('adm-sessionIdle')) return;
+  try {
+    const res = await fetch('/api/auth/policy', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const d = await res.json();
+    if (typeof d.session_idle_minutes === 'number') showSessionIdle(d.session_idle_minutes);
+  } catch (_) { /* the menu keeps the last answer */ }
+}
+
+function initSessionIdle() {
+  const menu = el('adm-sessionIdle');
+  const msg = el('adm-require2faMsg');
+  if (!menu) return;
+  menu.addEventListener('change', async () => {
+    const pw = el('adm-require2faPassword').value;
+    if (!pw) { menu.value = sessionIdleNow; msg.textContent = 'Type your password first.'; return; }
+    menu.disabled = true;
+    try {
+      const res = await fetch('/api/auth/session-idle', {
+        method: 'PUT', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minutes: Number(menu.value), password: pw }),
+      });
+      if (!res.ok) {
+        menu.value = sessionIdleNow;
+        msg.textContent = (await readRefusal(res, 'Not changed.')).sentence;
+        return;
+      }
+      const d = await res.json();
+      showSessionIdle(d.minutes);
+      el('adm-require2faPassword').value = '';
+      msg.textContent = d.minutes
+        ? 'Saved. Everyone starts from now.'
+        : 'Saved. Nobody is signed out for stepping away.';
+    } catch (_) {
+      menu.value = sessionIdleNow;
+      msg.textContent = 'Pantheon did not answer. Nothing changed.';
+    } finally {
+      menu.disabled = false;
     }
   });
 }
@@ -2577,7 +2650,7 @@ function initEndpointForm() {
           }
           const totalModels = items.reduce((n, i) => n + (i.models ? i.models.length : 0), 0);
           const serverNames = items.map(i =>
-            (_PROVIDER_DISPLAY[i.provider] || i.url.replace(/^https?:\/\//, '').split('/')[0])
+            esc(_PROVIDER_DISPLAY[i.provider] || i.url.replace(/^https?:\/\//, '').split('/')[0])
           );
           const parts = [
             `Found ${items.length} server${items.length !== 1 ? 's' : ''} (${serverNames.join(', ')}) with ${totalModels} model${totalModels !== 1 ? 's' : ''}`,
@@ -4185,7 +4258,7 @@ function initAll(mayAdminister = true) {
 }
 
 const _adminInits = [
-  initSignupToggle, initAddUser, initKeys, initRequire2fa, initSso, initCalDAV, initBackup, initDangerZone,
+  initSignupToggle, initAddUser, initKeys, initRequire2fa, initSessionIdle, initSso, initCalDAV, initBackup, initDangerZone,
   initRoles,   // `P11-11`
   initProfilePolicy,   // `B2552`
   () => settingsModule.initIntegrations()
@@ -4217,6 +4290,7 @@ function refreshAll(mayAdminister = true) {
   loadLeftBehind();
   loadKeys();
   loadRequire2fa();
+  loadSessionIdle();
   loadSso();
   loadProfilePolicy();   // `B2552`
   loadBuiltinTools();

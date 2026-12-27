@@ -25,12 +25,15 @@
 //   * `components` / `withImport`: the project's own components for the
 //     palette, and the import a drop of one adds to the file.
 
-export const DESIGNABLE = /\.(html?|xhtml|vue|svelte|jsx|tsx)$/i;
+// `code-ide` P35 and P36: and XAML (`codeXamlModel.js` draws it) and a
+// WinForms `Form.Designer.cs` (`codeWinForms.js`).
+export const DESIGNABLE = /(\.(html?|xhtml|vue|svelte|jsx|tsx|xaml|axaml)|\.designer\.cs)$/i;
 
-/** `html`, `vue`, `svelte` or `jsx` (for `.jsx` and `.tsx`). */
+/** `html`, `vue`, `svelte`, `jsx` (for `.jsx` and `.tsx`), `xaml` or `winforms`. */
 export function kindOf(path) {
   const p = String(path || '');
-  return /\.vue$/i.test(p) ? 'vue' : /\.svelte$/i.test(p) ? 'svelte' : /\.[jt]sx$/i.test(p) ? 'jsx' : 'html';
+  return /\.vue$/i.test(p) ? 'vue' : /\.svelte$/i.test(p) ? 'svelte' : /\.[jt]sx$/i.test(p) ? 'jsx'
+    : /\.a?xaml$/i.test(p) ? 'xaml' : /\.designer\.cs$/i.test(p) ? 'winforms' : 'html';
 }
 
 /** Whether the Design tab can draw `path`. */

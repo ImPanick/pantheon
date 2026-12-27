@@ -26,9 +26,13 @@ with a workstation (`workstation_tools.LIFTED_TOOLS`).
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 TOOL_NAME = "shell_with_login"
 LOGINS_MAX = 4
@@ -164,6 +168,39 @@ def command_line(content: Any) -> str:
     return str(content or "").strip()[:200] if problem else describe(args)
 
 
+_SSH_PROGRAMS = ("ssh", "scp", "sshpass", "sftp", "rsync")
+
+
+def registered_host_in(command: str) -> Optional[str]:
+    """`B2672`. The name of a host set up in Settings → Host access that this
+    command reaches over SSH (`ssh`, `scp`, `sshpass`, `sftp`, `rsync`), or
+    None. Such a host is asked with `host` and changed with `host` fix, which
+    its owner approves command by command, never through a stored login."""
+    import shlex
+    try:
+        words = shlex.split(str(command or ""))
+    except ValueError:
+        words = str(command or "").split()
+    if not any(w.rsplit("/", 1)[-1] in _SSH_PROGRAMS for w in words):
+        return None
+    try:
+        from src import hosts as H
+        rows = H.list_hosts(everyone=True)
+    except Exception:  # noqa: BLE001 — no table readable is no host matched
+        logger.debug("hosts unreadable for the shell_with_login check", exc_info=True)
+        return None
+    known = {}
+    for h in rows:
+        for name in (h.get("name"), h.get("address")):
+            if name:
+                known[str(name).lower()] = h["name"]
+    for w in words:
+        target = w.split("@", 1)[-1].split(":", 1)[0].strip("[]").lower()
+        if target in known:
+            return known[target]
+    return None
+
+
 async def run_with_login(content: Any, *, owner: Optional[str], station_workspace: Optional[str] = None,
                          session_id: Optional[str] = None, agent_id: Optional[str] = None) -> Dict[str, Any]:
     from core.database import SessionLocal
@@ -173,6 +210,11 @@ async def run_with_login(content: Any, *, owner: Optional[str], station_workspac
     args, problem = parse_args(content)
     if problem:
         return {"error": problem, "exit_code": 1}
+    registered = await asyncio.to_thread(registered_host_in, args.get("command") or "")
+    if registered:
+        return {"error": f"“{registered}” is set up in Settings → Host access, so it is not reached with a "
+                         "login here. Ask it with the host tool (diagnose), and propose a change with host "
+                         "fix, which its owner approves before it runs.", "exit_code": 1}
     place = _Place(owner, station_workspace)
     refused = await place.open()
     if refused is not None:

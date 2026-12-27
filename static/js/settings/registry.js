@@ -260,13 +260,27 @@ export const SETTINGS_PANELS = Object.freeze([
   definePanel({
     id: 'my-networks',
     icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4"/><path d="M5 16v-2h14v2"/></svg>',
-    label: 'My networks',
+    label: 'My infrastructure',
     group: 'account',
     // `B1475`. Everyone's own networks, while an admin allows them; a person
     // whose admin has not sees the sentence saying so. `settings.js`
-    // lazy-imports `personNetworks.js`.
-    keywords: ['my networks', 'network', 'networks', 'lan', 'subnet', 'cidr', 'host',
+    // lazy-imports `personNetworks.js`, and `infrastructure.js` for the map of
+    // what is in them (`B2721`). The id stays the one links and saved tabs hold.
+    keywords: ['infrastructure', 'infra', 'my networks', 'map', 'network map', 'topology', 'diagram', 'homelab',
+               'machine', 'machines', 'server', 'service', 'services', 'port', 'cloud', 'router', 'network', 'networks', 'lan', 'subnet', 'cidr', 'host',
                'lab', 'vpn', 'nas', 'endpoint', 'endpoints', 'scope'],
+  }),
+  definePanel({
+    id: 'hosts',
+    icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>',
+    label: 'Host access',
+    group: 'account',
+    // `B2660`. The hosts Apollo may reach to diagnose: each person's own (and
+    // every host for an admin), for anyone holding `can_use_hosts`; anyone
+    // else sees the sentence saying so. `settings.js` lazy-imports
+    // `hostsSettings.js`.
+    keywords: ['host access', 'hosts', 'host', 'server', 'servers', 'machine', 'ssh',
+               'diagnose', 'journal', 'shell', 'apollo', 'infrastructure'],
   }),
 
   definePanel({
@@ -362,6 +376,22 @@ export const SETTINGS_PANELS = Object.freeze([
     keywords: ['access', 'access review', 'review', 'shares', 'shared', 'sharing',
                'grants', 'permissions', 'who can see', 'revoke', 'expire', 'audit',
                'csv', 'compliance', 'soc 2'],
+  }),
+  definePanel({
+    id: 'audit',
+    icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h7"/><path d="M14 2v6h6"/><path d="M8 13h4M8 17h3"/><path d="m15 18 2 2 5-5"/></svg>',
+    label: 'Audit trail',
+    group: 'administration',
+    adminOnly: true,
+    // `B2745`, `B2747`. What was done here and by whom, whether anybody
+    // changed the record of it, and the SIEM it is sent to. An admin's and not
+    // an operator's: where the trail goes is the audited person's reach.
+    // `controller` stays 'settings' for the reason `networks` gives:
+    // `settings.js` activates it and lazy-imports `auditTrail.js`.
+    keywords: ['audit', 'audit trail', 'audit log', 'siem', 'syslog', 'splunk', 'hec',
+               'elasticsearch', 'opensearch', 'wazuh', 'graylog', 'qradar', 'sentinel',
+               'forward', 'forwarding', 'log server', 'who changed', 'admin changes',
+               'sign-ins', 'tamper', 'csv', 'compliance', 'hipaa', 'soc 2'],
   }),
   definePanel({
     id: 'workstation',

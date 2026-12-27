@@ -1314,6 +1314,8 @@
     <button class="icon-rail-btn" id="rail-gallery" title="Gallery"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg></button>
     <button class="icon-rail-btn" id="rail-archive" title="Library"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h6M9 11h4"/></svg></button>
     <button class="icon-rail-btn" id="rail-memory" title="Brain"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/></svg></button>
+    <!-- `B2724`. Network: a person draws their machines and Apollo works from it (`#/network`, `networkPage.js`). -->
+    <button class="icon-rail-btn" id="rail-network" title="Network"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9.5" y="3" width="5" height="5" rx="1.2"/><rect x="3" y="16" width="5" height="5" rx="1.2"/><rect x="16" y="16" width="5" height="5" rx="1.2"/><path d="M12 8v4M5.5 16v-2a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2"/></svg></button>
     <button class="icon-rail-btn" id="rail-notes" title="Notes"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v5h5"/><path d="M8 17.5 15.5 10l2.5 2.5L10.5 20H8z"/></svg></button>
     <button class="icon-rail-btn" id="rail-tasks" title="Tasks"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg></button>
     <button class="icon-rail-btn" id="rail-theme" title="Theme"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 0 0 20 5 5 0 0 0 5-5 3 3 0 0 0-3-3h-2a3 3 0 0 1-3-3 5 5 0 0 1 5-5"/></svg></button>
@@ -1552,6 +1554,12 @@
             <span class="list-item-plus-label">document</span>
           </button>
         </div>
+        <!-- `B2724`. Network, a page of its own (`#/network`). `#rail-network`
+             presses it (`app.js:_railToolMap`). -->
+        <button type="button" class="list-item" id="tool-network-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;opacity:0.5;"><rect x="9.5" y="3" width="5" height="5" rx="1.2"/><rect x="3" y="16" width="5" height="5" rx="1.2"/><rect x="16" y="16" width="5" height="5" rx="1.2"/><path d="M12 8v4M5.5 16v-2a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2"/></svg>
+          <span class="grow">Network</span>
+        </button>
         <button type="button" class="list-item" id="tool-notes-btn">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
@@ -2475,7 +2483,12 @@
       _scrollingToBottom = false;
     }
 
-    container.addEventListener('scroll', update, {passive:true});
+    // Performance (2026-12-23). Once a frame, as the observer below: a
+    // streaming reply scrolls the history every frame, and `update` read the
+    // composer's rect on each scroll, a layout forced in the middle of the
+    // frame before the frame's own (`reposition` was 94 ms of a 10 s reply in
+    // the shell's browser probe).
+    container.addEventListener('scroll', () => scheduleUpdate(), {passive:true});
     container.addEventListener('wheel', () => { if (_scrollingToBottom) cancelAutoScroll(); }, {passive:true});
     container.addEventListener('touchstart', () => { if (_scrollingToBottom) cancelAutoScroll(); }, {passive:true});
 
@@ -3396,6 +3409,11 @@
                 <input type="checkbox" checked data-ui-key="tool-library"><span class="vis-switch"></span>
               </label>
               <label class="vis-row">
+                <span class="vis-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9.5" y="3" width="5" height="5" rx="1.2"/><rect x="3" y="16" width="5" height="5" rx="1.2"/><rect x="16" y="16" width="5" height="5" rx="1.2"/><path d="M12 8v4M5.5 16v-2a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2"/></svg></span>
+                <span class="vis-label">Network <span class="vis-hint">Draw your machines for Apollo</span></span>
+                <input type="checkbox" checked data-ui-key="tool-network"><span class="vis-switch"></span>
+              </label>
+              <label class="vis-row">
                 <span class="vis-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 7h6M9 11h6M9 15h4"/></svg></span>
                 <span class="vis-label">Notes</span>
                 <input type="checkbox" checked data-ui-key="tool-notes"><span class="vis-switch"></span>
@@ -3825,8 +3843,23 @@
               </div>
               <label class="admin-switch"><input type="checkbox" id="adm-require2faToggle" aria-labelledby="adm-require2faLabel" aria-describedby="adm-require2faSub"><span class="admin-slider"></span></label>
             </div>
+            <!-- `B2740`: same card, same password box as the switch above. -->
+            <div class="admin-toggle-row" style="margin-top:10px;">
+              <div>
+                <div class="admin-toggle-label" id="adm-sessionIdleLabel">Sign people out when they step away</div>
+                <div class="admin-toggle-sub" id="adm-sessionIdleSub">A browser nobody has clicked, typed or scrolled in for this long goes back to the sign-in page, after a one-minute warning. Work already running, such as an agent's task, carries on. API tokens are not affected. Everyone signs in again after seven days either way.</div>
+              </div>
+              <select id="adm-sessionIdle" aria-labelledby="adm-sessionIdleLabel" aria-describedby="adm-sessionIdleSub">
+                <option value="15">After 15 minutes</option>
+                <option value="30">After 30 minutes</option>
+                <option value="60">After 1 hour</option>
+                <option value="480">After 8 hours</option>
+                <option value="1440">After 1 day</option>
+                <option value="0">Never</option>
+              </select>
+            </div>
             <div class="admin-add-form" style="margin-top:6px;">
-              <input id="adm-require2faPassword" type="password" placeholder="Your password, to change this" autocomplete="current-password" aria-label="Your password, to change whether two-factor is required">
+              <input id="adm-require2faPassword" type="password" placeholder="Your password, for the second factor or stepping away" autocomplete="current-password" aria-label="Your password, to change whether two-factor is required or when people are signed out">
             </div>
             <div id="adm-require2faMsg" class="admin-toggle-sub" style="margin:6px 0 0 2px;" role="status"></div>
           </div>
@@ -4666,6 +4699,10 @@
               <label class="git-settings-field" id="telemetry-appkey-field" hidden><span>Application key</span>
                 <input id="telemetry-appkey" type="password" autocomplete="new-password" spellcheck="false"></label>
             </div>
+            <!-- `B2676`. Which groups may read it; none ticked is everyone who may read telemetry. -->
+            <div class="git-settings-row" id="telemetry-groups-row" hidden>
+              <fieldset class="git-settings-field" id="telemetry-groups"><legend>Who may read it (none ticked: everyone allowed to read telemetry)</legend></fieldset>
+            </div>
             <div class="git-settings-row">
               <button type="button" id="telemetry-save" class="memory-toolbar-btn">Link it</button>
               <button type="button" id="telemetry-cancel" class="memory-toolbar-btn" hidden>Cancel</button>
@@ -4690,6 +4727,41 @@
             <div id="networks-saved" class="networks-saved" hidden>Saved.</div>
           </div>
 
+          <!-- `B2790`. The out-of-band network: consoles and management
+               controllers. Drawn by `static/js/networks.js` from
+               `GET /api/networks/out-of-band`. -->
+          <div class="admin-card" id="oob-card" style="margin-top:12px;">
+            <h2>Out-of-band</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">Mark a network above as “out-of-band” to close it to everything but the consoles you set up. It is the way back in when everything else is down.</div>
+            <div class="admin-toggle-row">
+              <div>
+                <label class="admin-toggle-label" for="oob-enabled">Consoles on</label>
+                <div class="admin-toggle-sub" id="oob-enabled-why">Set one up on the Network page, over SSH or a serial cable. Apollo only looks there. A change is rehearsed on a spare first, then waits for your Go.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="oob-enabled" aria-describedby="oob-enabled-why"><span class="admin-slider"></span></label>
+            </div>
+            <div class="admin-toggle-row">
+              <div>
+                <label class="admin-toggle-label" for="oob-stopped">Stop everything</label>
+                <div class="admin-toggle-sub" id="oob-stopped-why">Closes every console now and lets none open until you switch this off.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="oob-stopped" aria-describedby="oob-stopped-why"><span class="admin-slider"></span></label>
+            </div>
+            <div class="admin-toggle-row">
+              <div>
+                <label class="admin-toggle-label" for="oob-old-gear">Old gear</label>
+                <div class="admin-toggle-sub" id="oob-old-gear-why"></div>
+              </div>
+              <select id="oob-old-gear" class="settings-select" aria-describedby="oob-old-gear-why">
+                <option value="">Refuse it</option>
+                <option value="ssh">Allow older SSH</option>
+                <option value="clear">Allow older SSH and Telnet</option>
+              </select>
+            </div>
+            <div id="oob-walls" class="settings-col"></div>
+            <div id="oob-result" class="networks-probe-result" role="status" hidden></div>
+          </div>
+
           <!-- `B1475` (`D-2026-10-25-04` §5). Each person's own networks: the
                switch, and every one of them, read-only. Of a linked vault
                login the server sends only that one is linked. Drawn by
@@ -4699,12 +4771,15 @@
             <div class="admin-toggle-row">
               <div>
                 <label class="admin-toggle-label" for="networks-per-person">Each person may declare their own networks</label>
-                <div class="admin-toggle-sub" id="networks-per-person-why">On: Settings → My networks lets each person name their own networks and link a login from their own vault to one. Theirs direct their runs only, beside these; they grant no reach the person did not have. You see every one of them below, and of a linked login only that one is linked. Off: these are the only networks.</div>
+                <div class="admin-toggle-sub" id="networks-per-person-why">On: Settings → My infrastructure lets each person name their own networks and link a login from their own vault to one. Theirs direct their runs only, beside these; they grant no reach the person did not have. You see every one of them below, and of a linked login only that one is linked. Off: these are the only networks.</div>
               </div>
               <label class="admin-switch"><input type="checkbox" id="networks-per-person" aria-describedby="networks-per-person-why"><span class="admin-slider"></span></label>
             </div>
             <div id="networks-people" class="settings-col"></div>
             <div id="networks-people-result" class="networks-probe-result" role="status" hidden></div>
+            <h3 class="networks-maps-head">Each person's infrastructure</h3>
+            <div class="admin-toggle-sub">What people put on their own maps in Settings → My infrastructure. Of a login, only that one is linked; their notes are theirs.</div>
+            <div id="networks-maps" class="settings-col"></div>
           </div>
 
           <div class="admin-card" style="margin-top:12px;">
@@ -4893,13 +4968,59 @@
           </div>
         </div>
 
-        <!-- ═══ MY NETWORKS TAB (`B1475`) ═══
-             Each person's own networks, while an admin allows them: a name,
+        <!-- ═══ MY INFRASTRUCTURE TAB (`B1475`, `B2721`, `B2723`) ═══
+             The first card is each person's own map: machines, what runs in
+             them, services by port, as a list or drawn. Drawn by
+             `static/js/infrastructure.js` from `GET /api/infrastructure`.
+             The second is where those stand. Each person's own networks, while an admin allows them: a name,
              ranges and hosts, a trust, and a login from their own vault the
              agent signs in with there. They direct this person's runs only.
              Drawn by `static/js/personNetworks.js` from `GET /api/networks/mine`. -->
         <div data-settings-panel="my-networks" class="hidden">
-          <div class="admin-card">
+          <div class="admin-card" id="infra-card">
+            <div class="infra-head">
+              <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><path d="M4 4h16v7H4ZM4 13h16v7H4ZM8 7.5h.01M8 16.5h.01M12 7.5h5M12 16.5h5"/></svg>Your infrastructure</h2>
+              <div class="infra-tools" id="infra-tools" hidden>
+                <div class="infra-switch" role="group" aria-label="Show as">
+                  <button type="button" id="infra-view-list" aria-pressed="true">List</button>
+                  <button type="button" id="infra-view-map" aria-pressed="false">Map</button>
+                </div>
+                <button type="button" id="infra-check-all" class="memory-toolbar-btn" data-infra-check>Check everything</button>
+                <button type="button" id="infra-page" class="memory-toolbar-btn">Open Network</button>
+                <button type="button" id="infra-add" class="memory-toolbar-btn active">Add</button>
+              </div>
+            </div>
+            <div id="infra-result" class="infra-result" role="status" hidden></div>
+            <div id="infra-suggestions" class="infra-suggestions" hidden></div>
+            <div id="infra-empty" hidden></div>
+            <div id="infra-add-form" hidden></div>
+            <datalist id="infra-kinds"></datalist>
+            <div id="infra-list" class="infra-list"></div>
+            <div id="infra-map-box" class="infra-map-box" hidden>
+              <div class="infra-map-tools">
+                <button type="button" id="infra-zoom-out" class="memory-toolbar-btn" aria-label="Zoom out">−</button>
+                <button type="button" id="infra-zoom-in" class="memory-toolbar-btn" aria-label="Zoom in">+</button>
+                <button type="button" id="infra-fit" class="memory-toolbar-btn">Fit</button>
+                <button type="button" id="infra-arrange" class="memory-toolbar-btn">Arrange</button>
+                <button type="button" id="infra-picture" class="memory-toolbar-btn">Save picture</button>
+                <button type="button" id="infra-wide" class="memory-toolbar-btn">Full window</button>
+              </div>
+              <div id="infra-map" class="infra-map"></div>
+              <div id="infra-under"></div>
+            </div>
+            <details id="infra-changes" class="infra-changes infra-card-changes" hidden>
+              <summary>Recent changes</summary>
+              <div id="infra-changes-list"></div>
+            </details>
+            <div class="admin-toggle-row infra-learn-row">
+              <div>
+                <label class="admin-toggle-label" for="infra-learn">Add what I mention in chats</label>
+                <div class="admin-toggle-sub" id="infra-learn-why">When you tell Apollo about a machine or service of yours and its address, it goes on the map. Only your own words count, and each can be undone. Being on the map gives no access by itself: networks, host access and your vault still decide that. Your admin sees names and addresses, and of a login only that one is linked.</div>
+              </div>
+              <label class="admin-switch"><input type="checkbox" id="infra-learn" aria-describedby="infra-learn-why" checked><span class="admin-slider"></span></label>
+            </div>
+          </div>
+          <div class="admin-card" style="margin-top:12px;">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4"/><path d="M5 16v-2h14v2"/></svg>Your networks</h2>
             <div id="my-networks-off" class="admin-toggle-sub" hidden></div>
             <div id="my-networks-body">
@@ -4920,6 +5041,165 @@
               <div id="my-networks-problems" class="networks-problems" hidden></div>
               <div id="my-networks-saved" class="networks-saved" hidden>Saved.</div>
             </div>
+          </div>
+        </div>
+
+        <!-- ═══ HOST ACCESS TAB (`B2660`) ═══
+             The hosts Apollo may reach to diagnose: each person's own, and
+             every host for an admin. Drawn by `static/js/hostsSettings.js`
+             from `GET /api/hosts`; a token goes in once and never comes back. -->
+        <div data-settings-panel="hosts" class="hidden">
+          <div class="admin-card">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Host access</h2>
+            <div id="hosts-off" class="admin-toggle-sub" hidden></div>
+            <div id="hosts-body">
+              <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
+                Machines Apollo may ask how they are: disk, memory, failed services, a service's log, a container's log. It only reads, from a list of questions fixed on that machine, so nothing on a host changes. Reach a host one of two ways. <b>SSH</b>: Pantheon signs a certificate for each call that lasts five minutes and can run only those questions, over a post-quantum key exchange; you pin the host's key and run its setup script there once. <b>Runner</b>: for a host behind NAT or one that opens no port; it connects out to Pantheon over mutual TLS with ML-DSA certificates and ML-KEM key exchange, and needs OpenSSL 3.5 there. <b>Tailscale SSH</b>: Pantheon joins your tailnet as tag:pantheon and your tailnet policy decides which account it logs in as; Pantheon holds no key. <b>Network agent</b>: start it there with <code>python -m netagent.server --allow-diag --bind 0.0.0.0</code> and paste the address and the token it prints. When an alert names a host, the goal it opens asks that host too.
+              </div>
+              <div id="hosts-list" class="git-hosts-list"></div>
+            </div>
+          </div>
+          <div class="admin-card" id="hosts-form-card" style="margin-top:12px;">
+            <h2 id="hosts-form-title">Add a host</h2>
+            <div class="git-settings-row">
+              <label class="git-settings-field"><span>Name</span>
+                <input id="hosts-name" type="text" maxlength="48" autocomplete="off" spellcheck="false" placeholder="r430"></label>
+              <label class="git-settings-field"><span>Reached by</span>
+                <select id="hosts-backend"><option value="ssh">SSH certificates</option><option value="runner">Runner (it dials Pantheon)</option><option value="tailscale">Tailscale SSH</option><option value="netagent">Network agent</option></select></label>
+            </div>
+            <div id="hosts-runner-note" class="admin-toggle-sub" hidden></div>
+            <div class="git-settings-row" id="hosts-address-row">
+              <label class="git-settings-field"><span id="hosts-address-label">Address</span>
+                <input id="hosts-address" type="text" autocomplete="off" spellcheck="false" placeholder="10.0.0.5"></label>
+              <label class="git-settings-field" id="hosts-port-field"><span>SSH port</span>
+                <input id="hosts-port" type="number" min="1" max="65535" value="22"></label>
+              <label class="git-settings-field" id="hosts-login-field" hidden><span>Login the tailnet allows</span>
+                <input id="hosts-login" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="pantheon-diag"></label>
+            </div>
+            <div class="git-settings-row" id="hosts-key-row">
+              <label class="git-settings-field"><span>Host key</span>
+                <input id="hosts-host-key" type="text" autocomplete="off" spellcheck="false" placeholder="ssh-ed25519 AAAA… (from /etc/ssh/ssh_host_ed25519_key.pub)"></label>
+              <button type="button" id="hosts-fetch-key" class="memory-toolbar-btn">Fetch</button>
+            </div>
+            <div id="hosts-key-line" class="admin-toggle-sub" hidden></div>
+            <!-- `B2678`. Playbooks: named fixes with fixed commands, the only
+                 kind Autopilot may run. Their root commands go into the
+                 host's sudoers list when its setup script is run again. -->
+            <details class="hosts-playbooks" id="hosts-playbooks">
+              <summary>Playbooks (named fixes)</summary>
+              <div class="admin-toggle-sub">Tick what this host offers. Each runs fixed commands with values from the lists below, then its check. Re-run the setup script after changing them, so the host's sudoers list matches.</div>
+              <div id="hosts-playbook-list"></div>
+              <div class="git-settings-row">
+                <label class="git-settings-field"><span>Services</span>
+                  <input id="hosts-list-services" type="text" autocomplete="off" spellcheck="false" placeholder="nginx, postgresql"></label>
+                <label class="git-settings-field"><span>Docker containers</span>
+                  <input id="hosts-list-containers" type="text" autocomplete="off" spellcheck="false" placeholder="grafana, prometheus"></label>
+                <label class="git-settings-field"><span>Proxmox VM ids</span>
+                  <input id="hosts-list-vms" type="text" autocomplete="off" spellcheck="false" placeholder="100, 101"></label>
+                <label class="git-settings-field"><span>Proxmox container ids</span>
+                  <input id="hosts-list-cts" type="text" autocomplete="off" spellcheck="false" placeholder="200"></label>
+              </div>
+              <label class="git-settings-field"><span>This host's own playbooks (JSON)</span>
+                <textarea id="hosts-own-playbooks" rows="5" spellcheck="false" autocomplete="off" placeholder='[{"name": "vip-failover", "title": "Move the VIP to the standby", "steps": ["sudo -n /usr/bin/systemctl stop keepalived"], "check": {"verb": "service", "arg": "keepalived"}}]'></textarea></label>
+            </details>
+            <div class="git-settings-row" id="hosts-change-row">
+              <label class="git-settings-field" id="hosts-change-login-field" hidden><span>Login for fixes</span>
+                <input id="hosts-change-login" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="pantheon-change"></label>
+              <label class="git-settings-field"><span>Fixes may run as root (one per line)</span>
+                <textarea id="hosts-elevate" rows="3" spellcheck="false" autocomplete="off" placeholder="/usr/bin/systemctl restart nginx&#10;/usr/bin/journalctl --vacuum-time=7d"></textarea></label>
+            </div>
+            <!-- `B2902`. Per host: the questions only root can answer. -->
+            <div id="hosts-root-reads-row">
+              <label class="hosts-check"><input type="checkbox" id="hosts-root-reads" aria-describedby="hosts-root-reads-why"> <span>Questions may read what only root can</span></label>
+              <div class="admin-toggle-sub" id="hosts-root-reads-why">Firewall rules, disk health, memory slots, backup runs. Only the fixed questions, which never change anything. Run the setup script again after changing this.</div>
+            </div>
+            <!-- `B2731`. Per host: an approved plan may run anything as root. -->
+            <div id="hosts-any-root-row">
+              <label class="hosts-check"><input type="checkbox" id="hosts-any-root" aria-describedby="hosts-any-root-why"> <span>Plans I approve may run any command as root</span></label>
+              <div class="admin-toggle-sub" id="hosts-any-root-why">For changes Apollo plans on the Network page. Once you press Go such a plan can do anything to this machine, so read it first. Fixes and Autopilot keep to the list above. Run the setup script again after changing this.</div>
+            </div>
+            <div class="git-settings-row">
+              <label class="git-settings-field" id="hosts-secret-field"><span>Token</span>
+                <input id="hosts-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+              <label class="git-settings-field"><span>Telemetry calls it</span>
+                <input id="hosts-instances" type="text" autocomplete="off" spellcheck="false" placeholder="10.0.0.5:9100, r430.lan"></label>
+            </div>
+            <div class="git-settings-row" id="hosts-owner-row" hidden>
+              <label class="git-settings-field" id="hosts-owner-field"><span>Belongs to</span>
+                <input id="hosts-owner" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="A person's user name; blank for you"></label>
+              <label class="git-settings-field"><span id="hosts-group-label">Or a group</span>
+                <select id="hosts-group"><option value="">No group</option></select></label>
+            </div>
+            <div class="git-settings-row">
+              <button type="button" id="hosts-save" class="memory-toolbar-btn">Add it</button>
+              <button type="button" id="hosts-cancel" class="memory-toolbar-btn" hidden>Cancel</button>
+            </div>
+            <div id="hosts-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+          <div class="admin-card" id="hosts-ca-card" style="margin-top:12px;" hidden>
+            <h2>SSH certificate authority</h2>
+            <div id="hosts-ca-state" class="admin-toggle-sub" style="line-height:1.5;"></div>
+            <div id="hosts-kex-line" class="admin-toggle-sub" style="line-height:1.5;"></div>
+            <div id="hosts-ca-admin" hidden>
+              <div class="git-settings-row">
+                <button type="button" id="hosts-ca-generate" class="memory-toolbar-btn">Make a new CA</button>
+                <button type="button" id="hosts-ca-rollover" class="memory-toolbar-btn">Start a new CA key</button>
+                <button type="button" id="hosts-ca-finish" class="memory-toolbar-btn" hidden>Finish the change</button>
+              </div>
+              <details style="margin-top:8px;"><summary>Import your own CA</summary>
+                <div class="git-settings-row">
+                  <label class="git-settings-field"><span>CA private key</span>
+                    <textarea id="hosts-ca-private" rows="5" spellcheck="false" autocomplete="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+                </div>
+                <div class="git-settings-row">
+                  <label class="git-settings-field"><span>Its passphrase</span>
+                    <input id="hosts-ca-passphrase" type="password" autocomplete="off" spellcheck="false" placeholder="Blank if it has none"></label>
+                  <button type="button" id="hosts-ca-import" class="memory-toolbar-btn">Import it</button>
+                </div>
+              </details>
+              <div class="git-settings-row">
+                <label class="git-settings-field"><span>Certificates work only from</span>
+                  <input id="hosts-ca-sources" type="text" autocomplete="off" spellcheck="false" placeholder="Pantheon's address as hosts see it, like 10.0.0.2 or 10.0.0.0/24; blank for any"></label>
+              </div>
+              <label class="hosts-check"><input type="checkbox" id="hosts-ca-mlkem"> <span>Offer only ML-KEM key exchange (hosts need OpenSSH 9.9 or newer)</span></label>
+              <div class="git-settings-row">
+                <button type="button" id="hosts-ca-options-save" class="memory-toolbar-btn">Save</button>
+              </div>
+            </div>
+            <div id="hosts-ca-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+          <!-- `B2681`. Autopilot: a window in which Apollo runs these hosts'
+               playbooks without asking. Its warning is read and accepted
+               each time it is turned on. -->
+          <div class="admin-card" id="hosts-autopilot-card" style="margin-top:12px;" hidden>
+            <h2>Autopilot</h2>
+            <div class="admin-toggle-sub" id="hosts-autopilot-warning" style="line-height:1.5;"></div>
+            <div id="hosts-autopilot-windows" class="git-hosts-list"></div>
+            <div id="hosts-autopilot-form" hidden>
+              <fieldset class="git-settings-field" id="hosts-autopilot-hosts"><legend>Hosts it covers</legend></fieldset>
+              <div class="git-settings-row">
+                <label class="git-settings-field"><span>For how long</span>
+                  <select id="hosts-autopilot-hours"><option value="12">12 hours</option><option value="24">1 day</option><option value="72">3 days</option><option value="168" selected>7 days</option><option value="336">14 days</option></select></label>
+                <label class="git-settings-field"><span>Backup person (optional)</span>
+                  <input id="hosts-autopilot-backup" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Their user name, paged when Autopilot stops"></label>
+              </div>
+              <label class="hosts-check"><input type="checkbox" id="hosts-autopilot-accept"> <span>I have read this and accept it.</span></label>
+              <div class="git-settings-row">
+                <button type="button" id="hosts-autopilot-on" class="memory-toolbar-btn">Turn Autopilot on</button>
+              </div>
+            </div>
+            <div class="git-settings-row" id="hosts-autopilot-admin" hidden>
+              <button type="button" id="hosts-autopilot-all-off" class="memory-toolbar-btn">Turn every window off</button>
+            </div>
+            <div id="hosts-autopilot-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+          <!-- `B2675`. Which ways in hosts may use: an admin's list for the
+               install, and each group's owner may narrow it for their hosts. -->
+          <div class="admin-card" id="hosts-ways-card" style="margin-top:12px;" hidden>
+            <h2>Ways in</h2>
+            <div class="admin-toggle-sub">A host may use only a way in that is ticked here. A group's owner can narrow its own hosts further. Turning one off stops hosts that use it at once.</div>
+            <div id="hosts-ways"></div>
+            <div id="hosts-ways-result" class="admin-toggle-sub" role="status" hidden></div>
           </div>
         </div>
 
@@ -5059,6 +5339,97 @@
             </div>
             <div id="access-list" class="settings-col"></div>
             <div id="access-result" class="admin-toggle-sub" role="status" hidden></div>
+          </div>
+        </div>
+
+        <!-- ═══ AUDIT TRAIL TAB (`B2745`, `B2747`) ═══
+             What was done on this Pantheon and by whom, whether each trail's
+             chain holds, and the systems it is sent to. Drawn by
+             `static/js/auditTrail.js` from `/api/admin/audit`. -->
+        <div data-settings-panel="audit" class="hidden">
+          <div class="admin-card">
+            <h2><svg style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h7"/><path d="M14 2v6h6"/><path d="M8 13h4M8 17h3"/><path d="m15 18 2 2 5-5"/></svg> Audit trail</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
+              Who signed in, what admins changed and who was refused, what was shared, and every use of a labeled chat. Never what anyone wrote, and never a password or a key. Each row holds the hash of the one before it, so a row changed or taken out shows here.
+            </div>
+            <div id="audit-health" class="settings-col" role="status" aria-live="polite"></div>
+            <div class="usage-controls" style="margin-top:10px;">
+              <label for="audit-kind">Show</label>
+              <select id="audit-kind">
+                <option value="" selected>Everything</option>
+                <option value="auth">Sign-ins and accounts</option>
+                <option value="admin_audit">Admin changes</option>
+                <option value="access_audit">Groups and shares</option>
+                <option value="label_audit">Labeled chats</option>
+              </select>
+              <label for="audit-outcome">Outcome</label>
+              <select id="audit-outcome">
+                <option value="all" selected>Any</option>
+                <option value="failures">Refused or failed</option>
+              </select>
+              <label for="audit-party">Account</label>
+              <input id="audit-party" type="text" placeholder="who acted, or who it was done to" autocomplete="off" spellcheck="false">
+              <label for="audit-limit">Last</label>
+              <select id="audit-limit">
+                <option value="50">50</option>
+                <option value="100" selected>100</option>
+                <option value="500">500</option>
+              </select>
+              <button type="button" id="audit-refresh" class="memory-toolbar-btn">Refresh</button>
+              <a id="audit-csv" class="memory-toolbar-btn" href="/api/admin/audit/trail.csv" download>Download CSV</a>
+            </div>
+            <div id="audit-body" class="usage-body" role="status" aria-live="polite"></div>
+          </div>
+          <div class="admin-card" style="margin-top:12px;">
+            <h2>Kept somewhere else too</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
+              Someone who could rewrite this machine's whole database could rewrite the trail with it. A copy on a system they cannot reach is what settles it. Rows are sent as they are recorded, in order; while a system is down they wait here and none are skipped. Nothing is sent until you add one.
+            </div>
+            <div id="audit-destinations" class="git-hosts-list"></div>
+          </div>
+          <div class="admin-card" style="margin-top:12px;">
+            <h2 id="audit-form-title">Send it to a SIEM or log server</h2>
+            <div class="git-settings-row">
+              <label class="git-settings-field"><span>Name</span>
+                <input id="audit-dest-name" type="text" maxlength="60" autocomplete="off" placeholder="Wazuh"></label>
+              <label class="git-settings-field"><span>Kind</span>
+                <select id="audit-dest-kind"><option value="syslog">Syslog (Wazuh, Graylog, QRadar, ArcSight, rsyslog, Sentinel's forwarder)</option><option value="splunk">Splunk HTTP Event Collector</option><option value="elastic">Elasticsearch or OpenSearch</option><option value="otlp">OpenTelemetry logs (a collector, Grafana Loki, the Datadog agent)</option><option value="webhook">HTTPS POST of JSON lines (anything else)</option></select></label>
+              <label class="git-settings-field"><span>Address</span>
+                <input id="audit-dest-address" type="text" autocomplete="off" spellcheck="false" placeholder="siem.example.lan:6514"></label>
+            </div>
+            <div class="git-settings-row">
+              <label class="git-settings-field" id="audit-dest-transport-field"><span>Over</span>
+                <select id="audit-dest-transport"><option value="tls">TLS (encrypted)</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+              <label class="git-settings-field" id="audit-dest-format-field"><span>Written as</span>
+                <select id="audit-dest-format"><option value="json">JSON</option><option value="cef">CEF (ArcSight, QRadar, Sentinel)</option></select></label>
+              <label class="git-settings-field" id="audit-dest-framing-field"><span>Messages told apart by</span>
+                <select id="audit-dest-framing"><option value="length">Their length (the standard)</option><option value="lines">A new line (Wazuh, QRadar)</option></select></label>
+              <label class="git-settings-field" id="audit-dest-index-field" hidden><span>Index</span>
+                <input id="audit-dest-index" type="text" maxlength="200" autocomplete="off" spellcheck="false"></label>
+              <label class="git-settings-field"><span>This Pantheon's name there</span>
+                <input id="audit-dest-source" type="text" maxlength="63" autocomplete="off" spellcheck="false" placeholder="Its public address, or pantheon"></label>
+              <label class="git-settings-field" id="audit-dest-start-field"><span>Start with</span>
+                <select id="audit-dest-start"><option value="all">Everything still kept</option><option value="now">What happens from now on</option></select></label>
+            </div>
+            <div class="git-settings-row" id="audit-dest-signin" hidden>
+              <label class="git-settings-field" id="audit-dest-auth-field"><span>Sign-in</span>
+                <select id="audit-dest-auth"></select></label>
+              <label class="git-settings-field" id="audit-dest-username-field" hidden><span>User name</span>
+                <input id="audit-dest-username" type="text" autocomplete="off" spellcheck="false"></label>
+              <label class="git-settings-field" id="audit-dest-secret-field" hidden><span id="audit-dest-secret-label">Token</span>
+                <input id="audit-dest-secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+            </div>
+            <div class="git-settings-row" id="audit-dest-ca-row">
+              <label class="git-settings-field"><span>Your own certificate authority, if its certificate is signed by one (PEM; blank for a public one)</span>
+                <textarea id="audit-dest-ca" class="memory-add-input" rows="3" spellcheck="false" autocomplete="off" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+            </div>
+            <div id="audit-dest-note" class="admin-toggle-sub" hidden></div>
+            <div class="git-settings-row">
+              <button type="button" id="audit-dest-test" class="memory-toolbar-btn">Send a test event</button>
+              <button type="button" id="audit-dest-save" class="memory-toolbar-btn">Start sending</button>
+              <button type="button" id="audit-dest-cancel" class="memory-toolbar-btn" hidden>Cancel</button>
+            </div>
+            <div id="audit-result" class="admin-toggle-sub" role="status" hidden></div>
           </div>
         </div>
 
@@ -5376,7 +5747,7 @@
           <div class="admin-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>Webhooks</h2>
             <div class="admin-toggle-sub" style="margin-bottom:8px">
-              POSTs a small JSON body to your URL when one of these happens. It may be on your LAN or tailnet — n8n, Home Assistant — or anywhere public; loopback and cloud-metadata addresses are refused. A secret signs each delivery.
+              POSTs a small JSON body to your URL when one of these happens. It may be on your LAN or tailnet — n8n, Home Assistant — or anywhere public; loopback and cloud-metadata addresses are refused. A secret signs each delivery. One an admin adds hears every chat here; one added by someone an admin lets run Pantheon hears only their own.
             </div>
             <div id="adm-whList"><div class="lib-loading-row" role="status">Loading…</div></div>
             <div class="admin-rag-section-label">Add a webhook</div>

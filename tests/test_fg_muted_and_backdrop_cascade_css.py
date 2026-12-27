@@ -518,11 +518,28 @@ def test_the_three_populations_hold_at_their_counts():
     # versions. Text, secondary on purpose.
     # 957 -> 958, 949 -> 950 bare: telemetry (`B2595`), a source that is
     # turned off shows its name in `color:` muted. Text, secondary on purpose.
-    assert len(uses) == 958, f"expected 958 uses of --fg-muted, found {len(uses)}"
+    # 958 -> 959, 950 -> 951 bare: host access (`B2660`), a host that is
+    # turned off shows its name in `color:` muted. Text, secondary on purpose.
+    # 959 -> 965, 951 -> 957 bare: the Agents lens bar (`B2700`), six in
+    # `color:` — a pill's label, its caret and icon, a menu choice's line, the
+    # unpressed Cards/List switch and the *Showing N of M* line. Text,
+    # secondary on purpose.
+    # 965 -> 967, 957 -> 959 bare: a host fix's card (`B2673`), its step's
+    # reversible/destructive tag and the check it will run, in `color:`
+    # muted. Text, secondary on purpose.
+    # 967 -> 979, 959 -> 971 bare: My infrastructure (`B2721`, `B2723`). Six in
+    # `color:` (a tab, the hint, where a row is, an unchecked state, a fact's
+    # label, a summary), two in `fill:` (a zone's name and a node's address,
+    # both text, both a rung toward `--fg`), and four that draw the unchecked
+    # mark: the list's dot and its ring, the map's dot and its blocked bar.
+    # The mark always stands beside its state in words.
+    # 979 -> 982, 971 -> 974 bare: a change plan and the vault key on the map
+    # (`B2726`, `B2727`): a step put back, a step's line, the key's outline.
+    assert len(uses) == 982, f"expected 982 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 950, (
-        f"expected 950 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 974, (
+        f"expected 974 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -611,7 +628,15 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 935 -> 936: page setup's labels (above).
     # 936 -> 938: the templates' two (above).
     # 938 -> 939: telemetry's turned-off source (above).
-    assert tally == {"color": 939, "border-color": 4, "background": 3, "--ctx-stroke": 3, "fill": 1}, tally
+    # 939 -> 940: a turned-off host (above).
+    # 940 -> 946: the Agents lens bar's six (above).
+    # 946 -> 948: a host fix's tag and check (above).
+    # My infrastructure (above): 948 -> 954 in `color:`, 1 -> 3 in `fill:`, and
+    # the unchecked mark's fill, ring and two strokes.
+    assert tally == {
+        "color": 955, "border-color": 4, "background": 5, "--ctx-stroke": 3,
+        "fill": 3, "border": 1, "stroke": 3,
+    }, tally
 
 
 def test_the_javascript_uses_are_recorded_but_not_this_rows_work():

@@ -116,8 +116,10 @@ def always_asks(waiting: Any) -> bool:
         return True
     if "destructive" in [str(e) for e in (action.get("effects") or ())]:
         return True
-    from src.tool_capabilities import _is_destructive_call
-    return bool(_is_destructive_call(tool, action.get("content")))
+    from src.tool_capabilities import _is_destructive_call, asks_every_time
+    # `B2672`: a host fix is the person's every time, earned trust or not.
+    return bool(_is_destructive_call(tool, action.get("content"))
+                or asks_every_time(tool, action.get("content")))
 
 
 def record(db, owner: str, scheduled_task_id: Optional[str], decision: str, tool: Any, *,

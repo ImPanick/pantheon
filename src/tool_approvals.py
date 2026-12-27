@@ -23,6 +23,7 @@ from typing import Any
 from src.tool_approval_scopes import (
     CHAT_SESSION_APPROVAL_DECISION,
     DENY_APPROVAL_DECISION,
+    ONCE_APPROVAL_DECISION,
     TASK_APPROVAL_DECISION,
     ToolApprovalScope,
     scope_for_decision,
@@ -348,6 +349,22 @@ _GATE_EFFECTS_TAIL = re.compile(
 )
 
 
+def card_summary(tool_name: str, content: str, owner: str | None = None) -> dict | None:
+    """`B2672`. A tool's own reading of a call for its card, or None. `owner`
+    is whose map an `infra` plan is read against (`B2727`)."""
+    if tool_name not in ("host", "infra"):
+        return None
+    try:
+        if tool_name == "infra":
+            from src.agent_tools.infra_tools import card_summary as infra_summary
+            return infra_summary(content, owner)
+        from src.agent_tools.hosts_tools import card_summary as host_summary
+        return host_summary(content)
+    except Exception:  # noqa: BLE001 — the card still shows the sealed call
+        logger.warning("a card's summary could not be read", exc_info=True)
+        return None
+
+
 def card_words(reason: str) -> str:
     """The gate's sentence, as the approval card says it (`B1202`)."""
     text = (reason or "").strip()
@@ -444,6 +461,11 @@ class PendingToolApproval:
     # Outside `_binding_payload` like the fields above: it decides the card's
     # life in this store, never what runs or who may answer.
     held_by_run: bool = False
+    # `B2727`. An infrastructure plan's card as it was when it was made: names
+    # resolved to things, addresses, machines and logins (`infra_plan.card`). The
+    # chat, a notice and the Network page draw this one, and the run is held to
+    # its `targets`, so a yes is for what was read. Server-made, never a caller's.
+    shown: dict | None = None
 
     def default_reason(self) -> str:
         """`P4-04`. The card's own sentence when its producer wrote none.
@@ -474,6 +496,23 @@ class PendingToolApproval:
         return f"{_ASKS_EVERY_EFFECT}, so this needs a yes from you."
 
     def public_payload(self, *, reason: str | None = None) -> dict[str, Any]:
+        payload = self._payload(reason=reason)
+        summary = payload.get("summary")
+        if summary:
+            # `B2672`. A host fix is approved once, as a whole, and nothing
+            # after it: "Approve" (or "Resolve all" for several steps) runs
+            # exactly the listed commands; "Dismiss" runs none.
+            payload["question"] = summary["title"]
+            payload["options"] = [
+                {"label": summary["approve_label"], "value": ONCE_APPROVAL_DECISION,
+                 "description": "Run exactly these commands, in order, then the check. The next "
+                                "fix asks again."},
+                {"label": "Dismiss", "value": DENY_APPROVAL_DECISION,
+                 "description": "Run none of them."},
+            ]
+        return payload
+
+    def _payload(self, *, reason: str | None = None) -> dict[str, Any]:
         return {
             "kind": "tool_approval",
             "approval_id": self.approval_id,
@@ -519,6 +558,11 @@ class PendingToolApproval:
                     "description": "Do not execute the proposed action.",
                 },
             ],
+            # `B2672`. A tool whose call reads better as a card of its own (a
+            # host fix: "Error detected on r430", the finding, each command
+            # marked reversible or destructive, the check) says so here; the
+            # sealed `content` below is still what is approved.
+            "summary": self.shown or card_summary(self.tool_name, self.content, self.owner),
             "action": {
                 "tool": self.tool_name,
                 # Show the complete sealed input so approval never hides
@@ -907,6 +951,7 @@ class ToolApprovalStore:
             runs_in=runs_in if isinstance(runs_in, str) else "",
             continuation_turn=continuation_turn,
             held_by_run=held_by_run is True,
+            shown=card_summary("infra", payload["content"], payload["owner"]) if payload["tool_name"] == "infra" else None,
         )
         with self._lock:
             expired = self._purge_expired_locked(now)
@@ -945,6 +990,14 @@ class ToolApprovalStore:
                 logger.warning("approval created listener failed for %s",
                                pending.approval_id, exc_info=True)
         return pending
+
+    def pending_for(self, owner: Any, tool_name: str) -> list[PendingToolApproval]:
+        """This person's live cards for one tool, oldest first: what the
+        Network page draws before it runs (`B2727`). Decides nothing."""
+        who, now = _normalized_owner(owner), time.time()
+        with self._lock:
+            return sorted((p for p in self._pending.values() if p.owner == who and p.tool_name == tool_name
+                           and p.expires_at > now), key=lambda p: p.created_at)
 
     def consume(
         self,
@@ -1031,7 +1084,7 @@ class ToolApprovalStore:
                     _record_approval(APPROVAL_DENIED, pending.tool_name,
                                      pending.owner, pending.session_id)
                 return None
-            if not allow_continuation:
+            if not allow_continuation or scope is ToolApprovalScope.SINGLE_ACTION:
                 return ExactToolApproval(
                     pending,
                     scope=ToolApprovalScope.SINGLE_ACTION,

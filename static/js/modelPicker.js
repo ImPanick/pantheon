@@ -743,7 +743,7 @@ function _initModelPickerDropdown() {
         header.dataset.a11yActivatable = '1';
         header.innerHTML =
           chevronIcon({ strokeWidth: 3, className: `mp-provider-chevron${isCollapsed ? ' collapsed' : ''}` })
-          + `<span class="mp-provider-name">${_providerGroupName(provider)}</span>`
+          + `<span class="mp-provider-name">${uiModule.esc(_providerGroupName(provider))}</span>`
           + `<span class="mp-provider-count">${models.length}</span>`;
         header.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1112,7 +1112,7 @@ export function updateModelPicker() {
   label.title = modelId || (!currentSessionId ? _defaultReason : '') || '';
   const logo = modelId ? providerLogo(modelId) : null;
   if (logo) {
-    label.innerHTML = '<span class="model-picker-logo">' + logo + '</span> ' + displayName;
+    label.innerHTML = '<span class="model-picker-logo">' + logo + '</span> ' + uiModule.esc(displayName);
   } else {
     label.textContent = displayName;
   }

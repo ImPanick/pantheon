@@ -41,6 +41,13 @@ const _signals = { listening: false, speaking: false, thinking: false, needs: fa
 let _at = null;             // where it is now
 let _glide = null;          // { from, to, start }
 let _raf = 0;
+// Idle, it breathes 6% over 4.2 s: twelve frames a second draw that as
+// smoothly as sixty, and leave the compositor eleven frames in twelve free
+// (a canvas repaint every frame was what kept a page with the orb drawing
+// at 60 fps with nobody touching it). Any other mood, a glide or a pointing
+// show runs a frame a vsync.
+const IDLE_FRAME_MS = 83;
+let _breath = 0;
 let _poll = 0;
 let _show = null;           // { rect: () => rect|null, timer, onEnd, onFrame }
 let _audio = null;          // { ctx, analyser, buf, el }
@@ -143,6 +150,8 @@ function _unmount() {
   _endShow(false, 'gone');
   if (_raf) cancelAnimationFrame(_raf);
   _raf = 0;
+  if (_breath) clearTimeout(_breath);
+  _breath = 0;
   if (_poll) clearInterval(_poll);
   _poll = 0;
   for (const k of ['el', 'say', 'spot']) _root[k].remove();
@@ -267,6 +276,8 @@ function _now() { return (globalThis.performance && performance.now) ? performan
 
 function _loop() {
   if (!_root || _raf) return;
+  // Something changed while it breathed between frames: draw it now.
+  if (_breath) { clearTimeout(_breath); _breath = 0; }
   if (typeof requestAnimationFrame !== 'function') { _paint(0); return; }
   const tick = (now) => {
     _raf = 0;
@@ -277,7 +288,12 @@ function _loop() {
     _paint(now / 1000);
     // Still and settled: one frame is enough until something changes.
     const moving = !_still() || _glide || _show;
-    if (moving && !(typeof document !== 'undefined' && document.hidden)) _raf = requestAnimationFrame(tick);
+    if (!moving || (typeof document !== 'undefined' && document.hidden)) return;
+    if (!_glide && !_show && currentMood() === 'idle' && typeof setTimeout === 'function') {
+      _breath = setTimeout(() => { _breath = 0; _loop(); }, IDLE_FRAME_MS);
+    } else {
+      _raf = requestAnimationFrame(tick);
+    }
   };
   _raf = requestAnimationFrame(tick);
 }

@@ -15,6 +15,8 @@ import os
 import re
 import time
 
+from src.background_tasks import spawn_tracked
+
 
 _ACTIVE_REQUESTS = 0
 _LAST_ACTIVITY = 0.0
@@ -220,7 +222,7 @@ async def on_heartbeat(body: bytes | str | None, stop_background) -> dict:
             logging.getLogger("app.foreground_gate").debug(
                 "heartbeat task stop failed", exc_info=True)
 
-    asyncio.create_task(_stop_background())
+    spawn_tracked(_stop_background())
     return {"ok": True}
 
 

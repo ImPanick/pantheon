@@ -40,6 +40,14 @@ def db(monkeypatch, tmp_path):
     monkeypatch.setattr(constants, "SKILLS_DIR", str(tmp_path / "skills"))
     import routes.personal_routes as pr
     monkeypatch.setattr(pr, "UPLOADS_DIR", str(tmp_path / "personal_uploads"))
+    # Every other store beside the database is this test's own too.
+    import routes.email_helpers as email_helpers
+    import src.integrations as integrations
+    import src.web_push as web_push
+    monkeypatch.setattr(constants, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(integrations, "DATA_FILE", str(tmp_path / "integrations.json"))
+    monkeypatch.setattr(web_push, "SUBSCRIPTIONS_FILE", str(tmp_path / "push_subscriptions.json"))
+    monkeypatch.setattr(email_helpers, "SCHEDULED_DB", tmp_path / "scheduled_emails.db")
     prefs = {"_users": {}}
     import routes.prefs_routes as prefs_routes
     monkeypatch.setattr(prefs_routes, "_load", lambda: prefs)
@@ -113,7 +121,9 @@ def test_accounts_from_before_ids_get_one_and_keep_it(tmp_path, monkeypatch):
     manager = auth_mod.AuthManager(str(path))
     uid = manager.account_id("old")
     assert uid and json.loads(path.read_text())["users"]["old"]["id"] == uid
-    assert json.loads((tmp_path / "sessions.json").read_text())["tok"]["uid"] == uid
+    # `B2452`: filed under the token's digest, not the token.
+    (key, kept), = json.loads((tmp_path / "sessions.json").read_text()).items()
+    assert kept["uid"] == uid and key == auth_mod._session_key("tok")
     assert manager.validate_token("tok")
 
 
@@ -155,12 +165,13 @@ def test_no_retired_copy_means_no_migration(tmp_path, monkeypatch):
 def test_a_session_belongs_to_the_account_not_the_name(am):
     assert am.create_user("alice", "password1")
     token = am.create_session("alice", "password1")
-    stale = dict(am._sessions[token])
+    from core.auth import _session_key
+    stale = dict(am._sessions[_session_key(token)])
     assert am.delete_user("alice", "root")
     assert am.create_user("alice", "password2")
     # A session that outlived the first alice somehow (a copied sessions.json)
     # names her id, and the new alice has another.
-    am._sessions[token] = stale
+    am._sessions[_session_key(token)] = stale
     assert am.validate_token(token) is False
     assert am.get_username_for_token(token) is None
 
@@ -180,6 +191,13 @@ def test_data_left_under_a_name_with_no_account_blocks_it(db, am):
     assert "notes" in name_has_data("ghost")
     assert held_or_owned("ghost", am)
     assert held_or_owned("nobody-yet", am) is None
+
+
+def test_a_store_that_could_not_be_read_refuses_a_name_and_holds_nothing(am, monkeypatch):
+    from src import account_data
+    monkeypatch.setattr(account_data, "name_has_data", lambda *a, **k: ["database (could not be checked)"])
+    assert account_data.held_or_owned("fred", am)
+    assert "fred" not in am.held_names
 
 
 # ── erase ───────────────────────────────────────────────────────────────────
@@ -251,6 +269,8 @@ def test_an_admin_cant_hand_a_ghosts_name_out_and_can_erase_it(db, am, monkeypat
     c = _client(am, "root")
     r = c.post("/api/auth/users", json={"username": "ghost", "password": "password2"})
     assert r.status_code == 409 and "deleted account" in r.json()["detail"]
+    # Refusing the name lists it with what is there, which is where Erase is.
+    assert "notes" in c.get("/api/auth/held-names").json()["held"]["ghost"]["left"]
     r = c.post("/api/auth/held-names/ghost/erase")
     assert r.status_code == 200 and r.json()["released"] is True
     r = c.post("/api/auth/users", json={"username": "ghost", "password": "password2"})

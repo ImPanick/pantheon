@@ -39,8 +39,12 @@ Admins get full access to every **declared** privilege regardless of stored valu
 
 ## Authentication
 
-- **Sessions:** bcrypt passwords, 7-day session tokens stored atomically in `data/sessions.json` via `core/atomic_io.py`.
-- **2FA:** TOTP with 8 single-use backup codes. Verified after password check, before session issuance.
+- **Sessions:** bcrypt passwords, session tokens that last seven days at most. `data/sessions.json` holds only the SHA-256 of each token (`B2452`), written atomically via `core/atomic_io.py`, so a copy of the file signs nobody in. A file from before that is converted when it is read, and nobody is signed out.
+- **Idle sign-out** (`B2740`): a session nobody has touched for the admin's limit ends (a day until one is set, 0 for never; Settings → Users → Registration). Only the page's report of a real press, click, tap, scroll or pointer move counts (`static/js/idleSignOut.js`, `POST /api/auth/activity`); a poll or an open stream does not. The server enforces it, so a page that never reports only ends sooner. A script running in the person's own page could report for them, which gains it nothing the cookie does not already give.
+- **2FA:** TOTP with 8 single-use backup codes. Verified after password check, before session issuance. The secret, a pending one and the backup codes are sealed with the data key (`B2452`), opened only to be checked, and fail closed: with the key gone, `/api/ready` says so and those people cannot sign in until it is back or `scripts/reset_password.py --disable-2fa` is run. A code works once, checked and marked in one step across every copy of Pantheon on the data directory. Copies set aside by a migration before this (`data/retired`) still hold the old plain values: purge them under Admin → Left behind.
+- **What sealing with the data key covers:** a copy of the JSON or the database without `data/.app_key`. Someone who has the whole data directory has the key too; that is what the sealed backup (`B2451`) and disk encryption are for.
+- **Backups** (`scripts/pantheon-backup`, `B2451`): sealed by default under a passphrase, AES-256-GCM in chunks bound to their order, their file and its end, so a changed, cut or spliced backup is refused before anything is restored. An attacker with the file can guess passphrases offline at the cost of one scrypt (128 MB) a guess, so its strength is the passphrase's. `--plain`, and every backup made before this, is not sealed.
+- **API tokens end** (`B2741`): a new one lasts 90 days unless its maker says otherwise, a paired phone's a year; checked against the clock on every request. Tokens from before have no end date until someone gives them one, and the self check names what ends within two weeks.
 - **Reserved usernames:** request sentinels and the Default/Local storage owner cannot be registered or renamed into. `core/auth.py:84` exposes them as `RESERVED_USERNAMES`, but the list itself lives in `src/owner_identity.py:RESERVED_AUTH_USERNAMES` — add a reserved name there, not in `core/auth.py`, or only one of the two will know about it.
   - `internal-tool` is security-critical: `core/middleware.py:require_admin` treats any request where `request.state.current_user == "internal-tool"` as the in-process tool loopback and, when it names no person, as Pantheon itself — admin. A real account with that name would silently pass every `require_admin` check.
 - **Orphan sessions:** `validate_token` re-checks that the user record still exists on every call. A deleted user's cookie is dropped on next request rather than continuing to authenticate.
@@ -114,6 +118,24 @@ and the panel says that and how to recreate it. *Not covered*: a public address 
 router's own WAN address, a relay the owner runs), and DNS — under *internet* names still resolve through the
 resolver the container was given.
 
+**The power switch, in an agent's hands (`B2762`, `D-2026-12-25-10`).** An agent turns its person's own VM on, off
+and round with no card, and the person gets a notice each time. *The adversary* is a page or a mail the agent reads
+that tells it to cut the power. What bounds it: the account is the one the run is for, and nothing in the call names
+another; a machine several people share is never switched, only that person's desktop; it is refused while the person
+holds the screen, while a command runs, and while another chat, goal, scheduled or background job of theirs works in the VM; open
+windows are named before they are closed; six switches an hour, turning on what was turned off among them; a shutdown is a clean one and the disk is kept; and a
+VM whose image starts fresh at every boot is not switched by an agent at all, since that would erase it. *Not covered*:
+an unsaved document in a window the agent decided was done with. A person who wants a card for it sets *Ask* in their
+tool rules, or a rung that asks every time, and both still apply. The feature switched off by an admin is not "off" in
+this sense: an agent says so and never switches it on.
+
+**A job on the watched screen (`B2760`).** Asked for in the VM, a job is typed on a display its person, an admin and
+an invited pair can see. So the login tools that hand a command a vault secret (`shell_with_login`) are off for that job,
+no tool types a vault value on the screen, and the agent is told to stop at a password and have the person take over.
+Commands that delete or overwrite ask when they are typed on the screen as they do in a shell, and one typed in parts
+over a turn is read whole. *Not covered*: a command put together another way (pasted, picked from the shell's history,
+or written to a file and run), or in parts across two turns.
+
 **The backend switch and the host's Docker (`B1478`).** Where the operator added `docker/host-docker.yml` — the
 The Forge's opt-in, broad control of the host's Docker daemon — an admin's *Backend* choice also starts that backend's
 containers and stops the other's, and the panel starts, stops, restarts and reads the logs of each. The code that
@@ -128,6 +150,228 @@ reach — they classify, scope and mark untrusted, as the install's do. A networ
 vault; the admin's view of everyone's networks carries only that one is linked (`login_linked`), the item's id being
 dropped in `person_networks.everyone` before any route, so no page or API answer an admin reads holds which login or
 anything in it.
+
+**Each person's infrastructure map (`B2720`–`B2723`).** One map per account (`src/infra.py`): names, addresses, ports,
+what runs inside what, and at most the id of a vault item. Another person's entry is *not found*. An admin reads
+everyone's names, addresses and ports (`infra.everyone`) and of a login only `login_linked`; notes stay the person's.
+An entry **grants nothing**: a check (`src/infra_check.py`) goes only to the map's address, never one a model gives,
+and is refused for an untrusted network, a host outside the run's scope, loopback, link-local (cloud metadata) and
+multicast, before a connection and again on what a name resolved to; the page is then read at the address that was
+checked, following no redirect elsewhere. What a service answers is outside content and is cut short and quoted.
+
+The risk it adds is a false entry: a page or a file that says "the backup server is 10.0.0.66", believed by a model.
+A model's write is therefore held to the person's own sealed messages in that chat (`src/infra_words.py`); anything
+else is a suggestion only they can add, a detail they did not say is left off, `remove` always asks, and every change
+is undoable and names its door. **No tool, chat or learned change can link a login**: only a signed-in person's own
+request does (`request_is_a_person`), and a password typed there goes to the vault and is in no answer, change row or
+log. The person's sentence is not kept beside a change, because people type passwords beside addresses. What is left:
+a person who pastes a stranger's text as their own message has said it, and the card's Undo is what answers that.
+
+**Changes from that map (`B2727`, `B2728`, `D-2026-12-25-07`).** With `infra change` Apollo proposes a whole plan: steps
+on several things in order, how each is undone, and what proves it worked. A step is a command through that host's own
+change gate (its hold file, guard, change account and root list, as under Host Access) or one web request to the thing's
+address on the map. The adversary is the same as there, whoever wrote what the model read, and what they can reach is a
+**card**: every step, address, login name, way back and warning is on it, it asks in every mode (Auto, earned trust and
+an earlier yes do not cover it), and a labeled chat has no such tool. The yes is for exactly that text and for what its
+names stood for when the card was made: when a thing, its address, the machine under it or its login is another by the
+time the plan runs or is put back, nothing runs. A letter that can't be seen on a card is refused.
+
+- *Before the first step* every host, right, network, login and root line the plan needs is checked, so a plan that would
+  stop halfway for one of those reasons changes nothing.
+- *A login* is read from the vault as a request is made and given on standard input to the one process that sends it: the
+  system's own Python, isolated from the folder it starts in, so a file a model wrote is not loaded beside it. It is not in
+  the model's call, the card, the plan that is kept, a command line, an environment or a log, and every spelling of it is
+  taken out of what comes back (plain, HTML, URL-quoted, JSON, base64), with whatever the service answered under a name
+  like token or password. It goes in a header made for one or in what is sent, never in one that services log. The vault's own rules hold: who it is granted to, an ask, a lock, and only at an address the item names.
+- *Where a request goes* is the map's address, resolved and checked as a check is, then exactly that address. Over
+  https the certificate is one the machine trusts or the one the person pinned, compared before a byte is sent. No
+  redirect is followed, and no login goes over plain http to a public address, nor to the plain http of an address it is
+  kept for over https, whatever a check found there.
+- *Locking itself out.* A command that touches a firewall, a route, an interface or SSH must say how it is undone, and
+  runs with a timer kept **on the host** (`netagent/change.py`, two minutes): if Pantheon can't sign in again after it,
+  the host undoes it alone, a restart in between included. The change is ended before its timer is up, with all it started,
+  so it can't land after its own undo, and one that ended badly keeps its timer until Pantheon is back in. A host whose
+  logind ends what an account left behind can keep no timer, and says so before anything runs.
+- *Afterwards* each step is a row in the access audit (`host_change`, `infra_request`), and *Put it back* undoes a plan.
+
+- *Any command as root* (`B2731`, `D-2026-12-25-09`) is the one thing here that widens a rule, and it is off. A person who
+  may set the host up turns it on for that host, never a tool or a token, and turning it on or off is a row in the access
+  audit. It covers steps of an approved plan and nothing else: they run from an account of their own (`pantheon-root`),
+  which only a certificate made for such a step signs in to, so a fix, a playbook and Autopilot still meet the list in the
+  host's sudoers file. A step gets that account only when the word `sudo` stands in it on the card, which marks it; one that
+  hides it finds no rights. A card shown before it was turned on does not count for it, and once it is off no step
+  starts from that account, before the host is set up again. Giving the host to someone else turns it off. The hold file and the guard are asked first as always.
+
+*What is left.* On a host with *any command as root* the card is the only thing between what a model wrote and root there.
+A person who presses Go without reading it has no other limit, a plan can remove the hold file or the gate itself, and
+anyone who can sign as Pantheon's certificate authority can be root on that host and not only run its list. Over
+Tailscale SSH no certificate forces the gate, so there it is every machine the tailnet policy lets in as `pantheon-root`. On a group's
+host it holds for every member the group lets change it. A login for a web API has whatever rights that API gives it, and Pantheon can't narrow them: link one
+that can do no more than you would let a plan do. A web API has no timer, so a request that cuts Pantheon off stays
+until someone undoes it at the machine, and the card says so. Which commands touch the network is judged by name
+(`NETWORK_WORDS`); one that hides it gets no timer. `infra read` asks without a card, and what it may send is held in
+`src/infra_gear.py` (`only_looks`, `B2904`): for the makers read there, the shapes their documents give as a look (a GET on
+Palo Alto, Synology, Junos or Technitium can commit, delete or reboot, and a POST on Arista, NX-OS, Kea or Zabbix can only
+ask), and for anything else a GET whose path and query hold no word that does something. A service nobody here has read that
+changes something on an innocent GET would still be changed by it. The gate goes by the sheets that ship, never by one a
+person or a model wrote. A server's management controller is looked at and never changed. A step that fails is not undone itself, because its undo could take
+away what stood there before, and the outcome says which one it was, or that what it did is not known. What already runs
+under the person's own workstation account could watch the process that sends a login, as it could any of theirs.
+
+**The out-of-band network and its consoles (`B2790`–`B2796`, `D-2026-12-25-20`, `D-2026-12-25-21`).** An admin marks the
+network that holds consoles and management controllers. The adversary is whoever wrote something the model read, and what
+they want is the way in to everything. Three things hold them, in this order:
+
+- *The kernel.* In a workstation the marked ranges are refused to every process and nested guest, root included, before the
+  network mode opens anything (`src/workstation_gate.py`, `workstation/netrules.py`). Where a workstation can't hold it,
+  commands stop; on Pantheon's own machine none run while a network is marked.
+- *The call.* Every tool that could connect is read for an address there, in any spelling, JSON escapes included; so is
+  every change on a machine Apollo is let into, and a command under a rule may name one only to close it.
+- *The console.* The one way in: set up by an admin at a screen, off as shipped, stopped by one switch. Its login goes from the
+  vault to the wire and is taken out of what comes back. Lines that look are an allow-list; what can't be taken back is
+  never typed by Apollo; nothing is typed into someone else's session, a question or a boot loader. What a device prints
+  is text and causes nothing. A change needs a rehearsal on a spare that Pantheon saw pass, then a Go.
+
+*What is left.* A program beside Pantheon (an MCP server someone added) or a machine Apollo is let into can open a
+connection there that no text shows: a name only DNS knows, a script. The rule for the router that closes this is in
+Settings → Networks. A secret in a device's output is found by the words beside it, so one with no word beside it is
+shown. A spare shows what the lines do, not what they do to what is plugged into the real one. Over Telnet, where an
+admin and then a person allowed it, the login and the session are readable on that network and nobody is proven to be
+the device; over an older SSH key exchange a recording may be read one day. A person at the console can do anything the
+login can, and is warned and logged, never stopped.
+
+**A switch's own command line (`B2910`–`B2914`, `D-2026-12-26-03`).** On an ordinary network, never the out-of-band one or
+one marked untrusted. The adversary is again whoever wrote something the model read, and also what a port's description or a
+log line says once it is shown. An admin at a screen sets it up; a token or a tool can't. The model gives lines and never the
+session: how it is gone into, kept, saved and left is Pantheon's own, per maker (`src/cli_dialects.py`). A look is on the same
+allow-list as a console's. In a change, a line that erases, restarts, updates, runs a file, or touches accounts, keys, sign-in
+or the way in is refused before there is a card, and again before it is typed. Where a maker has a timer that puts a change
+back, it is running before the first line; where there is none, the card says so. What is left: a change inside the allowed lines can
+still be a bad one, and for up to five minutes the network is as it says; on a device without a timer, until someone reaches
+it. The timer is ended only after the plan's checks passed (`B2923`), for the last steps of a plan and three devices at most; a
+step before those is kept as soon as Pantheon can sign in again, and only the plan's undo takes it back. Cisco IOS goes back
+by putting its whole configuration as it was: what somebody else typed there within those minutes goes with it if the timer
+ends by itself. Pantheon looks for that first, and then types only its own undo. A server's timer (`change`) still guards
+against being locked out and nothing more. Kept copies of its
+configuration (`B2916`) hold password hashes and keys: they are sealed at rest under the install's key, go whole only to an
+admin at a screen, with that in the audit, and reach a model only as lines that differ, secrets taken out by pattern. A maker's
+way of writing a secret that no pattern here knows would be shown. The login has whatever rights the device gives it. With an older key exchange, allowed on one device by a person, a
+recording may be read one day.
+
+**One plan for many machines, and jobs that outlast it (`B2920`–`B2922`, `B2930`, `B2931`).** A plan with “each” is held to every rule
+once for every machine, names on its card what each one is on the map, and is never typed on a console. A value one machine gave,
+such as the number of a rule, is used on that machine only. A long job runs under the same guard, hold and account as any change,
+and pressing *Stop* does not end it: the plan says so, and nothing is put back under it while it runs or while its machine can't
+say. What gear says of its neighbors is written by whatever is plugged in. It is offered to the person, twenty at a time, and never
+put on the map by itself. Commands in the history and in a saved record are shown without the passwords a pattern here knows.
+
+**Zones a person draws (`B2797`–`B2799`, `B2786`–`B2789`, `D-2026-12-25-22`).** A zone kept apart has lines for what may start connections
+into and out of it. Every step and way back of a plan is read against them, and with one drawn, a change to a filter, a
+route, a tunnel, a link or a VLAN, to a device those stand on, or by a command that hides what it runs, happens only in a plan
+the person said yes to on that card and for that drawing. Only a person draws, moves or removes one, puts another network
+over its range, or says that a firewall is not one.
+
+*What is left.* This reads commands, and a command can be written so that it can't be read: a script already on the
+machine, a program with its own way into the firewall (an MCP server), a connected browser on the firewall's page by
+another name, an automation on the firewall itself. In a plan, a shell on a host with *any command as root* does what its text
+says and what it hides. *Check it* tries from the machines Apollo is let into and says nothing of the rest. The wall
+is the person's own firewall, router and switches.
+
+**Let Apollo in (`B2729`, `D-2026-12-25-08`).** A person's own press signs in to a machine once with a login they choose
+and runs the Host Access setup script there. The machine's keys are read first and none is trusted until the person says
+yes to the one shown; that key is pinned. A password goes to `ssh` through its askpass door in that one process's
+environment and to `sudo` on standard input, a key sits in a private folder while the call lasts, and one typed there is
+not kept. It takes a signed-in person: no tool, token or schedule can. What it grants is what the script grants, with
+root for the lines the person listed, or for any command in an approved plan where they tick that. A host it made is removed again if anything fails.
+
+## Host Access (`B2660`–`B2685`, `D-2026-12-22-02` to `-07`)
+
+Apollo reaches a person's own machines in two tiers, and the host, not Pantheon, holds each one.
+
+- **Diagnose** reads through a fixed table compiled into the host (`netagent/diag.py`): a verb and at
+  most one checked argument, a fixed program with fixed flags, no shell. The model names a host and a
+  verb, never an address or a command. It runs without a card because the host enforces that it only
+  reads.
+- **Change** runs through the host's own gate (`netagent/change.py`): the `/etc/pantheon/hold` file
+  refuses everything, the compiled guard is asked, and the command runs as an unprivileged change
+  account that reaches root only through the sudoers lines its setup script wrote (the owner's list
+  and every line the host's playbooks can produce, never a shell or a wildcard). A host whose owner
+  lets approved plans run any command as root has a third account for those alone (`B2731`, above).
+
+**Ways in, and what Pantheon holds.** SSH certificates: an Ed25519 CA sealed in settings, 5-minute
+certificates with `force-command` to the tier's gate, `source-address` when set, revoked through a
+KRL the host fetches; the key exchange is a post-quantum hybrid (ML-KEM, or sntrup761 for older
+OpenSSH) or nothing, and the host key is pinned. The runner dials Pantheon over TLS 1.3 with ML-KEM
+key exchange and ML-DSA-65 certificates both ways; a classical client is refused at the handshake.
+Tailscale SSH holds no key at all: the tailnet policy is the credential. The network agent holds a
+sealed token. A login shell refuses `ssh`, `scp`, `sftp`, `sshpass` and `rsync` to a registered host.
+
+**Who.** `can_use_hosts` reaches, `can_change_hosts` approves fixes, `can_autopilot_hosts` with
+`can_auto_approve` opens an Autopilot window. A group's host is fixed by its owners and managers
+unless its owner says otherwise per person; anyone who may fix it may answer its fix card, first
+answer wins. An admin narrows the ways in, a group narrows its own, and a telemetry source can be
+granted to groups.
+
+**The adversary** is whoever wrote what the lead reads: an alert's text, a log line, a container's
+output. Against a person's card they can propose any commands, which the card shows exactly and which
+run once, only after a yes (`D-2026-12-22-04`, every time, no standing yes covers it). Under Autopilot
+they can choose which of a host's playbooks that remove nothing runs, with which listed value, at most
+3 times an hour per host (`D-2026-12-22-07`, FORBIDDEN Part 2's fifth amendment); a failed check or a
+refusing host stops it there.
+
+**Record.** Every change step, every answer to a fix card on someone else's run, every host set up,
+edited or removed, every right, way-in change and grant, and Autopilot on and off are rows in the
+hash-chained access audit, which Settings → Host access shows per host (*History*).
+
+**Not covered.** A host's root user can read or replace the gate, the guard and the sudoers drop-in
+(the owner of the machine is trusted with it). Teleport is not a backend yet. SSH signatures are
+Ed25519 until OpenSSH ships a post-quantum signature; the CA has a rollover slot for that day.
+
+## The Audit Trail (`B2745`–`B2747`, `D-2026-12-25-03`, `-04`)
+
+Four trails in one table (`src/events.py`): sign-ins and accounts, admin changes, groups and shares,
+labeled chats. [docs/audit-trail.md](docs/audit-trail.md) says what is in each.
+
+- **Admin changes are recorded where the gate is, not route by route.** `require_admin` and
+  `require_operator` mark the request, and `src/audit_middleware.py` writes the row when the handler is
+  done: who, the method and the declared route, the ids in its path, the answer, and whether it came
+  from a browser, a token or the assistant. A refused request is a row too. Never a body. Every save of
+  settings or features names the keys that changed (`src/settings_audit.py`), with values only for
+  switches, numbers and short closed lists.
+- **Each trail is a hash chain with one writer** (`src/audit_chain.py`): a lock per trail inside a copy,
+  and an advisory lock on Postgres between copies. An edit or a removal in the middle shows where.
+- **Erasure keeps the chain.** A deleted person's sign-in rows lose their name, address and detail and
+  keep their hashes; a later chained row names each. One blanked without that is a break.
+
+**The adversary** is whoever can change the record of what they did. Someone who can act as an admin can
+change settings, add and remove accounts and shorten the sign-in trail's retention, and each of those is
+a row they cannot remove through Pantheon. Someone who can write the database directly can edit rows,
+cut rows off either end of a trail, or recompute a whole chain, and the chain alone does not prove it.
+Forwarding (`src/audit_forward.py`) is the answer to that one: rows leave within seconds for a system
+the admin chose, with their hashes, and `scripts/verify_audit_copy.py` compares the copy with the
+database. A machine that is fully taken over can still stop sending, or send lies from then on; what had
+left stays true.
+
+**Where it goes** is set by an admin signed in themselves. The assistant and API tokens are refused, so a
+page the assistant read cannot turn the forwarding off or point it elsewhere. A stored credential is not
+sent to a changed address. Addresses pass the same outbound check as every other an admin gives (cloud
+metadata and link-local refused) and are pinned after it; the certificate is always verified, against the
+usual authorities and one the admin adds. Plain TCP, UDP and `http://` are possible, and the form says what each gives up.
+
+**Not covered.** Reading unlabeled chats, documents and memories is not recorded. Client certificates for
+a log server are not supported. An admin-only scheduled action is recorded when it is set up and in its own
+run history, not as an admin change each time it runs.
+
+**Questions that look elsewhere, and questions asked as root (`B2901`, `B2902`, `D-2026-12-26-01`).** `ping`, `connects`,
+`certificate`, `trace` and `lookup` have a machine look at one other address. The adversary is a model told to feel its way
+round a network it may not reach. Pantheon judges the address first, as it judges its own connections: never into a network
+marked untrusted, never outside what the run may reach. A name is resolved on that machine, judged as the address it stands
+for, and asked by that address, so it can't come to mean another in between. Each is one connection to one port, opened and
+closed; there is no range and no list, so a sweep is as many calls as it has ports, each in the record. *Asked as root* is
+off for a host until a person turns it on, never a tool or a token. The sudoers file then names one program with one word,
+and that program, owned by root and run isolated (`-I`), answers only the questions marked for it, by the same table, the
+same fixed arguments and no shell. What is left: someone who can sign as Pantheon's certificate authority reads on that
+host what those questions read (firewall rules, disk serials, backup logs), and changes nothing by it.
 
 ## Prompt-Injection Hardening
 
@@ -220,6 +464,16 @@ These are open, acknowledged, and contributor help is welcome. Each one was re-c
    SHA-256 guard completion. A document's embedded source-upload marker grants
    no access to its referenced file. A rooted Android device or the user's own
    VM root may alter that user's storage; neither may select another user's VM.
+
+5. **What a release's checks prove, and what they do not** (`B2751`–`B2754`, 2026-12-25). Every change that is
+   not only documentation starts the images it builds: Docker Compose from nothing, over a restart and new
+   containers, and over an upgrade from the published 0.2.0; the Helm chart in a real cluster with one copy and
+   with two; and the host-access tests inside the shipped image, where a skipped test is a failed one. A
+   published image is signed and carries its SBOM and provenance (`B2753`, `SECURITY.md`). No check starts a
+   VM or phone guest, a GPU, the arm64 images, a Swarm stack, or a reverse proxy like the one in front of your
+   install. Those rest on their own tests and on somebody having run them. A signature says which workflow
+   built an image, not that the code in it is good: the people who can push a tag, and GitHub itself, are
+   trusted. The signatures are ECDSA, not post-quantum.
 
 ### Closed gaps
 

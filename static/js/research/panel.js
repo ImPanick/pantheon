@@ -1346,9 +1346,11 @@ function _renderResult(job) {
     html += '</div>';
   }
 
-  const bodyCls = `research-job-report-body${cat ? ' research-body-' + cat : ''}`;
+  const bodyCls = _esc(`research-job-report-body${cat ? ' research-body-' + cat : ''}`);
   if (_markdownModule) {
-    html += `<div class="${bodyCls}">${_markdownModule.renderContent(job.result)}</div>`;
+    // The report is what a model wrote from pages it read: drawn as Markdown,
+    // as the Library's preview draws it, never set as markup.
+    html += `<div class="${bodyCls}">${_markdownModule.mdToHtml(_markdownModule.renderContent(job.result))}</div>`;
   } else {
     html += `<div class="${bodyCls}"><pre>${_esc(job.result)}</pre></div>`;
   }

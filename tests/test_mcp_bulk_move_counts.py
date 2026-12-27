@@ -70,6 +70,10 @@ class Folder:
             if self.store == "OK":
                 self.flagged |= set(asked) & self.present
             return self.store, [b""]
+        if command == "EXPUNGE":          # UID EXPUNGE: the ones it names
+            if self.expunge_removes:
+                self.present -= self.flagged & set(asked)
+            return "OK", [b""]
         raise AssertionError(f"unexpected IMAP command {command}")
 
     def expunge(self):

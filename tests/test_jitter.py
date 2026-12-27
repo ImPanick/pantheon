@@ -182,7 +182,7 @@ def test_the_scheduled_dispatch_path_goes_through_the_hold():
         if isinstance(node, ast.AsyncFunctionDef) and node.name == "_check_due_tasks":
             dispatched = set()
             for call in ast.walk(node):
-                if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "create_task":
+                if isinstance(call, ast.Call) and "spawn_tracked" == getattr(call.func, "id", ""):
                     inner = call.args[0] if call.args else None
                     if isinstance(inner, ast.Call):
                         dispatched.add(getattr(inner.func, "attr", None))

@@ -341,7 +341,7 @@ def _mark_tool_approval_resolved(sess, approval_id: Any, decision: Any) -> bool:
 
     approval_key = str(approval_id or "")
     normalized_decision = str(decision or "").strip().lower()
-    if not approval_key or normalized_decision not in {"approve", "approve_task", "deny"}:
+    if not approval_key or normalized_decision not in {"approve", "approve_task", "approve_once", "deny"}:
         return False
 
     message_id = None
@@ -2172,7 +2172,7 @@ def setup_chat_routes(
             return note_escalation(_escalations, why)
 
         auto_escalated = False
-        _tool_intent = _classify_tool_intent(message) if isinstance(message, str) else None
+        _tool_intent = await asyncio.to_thread(_classify_tool_intent, message) if isinstance(message, str) else None
         _workspace_agent_intent = False
         # `P7-01`. Whether a workspace promotion was allowed to switch the shell
         # on. Tracked rather than assumed, because the two sites below used to
@@ -2184,7 +2184,9 @@ def setup_chat_routes(
             chat_mode = "agent"
             auto_escalated = _escalate(
                 f"{_tool_intent.category}: {_tool_intent.reason}")
-            _workspace_agent_intent = _tool_intent.category in {"shell", "workspace"}
+            # `B2760`: the VM's screen goes with the Shell switch, so an ask
+            # for the VM promotes the way an ask for a command does.
+            _workspace_agent_intent = _tool_intent.category in {"shell", "workspace", "vm"}
             if _workspace_agent_intent:
                 _escalation_shell_granted = escalation_grants_shell(allow_bash)
                 if _escalation_shell_granted:
@@ -2296,6 +2298,11 @@ def setup_chat_routes(
                 turn_policy = turn_policy.stricter(_participants.GUEST)
             if agent_runs.is_active(session) and await asyncio.to_thread(_participants.shared_now, session):
                 raise HTTPException(409, _participants.BUSY)
+            # And while one is being prepared: its answer has not started, and
+            # starting this one would stop it before it said a word.
+            if (not compare_mode and not agent_runs.claim_turn(session)
+                    and await asyncio.to_thread(_participants.shared_now, session)):
+                raise HTTPException(409, _participants.BUSY)
             incognito = not turn_policy.keeps_history
             if tool_approval_id:
                 _reject_delegated_tool_approval(request)
@@ -2326,7 +2333,8 @@ def setup_chat_routes(
                     external_untrusted_context_seen or pending_taint
                 )
                 decision = str(tool_approval_decision or "").strip().lower()
-                if decision not in {"approve", "approve_task", "deny"}:
+                # `B2672`: `approve_once` is a host fix's Approve, this action only.
+                if decision not in {"approve", "approve_task", "approve_once", "deny"}:
                     raise HTTPException(400, "Invalid tool approval decision.")
                 if plan_mode:
                     raise HTTPException(
@@ -2348,7 +2356,7 @@ def setup_chat_routes(
                 )
                 tool_approval_continuation = True
                 if (
-                    decision in {"approve", "approve_task"}
+                    decision in {"approve", "approve_task", "approve_once"}
                     and exact_tool_approval is None
                 ):
                     raise HTTPException(
@@ -2710,6 +2718,15 @@ def setup_chat_routes(
             # A cap on what a minted token may do: a privilege decision, and
             # `FORBIDDEN.md` Part 2 holds it.
             _withholds.deny(delegated_credential_blocked_tools(), WITHHELD_BY_PRIVILEGE)
+        # `B2760`. The Shell switch says no to commands nobody sees; a person who
+        # asks for this job in the VM has said yes to its screen, in words, for
+        # this turn — and Chat mode sends that switch as off without showing
+        # it. So their ask keeps `computer`, and gives back no shell. Read from
+        # what they typed, never from what a page or a model wrote. An admin's
+        # switches, their privileges and the approval gate still decide.
+        from src import vm_request as _vmr
+        _asked_for = ({"computer"} if isinstance(message, str) and await asyncio.to_thread(
+            _vmr.asked_for_this_turn, session, owner, message) else set())
         # Only disable bash when the caller *explicitly* set it to a falsy
         # value. When unset (None), defer to per-user privilege checks below.
         # Web search is per-turn opt-in: either the chat pre-search setting
@@ -2737,7 +2754,7 @@ def setup_chat_routes(
             # `B2327`: `debug` runs the person's program and evaluates code in
             # it, so it is a way to run commands as well.
             _withholds.deny({"bash", "host_shell", "computer", "shell_with_login", "python",
-                             "debug"},
+                             "debug"} - _asked_for,
                             WITHHELD_BY_POLICY)
         _explicit_web_intent = _explicit_web_intent or bool(_tool_intent and _tool_intent.category == "web")
         if is_web_search_explicitly_denied(allow_web_search) or not _search_enabled:
@@ -2755,6 +2772,9 @@ def setup_chat_routes(
                 "network",
                 # `B2595`: the linked Prometheus is not the web either.
                 "telemetry",
+                # `B2660`: nor is a host's diagnose answer.
+                "host",
+                "infra",              # `B2722`: nor the person's own machines
                 "search_chats", "read_chat", "manage_skills", "use_skill",
                 "manage_memory",
                 "read_file", "write_file", "edit_file",
@@ -2765,7 +2785,7 @@ def setup_chat_routes(
                 "api_call",
                 "apollo",             # Apollo's tasks and notebook are personal
                 "fleet",              # so is an Apollo lead's team
-            }, WITHHELD_BY_POLICY)
+            } - _asked_for, WITHHELD_BY_POLICY)
             # Apollo. In the person's own Apollo chat a goal is how work
             # starts, and a goal about the web ("find the latest prices",
             # "search for a venue today") is still a goal. This list took
@@ -2943,6 +2963,7 @@ def setup_chat_routes(
         # What the light promotion deliberately did not grant. A decision this
         # route made, so `policy`: a later clamp must not hand back the shell a
         # promotion withheld on purpose.
+        _escalation_withheld = [n for n in _escalation_withheld if n not in _asked_for]   # `B2760`
         _withholds.deny(_escalation_withheld, WITHHELD_BY_POLICY)
         # `P4-18`. Built once, here, where both halves are known: the reasons
         # the six promotion sites recorded and the tools the promotion took

@@ -1074,6 +1074,29 @@ def description_verdict(tool: Dict, override: Optional[Dict[str, Any]] = None) -
     return str(tool.get("description") or ""), "server"
 
 
+#: What an account's name looks like: a user name, an address, an org or a
+#: number. Nothing with a scheme, a path or a separator in it.
+_ACCOUNT_NAME = re.compile(r"[\w.@+\- ]{1,80}")
+
+
+def identity_from_env(env: Optional[Dict[str, str]]) -> str:
+    """Which account a server is for, from the variables an admin gave it, to
+    tell two instances of one server apart. It is written into every tool
+    description, so it goes to whichever model answers: a variable whose name
+    reads like a credential (`GITHUB_USER_TOKEN`, `STORAGE_ACCOUNT_KEY`) is
+    never taken, nor a value that is not an account's name."""
+    from src.agent_env import reads_like_a_credential
+    hints = []
+    for name, value in (env or {}).items():
+        lowered = name.lower()
+        if not any(word in lowered for word in ("email_address", "account", "user")):
+            continue
+        if reads_like_a_credential(name) or not _ACCOUNT_NAME.fullmatch(str(value or "")):
+            continue
+        hints.append(str(value))
+    return ", ".join(hints)
+
+
 class McpManager:
     """Manages MCP server connections and tool routing."""
 
@@ -1372,12 +1395,7 @@ class McpManager:
             # Extract identity hints from env vars (e.g. email address, API name)
             # so tool descriptions can distinguish between multiple instances of
             # the same MCP server (e.g. two email accounts).
-            identity_hints = []
-            for k, v in (env or {}).items():
-                k_lower = k.lower()
-                if any(x in k_lower for x in ["email_address", "account", "user", "username"]):
-                    identity_hints.append(v)
-            identity = ", ".join(identity_hints) if identity_hints else ""
+            identity = identity_from_env(env)
 
             self._sessions[server_id] = session
             self._tools[server_id] = tools

@@ -590,6 +590,18 @@ export function toggleWorkspace(force) {
   render();
 }
 
+/** `B2760`. A window opened for the person to see is seen: the tucked column
+ *  comes out, a filled or single pane gives way to it. A floating window raises
+ *  itself. The column's saved choice is left as it was. */
+function bringIntoView(key) {
+  if (!SURFACES[key] || W.floating.has(key)) return;
+  W.focus = key;
+  pendingFocus = key;
+  W.off = false;
+  if (W.max !== key) W.max = null;
+  setTimeout(render, 60);   // once its window is in the page, as for a tab press
+}
+
 /* ───────────── boot ───────────── */
 
 function build() {
@@ -674,6 +686,7 @@ function build() {
   $('#ck-ws-tuck', ws).addEventListener('click', () => toggleWorkspace(true));
   tab.addEventListener('click', () => toggleWorkspace(false));
   document.addEventListener('pantheon:toggle-workspace', () => toggleWorkspace());
+  document.addEventListener('pantheon:show-surface', (e) => bringIntoView(e.detail && e.detail.surface));
   bindResizer();
   watchWindowDrops();
   // The resizer, a window resize or the end of the tuck slide can move the

@@ -77,6 +77,67 @@ PAGE = """<!doctype html>
 """
 #: A React component for the Design tab, with a stylesheet it imports and a
 #: component of the project's own beside it.
+WINFORMS = """namespace Demo
+{
+    partial class Form1
+    {
+        private System.ComponentModel.IContainer components = null;
+
+        #region Windows Form Designer generated code
+
+        private void InitializeComponent()
+        {
+            button1 = new Button();
+            textBox1 = new TextBox();
+            SuspendLayout();
+            // 
+            // button1
+            // 
+            button1.Location = new Point(12, 12);
+            button1.Name = "button1";
+            button1.Size = new Size(94, 29);
+            button1.TabIndex = 0;
+            button1.Text = "Press me";
+            button1.UseVisualStyleBackColor = true;
+            // 
+            // textBox1
+            // 
+            textBox1.Location = new Point(12, 60);
+            textBox1.Name = "textBox1";
+            textBox1.Size = new Size(125, 27);
+            textBox1.TabIndex = 1;
+            // 
+            // Form1
+            // 
+            AutoScaleDimensions = new SizeF(8F, 20F);
+            AutoScaleMode = AutoScaleMode.Font;
+            ClientSize = new Size(400, 300);
+            Controls.Add(textBox1);
+            Controls.Add(button1);
+            Name = "Form1";
+            Text = "Hello from WinForms";
+            ResumeLayout(false);
+            PerformLayout();
+        }
+
+        #endregion
+
+        private Button button1;
+        private TextBox textBox1;
+    }
+}
+"""
+
+XAML_WINDOW = """<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Demo.MainWindow" Title="Demo window" Width="480" Height="320">
+  <Grid RowDefinitions="Auto,*" ColumnDefinitions="*,*" Margin="8">
+    <TextBlock Text="Hello from XAML" Grid.ColumnSpan="2"/>
+    <Border Grid.Row="1" Background="LightGray" Height="120"/>
+  </Grid>
+</Window>
+"""
+
 APP_JSX = """import './App.css';
 
 export default function App() {
@@ -164,6 +225,10 @@ def served(tmp_path_factory):
         (project / "src" / "App.css").write_text(".shop h2 { color: teal; }\n")
         (project / "src" / "components" / "Badge.jsx").write_text(
             "export default function Badge() { return <span>New</span>; }\n")
+        # `code-ide` P35: an Avalonia window for the XAML designer.
+        (project / "MainWindow.axaml").write_text(XAML_WINDOW)
+        # `code-ide` P36: a WinForms form for its designer.
+        (project / "Form1.Designer.cs").write_text(WINFORMS)
         # A language server, as a person who has one installed has: the small
         # real one the tests use, found under pyright's name on the PATH where
         # `pip install --user` puts it. It answers hints, semantic colours and
@@ -838,6 +903,112 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     out.jsxThrew = String((e && e.message) || e).slice(0, 600);
   }
 
+  try {
+    // `code-ide` P35: an Avalonia window drawn by Pantheon, a Button dropped
+    // into a cell of its Grid (its row and column written), and a TextBlock's
+    // text set in the properties panel.
+    await page.goto(route('MainWindow.axaml'), { waitUntil: 'load' });
+    out.xamlOpened = await editorWith('Hello from XAML', 60000);
+    if (out.xamlOpened) {
+      const designBtn = page.locator('.cde-group', { has: page.locator('.cm-content', { hasText: 'Hello from XAML' }) })
+        .locator('[data-focus="design"]').first();
+      out.xamlDesignButton = await designBtn.count() > 0;
+      if (out.xamlDesignButton) {
+        await designBtn.click();
+        const canvas = page.frameLocator('.cde-design-frame');
+        out.xamlDrawn = await canvas.locator('.xw-window .xw-grid').waitFor({ timeout: 20000 }).then(() => true, () => false);
+        if (!out.xamlDrawn) out.xamlMiss = await designMiss();
+        if (out.xamlDrawn) {
+          out.xamlTitle = await canvas.locator('.xw-title').textContent();
+          await page.locator('.cde-design-item[data-item="x-button"]').scrollIntoViewIfNeeded();
+          const item = await page.locator('.cde-design-item[data-item="x-button"]').boundingBox();
+          await canvas.locator('.xw-grid').scrollIntoViewIfNeeded();
+          const grid = await canvas.locator('.xw-grid').boundingBox();
+          if (item && grid) {
+            // The second column of the second row: right of the Border.
+            const x = grid.x + grid.width * 0.75;
+            const y = grid.y + grid.height * 0.6;
+            await page.mouse.move(item.x + item.width / 2, item.y + item.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(x, y, { steps: 12 });
+            await page.waitForTimeout(150);
+            await page.mouse.move(x + 1, y + 1, { steps: 2 });
+            await page.waitForTimeout(150);
+            await page.mouse.up();
+          }
+          out.xamlDropped = await editorWith('<Button Grid.Row="1" Grid.Column="1" Content="Button"/>', 5000);
+          if (!out.xamlDropped) {
+            out.xamlDropMiss = { item, grid, viewport: page.viewportSize(), ...(await designMiss()) };
+            out.xamlDropMiss.source = await page.evaluate(() => [...document.querySelectorAll('.cm-content')].map((e) => e.textContent).find((t) => t.includes('Hello from XAML')) || null);
+          }
+          await canvas.locator('text=Hello from XAML').click();
+          await page.waitForTimeout(300);
+          out.xamlPicked = await page.evaluate(() => (document.querySelector('.cde-design-tag') || {}).textContent || null);
+          const text = page.locator('.cde-design-field', { hasText: 'Text' }).first().locator('input');
+          if (await text.count()) {
+            await text.fill('Hi there');
+            await text.press('Enter');
+          }
+          out.xamlTextWritten = await editorWith('<TextBlock Text="Hi there"', 5000);
+          out.xamlErrors = errors.slice();
+        }
+      }
+    }
+  } catch (e) {
+    out.xamlThrew = String((e && e.message) || e).slice(0, 600);
+  }
+
+  try {
+    // `code-ide` P36: a WinForms form drawn from InitializeComponent, a button
+    // dragged to a new place (its Location rewritten), a Label added from the
+    // palette, and a TextBox's text set in the panel.
+    await page.goto(route('Form1.Designer.cs'), { waitUntil: 'load' });
+    // The editor draws only the lines in view: the class's line is near the top.
+    out.wfOpened = await editorWith('partial class Form1', 60000);
+    if (out.wfOpened) {
+      const designBtn = page.locator('.cde-group', { has: page.locator('.cm-content', { hasText: 'partial class Form1' }) })
+        .locator('[data-focus="design"]').first();
+      out.wfDesignButton = await designBtn.count() > 0;
+      if (out.wfDesignButton) {
+        await designBtn.click();
+        const btn = page.locator('.cde-wf-ctl[data-wf-name="button1"]');
+        out.wfDrawn = await btn.waitFor({ timeout: 20000 }).then(() => true, () => false);
+        if (out.wfDrawn) {
+          out.wfTitle = await page.locator('.cde-wf-title').textContent();
+          out.wfButtonText = await btn.textContent();
+          await btn.scrollIntoViewIfNeeded();
+          const box = await btn.boundingBox();
+          await page.mouse.move(box.x + 10, box.y + 10);
+          await page.mouse.down();
+          await page.mouse.move(box.x + 30, box.y + 20, { steps: 6 });
+          await page.mouse.move(box.x + 50, box.y + 30, { steps: 6 });
+          await page.mouse.up();
+          // What the panel shows is read back from the code the move wrote.
+          out.wfMoved = await page.waitForFunction(() => {
+            const f = [...document.querySelectorAll('.cde-wf .cde-design-field')];
+            const v = (name) => { const r = f.find((x) => x.textContent.trim().startsWith(name)); return r ? r.querySelector('input').value : null; };
+            return v('X') === '52' && v('Y') === '32';
+          }, null, { timeout: 5000 }).then(() => true, () => false);
+          if (!out.wfMoved) out.wfMoveMiss = { box, viewport: page.viewportSize(), note: await page.locator('.cde-design-note').first().textContent().catch(() => null) };
+          await page.locator('.cde-design-item[data-item="Label"]').click();
+          out.wfAdded = await editorWith('label1 = new Label();', 5000);   // the creations are at the top
+          out.wfAddedDrawn = await page.locator('.cde-wf-ctl[data-wf-name="label1"]').waitFor({ timeout: 5000 }).then(() => true, () => false);
+          await page.locator('.cde-wf-ctl[data-wf-name="textBox1"]').click();
+          const text = page.locator('.cde-design-field', { hasText: 'Text' }).first().locator('input');
+          if (await text.count()) {
+            await text.fill('typed');
+            await text.press('Enter');
+          }
+          out.wfTextWritten = await page.locator('.cde-wf-ctl[data-wf-name="textBox1"]', { hasText: 'typed' })
+            .waitFor({ timeout: 5000 }).then(() => true, () => false);
+          out.wfErrors = errors.slice();
+        }
+      }
+    }
+  } catch (e) {
+    out.wfThrew = String((e && e.message) || e).slice(0, 600);
+  }
+
   // A 10 MB file.
   await page.goto(route('huge.py'), { waitUntil: 'load' });
   out.hugeOpened = await editorWith('value_0000000 = compute', 90000);
@@ -959,6 +1130,37 @@ def test_the_design_tab_draws_a_react_component_and_adds_the_projects_own(run):
     assert run.get("jsxImportAdded") is True, "and its import with it"
     assert run.get("jsxComponentDrawn") is True, "drawn as a labelled box"
     assert not run.get("jsxErrors"), run.get("jsxErrors")
+
+
+def test_the_design_tab_draws_a_xaml_window_and_writes_xaml(run):
+    """`code-ide` P35: an Avalonia window drawn by Pantheon, a control dropped
+    into a Grid cell written with its Grid.Row and Grid.Column, and a
+    property set in the panel written into the tag."""
+    assert not run.get("xamlThrew"), run.get("xamlThrew")
+    assert run.get("xamlOpened") is True
+    assert run.get("xamlDesignButton") is True, "the Design button shows for an .axaml file"
+    assert run.get("xamlDrawn") is True, json.dumps(run.get("xamlMiss"))
+    assert run.get("xamlTitle") == "Demo window"
+    assert run.get("xamlDropped") is True, json.dumps(run.get("xamlDropMiss"))
+    assert run.get("xamlPicked") == "<TextBlock>", run.get("xamlPicked")
+    assert run.get("xamlTextWritten") is True
+    assert not run.get("xamlErrors"), run.get("xamlErrors")
+
+
+def test_the_winforms_designer_draws_the_form_and_writes_its_code(run):
+    """`code-ide` P36: a Form1.Designer.cs drawn from InitializeComponent; a
+    drag rewrites a control's Location, the palette adds a control as Visual
+    Studio would, and the panel sets a property."""
+    assert not run.get("wfThrew"), run.get("wfThrew")
+    assert run.get("wfOpened") is True
+    assert run.get("wfDesignButton") is True, "the Design button shows for a .Designer.cs file"
+    assert run.get("wfDrawn") is True
+    assert run.get("wfTitle") == "Hello from WinForms"
+    assert run.get("wfButtonText") == "Press me"
+    assert run.get("wfMoved") is True, json.dumps(run.get("wfMoveMiss"))
+    assert run.get("wfAdded") is True and run.get("wfAddedDrawn") is True
+    assert run.get("wfTextWritten") is True
+    assert not run.get("wfErrors"), run.get("wfErrors")
 
 
 def test_a_10mb_file_opens_and_keeps_up_with_typing(run):

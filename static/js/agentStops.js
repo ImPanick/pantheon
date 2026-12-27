@@ -138,7 +138,10 @@ export const AGENT_NOTE_TYPES = Object.freeze(['rounds_exhausted', 'budget_excee
   'mcp_unavailable',
   // `B2241`. A reply the reasoning cache gave in the model's place: said beside
   // it, with what each step of the entry did, live and after a reload.
-  'reasoning_cache']);
+  'reasoning_cache',
+  // `B2760`. The job was asked for in the VM: it is worked on its screen, and
+  // this is the way to watch it; or why it can't be done there.
+  'vm_work']);
 
 /**
  * `P4-13` / `B921`. What a `compacted` event says, in the trim notice's words:
@@ -372,6 +375,23 @@ export function agentNoteNode(doc, event, opts = {}) {
       node.appendChild(words(d, servers.length > 1
         ? '. Their tools are not in this chat; the Workbench\u2019s MCP & Integrations room shows them.'
         : '. Its tools are not in this chat; the Workbench\u2019s MCP & Integrations room shows it.'));
+      return node;
+    }
+    case 'vm_work': {
+      // `B2760`. The sentence is the server's (`vm_request.SAID`, or what stands
+      // in the way). The button is a door like a card's: `workstationScreen.js`
+      // answers every `[data-open-workstation-screen]`.
+      const state = String(event.state || 'watch');
+      node.className = 'vm-work-note';
+      node.setAttribute('data-state', state);
+      node.appendChild(textPart(d, 'span', String(event.text || 'Working in the VM.')));
+      if (state === 'watch' || state === 'asks') {
+        const watch = textPart(d, 'button', 'Watch in the VM', { cls: 'agent-thread-ws-door' });
+        watch.type = 'button';
+        watch.setAttribute('data-open-workstation-screen', '');
+        watch.title = 'Watch the VM\u2019s screen, or take it over';
+        node.appendChild(watch);
+      }
       return node;
     }
     case 'reasoning_cache': {

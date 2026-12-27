@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from core.atomic_io import atomic_write_json
 from core.platform_compat import safe_chmod
+from core.shared_store import holds
 from src.secret_storage import decrypt, encrypt, is_encrypted
 from src.env_flags import env_flag
 from src.constants import DATA_DIR, INTEGRATIONS_FILE
@@ -289,6 +290,11 @@ def _join_integration_url(base_url: str, path: str) -> str:
     return urljoin(base + "/", rel)
 
 
+#: Everybody's connections are one file: a change reads it, makes itself and
+#: saves with no other copy of Pantheon's change in between.
+_one_at_a_time = holds(lambda *args, **kwargs: DATA_FILE)
+
+
 def load_integrations() -> List[Dict[str, Any]]:
     """Load all integrations from disk with secrets decrypted for runtime use.
 
@@ -477,6 +483,7 @@ def _first_admin() -> Optional[str]:
     return first_admin()
 
 
+@_one_at_a_time
 def migrate_to_accounts(admins: Optional[List[str]] = None) -> int:
     """`P27-02`. One time: give every record from before per-account
     connections to the admin who made them, shared — so nothing anyone uses
@@ -511,6 +518,7 @@ def get_integration(integration_id: str, person: Optional[str] = None,
     return None
 
 
+@_one_at_a_time
 def add_integration(data: Dict[str, Any], owner: Optional[str] = None) -> Dict[str, Any]:
     """Add a new integration. If 'preset' is given, merge preset defaults first.
 
@@ -554,6 +562,7 @@ def add_integration(data: Dict[str, Any], owner: Optional[str] = None) -> Dict[s
     return integration
 
 
+@_one_at_a_time
 def update_integration(integration_id: str, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Update fields on an existing integration. Returns updated integration or None."""
     data = dict(data)
@@ -581,6 +590,7 @@ def update_integration(integration_id: str, data: Dict[str, Any]) -> Optional[Di
     return None
 
 
+@_one_at_a_time
 def delete_integration(integration_id: str) -> bool:
     """Delete an integration by id. Returns True if found and deleted."""
     integrations = load_integrations()
@@ -1083,6 +1093,10 @@ async def execute_api_call(
         return {"error": "Path must not contain a fragment", "exit_code": 1}
 
     url = _join_integration_url(base_url, path)
+    from src.zones import integration_refusal
+    held = await asyncio.to_thread(integration_refusal, method, url)       # `B2789`
+    if held:
+        return {"error": held, "exit_code": 1}
 
     if not calls_from_server(integration):
         # `B1573`. A member's own connection: from their workstation, never

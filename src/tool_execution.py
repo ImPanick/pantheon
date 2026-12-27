@@ -29,7 +29,7 @@ from src.tool_security import (
     non_admin_refusal,
     owner_is_admin,
 )
-from src.tool_capabilities import ToolRunSecurityContext, blocked_tool_result
+from src.tool_capabilities import ToolRunSecurityContext, asks_every_time, blocked_tool_result
 from src.tool_approvals import ExactToolApproval
 from src.tool_policy import ToolPolicy
 from src.constants import MAX_OUTPUT_CHARS, MAX_READ_CHARS, MAX_DIFF_LINES, DATA_DIR
@@ -184,9 +184,12 @@ def _is_install_record(resolved: str) -> bool:
     # `ssh/` holds the install's keys; `mcp_oauth/` holds the Gmail OAuth
     # client secret and refresh token (`MCP_OAUTH_DIR`); `labels/` and
     # `label-backups/` hold the label compartments and their backups
-    # (`B2427`). None is the agent's to read, list or search.
+    # (`B2427`); `retired/` holds the account and session files a migration
+    # replaced (`B2453`). None is the agent's to read, list or search.
+    from src.retired_stores import RETIRED_DIRNAME
     for private in (os.path.join(data, "ssh"), os.path.join(data, "mcp_oauth"),
-                    os.path.join(data, "labels"), os.path.join(data, "label-backups")):
+                    os.path.join(data, "labels"), os.path.join(data, "label-backups"),
+                    os.path.join(data, RETIRED_DIRNAME)):
         try:
             if target == private or os.path.commonpath([target, private]) == private:
                 return True
@@ -658,6 +661,38 @@ _ADMIN_ONLY_TOOLS = {
     "stop_served_model",
     "cancel_download",
 }
+
+
+#: `B2745`. What an admin tool may be asked that changes nothing.
+_ADMIN_TOOL_READS = frozenset({"list", "get", "list_tools"})
+
+
+def _admin_tool_row(tool: Any, content: Any, outcome: str) -> Optional[Dict[str, Any]]:
+    """`B2745`. The admin audit's row for an admin tool the assistant ran, or
+    None: for a tool that is not one, for a read, and for `app_api`, whose
+    request is recorded where it is answered (`src/audit_middleware.py`).
+    What it acted on is given by id or name; its other arguments may hold a
+    key, so they are not."""
+    if tool not in _ADMIN_ONLY_TOOLS or tool == "app_api":
+        return None
+    try:
+        args = json.loads(content) if isinstance(content, str) else (content or {})
+    except (TypeError, ValueError):
+        args = {}
+    args = args if isinstance(args, dict) else {}
+    asked = str(args.get("action") or "")[:40]
+    if asked in _ADMIN_TOOL_READS:
+        return None
+    detail: Dict[str, Any] = {"tool": tool}
+    if asked:
+        detail["asked"] = asked
+    ids = [f"{k}={str(args[k])[:80]}" for k in ("id", "endpoint_id", "server_id", "webhook_id", "token_id",
+                                                "session_id", "repo_id", "model", "preset", "name")
+           if isinstance(args.get(k), (str, int)) and str(args[k]).strip()]
+    if ids:
+        detail["ids"] = ids
+    return {"action": f"{tool} {asked}".strip(), "detail": detail,
+            "outcome": {"ok": "ok", "blocked": "refused"}.get(outcome, "error")}
 
 
 def _owner_is_admin(owner: Optional[str]) -> bool:
@@ -1318,6 +1353,40 @@ def _held_by_labels(name: Optional[str]) -> Optional[str]:
     return None
 
 
+
+def _plan_mode_turn(disabled_tools) -> bool:
+    """Whether this turn runs in plan mode, read from the reason the loop
+    recorded when it withheld plan mode's tools (`B2673`)."""
+    from src.tool_policy import WITHHELD_BY_PLAN_MODE
+    ask = getattr(disabled_tools, "withholds_for", None)
+    return bool(ask and ask(WITHHELD_BY_PLAN_MODE))
+
+
+def cannot_run(block: Any, owner: Optional[str]) -> Optional[str]:
+    """`B2907`. Why a change to the person's machines could not run even with their yes,
+    or None. Anything that breaks here is left to the tool to say."""
+    try:
+        if block.tool_type == "infra":
+            from src.infra_plan import early
+        else:
+            from src.agent_tools.hosts_tools import early
+        return early(block.content, owner)
+    except Exception:  # noqa: BLE001
+        logger.debug("whether a change can run was not asked", exc_info=True)
+        return None
+
+
+def _host_play_call(content) -> bool:
+    from src.agent_tools.hosts_tools import parse_args as _host_args
+    args, _err = _host_args(content)
+    return (args or {}).get("action") == "play"
+
+
+def _host_fix_call(content) -> bool:
+    from src.agent_tools.hosts_tools import parse_args as _host_args
+    args, _err = _host_args(content)
+    return (args or {}).get("action") in ("fix", "play")
+
 async def execute_tool_block(
     block: Any,
     session_id: Optional[str] = None,
@@ -1494,8 +1563,40 @@ async def execute_tool_block(
         return _refused(block, {"error": held_back, "exit_code": 1, "blocked": True,
                                 "policy": "labels"}, session_id=session_id, owner=owner)
 
+    # `B2790`. Nothing but a console goes to an out-of-band network: asked of
+    # every call, an approved one and a hire's included.
+    # As the person it is for, whose own zones hold for it too (`B2797`).
+    from src import oob
+    asks_as = _tool_person.set(normalize_owner(owner))
+    try:
+        closed_off = await asyncio.to_thread(oob.call_refusal, getattr(block, "tool_type", None),
+                                             getattr(block, "content", None))
+    finally:
+        _tool_person.reset(asks_as)
+    if closed_off:
+        return _refused(block, {"error": closed_off, "exit_code": 1, "blocked": True,
+                                "policy": "out_of_band"}, session_id=session_id, owner=owner)
+    # `B2907`. What could not run whatever the person says is told to the model now,
+    # and never put in front of them as a thing to allow.
+    if not approval_claimed and getattr(block, "tool_type", None) in ("infra", "host"):
+        cannot = await asyncio.to_thread(cannot_run, block, owner)
+        if cannot:
+            return _refused(block, {"error": cannot, "exit_code": 1, "blocked": True, "policy": "cannot_run"},
+                            session_id=session_id, owner=owner)
+
     workstation_only = False
-    if isinstance(security_context, ToolRunSecurityContext) and not approval_claimed:
+    # `B2681`. Inside an Autopilot window, a `play` of a playbook that removes
+    # nothing runs without a card, within the window's limits; outside them
+    # it is asked as always. Never for a token's run.
+    autopilot_claim = None
+    if (isinstance(security_context, ToolRunSecurityContext) and not approval_claimed
+            and getattr(block, "tool_type", None) == "host" and _host_play_call(getattr(block, "content", None))):
+        from src import host_autopilot
+        autopilot_claim = await asyncio.to_thread(
+            host_autopilot.claim, owner, getattr(block, "content", None), run_key=session_id,
+            delegated=bool(security_context.delegated_credential))
+    if isinstance(security_context, ToolRunSecurityContext) and not approval_claimed \
+            and autopilot_claim is None:
         decision = security_context.decision_for(
             getattr(block, "tool_type", None),
             getattr(block, "content", None),
@@ -1537,10 +1638,20 @@ async def execute_tool_block(
     _tool_name = getattr(block, "tool_type", None)
     _tool_outcome = "ok"
     _tool_detail = None
+    _refused_at_the_door = False
     # `B2500`. A step that changes something says so before it runs, so a stop
     # that cuts it off can be told apart from one that never started.
     from src import step_ledger
     _intent = step_ledger.begin(_tool_name, session_id=session_id, owner=owner)
+    autopilot_token = None
+    if autopilot_claim is not None:
+        from src import host_autopilot
+        autopilot_token = host_autopilot.current_claim.set(autopilot_claim)
+    # `B2745`. An admin tool acts as its person through the assistant, whatever
+    # started the turn: a setting it saves is recorded as theirs, and so is it.
+    from src import audit_context
+    acting_token = (audit_context.current.set(audit_context.Acting(normalize_owner(owner), audit_context.ASSISTANT))
+                    if _tool_name in _ADMIN_ONLY_TOOLS else None)
     try:
         output = await _execute_tool_block_impl(
             block,
@@ -1564,6 +1675,7 @@ async def execute_tool_block(
                 if approval_claimed
                 else None
             ),
+            approved_card=exact_approval.pending.shown if approval_claimed else None,
             station_workspace=station_workspace,
             workstation_only=workstation_only,
         )
@@ -1578,6 +1690,7 @@ async def execute_tool_block(
         # common way a tool fails in this codebase — which is exactly the sort
         # of metric that is worse than none.
         result = output[1] if isinstance(output, tuple) and len(output) > 1 else None
+        _refused_at_the_door = result is not None and str(output[0]).endswith(": BLOCKED")
         # `B2340`. A failed run says why, once, here: every tool passes through
         # this wrapper, and the card, the reloaded card and the text the model
         # reads back (`format_tool_result`) all take it from the result.
@@ -1602,6 +1715,21 @@ async def execute_tool_block(
         _tool_detail = _failure_detail({"error": f"{type(exc).__name__}: {exc}"})
         raise
     finally:
+        if autopilot_token is not None:
+            from src import host_autopilot
+            host_autopilot.current_claim.reset(autopilot_token)
+            if not autopilot_claim.get("done"):
+                # Claimed and never reached the host (refused before it ran,
+                # or cut off): the slot is given back.
+                await asyncio.to_thread(host_autopilot.finish, autopilot_claim, outcome="not_run")
+        if acting_token is not None:
+            audit_context.current.reset(acting_token)
+            _row = _admin_tool_row(_tool_name, getattr(block, "content", None),
+                                   "blocked" if _refused_at_the_door else _tool_outcome)
+            if _row is not None:
+                from src.events import record_admin_audit
+                audit_context.off_loop(record_admin_audit, actor=normalize_owner(owner),
+                                       via=audit_context.ASSISTANT, **_row)
         _active_workspace.reset(token)
         _tool_person.reset(person_token)
         _hired_call.reset(hired_token)
@@ -1632,6 +1760,7 @@ async def _execute_tool_block_impl(
     approved_document_id: Optional[str] = None,
     approved_document_version: Optional[int] = None,
     approved_document_digest: Optional[str] = None,
+    approved_card: Optional[Dict[str, Any]] = None,
     station_workspace: Optional[str] = None,
     workstation_only: bool = False,
 ) -> Tuple[str, Dict]:
@@ -1639,6 +1768,9 @@ async def _execute_tool_block_impl(
 
     `workstation_only`: Computer Use let this step run without a card because
     it runs inside the workstation (`B1725`), so it runs there or not at all.
+
+    `approved_card` is the card the person said yes to, as it was made, for a
+    tool held to what it showed (`B2727`).
 
     `station_workspace` is the workspace when it is a folder in the person's
     workstation (`B968`); a workspace on this machine is bound by the caller.
@@ -1886,6 +2018,31 @@ async def _execute_tool_block_impl(
         result = await _direct_fallback(tool, content, session_id=session_id, owner=owner,
                                         agent_id=getattr(tool_policy, "agent_id", None)) \
             or {"error": "network: execution failed", "exit_code": 1}
+    elif tool == "host":
+        # `B2660`. By name, with the owner: which hosts they may reach.
+        from src.agent_tools.hosts_tools import command_line as _host_line, run_host
+        desc = f"host: {_host_line(content)}"
+        if _plan_mode_turn(disabled_tools) and _host_fix_call(content):
+            # `B2673`. Plan mode keeps the diagnose questions; a fix is not one.
+            result = {"error": "host: plan mode only reads. Put the fix in the plan; "
+                               "it runs once the plan is approved.", "exit_code": 1}
+        else:
+            result = await run_host(content, owner=owner,
+                                    agent_id=getattr(tool_policy, "agent_id", None))
+    elif tool == "infra":
+        # `B2722`. By name, with the owner, the chat and the workspace: whose
+        # map, whose words, and where a check runs.
+        from src.agent_tools.infra_tools import command_line as _infra_line, run_infra
+        desc = f"infra: {_infra_line(content)}"
+        if _plan_mode_turn(disabled_tools) and asks_every_time("infra", content):
+            # `B2727`, as a host fix (`B2673`): plan mode looks and does not change.
+            result = {"error": "infra: plan mode only reads. Put the change in the plan; "
+                               "it runs once the plan is approved.", "exit_code": 1}
+        else:
+            result = await run_infra(content, owner=owner, session_id=session_id,
+                                     agent_id=getattr(tool_policy, "agent_id", None),
+                                     station_workspace=station_workspace,
+                                     shown=approved_card)
     elif tool == "telemetry":
         # `B2595`. By name, with the owner: whether they may read telemetry.
         from src.agent_tools.telemetry_tools import command_line as _tel_line, run_telemetry
@@ -2236,6 +2393,9 @@ _FORMATTER_HANDLED_KEYS = {
     # already in `output` (capped at 12,000 characters); echoed here it would
     # reach the model a second time, up to 8,000 characters more of it.
     "body_json", "http_status",
+    # `B2722`. The map change a card's Undo answers; the sentence beside it is
+    # what the model is told.
+    "infra_change",
     # `B1885`. And its headers, for a workflow's HTTP step that hands them on;
     # a model that asks for a structured reply is not handed them as text.
     "response_headers",

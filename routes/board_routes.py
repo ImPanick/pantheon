@@ -11,6 +11,10 @@ the same as one that does not exist.
   GET    /api/boards/{id}                     the board, its columns and cards (`?done=0`)
   PATCH  /api/boards/{id}                     its settings, members, archive
   POST   /api/boards/{id}/columns             a column; PATCH/DELETE …/columns/{column}
+  POST   /api/boards/{id}/stages              a sprint or phase (`B2710`); PATCH/DELETE
+                                              …/stages/{stage}, POST …/start, …/finish
+  GET    /api/boards/dates                    sprints, phases and due cards between two days
+  POST   /api/boards/cards/{card}/plan        use or drop the plan waiting on an epic
   POST   /api/boards/{id}/cards               a card
   GET    /api/boards/{id}/events              its feed after `since`
   GET    /api/boards/{id}/watch               the same, waiting up to `wait_ms` for news
@@ -38,6 +42,7 @@ from pydantic import BaseModel
 from core.database import SessionLocal  # noqa: F401  (rebound by tests through this module)
 from src.auth_helpers import get_current_user
 from src.boards import goals as G
+from src.boards import planning as P
 from src.boards import service as S
 from src.boards.errors import BoardRefused
 from src.apollo.errors import ApolloRefused
@@ -54,6 +59,25 @@ class BoardIn(BaseModel):
     guidance: Optional[str] = None
     autopilot: Optional[str] = None
     budget_tokens: Optional[int] = None
+    method: Optional[str] = None            # `B2710`
+    sprint_days: Optional[int] = None
+
+
+class StageIn(BaseModel):
+    """A sprint or phase (`src/boards/planning.py`)."""
+    name: Optional[str] = None
+    goal: Optional[str] = None
+    days: Optional[int] = None
+    starts_on: Optional[str] = None
+    ends_on: Optional[str] = None
+
+
+class FinishIn(BaseModel):
+    carry: Optional[str] = "next"
+
+
+class UsePlanIn(BaseModel):
+    use: bool = True
 
 
 class ColumnIn(BaseModel):
@@ -74,6 +98,9 @@ class CardIn(BaseModel):
     acceptance: Optional[Any] = None
     due: Optional[str] = None
     assignee: Optional[str] = None
+    stage: Optional[str] = None             # `B2710`
+    points: Optional[int] = None
+    starts: Optional[str] = None
     source: Optional[str] = None
     source_ref: Optional[str] = None
 
@@ -131,14 +158,16 @@ def _refused(err: ApolloRefused) -> JSONResponse:
 
 def needs_you(db, board) -> int:
     """Cards that wait on a person: a goal's question, a stalled goal, or a
-    proposal waiting for the press that starts it (`boardsModel.waitsOnMe`)."""
+    proposal waiting for the press that starts it (`boardsModel.waitsOnMe`);
+    and, on a board worked in sprints or phases, a sprint that is over or a
+    phase ready to close (`B2710`)."""
     from core.database import Card
     done = [c.id for c in S.columns_of(db, board) if c.kind == "done"]
     q = db.query(Card).filter(Card.board_id == board.id, Card.archived == False)  # noqa: E712
     asks = q.filter(Card.flag.in_(("needs_you", "stuck"))).count()
     proposed = q.filter(Card.proposal.isnot(None), Card.goal_id.is_(None),
                         Card.column_id.notin_(done)).count()
-    return asks + proposed
+    return asks + proposed + P.plans_waiting(db, board) + len(P.waits(db, board))
 
 
 def setup_board_routes() -> APIRouter:
@@ -217,7 +246,8 @@ def setup_board_routes() -> APIRouter:
         from core.database import Card
         from sqlalchemy import func
         rows = (db.query(Card.column_id, func.count(Card.id))
-                .filter(Card.board_id == board.id, Card.archived == False)  # noqa: E712
+                .filter(Card.board_id == board.id, Card.archived == False,  # noqa: E712
+                        Card.kind != "epic")            # an epic isn't in a column (`B2710`)
                 .group_by(Card.column_id).all())
         return {cid: n for cid, n in rows}
 
@@ -228,9 +258,17 @@ def setup_board_routes() -> APIRouter:
         def write(db):
             b = S.create_board(db, actor, name=body.name, key=body.key, project_path=body.project_path,
                                guidance=body.guidance, autopilot=body.autopilot,
-                               budget_tokens=body.budget_tokens)
+                               budget_tokens=body.budget_tokens, method=body.method,
+                               sprint_days=body.sprint_days)
             return S.view(db, actor, b.id)
         return await _call(write)
+
+    @router.get("/dates")
+    async def board_dates(request: Request, start: str, end: str):
+        """`B2710`. Every sprint, phase and dated card between two days, on the
+        boards the person sees: what the Calendar draws beside their events."""
+        actor = _actor(request)
+        return await _call(lambda db: {"dates": P.dates_for(db, actor.person, start, end)})
 
     @router.get("/cards/{card_id}")
     async def get_card(request: Request, card_id: str):
@@ -254,7 +292,7 @@ def setup_board_routes() -> APIRouter:
             S.update_board(db, actor, board_id, fields)
             return S.view(db, actor, board_id)
         out = await _call(write)
-        return _nudged(out) if "autopilot" in fields else out
+        return _nudged(out) if {"autopilot", "method"} & set(fields) else out
 
     def _known_people(request: Request, members: Any) -> None:
         """A board is shared only with people who have an account here."""
@@ -298,6 +336,76 @@ def setup_board_routes() -> APIRouter:
             return S.view(db, actor, board_id)
         return await _call(write)
 
+    # ── sprints and phases (`B2710`) ─────────────────────────────────────────
+
+    def _planned(board_id: str, actor: S.Actor, change):
+        """One change to the board's plan; answers the board as it is after."""
+        def write(db):
+            change(db)
+            db.flush()
+            return S.view(db, actor, board_id)
+        return write
+
+    @router.post("/{board_id}/stages")
+    async def add_stage(request: Request, board_id: str, body: StageIn):
+        actor = _actor(request)
+        return await _call(_planned(board_id, actor, lambda db: P.add_stage(
+            db, actor, board_id, name=body.name, goal=body.goal, days=body.days,
+            starts_on=body.starts_on, ends_on=body.ends_on)))
+
+    @router.patch("/{board_id}/stages/{stage_id}")
+    async def patch_stage(request: Request, board_id: str, stage_id: str):
+        actor = _actor(request)
+        fields = await _json(request)
+        return await _call(_planned(board_id, actor, lambda db: P.update_stage(
+            db, actor, board_id, stage_id, fields)))
+
+    @router.delete("/{board_id}/stages/{stage_id}")
+    async def delete_stage(request: Request, board_id: str, stage_id: str):
+        actor = _actor(request)
+        return await _call(_planned(board_id, actor, lambda db: P.remove_stage(
+            db, actor, board_id, stage_id)))
+
+    @router.post("/{board_id}/stages/{stage_id}/start")
+    async def start_stage(request: Request, board_id: str, stage_id: str):
+        actor = _actor(request)
+        holder: Dict[str, Any] = {}
+
+        def change(db):
+            holder.update(P.start_stage(db, actor, board_id, stage_id))
+        out = await _call(_planned(board_id, actor, change))
+        if isinstance(out, dict):
+            out["ready"], out["waiting"] = holder["ready"], holder["waiting"]
+        return _nudged(out)
+
+    @router.post("/{board_id}/stages/{stage_id}/finish")
+    async def finish_stage(request: Request, board_id: str, stage_id: str, body: Optional[FinishIn] = None):
+        actor = _actor(request)
+        holder: Dict[str, Any] = {}
+        carry = body.carry if body is not None else "next"
+
+        def change(db):
+            got = P.finish_stage(db, actor, board_id, stage_id, carry=carry)
+            holder.update(summary=got["summary"], carried=got["carried"], opened=got["opened"],
+                          next=got["next"].name if got["next"] is not None else None)
+        out = await _call(_planned(board_id, actor, change))
+        if isinstance(out, dict):
+            out["finished"] = dict(holder)
+        return _nudged(out)
+
+    @router.post("/cards/{card_id}/plan")
+    async def answer_plan(request: Request, card_id: str, body: Optional[UsePlanIn] = None):
+        """Use the plan waiting on an epic, or drop it."""
+        actor = _actor(request)
+        use = True if body is None else body.use
+
+        def write(db):
+            got = (P.use_plan if use else P.drop_plan)(db, actor, card_id)
+            db.flush()
+            return S.card_view(db, actor, got["epic"].id)
+        out = await _call(write)
+        return _nudged(out)
+
     # ── cards ───────────────────────────────────────────────────────────────
 
     @router.post("/{board_id}/cards")
@@ -308,7 +416,8 @@ def setup_board_routes() -> APIRouter:
             card = S.add_card(db, actor, board_id, title=body.title, body=body.body, kind=body.kind,
                               priority=body.priority, labels=body.labels, column=body.column,
                               parent=body.parent, acceptance=body.acceptance, due=body.due,
-                              assignee=body.assignee, source=body.source, source_ref=body.source_ref)
+                              assignee=body.assignee, stage=body.stage, points=body.points,
+                              starts=body.starts, source=body.source, source_ref=body.source_ref)
             return _card_out(db, actor, card)
         return _nudged(await _call(write))
 

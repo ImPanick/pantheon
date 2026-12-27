@@ -136,10 +136,42 @@ function _resetForm() {
   const save = $('telemetry-save'); if (save) save.textContent = 'Link it';
   const cancel = $('telemetry-cancel'); if (cancel) cancel.hidden = true;
   _showFields();
+  _drawGroups([]);
+}
+
+// `B2676`. The groups a source can be granted to, ticked as it stands.
+let _groupList = null;
+
+async function _drawGroups(granted = []) {
+  const box = $('telemetry-groups');
+  const row = $('telemetry-groups-row');
+  if (!box || !row) return;
+  if (_groupList === null) {
+    const r = await _call('GET', '/api/groups?all=true');
+    _groupList = r.ok ? (r.data.groups || []).filter((g) => !g.archived) : [];
+  }
+  row.hidden = !_groupList.length;
+  box.querySelectorAll('label').forEach((n) => n.remove());
+  _groupList.forEach((g) => {
+    const label = _el('label', 'hosts-check');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = g.id;
+    input.checked = granted.includes(g.id);
+    label.appendChild(input);
+    label.appendChild(_el('span', '', ` ${g.name}`));
+    box.appendChild(label);
+  });
+}
+
+function _grantedNow() {
+  const box = $('telemetry-groups');
+  return box ? Array.from(box.querySelectorAll('input:checked')).map((n) => n.value) : [];
 }
 
 function _edit(source) {
   _editing = source;
+  _drawGroups((source.options || {}).groups || []);
   $('telemetry-name').value = source.name;
   $('telemetry-kind').value = source.kind;
   $('telemetry-url').value = source.url;
@@ -485,7 +517,8 @@ function _row(source) {
   row.appendChild(_el('span', 'git-host-user', `${KIND_WORDS[source.kind] || source.kind} at ${where}`));
   row.appendChild(_el('span', 'git-host-since',
     AUTH_WORDS[source.auth] + (source.auth !== 'none' && !source.has_secret ? ' (none stored)' : '')
-    + (source.enabled ? '' : ' · off')));
+    + (source.enabled ? '' : ' · off')
+    + (((source.options || {}).groups || []).length ? ` · ${_grantWords(source.options.groups)}` : '')));
   const line = _el('p', 'telemetry-test-line');
   line.hidden = true;
   const test = _btn('Test', async () => {
@@ -518,10 +551,16 @@ function _row(source) {
   return row;
 }
 
+function _grantWords(ids) {
+  const names = ids.map((id) => ((_groupList || []).find((g) => g.id === id) || {}).name).filter(Boolean);
+  return names.length ? `read by ${names.join(', ')}` : `read by ${ids.length} group${ids.length === 1 ? '' : 's'}`;
+}
+
 async function _load() {
   const list = $('telemetry-sources-list');
   if (!list) return;
   const r = await _call('GET', '/api/telemetry/sources');
+  if (_groupList === null && r.ok) await _drawGroups([]);
   list.textContent = '';
   if (!r.ok) {
     list.appendChild(_el('p', 'git-hosts-empty', r.sentence));
@@ -546,6 +585,7 @@ async function _save() {
     auth,
     username: $('telemetry-username').value.trim(),
   };
+  if (!($('telemetry-groups-row') || {}).hidden) body.groups = _grantedNow();
   const v = (id) => (($(id) || {}).value || '').trim();
   if (body.kind === 'influxdb') {
     body.options = { version: v('telemetry-influx-version') || '1', database: v('telemetry-influx-db'),

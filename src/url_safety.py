@@ -133,4 +133,7 @@ def check_outbound_url(
             return False, reason
     if not saw_ip:
         return False, "host does not resolve to an IP"
+    from src.networks import oob_network_of, untrusted_refusal
+    if oob_network_of(host, *map(str, raw_ips)):       # `B2790`: only a console goes there
+        return False, untrusted_refusal(host, *map(str, raw_ips)) or "an out-of-band network"
     return True, "ok"

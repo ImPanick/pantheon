@@ -47,7 +47,7 @@ RUN --mount=type=secret,id=build-ca,required=false,mode=0444 \
     apt-get update; \
     apt-get install -y --no-install-recommends \
         ca-certificates curl gpgv ubuntu-cloudimage-keyring \
-        qemu-system-x86 qemu-utils genisoimage python3 tini; \
+        qemu-system-x86 qemu-utils genisoimage nftables python3 tini; \
     mkdir -p /opt/pantheon-workstation/vm; \
     cd /opt/pantheon-workstation/vm; \
     curl -fsSL -o SHA256SUMS "$CLOUD_IMAGE_URL/SHA256SUMS"; \
@@ -79,7 +79,8 @@ COPY *.py /opt/pantheon-workstation/workstation/
 
 ENV LANG=C.UTF-8 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PANTHEON_WORKSTATION_VM_OWN_NETWORK=1
 WORKDIR /opt/pantheon-workstation
 EXPOSE 7040
 ENTRYPOINT ["/usr/bin/tini", "--", "python3", "-m", "workstation.vm"]

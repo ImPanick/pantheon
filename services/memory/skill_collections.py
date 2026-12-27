@@ -24,7 +24,8 @@ shape of this file:
 
 One JSON sidecar beside `_usage.json`, owner-scoped the way skills are: a record
 belongs to the owner it was written for, and `None` is the single-user owner.
-Written atomically under a process lock, read on every injection — it is a few
+Written atomically, one edit at a time across every copy of Pantheon on the
+same data, read on every injection — it is a few
 kilobytes, and a cache here would be a second answer to "is this on?".
 """
 from __future__ import annotations
@@ -33,10 +34,11 @@ import json
 import logging
 import os
 import re
-import threading
 import time
 from contextlib import contextmanager
 from typing import Dict, Iterable, Iterator, List, Optional
+
+from core.shared_store import holding
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +51,6 @@ MAX_TITLE = 60
 #: person has their own copy of it; the card's pill reads it.
 REPLACED_BY_COPY = "replaced by your copy"
 
-_LOCK = threading.RLock()
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
@@ -119,7 +120,7 @@ class SkillCollections:
 
     @contextmanager
     def _edit(self) -> Iterator[Dict]:
-        with _LOCK:
+        with holding(self.path):
             data = self._load()
             yield data
             self._save(data)

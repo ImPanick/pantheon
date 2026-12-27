@@ -346,6 +346,18 @@ def _reset_run_context():
 
 
 @_pytest.fixture(autouse=True)
+def _work_of_an_ended_loop_is_no_other_tests():
+    """`src/background_tasks.py` holds a task until it is done. A test whose loop
+    ended first leaves it there for good, and the next one that counts or waits
+    for what is running finds a task of a loop that is gone."""
+    yield
+    held = sys.modules.get("src.background_tasks")
+    if held is not None:
+        for task in [t for t in held.BACKGROUND_TASKS if t.get_loop().is_closed()]:
+            held.BACKGROUND_TASKS.discard(task)
+
+
+@_pytest.fixture(autouse=True)
 def _close_reused_clients():
     """`B1608`. `paced_http` keeps one client per setting for a lookup made
     every round; a client made while a test had `httpx.Client` patched (a
@@ -884,3 +896,33 @@ def _declared_dependency_gaps() -> list:
             gaps.append(f"{name}: {have} installed, {spec} declared")
     _DECLARED_COUNT[0] = declared
     return gaps
+
+
+# ── `B2754` · a job that must not pass by skipping ──────────────────────────
+#
+# Host access is tested against a real sshd, as root, over TLS with ML-KEM and
+# ML-DSA. A CI runner has none of the three, so on every run until 2026-12-25
+# those tests skipped, and the job that skipped them was green. They run now
+# inside the image that ships (`.github/scripts/host-tools-tests.sh`), and there this
+# variable makes a skip a failure, whatever the skip's reason and however it
+# was written: the same bargain as `PANTHEON_REQUIRE_BROWSER`, for a whole run.
+
+import pytest as _pytest  # noqa: E402  (this file imports what each part needs where it needs it)
+
+_NO_SKIPS = os.environ.get("PANTHEON_REQUIRE_EVERY_TEST") == "1"
+
+
+@_pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = (yield).get_result()
+    if _NO_SKIPS and report.skipped and not hasattr(report, "wasxfail"):
+        report.outcome = "failed"
+        report.longrepr = f"PANTHEON_REQUIRE_EVERY_TEST is set and this skipped: {report.longrepr}"
+
+
+@_pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    report = (yield).get_result()
+    if _NO_SKIPS and report.skipped:
+        report.outcome = "failed"
+        report.longrepr = f"PANTHEON_REQUIRE_EVERY_TEST is set and this skipped: {report.longrepr}"

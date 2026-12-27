@@ -9,6 +9,7 @@ import json
 import logging
 import hashlib
 import threading
+import collections
 import re
 import os
 import math
@@ -477,8 +478,11 @@ class _DegenerateStreamGuard:
         if self.same_run >= 28 and self.total_chars >= 100:
             reason = f"repeated '{self.last_token}' {self.same_run} times"
         elif len(self.recent_tokens) >= 72:
-            top = max(set(self.recent_tokens), key=self.recent_tokens.count)
-            count = self.recent_tokens.count(top)
+            # One pass with a `Counter`, not `max(set(x), key=x.count)`, which
+            # counted the 96-token window once per distinct token, on every
+            # delta: ~20% of the server's work per streamed token (`py-spy`,
+            # 2026-12-23). The count and the threshold are the same.
+            top, count = collections.Counter(self.recent_tokens).most_common(1)[0]
             if count >= 60 and count / max(len(self.recent_tokens), 1) >= 0.78:
                 reason = f"repeated '{top}' {count}/{len(self.recent_tokens)} recent tokens"
         if not reason and len(self.recent_tokens) >= 80:
@@ -487,13 +491,15 @@ class _DegenerateStreamGuard:
             # trip the single-token guard above, but it is still a wedged
             # generation. Require many repeats of the same 4-gram so normal
             # prose/list formatting is not interrupted.
-            grams = [tuple(self.recent_tokens[i:i + 4]) for i in range(0, len(self.recent_tokens) - 3)]
-            if grams:
-                top_gram = max(set(grams), key=grams.count)
-                gram_count = grams.count(top_gram)
-                _min = int(os.getenv("PANTHEON_PHRASE_LOOP_MIN", "0") or "0")  # 0 = OFF: avoid false-positives on templated code/markup
-                if _min and gram_count >= _min:
-                    reason = f"repeated phrase '{' '.join(top_gram)}' {gram_count} times"
+            _min = int(os.getenv("PANTHEON_PHRASE_LOOP_MIN", "0") or "0")  # 0 = OFF: avoid false-positives on templated code/markup
+            # Off (the default) asks nothing of the window, so the 4-grams are
+            # only counted when the check is on.
+            if _min:
+                grams = [tuple(self.recent_tokens[i:i + 4]) for i in range(0, len(self.recent_tokens) - 3)]
+                if grams:
+                    top_gram, gram_count = collections.Counter(grams).most_common(1)[0]
+                    if gram_count >= _min:
+                        reason = f"repeated phrase '{' '.join(top_gram)}' {gram_count} times"
 
         if not reason:
             return None

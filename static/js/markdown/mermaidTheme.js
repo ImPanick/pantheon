@@ -72,9 +72,11 @@ export function documentScheme(doc) {
  * The object `mermaid.initialize()` is called with.
  *
  * `startOnLoad: false` because every caller renders explicitly through
- * `renderMermaid`; `securityLevel: 'loose'` because labels are rendered as
- * HTML (which is why `workflowDiagram.js:mermaidText` escapes `<` and `>`).
- * Both were already in the call this replaces and neither changes here.
+ * `renderMermaid`. `securityLevel: 'strict'`: a diagram's writer is a model or
+ * another person, so it draws and links and does nothing else on the page.
+ * Labels are drawn as HTML either way (which is why
+ * `workflowDiagram.js:mermaidText` escapes `<` and `>`), and a `click … href`
+ * link still opens (`markdown.js` `_linkDiagram`).
  *
  * `layout: 'dagre'` and `look: 'classic'` are `B2220`. Mermaid 12.0 made ELK
  * the default layout for seven diagram types and `neo` the default look (with
@@ -89,7 +91,7 @@ export function mermaidConfig(scheme, themeVariables) {
   const config = {
     startOnLoad: false,
     theme: mermaidTheme(scheme),
-    securityLevel: 'loose',
+    securityLevel: 'strict',
     layout: 'dagre',
     look: 'classic',
   };

@@ -313,6 +313,24 @@ _NUCLEAR: Tuple[Tuple[str, str, str, str], ...] = (
     (r"\bstop-computer\b|\brestart-computer\b", "shutdown",
      "shuts down or restarts the machine",
      'Stop-Computer -Force'),
+
+    # ── the machine's own management controller, from inside it ──
+    # `B2792`. A root shell on a server can write its BMC's network, users and
+    # power without ever touching the network the BMC is on, and the BMC is the
+    # way back in when the server is gone. Reading it stays allowed.
+    (r"\bipmitool\b[^|;&]*\s(?:lan\s+(?:set|alert)|user\s+(?:set|disable|enable|priv)|channel\s+set\w+"
+     r"|mc\s+(?:reset|setenables|watchdog\s+(?:reset|off))|bmc\s+reset|(?:chassis\s+)?power\s+(?:off|cycle|reset|soft|diag|on)"
+     r"|chassis\s+(?:bootdev|bootparam|policy|restart_cause\s+set)|sel\s+clear|raw|hpm|fru\s+(?:write|edit)|exec|shell"
+     r"|delloem\s+(?:lan\s+set|setled|lcd\s+set|powermonitor\s+clear))\b",
+     "bmc-write", "changes the server's management controller, the way back in to it",
+     'ipmitool lan set 1 ipsrc dhcp'),
+    (r"\b(?:ipmi-(?:chassis-config|config|raw)|bmc-(?:config|device)|ipmipower)\b[^|;&]*\s--?(?:commit|c\b|cold-reset|warm-reset|off|cycle|reset|on)|\bipmi-raw\b",
+     "bmc-write", "changes the server's management controller, the way back in to it",
+     'bmc-config --commit --filename bmc.conf'),
+    (r"\b(?:i?dracadm7?|racadm)\b(?!\s+(?:help|get\w*|hwinventory|swinventory|lclog\s+(?:view|viewconfigresult)"
+     r"|storage\s+get|raid\s+get|nicstatistics|jobqueue\s+view|sensorsettings\s+get|arp|ifconfig|netstat)\b)\s+\S",
+     "bmc-write", "changes the server's management controller, the way back in to it",
+     'racadm set iDRAC.NIC.DHCPEnable 1'),
 )
 
 _OPAQUE_RULES = tuple((re.compile(p, re.IGNORECASE), name, why)

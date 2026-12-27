@@ -99,8 +99,10 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     # `B1012`: what a container never reaches, not what it reaches on Docker
     # Desktop (the schema's comment in `tool_schemas.py` has the measurement).
     "host_shell": "Run a shell command on the HOST machine, outside the Docker container, through the network agent the operator installed there. Use for anything that must act on the real computer itself — its files beyond what is mounted into the container, its processes and services, its own network configuration (addresses, routes, neighbour table) — which `bash` cannot do because it runs inside the container. Connecting to a service over the network, `bash` can often do itself (on Docker Desktop a container reaches the host and the LAN). Requires the host agent to be configured and shell to be enabled.",
-    "computer": "Use the workstation's desktop (an Ubuntu machine with a browser) by looking at its screen and working its mouse and keyboard: take a screenshot, click, double/right/middle click, move, drag, scroll, type text, press keys, wait. Every action returns a screenshot of the result. Use for anything a person does at a computer — clicking through a web page or an app on the workstation, filling a form, changing a setting, checking what something looks like. It also works the person's phone, a real Android device such as a Pixel or a Galaxy (screen: phone): tap, swipe, type, test an app or how a website looks on a phone. Running commands and editing files is quicker with bash, python and the file tools.",
+    "computer": "Use the workstation's desktop (an Ubuntu machine with a browser) by looking at its screen and working its mouse and keyboard: take a screenshot, click, double/right/middle click, move, drag, scroll, type text, press keys, wait. Every action returns a screenshot of the result. Use for anything a person does at a computer — clicking through a web page or an app on the workstation, filling a form, changing a setting, checking what something looks like. It also works the person's phone, a real Android device such as a Pixel or a Galaxy (screen: phone): tap, swipe, type, test an app or how a website looks on a phone. Turns the person's VM (virtual machine) on or off and restarts or reboots it. Running commands and editing files is quicker with bash, python and the file tools.",
     "network": "What network the person's workstation is on, and whether it can reach a host: list its interfaces and the person's declared networks (and their trust), or check one host on one port (connected, refused, or no answer; whether it went through the gateway). For connectivity questions about the person's own networks.",
+    "host": "Ask one of the person's own machines (a host set up in Settings → Host access) a diagnose question: disk and inode use, memory, processes, failed services, one service's status or journal, errors logged since a time back, kernel warnings, listening ports, interfaces, routes, the clock, Docker containers and one container's logs, ZFS pools, a disk's SMART health, a Proxmox cluster. The host answers from a fixed table; nothing on it changes. Or propose a fix: the exact commands and a check, or one of the host's playbooks (named fixes with fixed commands), which the person approves before they run.",
+    "infra": "The person's own map of their infrastructure: machines, what runs inside them and the services on them by address and port, by the names they use, whatever the setup: home lab, office, cloud. List it, show one thing and the way in, check that something is up (its port, its page and its health page), and add or change an entry from what the person tells you about their machines. Work out addresses: split a network into subnets, size subnets for a number of machines, find a free IP address. Ask a thing's web API something, and carry out a change across machines as one plan the person approves: set up and deploy a service, open a firewall port, change a rule, restart, move, with a check after and a way back. Say what zones the person drew on their network (a DMZ, a lab, a guest network), and put them in place: which devices move, what the firewall, VLANs and switch ports need. Look on the console of a switch, router or server. For \"is the media server up\", \"check everything\", \"the database moved to another address\".",
     "telemetry": "How the person's servers and network are doing, from the Prometheus, Grafana, InfluxDB, Graphite, Zabbix, Datadog, Elasticsearch or New Relic an admin linked: every host's health (CPU, memory, disks, load, NIC errors, temperature), devices beyond hosts (switches and routers over SNMP, UPSes, server BMCs over IPMI or Redfish, Proxmox, website and ping probes, containers, Kubernetes, databases, GPUs, SMART disks), what is unusual now, PromQL now or over a window, firing alerts, and scrape targets that are down. Read-only.",
     "connections": "List what this agent may sign in to — the logins in the person's vault granted to it, by name, with their addresses and whether each asks first, and the git hosts they keep a token for — or test that a login's address answers. Never shows a password.",
     "shell_with_login": "Run one shell command with logins from the person's vault in its environment ($LOGIN_USER, $LOGIN_PASSWORD, $LOGIN_OTP, $LOGIN_URL, or $LOGIN_<NAME>_… for several) — the agent names the logins and never sees them; output is scrubbed. For APIs and CLIs that need a sign-in: curl, a service's CLI, a database client.",
@@ -142,7 +144,7 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     # `B1621`.
     "read_chat": "Read one of the user's own past chats through, in order, a page at a time — to summarise or quote a whole conversation.",
     "collab": "Working with other people in Pantheon: the person's groups and their members (make one, add or remove someone, change a role), their notifications and how they hear about them, sharing a document or template with a person or group, what's shared with them, filling a template (an invoice, a letter) into a new document, and their saved signatures.",
-    "board": "The person's Kanban boards in Pantheon (Pantheon Boards, part of Apollo): list boards and cards, read a card, file one, move it, claim it, write its plan and notes, tick its checklist, comment, link cards, propose a lead, or hand a card to an Apollo goal.",
+    "board": "The person's Kanban boards in Pantheon (Pantheon Boards, part of Apollo): list boards and cards, read a card, file one, move it, claim it, write its plan and notes, tick its checklist, comment, link cards, propose a lead, or hand a card to an Apollo goal; plan an epic with its user stories, and keep sprints (agile) or phases (waterfall).",
     "apollo": "Apollo's tasks, notebook and what it knows about the person: make a task led by a roster agent, ask its one question, keep a note or a stated or inferred fact.",
     "fleet": "An Apollo lead's team: find a roster agent that fits, hand it a sub-task or one question, research the web for ideas and outside facts, or put a decision to the person.",
     "ask_user": "Ask the user a multiple-choice question to get a decision or clarification. Use this when the task is genuinely ambiguous and the answer changes what you do next — pick between approaches, confirm an assumption, choose among options — instead of guessing. Provide a clear `question` and 2-6 `options` (each with a short `label`, optional `description`). To gather several answers at once (plan mode, before a plan), pass `questions`: up to 5, each a `question` with optional `options`. Omit `multi`/keep it false unless the question explicitly permits choosing multiple options. Calling this ENDS your turn: the user sees clickable buttons and their choice arrives as your next message. Don't use it for things you can decide from context or sensible defaults, or for irreversible-action confirmation if a dedicated flow exists.",
@@ -306,8 +308,7 @@ WORKFLOW_EVENT_RE = re.compile(
     r"\bwhen(?:ever)?\b[^.?!;\n]{0,80}?\b(?:arrives?|comes? in|lands?|fires?|webhooks?"
     r"|(?:is|are) (?:created|added|updated|uploaded|saved|received|posted|opened)"
     r"|gets? (?:created|added|uploaded))\b",
-    re.I,
-)
+    re.I)
 
 
 def asks_for_a_workflow(text: str) -> bool:
@@ -316,6 +317,75 @@ def asks_for_a_workflow(text: str) -> bool:
     body = str(text or "")
     return bool(WORKFLOW_WORDS_RE.search(body) or WORKFLOW_EVENT_RE.search(body))
 
+
+# `B2905`. A turn about machines and networks, by its own words: the classifier and
+# the keyword selector both ask here. An address or a range; a word that is only ever
+# a network's or a server room's; or a machine spoken of as one's own ("our servers",
+# "which switch"). `server` alone is not one: a model server is Forge's.
+GEAR_WORDS_RE = re.compile(
+    r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\w)|(?<![\w:])(?:[0-9a-f]{1,4}:){2,8}[0-9a-f:]{0,40}/\d{1,3}\b"
+    r"|\b(?:sub-?nets?|vlans?|cidr|dhcp|bgp|ospf|vrrp|lacp|firewalls?|port[- ]forward\w*|switch ?ports?|access points?|uplinks?|routing table"
+    r"|(?:default|static) routes?|mac addresses|ip address(?:es)?|name ?servers?|dns (?:records?|zones?|servers?|names?)|reverse prox(?:y|ies)"
+    r"|hypervisors?|proxmox|vcenter|vsphere|esxi|hyper-v|xcp-ng|truenas|synology|opnsense|pfsense|fortigate|vyos|mikrotik|routeros|unifi|omada"
+    r"|idrac|ilo|ipmi|bmc|redfish|zfs|zpools?|raid|ceph|failed disks?|hot spares?|patch panel|pdus?|server room|data ?cent(?:er|re)s?|racks?)\b", re.I)
+OWN_GEAR_RE = re.compile(
+    r"\b(?:my|our|the|which|what|all|both|every|each|any|these|those) (?:\w+ )?(?:servers?|hosts?|machines?|containers?|vms?|virtual machines?|nodes?|"
+    r"switch(?:es)?|routers?|gateways?|ups(?:es)?|backups?|certificates?|certs?)\b",
+    re.I)
+#: What makes `server`, `running` and `start` Forge's words beside a network's.
+MODEL_WORDS_RE = re.compile(r"\b(?:cookbook|forge|vllm|sglang|mlx|llama\S*|ollama|lm studio|models?|qwen\S*|gemma\S*|mistral\S*|minimax\S*|gpu box|presets?|"
+                            r"hugging ?face|gguf|quant\w*)\b", re.I)
+
+
+def asks_about_gear(text: str) -> bool:
+    """`B2905`. True when the request is about machines or networks."""
+    return bool(GEAR_WORDS_RE.search(str(text or "")) or OWN_GEAR_RE.search(str(text or "")))
+
+
+
+# ── Performance (the owner, 2026-12-23: "Performance is horrible") ─────────
+#
+# Both selectors below ran one `re.search` per word with the pattern built on
+# the spot: 638 keyword hints and every tool name, on every turn. Python's
+# `re` cache holds 512 patterns, so the hints alone evicted each other and
+# every turn compiled all of them again, and pushed the agent loop's own
+# patterns out of the cache with them. Measured on the turn path
+# (`py-spy`, 2026-12-23), the two loops were ~60% of tool selection, about
+# 190 ms of a turn's 680 ms preparation. The answers are the same:
+#
+#   * a keyword group matches when any one word in it does, so one
+#     alternation of the escaped words, `\b(?:w1|w2|…)\b`, compiled once per
+#     group, answers exactly what `any(re.search(\bw\b))` did (an
+#     alternation backtracks to the next word when a boundary fails);
+#   * a mention is the token with no `[a-z0-9_]` on either side, which a
+#     `str.find` scan checks without a pattern at all.
+_KEYWORD_GROUP_RES: Dict[FrozenSet[str], "re.Pattern[str]"] = {}
+
+
+def _keyword_group_re(keywords) -> "re.Pattern[str]":
+    key = frozenset(keywords)
+    pat = _KEYWORD_GROUP_RES.get(key)
+    if pat is None:
+        pat = re.compile(r"\b(?:" + "|".join(re.escape(kw) for kw in sorted(key)) + r")\b")
+        _KEYWORD_GROUP_RES[key] = pat
+    return pat
+
+
+def _is_word_char(ch: str) -> bool:
+    return ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "_"
+
+
+def _mentions_word(text: str, token: str) -> bool:
+    """`(?<![a-z0-9_])token(?![a-z0-9_])` in *text*, without compiling it."""
+    start = text.find(token)
+    n = len(token)
+    while start != -1:
+        before = text[start - 1] if start else ""
+        after = text[start + n] if start + n < len(text) else ""
+        if not (before and _is_word_char(before)) and not (after and _is_word_char(after)):
+            return True
+        start = text.find(token, start + 1)
+    return False
 
 class ToolIndex:
     """ChromaDB-backed tool index for RAG-based tool selection."""
@@ -774,7 +844,10 @@ class ToolIndex:
         # "screen" or "ubuntu", which a document or a shell request says just as
         # often; the tool is hidden anyway unless the workstation would answer.
         frozenset({"workstation", "the desktop", "on the desktop", "computer use",
-                   "use the computer", "on the screen", "take a screenshot", "gui"}):
+                   "use the computer", "on the screen", "take a screenshot", "gui",
+                   # `B2760`: what the person calls it.
+                   "the vm", "your vm", "my vm", "virtual machine", "reboot", "power cycle",
+                   "power on", "power off", "turn on the vm"}):
             {"computer"},
         # `P25-05`. The agent browser.
         frozenset({"browser", "website", "web page", "log in to", "fill in the form",
@@ -806,6 +879,19 @@ class ToolIndex:
                    "datadog", "new relic", "newrelic", "nrql", "metricbeat", "elasticsearch",
                    "opensearch", "es|ql"}):
             {"telemetry"},
+        # `B2722`. The person's own machines and services, by name.
+        frozenset({"infrastructure", "homelab", "home lab", "my rack", "network map", "my services",
+                   "is it up", "still up", "is up", "is running", "add it to the map",
+                   "runs on port", "on port", "self-hosted", "selfhosted", "my machines",
+                   # `B2727`: the changes.
+                   "firewall", "firewall rule", "open a port", "open port", "port forward", "deploy", "spin up",
+                   "set up a server", "provision", "roll out"}):
+            {"infra"},
+        # `B2660`. Asking a host itself why.
+        frozenset({"my host", "the host", "on the server", "journal", "journalctl", "systemctl",
+                   "service status", "failed services", "why is it down", "diagnose", "logs on",
+                   "container logs", "disk full", "smart", "zpool", "dmesg", "proxmox node"}):
+            {"host"},
         # `B2572`. Groups, notifications, shares, templates and signatures.
         frozenset({"group", "groups", "my group", "team members", "add to the group",
                    "who's in", "notification", "notifications", "share with", "shared with me",
@@ -815,7 +901,8 @@ class ToolIndex:
         # `B2465`. Pantheon Boards.
         frozenset({"board", "boards", "kanban", "the board", "card", "cards", "backlog", "sprint",
                    "ticket", "tickets", "in progress", "move the card", "file a card", "triage",
-                   "inbox card", "wip"}):
+                   "inbox card", "wip", "sprints", "epic", "epics", "user story", "user stories",
+                   "agile", "scrum", "waterfall", "story points", "velocity"}):
             {"board"},
         # `code-ide` P20. The Code page: projects, review, problems, tests.
         frozenset({"code page", "ide", "the ide", "open the project", "open project", "my projects",
@@ -955,7 +1042,7 @@ class ToolIndex:
         # "unreadable"). Same word-boundary matching used in topic_analyzer.
         ql = query.lower()
         for keywords, tools in ToolIndex._KEYWORD_HINTS.items():
-            if any(re.search(rf"\b{re.escape(kw)}\b", ql) for kw in keywords):
+            if _keyword_group_re(keywords).search(ql):
                 base.update(tools)
         # Structural scheduling-intent detection — typo-resilient (the literal
         # keyword "every day" misses "every dya"). Catches "every <cadence>",
@@ -972,6 +1059,9 @@ class ToolIndex:
             # `B1878`: and the one that reads, tests and explains the
             # workflows that exist — offered on such a turn only.
             base.add("manage_workflows")
+        # `B2905`: machines and networks, by their own words.
+        if asks_about_gear(ql):
+            base.update({"infra", "host"})
         # `B503`: a session verb and a session noun with words between them.
         if ToolIndex._SESSION_NOUN_RE.search(ql):
             base.update(ToolIndex._SESSION_TOOLS)
@@ -1190,7 +1280,7 @@ def names_the_request_pins(
         token = str(token or "").strip().lower()
         if len(token) < 2:
             return False
-        return re.search(rf"(?<![a-z0-9_]){re.escape(token)}(?![a-z0-9_])", low) is not None
+        return _mentions_word(low, token)
 
     for name in candidates or ():
         name = str(name or "")

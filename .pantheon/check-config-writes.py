@@ -95,6 +95,9 @@ STORES: dict[tuple[str, str], tuple[str, str]] = {
                  "switched off; `_load` answers a damaged file with an empty store "
                  "so injection keeps working, and that empty store must never be "
                  "saved over it"),
+    ("src/named_stores.py", "store.path"): (
+        GUARDED, "service connections, push devices, skill groups and sent servers, with one "
+                 "person's rows moved or removed when their account is renamed or deleted"),
     ("src/mail_tls.py", "pins_path"): (
         GUARDED, "`B2096`. The mail server certificates each member's accounts trust, "
                  "and the only record of what a private mail server looked like: an "
@@ -109,6 +112,18 @@ STORES: dict[tuple[str, str], tuple[str, str]] = {
         STRICT_READ, "rename migration: the read is unguarded, so a bad file skips the write"),
     ("routes/auth_routes.py", "str(usage_path)"): (
         STRICT_READ, "rename migration: same shape"),
+    # Everybody's memories, one file. `save` puts a caller's change onto what
+    # the file holds, and that read raises `MemoryStoreUnreadable`.
+    ("src/memory.py", "self.memory_file"): (
+        STRICT_READ, "`load_all_for_update` raises on a file it can't read, and `save` reads again"),
+    ("core/database.py", "mem_path"): (
+        STRICT_READ, "the boot migration that gives old memories an owner: `json.load` raises first"),
+    ("routes/admin_wipe/admin_wipe_routes.py", "p"): (
+        REBUILDABLE, "an admin emptying every memory on purpose"),
+    ("src/personal_docs.py", "path"): (
+        GUARDED, "the folders each person had indexed; `_keep` puts one manager's view onto the file"),
+    ("routes/research/research_routes.py", "str(path)"): (
+        STRICT_READ, "a research report, archived or restored: `json.loads` raises first"),
     # `B2450`: erasing a removed person's rows. Each write follows a read that
     # raises on a damaged file, and the except around it skips the write, so a
     # file that could not be read is left exactly as it was.

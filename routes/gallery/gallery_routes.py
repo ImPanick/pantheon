@@ -8,6 +8,7 @@ import hashlib
 import io
 import logging
 import re
+import threading
 import uuid
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -43,6 +44,10 @@ _GROUNDING_STATE: Dict[str, Any] = {}
 _SEARCH_MAX_WORDS = 16
 
 
+# A small file can hold some 700 MB of pixels, so two are opened at a time.
+_opening_pictures = threading.BoundedSemaphore(2)
+
+
 def _b64_to_pil_image(image_b64: str, *, mode: str = "RGBA"):
     if not image_b64:
         raise HTTPException(400, "Missing image")
@@ -55,11 +60,22 @@ def _b64_to_pil_image(image_b64: str, *, mode: str = "RGBA"):
         from PIL import Image
 
         raw = base64.b64decode(image_b64)
-        return Image.open(io.BytesIO(raw)).convert(mode)
+        with _opening_pictures:
+            return Image.open(io.BytesIO(raw)).convert(mode)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(400, "Invalid image") from exc
+
+
+async def _work_on_pictures(work):
+    """`work()` on whole pictures (a filter, a cut, a save) takes seconds:
+    in a worker thread, and as few at a time as pictures are opened. `work` opens
+    none through `_b64_to_pil_image`, which waits for a turn of its own."""
+    def held():
+        with _opening_pictures:
+            return work()
+    return await asyncio.to_thread(held)
 
 
 async def _json_object(request: Request) -> dict:
@@ -601,7 +617,7 @@ def setup_gallery_routes() -> APIRouter:
 
                 # PIL rotates counter-clockwise; the API takes "clockwise"
                 # convention so we negate to match user expectation.
-                with Image.open(img_path) as pil:
+                with _opening_pictures, Image.open(img_path) as pil:
                     rotated = pil.rotate(-angle, expand=True)
                     # Recompute hash so dedupe stays accurate.
                     buf = BytesIO()
@@ -1333,7 +1349,7 @@ def setup_gallery_routes() -> APIRouter:
             except ImportError:
                 raise HTTPException(500, "Pillow not installed on server")
 
-            try:
+            def _prepare():
                 img_bytes = base64.b64decode(body["image"])
                 mask_bytes = base64.b64decode(body["mask"])
                 source_png = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
@@ -1348,10 +1364,12 @@ def setup_gallery_routes() -> APIRouter:
 
                 src_buf = io.BytesIO()
                 source_png.save(src_buf, format="PNG")
-                src_buf.seek(0)
                 mask_buf = io.BytesIO()
                 oa_mask.save(mask_buf, format="PNG")
-                mask_buf.seek(0)
+                return source_png, mask_png, src_buf.getvalue(), mask_buf.getvalue()
+
+            try:
+                source_png, mask_png, source_file, mask_file = await _work_on_pictures(_prepare)
             except HTTPException:
                 raise
             except Exception:
@@ -1370,8 +1388,8 @@ def setup_gallery_routes() -> APIRouter:
                 size = "1024x1024"
 
             files = {
-                "image": ("source.png", src_buf.getvalue(), "image/png"),
-                "mask": ("mask.png", mask_buf.getvalue(), "image/png"),
+                "image": ("source.png", source_file, "image/png"),
+                "mask": ("mask.png", mask_file, "image/png"),
             }
             # Honor explicit model selection from the editor; fall back to gpt-image-1.
             # dall-e-3 has no edit endpoint — refuse it loudly so the user picks again.
@@ -1410,7 +1428,7 @@ def setup_gallery_routes() -> APIRouter:
                     # slightly different. Composite the model output onto
                     # the ORIGINAL source using the user's mask, so only
                     # the masked region actually changes.
-                    try:
+                    def _compose():
                         generated = Image.open(io.BytesIO(base64.b64decode(raw_b64))).convert("RGBA")
                         # Match the generated image to the source dims.
                         if generated.size != source_png.size:
@@ -1422,7 +1440,10 @@ def setup_gallery_routes() -> APIRouter:
                         blended = Image.composite(generated, source_png, mask_png)
                         out_buf = io.BytesIO()
                         blended.save(out_buf, format="PNG")
-                        return {"image": base64.b64encode(out_buf.getvalue()).decode()}
+                        return base64.b64encode(out_buf.getvalue()).decode()
+
+                    try:
+                        return {"image": await _work_on_pictures(_compose)}
                     except Exception as comp_err:
                         # If compositing fails for any reason, fall back
                         # to the raw OpenAI output rather than blocking.
@@ -1447,25 +1468,29 @@ def setup_gallery_routes() -> APIRouter:
                     import base64, io
                     from PIL import Image
 
-                    img_bytes = base64.b64decode(body["image"])
-                    mask_bytes = base64.b64decode(body["mask"])
-                    # Normalize both inputs to PNG bytes. Local MLX and
-                    # Diffusers wrappers expect white mask pixels to mean
-                    # "edit this region", which matches the editor's mask.
-                    source_png = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
-                    mask_png = Image.open(io.BytesIO(mask_bytes)).convert("L")
-                    src_buf = io.BytesIO()
-                    source_png.save(src_buf, format="PNG")
-                    mask_buf = io.BytesIO()
-                    mask_png.save(mask_buf, format="PNG")
+                    def _normalize():
+                        img_bytes = base64.b64decode(body["image"])
+                        mask_bytes = base64.b64decode(body["mask"])
+                        # Normalize both inputs to PNG bytes. Local MLX and
+                        # Diffusers wrappers expect white mask pixels to mean
+                        # "edit this region", which matches the editor's mask.
+                        source_png = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
+                        mask_png = Image.open(io.BytesIO(mask_bytes)).convert("L")
+                        src_buf = io.BytesIO()
+                        source_png.save(src_buf, format="PNG")
+                        mask_buf = io.BytesIO()
+                        mask_png.save(mask_buf, format="PNG")
+                        return source_png.size, src_buf.getvalue(), mask_buf.getvalue()
+
+                    (width, height), source_file, mask_file = await _work_on_pictures(_normalize)
                     files = {
-                        "image": ("source.png", src_buf.getvalue(), "image/png"),
-                        "mask": ("mask.png", mask_buf.getvalue(), "image/png"),
+                        "image": ("source.png", source_file, "image/png"),
+                        "mask": ("mask.png", mask_file, "image/png"),
                     }
                     data = {
                         "model": chosen_model or body.get("model") or "",
                         "prompt": body.get("prompt", ""),
-                        "size": f"{int(body.get('width') or source_png.width)}x{int(body.get('height') or source_png.height)}",
+                        "size": f"{int(body.get('width') or width)}x{int(body.get('height') or height)}",
                         "n": "1",
                     }
                     r = await client.post(_join_checked_gallery_endpoint(base, "/images/edits"), data=data, files=files)
@@ -1753,17 +1778,15 @@ def setup_gallery_routes() -> APIRouter:
             percent = 100
 
         from PIL import ImageFilter
-        import base64, io
 
         # `B2008`: no picture, or one that cannot be read, is a 400.
-        img = _b64_to_pil_image(image_b64, mode="RGB")
+        img = await asyncio.to_thread(_b64_to_pil_image, image_b64, mode="RGB")
 
-        # Unsharp mask: radius=2, percent=amount*200, threshold=3
-        sharpened = img.filter(ImageFilter.UnsharpMask(radius=2, percent=percent, threshold=3))
-
-        buf = io.BytesIO()
-        sharpened.save(buf, format="PNG")
-        return {"image": base64.b64encode(buf.getvalue()).decode()}
+        def _sharpen():
+            # Unsharp mask: radius=2, percent=amount*200, threshold=3
+            return _pil_image_to_b64(
+                img.filter(ImageFilter.UnsharpMask(radius=2, percent=percent, threshold=3)))
+        return {"image": await _work_on_pictures(_sharpen)}
 
     # ---- POST /api/image/denoise ----
     # AI denoise via Real-ESRGAN with the realesr-general-x4v3 weights at
@@ -1789,13 +1812,13 @@ def setup_gallery_routes() -> APIRouter:
             raise HTTPException(500, "Server missing a required dependency")
         # Decode source image (RGB; Real-ESRGAN doesn't preserve alpha).
         # `B2008`: one that cannot be read is a 400, not a 500.
-        src = _b64_to_pil_image(image_b64, mode="RGB")
-        try:
-            patch_realesrgan_torchvision_compat()
-            from realesrgan import RealESRGANer
-        except ImportError:
-            return {"error": "realesrgan not installed. Install it from Forge → Dependencies (search 'realesrgan')."}
+        src = await asyncio.to_thread(_b64_to_pil_image, image_b64, mode="RGB")
         def _denoise():
+            try:
+                patch_realesrgan_torchvision_compat()
+                from realesrgan import RealESRGANer
+            except ImportError:
+                return {"error": "realesrgan not installed. Install it from Forge → Dependencies (search 'realesrgan')."}
             # General-purpose lightweight model with denoise control.
             from realesrgan.archs.srvgg_arch import SRVGGNetCompact
             model = SRVGGNetCompact(num_in_ch=3, num_out_ch=3, num_feat=64,
@@ -1843,14 +1866,14 @@ def setup_gallery_routes() -> APIRouter:
             import numpy as np
         except ImportError:
             raise HTTPException(500, "Server missing a required dependency")
-        src = _b64_to_pil_image(image_b64, mode="RGB")   # `B2008`: a 400, not a 500
-        try:
-            patch_realesrgan_torchvision_compat()
-            from basicsr.archs.rrdbnet_arch import RRDBNet
-            from realesrgan import RealESRGANer
-        except ImportError:
-            return {"error": "realesrgan not installed. Install it from Forge → Dependencies (search 'realesrgan')."}
+        src = await asyncio.to_thread(_b64_to_pil_image, image_b64, mode="RGB")   # `B2008`: a 400, not a 500
         def _upscale():
+            try:
+                patch_realesrgan_torchvision_compat()
+                from basicsr.archs.rrdbnet_arch import RRDBNet
+                from realesrgan import RealESRGANer
+            except ImportError:
+                return {"error": "realesrgan not installed. Install it from Forge → Dependencies (search 'realesrgan')."}
             model = RRDBNet(num_in_ch=3, num_out_ch=3, num_feat=64,
                             num_block=23, num_grow_ch=32, scale=4)
             upsampler = RealESRGANer(
@@ -2032,42 +2055,46 @@ def setup_gallery_routes() -> APIRouter:
         import base64, io
 
         # `B2008`: no picture, or one that cannot be read, is a 400.
-        img = _b64_to_pil_image(image_b64)
+        img = await asyncio.to_thread(_b64_to_pil_image, image_b64)
         W, H = img.size
 
-        hint = None
-        bbox = None
-        if hint_b64:
-            try:
-                hint_bytes = base64.b64decode(hint_b64)
-                hint = Image.open(io.BytesIO(hint_bytes)).convert("L")
-                # Resize the hint to match if dimensions disagree
-                if hint.size != img.size:
-                    hint = hint.resize(img.size, Image.NEAREST)
-                # Bounding box of any non-zero pixel (with 8 px padding)
-                bbox = hint.getbbox()
-                if bbox:
-                    pad = 8
-                    bbox = (
-                        max(0, bbox[0] - pad), max(0, bbox[1] - pad),
-                        min(W, bbox[2] + pad), min(H, bbox[3] + pad),
-                    )
-            except Exception:
-                hint = None
-                bbox = None
+        def _region():
+            hint = None
+            bbox = None
+            if hint_b64:
+                try:
+                    hint_bytes = base64.b64decode(hint_b64)
+                    hint = Image.open(io.BytesIO(hint_bytes)).convert("L")
+                    # Resize the hint to match if dimensions disagree
+                    if hint.size != img.size:
+                        hint = hint.resize(img.size, Image.NEAREST)
+                    # Bounding box of any non-zero pixel (with 8 px padding)
+                    bbox = hint.getbbox()
+                    if bbox:
+                        pad = 8
+                        bbox = (
+                            max(0, bbox[0] - pad), max(0, bbox[1] - pad),
+                            min(W, bbox[2] + pad), min(H, bbox[3] + pad),
+                        )
+                except Exception:
+                    hint = None
+                    bbox = None
 
-        # Crop to the bbox if a hint was supplied so rembg sees just the
-        # user's region of interest. Otherwise process the whole image.
-        if bbox:
-            crop = img.crop(bbox)
-        else:
-            crop = img
+            # Crop to the bbox if a hint was supplied so rembg sees just the
+            # user's region of interest. Otherwise process the whole image.
+            if bbox:
+                return hint, bbox, img.crop(bbox)
+            return hint, bbox, img
+        hint, bbox, crop = await _work_on_pictures(_region)
+
+        def _cut():
+            from rembg import remove
+            return remove(crop)
 
         try:
-            from rembg import remove
             # `B1815`: in a worker thread, so a cut-out does not freeze every
             # other request while rembg loads its model and runs.
-            cut = await asyncio.to_thread(remove, crop)
+            cut = await asyncio.to_thread(_cut)
         except ImportError:
             # There used to be a fallback here: `transformers.pipeline(...,
             # model="briaai/RMBG-1.4", trust_remote_code=True)`. Removed
@@ -2094,29 +2121,30 @@ def setup_gallery_routes() -> APIRouter:
                          "download and run a model's code on its own.",
             }
 
-        # Compose the cropped result back into a full-size transparent canvas.
-        if bbox:
-            result = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-            result.paste(cut, (bbox[0], bbox[1]), cut)
-        else:
-            result = cut.convert("RGBA")
+        def _compose():
+            # Compose the cropped result back into a full-size transparent canvas.
+            if bbox:
+                result = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                result.paste(cut, (bbox[0], bbox[1]), cut)
+            else:
+                result = cut.convert("RGBA")
 
-        # Final alpha = result.alpha * hint (normalised). Anything outside
-        # the user's hint is forced transparent.
-        if hint is not None:
-            r, g, b, a = result.split()
-            # Multiply alphas — use ImageChops to stay in PIL-pure code.
-            from PIL import ImageChops
-            a = ImageChops.multiply(a, hint)
-            result = Image.merge("RGBA", (r, g, b, a))
+            # Final alpha = result.alpha * hint (normalised). Anything outside
+            # the user's hint is forced transparent.
+            if hint is not None:
+                r, g, b, a = result.split()
+                # Multiply alphas — use ImageChops to stay in PIL-pure code.
+                from PIL import ImageChops
+                a = ImageChops.multiply(a, hint)
+                result = Image.merge("RGBA", (r, g, b, a))
 
-        # Edge cleanup (feather / grow) moved to the client so the user
-        # can re-tune live without re-running the model. Server returns
-        # the pristine cutout.
+            # Edge cleanup (feather / grow) moved to the client so the user
+            # can re-tune live without re-running the model. Server returns
+            # the pristine cutout.
 
-        buf = io.BytesIO()
-        result.save(buf, format="PNG")
-        return {"image": base64.b64encode(buf.getvalue()).decode()}
+            return _pil_image_to_b64(result)
+
+        return {"image": await _work_on_pictures(_compose)}
 
     # ---- POST /api/image/enhance-face ----
     @router.post("/api/image/enhance-face")
@@ -2130,14 +2158,14 @@ def setup_gallery_routes() -> APIRouter:
 
         import base64, io, tempfile, os
         from PIL import Image, ImageFilter, ImageEnhance
-        import numpy as np
 
-        img = _b64_to_pil_image(image_b64, mode="RGB")   # `B2008`: a 400, not a 500
+        img = await asyncio.to_thread(_b64_to_pil_image, image_b64, mode="RGB")   # `B2008`: a 400, not a 500
 
         # Try GFPGAN first (AI face restoration)
         def _restore():
             from gfpgan import GFPGANer
             import cv2
+            import numpy as np
 
             model_path = os.path.join(tempfile.gettempdir(), "gfpgan_models")
             os.makedirs(model_path, exist_ok=True)
@@ -2167,6 +2195,15 @@ def setup_gallery_routes() -> APIRouter:
             result_img.save(buf, format="PNG")
             return {"image": base64.b64encode(buf.getvalue()).decode()}
 
+        def _enhance():
+            # Multi-step enhancement: denoise → sharpen → contrast → color boost
+            enhanced = img.filter(ImageFilter.MedianFilter(size=3))  # light denoise
+            enhanced = enhanced.filter(ImageFilter.UnsharpMask(radius=2, percent=150, threshold=3))  # sharpen
+            enhanced = ImageEnhance.Contrast(enhanced).enhance(1.15)  # slight contrast boost
+            enhanced = ImageEnhance.Color(enhanced).enhance(1.1)  # subtle color boost
+            enhanced = ImageEnhance.Brightness(enhanced).enhance(1.05)  # slight brightness lift
+            return _pil_image_to_b64(enhanced)
+
         try:
             # `B1815`: in a worker thread, as denoise above. A missing gfpgan
             # or cv2 still raises ImportError here, for the PIL fallback.
@@ -2174,16 +2211,7 @@ def setup_gallery_routes() -> APIRouter:
         except ImportError:
             # GFPGAN not available — use PIL-based enhancement (no AI, but works everywhere)
             logger.info("GFPGAN not available — using PIL enhancement fallback")
-            # Multi-step enhancement: denoise → sharpen → contrast → color boost
-            enhanced = img.filter(ImageFilter.MedianFilter(size=3))  # light denoise
-            enhanced = enhanced.filter(ImageFilter.UnsharpMask(radius=2, percent=150, threshold=3))  # sharpen
-            enhanced = ImageEnhance.Contrast(enhanced).enhance(1.15)  # slight contrast boost
-            enhanced = ImageEnhance.Color(enhanced).enhance(1.1)  # subtle color boost
-            enhanced = ImageEnhance.Brightness(enhanced).enhance(1.05)  # slight brightness lift
-
-            buf = io.BytesIO()
-            enhanced.save(buf, format="PNG")
-            return {"image": base64.b64encode(buf.getvalue()).decode(), "method": "pil"}
+            return {"image": await _work_on_pictures(_enhance), "method": "pil"}
         except Exception:
             logger.exception("enhance_face: failed")
             raise HTTPException(500, "Face enhancement failed")

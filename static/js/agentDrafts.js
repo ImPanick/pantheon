@@ -151,6 +151,18 @@ function _row(draft) {
   if (draft.bcc) to.classList.add('agent-draft-has-bcc');
   wrap.appendChild(to);
 
+  // The time it was written for, on the person's clock. Stored as UTC with no
+  // suffix (`src/mail_schedule.py`).
+  const at = draft.send_at ? new Date(`${draft.send_at}Z`) : null;
+  const later = !!at && at.getTime() > Date.now();
+  if (at) {
+    const when = document.createElement('div');
+    when.className = 'agent-draft-to';
+    const clock = at.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    when.textContent = later ? `Goes ${clock}, once approved` : `Was for ${clock}, so it goes when approved`;
+    wrap.appendChild(when);
+  }
+
   const body = document.createElement('div');
   body.className = 'agent-draft-body';
   const full = String(draft.body || '');
@@ -191,7 +203,7 @@ function _row(draft) {
   const approve = document.createElement('button');
   approve.type = 'button';
   approve.className = 'agent-draft-approve';
-  approve.textContent = 'Approve & send';
+  approve.textContent = later ? 'Approve & schedule' : 'Approve & send';
   approve.disabled = _busy.has(draft.id);
   approve.addEventListener('click', () => _act(draft.id, 'approve'));
   actions.appendChild(approve);

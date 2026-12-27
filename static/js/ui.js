@@ -1018,9 +1018,14 @@ export function isTouchInsideModal() {
 function _initScrollDismiss(retried = false) {
   const chatHistory = document.getElementById('chat-history');
   if (chatHistory) {
+    // Performance (2026-12-23): `.ctx-popup` is always a child of `<body>`
+    // (`chatRenderer.js`), so the body's children are searched, not the
+    // page, on each of the scrolls a streaming reply makes every frame.
     chatHistory.addEventListener('scroll', () => {
       chatHistory.querySelectorAll('.dropdown.show').forEach(d => d.classList.remove('show'));
-      document.querySelectorAll('.ctx-popup').forEach(dismissOrRemove);
+      for (const child of [...document.body.children]) {
+        if (child.classList.contains('ctx-popup')) dismissOrRemove(child);
+      }
     }, { passive: true });
   } else if (!retried) {
     setTimeout(() => _initScrollDismiss(true), 500);

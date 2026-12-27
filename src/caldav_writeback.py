@@ -205,7 +205,17 @@ def _writeback_blocking(local_cal_id, ev, delete, url, username, password,
         client.close()
 
 
-def _persist_writeback_result(owner: str, calendar_id: str, uid: str, result: dict, *, delete: bool) -> None:
+def _still_what_was_pushed(event, pushed: dict | None) -> bool:
+    """Whether the event reads as it did when it was pushed. One edited while
+    the push was on its way has still to be pushed."""
+    if not isinstance(pushed, dict):
+        return True
+    from src.caldav_sync import _event_payload
+    return all(pushed[k] == now for k, now in _event_payload(event).items() if k in pushed)
+
+
+def _persist_writeback_result(owner: str, calendar_id: str, uid: str, result: dict, *, delete: bool,
+                              pushed: dict | None = None) -> None:
     from core.database import CalendarCal, CalendarDeletedEvent, CalendarEvent, SessionLocal
 
     if not uid or not isinstance(result, dict):
@@ -244,7 +254,8 @@ def _persist_writeback_result(owner: str, calendar_id: str, uid: str, result: di
                 event.remote_href = result.get("remote_href")
             if result.get("remote_etag"):
                 event.remote_etag = result.get("remote_etag")
-            event.caldav_sync_pending = None
+            if _still_what_was_pushed(event, pushed):
+                event.caldav_sync_pending = None
         db.commit()
     except Exception:
         db.rollback()
@@ -312,15 +323,18 @@ async def writeback_event(owner: str, calendar_source: str, calendar_id: str,
     if calendar_source != "caldav":
         return {"skipped": "not a caldav calendar"}
     try:
-        target = await asyncio.to_thread(_writeback_account, owner, calendar_id)
+        from src.caldav_sync import asking_for
+        with asking_for(owner):   # `to_thread` carries it into the worker
+            target = await asyncio.to_thread(_writeback_account, owner, calendar_id)
         if isinstance(target, dict):
             return target
         url, user, pw, acc_id = target
-        result = await asyncio.to_thread(
-            _writeback_blocking, calendar_id, ev, delete, url, user, pw, owner, acc_id
-        )
+        with asking_for(owner):
+            result = await asyncio.to_thread(
+                _writeback_blocking, calendar_id, ev, delete, url, user, pw, owner, acc_id
+            )
         await asyncio.to_thread(_persist_writeback_result, owner, calendar_id,
-                                (ev or {}).get("uid", ""), result, delete=delete)
+                                (ev or {}).get("uid", ""), result, delete=delete, pushed=ev)
         if not result.get("ok"):
             logger.warning("CalDAV write-back did not apply: %s", result.get("error") or result)
         return result

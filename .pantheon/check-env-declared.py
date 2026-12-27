@@ -159,8 +159,12 @@ NOT_OURS = {
     # The operating system and the shell.
     "PATH": "the OS search path",
     "PYTHONPATH": "CPython's module search path",
+    "OPENSSL_CONF": "OpenSSL's configuration file; the runner listener and the runner set it for their own process (B2666)",
     "TMPDIR": "the POSIX temp directory",
     "APPDATA": "Windows roaming application data",
+    # `B2660`. OpenSSH sets it for a forced command; `netagent/diag.py` reads
+    # the diagnose question from it.
+    "SSH_ORIGINAL_COMMAND": "OpenSSH's forced-command line (sshd)",
     "LOCALAPPDATA": "Windows local application data",
     "ComSpec": "the Windows command interpreter",
     "TERM": "the terminal type, for colour detection",

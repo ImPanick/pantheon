@@ -167,7 +167,7 @@ def test_each_action_reaches_the_persons_display_and_shows_the_screen_after_it(
 
 def test_a_screenshot_is_the_screen_as_it_is_and_touches_nothing(station):
     desc, result = call({"action": "screenshot"})
-    assert result["exit_code"] == 0 and desc == "computer: screenshot"
+    assert result["exit_code"] == 0 and desc == "computer: screenshot", result
     assert digest_of(result) == screen_digest(station)
     assert station.screen(account_for(PERMITTED)).actions == []
     assert f"{P.SCREEN_WIDTH}×{P.SCREEN_HEIGHT}" in result["output"]

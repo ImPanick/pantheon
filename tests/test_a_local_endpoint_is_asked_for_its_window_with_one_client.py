@@ -85,7 +85,10 @@ def clients_built(monkeypatch):
     return built
 
 
-def test_repeated_window_lookups_to_one_local_endpoint_reuse_one_client(local_server, clients_built):
+def test_repeated_window_lookups_to_one_local_endpoint_reuse_one_client(local_server, clients_built, monkeypatch):
+    # Each lookup asks the server again here, so the client is what is reused:
+    # the few seconds a local window is kept for (2026-12-23) are turned off.
+    monkeypatch.setattr(model_context, "LOCAL_CONTEXT_FRESH_S", 0.0)
     endpoint = f"{local_server}/v1/chat/completions"
     assert model_context.is_local_endpoint(endpoint), "premise: a local endpoint, never cached"
     for _ in range(5):

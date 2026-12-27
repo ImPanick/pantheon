@@ -193,6 +193,9 @@ def hand_off(db, owner: str, parent, *, from_agent: str, to_agent: Any, brief: A
     brief = _clip(brief, T.BRIEF_MAX)
     if not brief:
         raise ApolloRefused("A hand-off needs a brief: what to do and what to bring back.")
+    from src import vm_request
+    if vm_request.brief_asks(parent.title, parent.brief):   # `B2761`: the ask goes with the work
+        brief = vm_request.with_line(_clip(brief, T.BRIEF_MAX - len(vm_request.BRIEF_LINE) - 2))
     review_by = (str(review_by).strip() or None) if review_by else None
     if review_by and review_by != PERSON:
         if review_by == to_agent:

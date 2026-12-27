@@ -52,13 +52,38 @@ def test_the_changelog_names_at_least_one_release():
     )
 
 
+def _version_problem(newest: str, app: str, unreleased: str):
+    """None when the changelog and the app agree on a version, else why not.
+
+    `B2750`: they agree in two ways. On a release commit the newest dated
+    heading is the version. After it, the app carries the next one, because a
+    commit past a release that still says the release's version names images
+    that are not its code; then `[Unreleased]` has to say which it becomes."""
+    if newest == app:
+        return None
+    if tuple(map(int, app.split("."))) < tuple(map(int, newest.split("."))):
+        return f"the app reports {app}, older than the released {newest}"
+    if f"This becomes `{app}`" not in unreleased:
+        return (f"the newest release is {newest}, the app reports {app}, and "
+                f"`[Unreleased]` does not say it becomes {app}")
+    return None
+
+
+def _unreleased() -> str:
+    m = UNRELEASED.search(CHANGELOG)
+    return CHANGELOG[m.end():_releases()[0][2]] if m else ""
+
+
 def test_the_newest_release_heading_is_the_version_the_app_reports():
-    version, _date, _at = _releases()[0]
-    assert version == _app_version(), (
-        f"CHANGELOG.md's newest release is {version} and the app reports "
-        f"{_app_version()}. Cutting a release moves both, or the tag matches "
-        f"neither."
-    )
+    assert _version_problem(_releases()[0][0], _app_version(), _unreleased()) is None
+
+
+def test_a_version_the_changelog_does_not_know_is_refused():
+    said = "This becomes `0.3.0`, which is not released yet."
+    assert _version_problem("0.2.0", "0.3.0", said) is None
+    assert "does not say" in _version_problem("0.2.0", "0.3.0", "nothing")
+    assert "does not say" in _version_problem("0.2.0", "0.4.0", said)
+    assert "older" in _version_problem("0.3.0", "0.2.0", said)
 
 
 def test_an_unreleased_section_exists_and_sits_above_the_newest_release():

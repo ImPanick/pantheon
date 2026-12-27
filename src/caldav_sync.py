@@ -24,6 +24,8 @@ Design notes:
 """
 
 import asyncio
+import contextlib
+import contextvars
 import hashlib
 import ipaddress
 import json
@@ -34,6 +36,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlparse, urlunparse
 from src.local_hosts import NEVER_FETCHED_NAMES
+from src.outbound_fetch import CLOUD_METADATA_NETWORKS
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
 
 logger = logging.getLogger(__name__)
@@ -52,9 +55,42 @@ def _private_caldav_allowed() -> bool:
     return os.environ.get("PANTHEON_ALLOW_PRIVATE_CALDAV", "0").lower() in {"1", "true", "yes"}
 
 
+# Who a calendar's server is contacted for, set around the check and the
+# connect (`asking_for`), as `outbound_fetch.lan_reach_for` is for a fetch.
+# None is nobody named, and reaches the least; "" is an install with no accounts.
+_ASKED_FOR: "contextvars.ContextVar[str | None]" = contextvars.ContextVar("pantheon_caldav_owner", default=None)
+
+#: Carrier-grade NAT, where a tailnet's machines are. CPython calls it neither
+#: private nor public, so the check below named it to nobody.
+_SHARED = ipaddress.ip_network("100.64.0.0/10")
+
+
+@contextlib.contextmanager
+def asking_for(owner: str):
+    token = _ASKED_FOR.set(str(owner or ""))
+    try:
+        yield
+    finally:
+        _ASKED_FOR.reset(token)
+
+
+def _may_reach_shared() -> bool:
+    """A tailnet address: where private ones are allowed, and for a person who
+    may reach a private mail server (every admin; `mail_reach.PRIVILEGE`)."""
+    if _private_caldav_allowed():
+        return True
+    owner = _ASKED_FOR.get()
+    if owner is None:
+        return False
+    from src.mail_reach import reach_for
+    return reach_for(owner).private
+
+
 def _validate_caldav_address(addr: ipaddress._BaseAddress) -> None:
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
         addr = addr.ipv4_mapped
+    if any(addr in net for net in CLOUD_METADATA_NETWORKS):
+        raise ValueError("CalDAV URL host is not allowed")
     if (
         addr.is_loopback
         or addr.is_link_local
@@ -64,6 +100,8 @@ def _validate_caldav_address(addr: ipaddress._BaseAddress) -> None:
     ):
         raise ValueError("CalDAV URL host is not allowed")
     if addr.is_private and not _private_caldav_allowed():
+        raise ValueError("Private CalDAV IPs require PANTHEON_ALLOW_PRIVATE_CALDAV=1")
+    if addr in _SHARED and not _may_reach_shared():
         raise ValueError("Private CalDAV IPs require PANTHEON_ALLOW_PRIVATE_CALDAV=1")
 
 
@@ -87,10 +125,22 @@ def _resolve_caldav_host_ips(host: str) -> list[ipaddress._BaseAddress]:
     return addrs
 
 
-def _validate_caldav_hostname(host: str) -> None:
+def checked_addresses(url: str) -> list[ipaddress._BaseAddress]:
+    """Where `url`'s host is now, every address checked. Connect to these and
+    not to the name, which could answer the next lookup with another."""
+    host = (urlparse(url).hostname or "").lower()
+    try:
+        addrs = [ipaddress.ip_address(host)]
+    except ValueError:
+        return _validate_caldav_hostname(host)
+    _validate_caldav_address(addrs[0])
+    return addrs
+
+
+def _validate_caldav_hostname(host: str) -> list[ipaddress._BaseAddress]:
     try:
         ipaddress.ip_address(host.strip("[]"))
-        return
+        return []
     except ValueError:
         pass
     try:
@@ -101,6 +151,7 @@ def _validate_caldav_hostname(host: str) -> None:
         raise ValueError("CalDAV URL host does not resolve")
     for addr in addrs:
         _validate_caldav_address(addr)
+    return addrs
 
 
 def validate_caldav_url(raw_url: str) -> str:
@@ -251,8 +302,48 @@ def _build_dav_client(url: str, username: str, password: str):
     # test_build_dav_client_disables_redirects asserts it against installed
     # caldav in CI.
     client.session.max_redirects = 0
+    _check_what_it_connects_to(client, url)
     _pace_dav_session(client, url)
     return client
+
+
+def _check_what_it_connects_to(client, url: str) -> None:
+    """Ask of the addresses a connection is about to use what
+    ``validate_caldav_url`` asked of an earlier lookup. The library resolves
+    the name again for itself, and a name may answer that lookup otherwise.
+
+    The session's own resolver is where it does, so the check sits there and
+    the addresses connected to are the ones checked. Only the calendar's host
+    is asked about: a proxy named in the environment is the operator's."""
+    from niquests.adapters import HTTPAdapter
+
+    host = (urlparse(url).hostname or "").lower()
+    session = client.session
+    resolver = session.resolver
+    look_up = resolver.getaddrinfo
+
+    def checked(name, *args, **kwargs):
+        found = look_up(name, *args, **kwargs)
+        asked = name.decode("ascii", "replace") if isinstance(name, bytes) else str(name or "")
+        if asked.lower().rstrip(".") == host.rstrip(".") and not _is_literal(host):
+            for info in found:
+                try:
+                    _validate_caldav_address(ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]))
+                except ValueError as e:
+                    raise socket.gaierror(socket.EAI_FAIL, str(e)) from None
+        return found
+
+    resolver.getaddrinfo = checked
+    for prefix in ("https://", "http://"):
+        session.mount(prefix, HTTPAdapter(resolver=resolver))
+
+
+def _is_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return True
 
 
 def _pace_dav_session(client, url: str):
@@ -319,6 +410,7 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
     # Lazy imports so a missing `caldav` dep doesn't break app startup —
     # the integrations form still works, sync just no-ops with an error.
     from caldav.lib.error import AuthorizationError, NotFoundError
+    from sqlalchemy import or_
     from core.database import CalendarCal, CalendarEvent, SessionLocal
     from routes.calendar_routes import _ensure_positive_duration
 
@@ -404,6 +496,11 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
                     # duplicate UIDs within the same batch are updated, not re-inserted
                     # (which would violates the UNIQUE constraint on commit).
                     pending: dict = {}
+                    # Changes to events already here, written together at the
+                    # end and only onto rows still as they were read: a year of
+                    # events takes a while to read, and one edited here in that
+                    # time keeps the edit.
+                    updates: dict = {}
                     parse_failed = False
                     try:
                         objs = remote_cal.date_search(start=start, end=end, expand=False)
@@ -465,19 +562,21 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
                                 if existing.caldav_sync_pending in {"create", "update"}:
                                     result["events"] += 1
                                     continue
-                                existing.calendar_id = local_cal.id
-                                existing.summary = summary
-                                existing.description = description
-                                existing.location = location
-                                existing.dtstart = start_dt
-                                existing.dtend = end_dt
-                                existing.all_day = all_day
-                                existing.is_utc = row_is_utc
-                                existing.rrule = rrule
-                                existing.origin = "caldav"
-                                existing.remote_href = str(getattr(obj, "url", "") or "") or None
-                                existing.remote_etag = _event_etag(obj) or None
-                                existing.caldav_sync_pending = None
+                                pulled = {
+                                    "calendar_id": local_cal.id, "summary": summary,
+                                    "description": description, "location": location,
+                                    "dtstart": start_dt, "dtend": end_dt, "all_day": all_day,
+                                    "is_utc": row_is_utc, "rrule": rrule, "origin": "caldav",
+                                    "remote_href": str(getattr(obj, "url", "") or "") or None,
+                                    "remote_etag": _event_etag(obj) or None,
+                                    "caldav_sync_pending": None}
+                                if existing is pending.get(uid_val):
+                                    for name, value in pulled.items():
+                                        setattr(existing, name, value)
+                                else:
+                                    updates[uid_val] = (existing.updated_at, {
+                                        name: value for name, value in pulled.items()
+                                        if getattr(existing, name) != value})
                             else:
                                 new_ev = CalendarEvent(
                                     uid=uid_val,
@@ -497,6 +596,14 @@ def _sync_blocking(owner: str, url: str, username: str, password: str, account_i
                                 db.add(new_ev)
                                 pending[uid_val] = new_ev
                             result["events"] += 1
+                    for uid_val, (as_read, values) in updates.items():
+                        if values:
+                            db.query(CalendarEvent).filter(
+                                CalendarEvent.uid == uid_val,
+                                CalendarEvent.updated_at == as_read,
+                                or_(CalendarEvent.caldav_sync_pending.is_(None),
+                                    CalendarEvent.caldav_sync_pending.notin_(("create", "update"))),
+                            ).update(values, synchronize_session=False)
                     db.commit()
 
                     # Prune locally-cached CalDAV events that vanished
@@ -689,8 +796,9 @@ async def sync_caldav(owner: str) -> dict:
             totals["errors"].append(f"{label}: missing URL, username, or password")
             continue
         try:
-            url = await asyncio.to_thread(validate_caldav_url, url)
-            result = await asyncio.to_thread(_sync_blocking, owner, url, user, pw, account_id)
+            with asking_for(owner):   # `to_thread` carries it into the workers
+                url = await asyncio.to_thread(validate_caldav_url, url)
+                result = await asyncio.to_thread(_sync_blocking, owner, url, user, pw, account_id)
         except ValueError as e:
             result = {"calendars": 0, "events": 0, "deleted": 0, "errors": [str(e)]}
         except Exception as e:
@@ -704,13 +812,35 @@ async def sync_caldav(owner: str) -> dict:
     return totals
 
 
+#: The event being pushed now, by owner and uid: `[lock, how many hold or wait
+#: for it]`, dropped when nobody does.
+_pushing: dict = {}
+
+
+@contextlib.asynccontextmanager
+async def _one_push_at_a_time(owner: str, uid: str):
+    """Pushes of one event go in the order they were asked, each reading the
+    event once it is its turn. Side by side, a slow one that carried an
+    earlier edit could land last, and the next pull would bring that back."""
+    held = _pushing.setdefault((owner, uid), [asyncio.Lock(), 0])
+    held[1] += 1
+    try:
+        async with held[0]:
+            yield
+    finally:
+        held[1] -= 1
+        if not held[1]:
+            _pushing.pop((owner, uid), None)
+
+
 async def push_event_create(owner: str, uid: str) -> dict:
-    loaded = await asyncio.to_thread(_load_event_for_writeback, owner, uid)  # `B1598`
-    if not loaded:
-        return {"ok": True, "skipped": True}
-    source, calendar_id, payload = loaded
-    from src.caldav_writeback import writeback_event
-    return await writeback_event(owner, source, calendar_id, payload)
+    async with _one_push_at_a_time(owner, uid):
+        loaded = await asyncio.to_thread(_load_event_for_writeback, owner, uid)  # `B1598`
+        if not loaded:
+            return {"ok": True, "skipped": True}
+        source, calendar_id, payload = loaded
+        from src.caldav_writeback import writeback_event
+        return await writeback_event(owner, source, calendar_id, payload)
 
 
 async def push_event_update(owner: str, uid: str) -> dict:
@@ -718,12 +848,13 @@ async def push_event_update(owner: str, uid: str) -> dict:
 
 
 async def push_event_delete(owner: str, uid: str) -> dict:
-    loaded = await asyncio.to_thread(_load_delete_for_writeback, owner, uid)  # `B1598`
-    if not loaded:
-        return {"ok": True, "skipped": True}
-    source, calendar_id, payload = loaded
-    from src.caldav_writeback import writeback_event
-    return await writeback_event(owner, source, calendar_id, payload, delete=True)
+    async with _one_push_at_a_time(owner, uid):
+        loaded = await asyncio.to_thread(_load_delete_for_writeback, owner, uid)  # `B1598`
+        if not loaded:
+            return {"ok": True, "skipped": True}
+        source, calendar_id, payload = loaded
+        from src.caldav_writeback import writeback_event
+        return await writeback_event(owner, source, calendar_id, payload, delete=True)
 
 
 async def push_pending_events(owner: str) -> dict:

@@ -194,6 +194,11 @@ def test_send_to_session_blocks_null_owner_for_authenticated_caller(monkeypatch)
     r3 = asyncio.run(st.send_to_session("nsid\nhello", owner=None))
     assert r3.get("offline_transcript") is True
 
+    # and a call that names nobody reaches nobody's chat, not anybody's
+    r4 = asyncio.run(st.send_to_session("bsid\nhello", owner=None))
+    assert r4.get("error", "").endswith("not found")
+    assert "bob secret" not in str(r4) and bob_sess.added == []
+
 
 def test_dispatched_via_registry_not_dispatch_ai_tool():
     source = (Path(__file__).resolve().parent.parent / "src" / "tool_execution.py").read_text(encoding="utf-8")

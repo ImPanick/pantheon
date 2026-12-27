@@ -83,6 +83,7 @@ ALLOWED = {
     "/api/telemetry/alerts/incoming": "Alertmanager and Grafana's webhook contact point (B2598); no UI caller by definition",
     "/v1/metrics": "telemetry senders (B2597) — OTLP/HTTP from a collector or SDK; no UI caller by definition",
     "/api/webhooks/incoming": "external senders — a receiver has no caller here by definition",
+    "/api/hosts/ssh/krl/": "each SSH host's timer fetches its revocation list (B2663); the setup script is its caller",
     # P18-01/P18-04. The browser no longer holds this path: it reads it from
     # `GET /api/email/oauth/providers`, whose whole purpose is that "which
     # hosts can be linked, and where does the flow start" is answered by the

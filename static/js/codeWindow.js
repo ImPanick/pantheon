@@ -34,6 +34,8 @@ import { createReviewPane } from './codeReview.js';
 import { createTryIt } from './codeTry.js';
 import { createScmPane, branchLabel } from './codeScm.js';
 import { createDebugPane } from './codeDebug.js';
+import { createAttemptsView } from './codeAttempts.js';   // `code-ide` P41: parallel attempts
+import { createPacksPane } from './codePacks.js';   // `code-ide` P34: language packs, new projects
 import { createPresence } from './codePresence.js';
 import { codePage } from './codePage.js';
 import * as LV from './codeLive.js';
@@ -46,6 +48,7 @@ import * as IN from './codeInline.js';
 import * as CC from './codeComplete.js';
 import * as DM from './codeDesignModel.js';   // `code-ide` P32: the web designer
 import { designView } from './codeDesign.js';
+import { winformsView } from './codeWinForms.js';   // `code-ide` P36: the WinForms designer
 import { getAuthStatus, getSettings, invalidateSettings } from './appConfig.js';
 import { syntaxVarsFor, themeChoices } from './theme.js';
 import { PLAY_GLYPH, STOP_GLYPH } from './icons.js';
@@ -63,6 +66,8 @@ const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 's
 const PHONE = '(max-width: 768px)';
 
 const SVG = {
+  // `code-ide` P34: the Languages tab, a package.
+  packs: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
   code: '<path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/>',
   // `code-ide` P32: the Design tab, a page laid out in blocks.
   design: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M10 9v10.5"/>',
@@ -175,6 +180,7 @@ let _review = null;      // the review pane (`codeReview.js`, P4)
 let _try = null;         // Run → Try the app (`codeTry.js`, P10)
 let _scm = null;         // the Source Control view (`codeScm.js`, P5)
 let _debug = null;       // Run and Debug, and Testing (`codeDebug.js`, P7)
+let _packs = null;       // Languages: packs and new projects (`codePacks.js`, P34)
 let _presence = null;    // who is working where (`codePresence.js`, P11)
 let _showAll = false;    // the tree shows dotfiles and ignored files (P12)
 try { _showAll = localStorage.getItem(ALL_LS) === '1'; } catch (_) { /* private mode */ }
@@ -307,7 +313,7 @@ const _dir = (p) => (String(p).includes('/') ? String(p).slice(0, String(p).last
 const _ext = (p) => { const b = _base(p).toLowerCase(); const i = b.lastIndexOf('.'); return i > 0 ? b.slice(i + 1) : ''; };
 const _phone = () => window.matchMedia && window.matchMedia(PHONE).matches;
 /** A tab that is not a file: a Markdown preview, a file's timeline (`B2582`), or a refactor's preview (`B2588`). */
-const _pseudo = (p) => /^(preview|timeline|refactor|design):/.test(String(p));
+const _pseudo = (p) => /^(preview|timeline|refactor|design|attempts):/.test(String(p));
 
 /* ───────────── building ───────────── */
 
@@ -379,8 +385,9 @@ function _build() {
   const problemsTab = _sideTab('problems', 'Problems', 'What the language servers report (Ctrl+Shift+M)', true);
   const runTab = _sideTab('play', 'Run', 'Run and Debug (Ctrl+Shift+D)', false);
   const testsTab = _sideTab('flask', 'Testing', 'The project\'s tests', true);
+  const langsTab = _sideTab('packs', 'Languages', 'Language packs: toolchains, language servers, debuggers and formatters', false);
   for (const [b, which] of [[filesTab, 'files'], [outlineTab, 'outline'], [searchTab, 'search'], [scmTab, 'scm'], [problemsTab, 'problems'],
-    [runTab, 'run'], [testsTab, 'tests']]) {
+    [runTab, 'run'], [testsTab, 'tests'], [langsTab, 'langs']]) {
     b.type = 'button';
     b.setAttribute('role', 'tab');
     // `B2522`: the open tab is said from the start, and is the strip's one tab stop.
@@ -542,7 +549,7 @@ function _build() {
   modal.appendChild(content);
   content.addEventListener('keydown', _keys, true);
   return {
-    modal, content, header, status, said, file, main, side, sideTabs: { files: filesTab, outline: outlineTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab },
+    modal, content, header, status, said, file, main, side, sideTabs: { files: filesTab, outline: outlineTab, search: searchTab, scm: scmTab, problems: problemsTab, run: runTab, tests: testsTab, langs: langsTab },
     files, tree, search, problems, outline, outlineFind, outlineList, groups, center, bar, cursor, lang, indent, keys, layer, projectBtn, projectName, backBtn,
     branch, problemsBtn, server, eol,
     termBtn, agentBtn, modeBtn, allBtn, pageBtns: [pageBtn, barPage],
@@ -577,6 +584,7 @@ function _sidePane(which) {
     if (firstTests) _debug.loadTests();
   }
   if (which === 'run' && _try) _try.refresh();
+  if (_packs) { if (which === 'langs') _packs.show(); else _packs.hide(); }
   if (which === 'search') {
     _renderSearch();
     _win.search.querySelector('input')?.focus();
@@ -687,6 +695,7 @@ function _leave(g) {
 function _docLabel(doc) {
   if (doc.kind === 'timeline') return `Timeline of ${_base(doc.of)}`;
   if (doc.kind === 'refactor') return `Preview: ${doc.label}`;
+  if (doc.kind === 'attempts') return 'Attempts';
   return doc.preview ? `Preview ${_base(doc.of)}` : _base(doc.path);
 }
 
@@ -786,7 +795,7 @@ function _drawTabs(g) {
     name.type = 'button';
     // `B2576`: the file's kind at a glance, as in the tree.
     if (!_pseudo(path)) name.appendChild(_fileIcon(path, 14));
-    else name.appendChild(_svg(doc.kind === 'timeline' ? 'history' : doc.kind === 'refactor' ? 'review' : doc.kind === 'design' ? 'design' : 'preview', 14));
+    else name.appendChild(_svg(doc.kind === 'timeline' ? 'history' : doc.kind === 'refactor' || doc.kind === 'attempts' ? 'review' : doc.kind === 'design' ? 'design' : 'preview', 14));
     name.appendChild(_el('span', 'cde-tab-label', _docLabel(doc)));
     // `B2579`: the side's preview tab, which the next file opened from the tree replaces.
     const peek = g.peek === path;
@@ -905,6 +914,8 @@ function _emptyHost(g) {
   start.appendChild(_btn(_project ? 'Open another folder…' : 'Open folder…', () => _pickProject(), _project ? '' : 'cde-btn-primary'));
   // `B2545`: a project in from an archive, and back out as one.
   start.appendChild(_btn('Import .zip or tarball…', () => _importArchive()));
+  // `code-ide` P34: a project from a language's own generator.
+  start.appendChild(_btn('New project…', () => _newProject()));
   if (_project) {
     start.appendChild(_btn('Open file…', () => _quickOpen(), 'cde-btn-primary'));
     start.appendChild(_btn('New file…', () => _newEntry('new_file')));
@@ -1234,6 +1245,11 @@ function _otherView(doc) {
   } else if (doc.kind === 'refactor') {
     box.classList.add('cde-refactor-tab');
     _paintRefactor(doc, box);
+  } else if (doc.kind === 'attempts') {
+    box.classList.add('cde-att-tab');
+    const v = _attemptsView();
+    box.appendChild(v.node);
+    v.load();
   } else {
     box.appendChild(_el('p', 'cde-empty-t', doc.kind === 'large'
       ? `${_base(doc.path)} is too large for the editor.` : `${_base(doc.path)} is not text.`));
@@ -1288,7 +1304,9 @@ function _sourceView(path) {
 function _designerOf(doc) {
   if (!doc.designer) {
     const source = _docs.get(doc.of);
-    doc.designer = designView({
+    // `code-ide` P36: a WinForms Form.Designer.cs has a designer of its own.
+    const make = DM.kindOf(doc.of) === 'winforms' ? winformsView : designView;
+    doc.designer = make({
       cm: _cm, path: doc.of, project: _project,
       source: () => _sourceView(doc.of),
       api: (p, o) => _api(p, o),
@@ -1296,6 +1314,8 @@ function _designerOf(doc) {
       files: () => _fileList(),
       ui: { el: _el, btn: (t, f, c) => _btn(t, f, c), ibtn: (i, l, f, c) => _ibtn(i, l, f, c) },
       announce: _announce,
+      // `code-ide` P35: a XAML file's app, run in the terminal.
+      run: (cmd) => (_term ? _term.run(cmd) : false),
     });
   }
   return doc.designer;
@@ -3546,6 +3566,10 @@ function _commands() {
     ['Join the editors (close the split)', 'Ctrl+Alt+\\', () => _join(_focus)],
     ['Show or hide the files', 'Ctrl+B', () => _toggleSide()],
     ['Open project…', '', () => _pickProject()],
+    ['New project…', '', () => _newProject()],   // `code-ide` P34
+    ['Try several ways (parallel attempts)…', '', () => _openAttempts(true)],   // `code-ide` P41
+    ['Attempts: compare and take', '', () => _openAttempts(false)],   // `code-ide` P41
+    ['Language packs', '', () => _sidePane('langs')],   // `code-ide` P34
     ['Share this project…', '', () => _shareProject()],   // `B2564`
     ['Ask someone to review…', '', () => _askReview()],   // `B2566`
     ['Review requests…', '', () => _reviewRequests()],   // `B2566`
@@ -4738,6 +4762,67 @@ function _discardAll() {
   for (const d of _docs.values()) if (_dirty(d)) d.discard = true;
 }
 
+/* ───────────── `code-ide` P41 (`B2652`): parallel attempts ───────────── */
+
+let _attempts = null;
+
+/** The Attempts tab's one view, kept across its tab's redraws. */
+function _attemptsView() {
+  if (!_attempts) {
+    _attempts = createAttemptsView({
+      api: _api,
+      project: () => _project,
+      ui: { el: _el, btn: (t, f, c) => _btn(t, f, c) },
+      status: _status,
+      dialog: _dialog,
+      confirm: async ({ title, text, yes, danger }) => {
+        const got = await _dialog({ title, text, buttons: [{ id: 'yes', label: yes, primary: true, danger: !!danger }, { id: 'no', label: 'Cancel' }] });
+        return !!got && got.button === 'yes';
+      },
+      models: () => (_chat ? _chat.models() : []),
+      model: () => (_chat ? _chat.model() : null),
+      leadSession: (task) => _leadSession(task),
+      open: (path) => open({ path }),
+      // The files the take wrote come back into the tree and any open editor.
+      changed: () => { _refreshTree(); _changedByAgent(null); },
+    });
+  }
+  return _attempts;
+}
+
+/** A chat of its own to lead a set of attempts: their reports come back to it. */
+async function _leadSession(task) {
+  const m = _chat ? _chat.model() : null;
+  if (!m || !m.model) throw new Error('Pick a model for the agent first.');
+  const fd = new FormData();
+  fd.append('name', `Attempts: ${String(task).slice(0, 60)}`);
+  fd.append('endpoint_url', m.url || '');
+  fd.append('model', m.model);
+  fd.append('skip_validation', 'true');
+  if (m.endpoint_id) fd.append('endpoint_id', m.endpoint_id);
+  const res = await fetch('/api/session', { method: 'POST', credentials: 'same-origin', body: fd });
+  let out = null;
+  try { out = await res.json(); } catch (_) { out = null; }
+  if (!res.ok || !out || !out.id) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'A chat to lead the attempts could not be started.');
+  return out.id;
+}
+
+/** The Attempts tab, and with `ask` the dialog that starts a set. */
+function _openAttempts(ask) {
+  if (!_project) { _status('Open a project first.', 'error'); return; }
+  const key = 'attempts:';
+  if (!_docs.has(key)) _docs.set(key, { path: key, kind: 'attempts', pseudo: true, ed: [], size: 0 });
+  _show(_focus, key);
+  if (ask) _attemptsView().start();
+}
+
+/** `code-ide` P34 (`B2644`): a new project from a language's own
+ *  generator, opened once it is made. */
+async function _newProject() {
+  // Unsaved changes are asked about as the new project opens (`_setProject`).
+  if (_packs) await _packs.newProject();
+}
+
 /** `code-ide` P19 (`B2433`): close the project and show the welcome page's
  *  list of projects, the person's recent ones and those in their workstation. */
 async function _closeProject() {
@@ -5189,6 +5274,19 @@ export async function openCode(opts = {}) {
   });
   _win.side.appendChild(_debug.node);
   _win.side.appendChild(_debug.testNode);
+  // `code-ide` P34 (`B2643`): what each language needs, installed on a press.
+  _packs = createPacksPane({
+    api: _api,
+    btn: _btn, status: _status,
+    dialog: _dialog,
+    confirm: async ({ title, text, yes, danger }) => {
+      const got = await _dialog({ title, text, buttons: [{ id: 'yes', label: yes, primary: true, danger: !!danger }, { id: 'no', label: 'Cancel' }] });
+      return !!got && got.button === 'yes';
+    },
+    show: () => _sidePane('langs'),
+    openProject: (path) => _setProject(path),
+  });
+  _win.side.appendChild(_packs.node);
   // `B2330`: try the app — its dev server, or its Android build — in the Run pane.
   _try = createTryIt({
     api: _api,
