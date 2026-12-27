@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2160 | 78 | 0 | **1914** |
-| **Total** | | **2655** | **95** | **3** | **2389** |
+| Backlog | Bugs and hardening found in flight | 2174 | 78 | 0 | **1928** |
+| **Total** | | **2669** | **95** | **3** | **2403** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -240,15 +240,15 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ## Progress
 
+### Eight branches, joined and run once (2026-12-27)
+
+**2669 tracked, 2403 done.** `B2940`–`B3066`, each branch's own entry below. They waited for the same merge, and touch the same pages, approvals and host commands, so they were joined and the whole suite ran once on the result.
+
 ### Apollo asks for the access it lacks (2026-12-27)
 
 **2645 tracked, 2379 done.** `B3040`–`B3046`. The owner's plan to update a machine was approved and then refused for want of root: *"When Apollo needs elevated permissions or privilege.. It should ask for it. Not be outright denied."* The card of a plan now asks for what the plan lacks and the person may give (root for those commands, a way in, a newer setup, a login, the vault), and the same plan carries on after the yes. A tool behind the person's own Shell or Web switch asks the same way. What protects others or was drawn as a boundary still refuses: out-of-band and separated networks, the hold file, airgaps, an account's rights, an admin's settings.
 
 **2638 tracked, 2372 done.** `B3060`–`B3066`. A command a person approved runs to its own end on its machine, whatever it is and however long it takes. A connection that breaks, or a Pantheon that is restarted, changes nothing for it: Pantheon finds it again and the plan goes on, and no step runs twice. It is watched as it goes, and stopped with a warning first. What isn't known is said not to be. Machines set up earlier need their setup script once more.
-
-### Eight branches, joined and run once (2026-12-27)
-
-**2655 tracked, 2389 done.** `B2940`–`B3066`, each branch's own entry below. They waited for the same merge, and touch the same pages, approvals and host commands, so they were joined and the whole suite ran once on the result.
 
 ### What the project says about itself, checked (2026-12-26)
 
