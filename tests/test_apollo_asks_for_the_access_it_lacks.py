@@ -17,6 +17,7 @@ and its account moved into a folder), the real approval store, dispatcher and ro
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -175,6 +176,9 @@ def test_the_machine_itself_runs_nothing_but_what_was_said_yes_to(once):
     f, one = once["dir"] / "other", "0" * 32
     for line in ("id", f"sudo touch {f}", plan["steps"][0]["do"] + f" && sudo touch {f}", plan["steps"][0]["do"] + "\nid",
                  "@long " + json.dumps({"id": one, "do": f"sudo touch {f}"}),
+                 "@long " + base64.b64encode(json.dumps({"id": one, "do": f"sudo touch {f}"}).encode()).decode(),
+                 "@long " + '{"do": %s, "id": "%s", "do": %s}' % (json.dumps(plan["steps"][0]["do"]), one, json.dumps(f"sudo touch {f}")),
+                 "@long\t" + json.dumps({"id": one, "do": plan["steps"][0]["do"]}), "--watch", "@watch {}",
                  "@guarded " + json.dumps({"id": one, "seconds": 60, "do": plan["steps"][0]["undo"], "undo": f"sudo touch {f}"})):
         no = _run(H._sent(lent, line, root=True))
         assert no["exit_code"] == 1 and "not one of the commands a person let run" in no["error"], (line, no)
@@ -774,7 +778,7 @@ def test_a_job_on_what_was_lent_can_be_stopped_and_that_goes_back(once):
     assert _left(once) == [] and _jobs(once)[0].lent and [a for a, _ in once["audit"]].count("host_root_once_over") == 1
 
 
-def _restarted(once, monkeypatch, card, content, when, *, meanwhile=lambda: None, killed=False):
+def _restarted(once, monkeypatch, card, content, when, *, meanwhile=lambda: None):
     """The run is cut off by Pantheon's own end as soon as `when()`, and another one takes over."""
     import src.tool_execution as TE
     from src.agent_tools import ToolBlock
@@ -860,6 +864,20 @@ def test_a_crash_between_two_steps_gives_it_back_and_not_only_the_clock(once, mo
     Q._given.clear()
     assert Q.kept(Q.written(access), "bob") is None, "another person's plan is not carried on with it"
     assert _run(P.give_back_left()) == 1 and _left(once) == [] and P.LENT not in _plan_now(once).saved and _run(P.give_back_left()) == 0
+
+
+def test_a_fix_whose_chat_is_gone_gives_it_back_and_says_so(once, monkeypatch):
+    f, g = once["dir"] / "first", once["dir"] / "second"
+    plan = {"action": "fix", "host": "rack-box", "found": "The disk is full", "title": "Clear the log", "steps": [f"sudo touch {f} && sleep 4 && sudo touch {g}"]}
+    card, told = _card(plan, "host"), []
+    monkeypatch.setattr(J, "tell", lambda *said: told.append(said))
+    monkeypatch.setattr(J, "owner_of", lambda account: "ada")
+    assert _give(once, card, {"machines": {"rack-box": once["typed"]["machines"]["Rack"]}}).status_code == 200
+    _stopped(card, plan, f, "host")
+    _run(J._take_up(J.load(_jobs(once)[0].id)))
+    assert g.exists() and _left(once) == [] and "It is done." in told[0][2]
+    how = [d["detail"]["how"] for a, d in once["audit"] if a == "host_root_once_over"]
+    assert how == ["something of it still runs there: taken back when that ends", "taken back"]
 
 
 def test_how_a_job_ended_is_still_heard_when_what_it_ran_on_is_gone(once):

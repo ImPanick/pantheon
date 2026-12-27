@@ -692,6 +692,7 @@ async def over(access: Optional[Access], *, at: Optional[Dict[str, str]] = None)
     if access is None:
         return
     from src import hosts as H
+    from src.host_jobs import LENT_IS_OVER
     with _lock:
         if _given.get(access.key) is access:
             _given.pop(access.key)
@@ -703,7 +704,8 @@ async def over(access: Optional[Access], *, at: Optional[Dict[str, str]] = None)
         runs = False
         try:
             got = await H._sent({**host, "lent": access.plan}, f"@over {access.plan}", root=True)
-            ended, runs = got.get("exit_code") == 0, got.get("once") == "runs"
+            gone = any(said in str(got.get("error") or "") for said in LENT_IS_OVER)       # it went back by itself, with its last job
+            ended, runs = gone or got.get("exit_code") == 0, got.get("once") == "runs"
         except Exception:  # noqa: BLE001 — the machine's own clock ends it all the same
             logger.warning("what was lent on a host was not taken back now", exc_info=True)
             ended = False
