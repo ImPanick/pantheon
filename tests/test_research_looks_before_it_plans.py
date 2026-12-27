@@ -212,3 +212,34 @@ def test_a_private_name_and_address_stay_home(monkeypatch):
     w.run("How do I upgrade Proxmox safely?", owner="rowan")
     assert "proxmox upgrade router firmware" in w.sent
     assert not any("mse-1" in q or "10.10" in q for q in w.sent), w.sent
+
+
+def test_a_page_that_names_the_thing_only_inside_is_read(monkeypatch):
+    """`B3081`. The model extracts from the write-up whose title says nothing,
+    and never sees the page that turned out to be about something else."""
+    pages = {"https://code.example/homelab": "Contents and noise. " * 60 + "I bought a used G292-Z20. " + "It is loud. " * 30,
+             "https://food.example/server": "Bring the menu, then the water. " * 40}
+    rows = [{"title": "homelab: The bare metal in my basement", "url": "https://code.example/homelab",
+             "snippet": "The bare metal in my basement. Contribute by creating an account."},
+            {"title": "How to be a restaurant server", "url": "https://food.example/server",
+             "snippet": "Skills, pay and tips for the people who serve food and drinks."}]
+    r = DeepResearcher("http://127.0.0.1:1/v1/chat/completions", "m", max_time=60)
+    r._question = "How loud is the G292-Z20?"
+
+    async def words(query):
+        return [dict(x) for x in rows], True
+    monkeypatch.setattr(r, "_search_words", words)
+    monkeypatch.setattr("src.search.fetch_webpage_content", lambda url, *a, **k: {
+        "success": True, "url": url, "title": "", "content": pages[url]}, raising=False)
+    seen = []
+
+    async def extract(url, *a, **k):
+        seen.append(url)
+        return {"url": url}
+    monkeypatch.setattr(r, "_extract", extract)
+
+    async def run():
+        for row in await r._search("G292-Z20 noise"):
+            await r._fetch_and_extract(row["url"], r._question, row["title"])
+    asyncio.run(run())
+    assert seen == ["https://code.example/homelab"]

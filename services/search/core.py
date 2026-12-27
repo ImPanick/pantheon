@@ -535,6 +535,10 @@ def _block_within(budget: int, head: List[str], search_results, fetched_content,
 # ----------------------------------------------------------------------
 # Comprehensive web search (with advanced filtering)
 # ----------------------------------------------------------------------
+# How many results that say too little to judge are read for it in one search.
+_CHECKED_PAGES = 3
+
+
 def comprehensive_web_search(
     query: str,
     max_pages: int = 3,
@@ -707,7 +711,7 @@ def comprehensive_web_search(
     # `B3081`. What is about the subject stays; the rest is left out here, before
     # anything is fetched, shown to a model or listed as a source.
     found = on_subject.judge(query, rank_search_results(query, search_results), context)
-    kept, left_out = found.kept, found.dropped
+    kept, left_out, silent = found.kept, found.dropped, found.silent
     asked_again = ""
     if found.poor:
         better = on_subject.sharpen(query, found, context)
@@ -724,28 +728,47 @@ def comprehensive_web_search(
                 meant = set(on_subject.keys_of(better)) - set(on_subject.keys_of(query))
                 first = [] if meant else [r for r in kept if r.get("url") not in have]
                 left_out = left_out + again.dropped + (kept if meant else [])
+                seen = {r.get("url") for r in [*again.kept, *again.silent]}
+                silent = again.silent + ([] if meant else [r for r in silent if r.get("url") not in seen])
                 kept = again.kept + first
-    # A row with no text may be about it and may not: its page is read before
-    # anybody is shown it, after the rows that are.
-    unsure = [r for r in found.unsure if r.get("url")][:max(0, fetch_count - len(kept))]
-    search_results = kept[:fetch_count] + unsure
-    if not search_results:
+    # A row that says too little may be about it and may not: its page is read
+    # before anybody is shown it, after the rows that are, and only while there
+    # is room for it.
+    room = max(0, fetch_count - len(kept))
+    # In the engine's order: ours is made of the words these do not have.
+    came = {r.get("url"): i for i, r in enumerate(search_results)}
+
+    def _as_it_came(rows):
+        return sorted((r for r in rows if r.get("url")), key=lambda r: came.get(r["url"], len(came)))
+    doubted = _as_it_came([*found.unsure, *silent])[:_CHECKED_PAGES] if room else []
+    # With nothing better, titles without a text beside them are listed as they
+    # stand, as many as there is room for.
+    unsure = [r for r in found.unsure if r.get("url") and (not kept or r in doubted)][:max(room, _CHECKED_PAGES)]
+    checks = [r for r in doubted if r in silent] if fetch_content else []
+    unread = [r for r in [*found.unsure, *silent] if r not in unsure and r not in checks]
+    search_results = kept[:fetch_count] + unsure + checks
+
+    def _nothing_on_it():
         # `B3081`: it answered, and with nothing on the subject.
         _record_query(query, True, cache_hit=was_cached,
                       provider=None if was_cached else answered_by, verdict="none")
-        verdict = relevance_report(query, left_out)
+        verdict = relevance_report(query, left_out + unread)
         msg = "\n".join(part for part in (
             f"No search result was about this. Query: {query}",
             f"Query as sent: {sent_query}",
             f"Provider: {answered_by}{provider_note}" if answered_by else "",
             on_subject.left_out_line(left_out),
+            on_subject.unread_line(unread),
             f"The closest result matches {verdict['matched']} of {verdict['terms']} words.",
             "No result mentions: " + ", ".join(verdict["missing"]) if verdict["missing"] else "",
             "Search once more with words that name the subject in full, or say plainly that the "
             "search did not find it. Do not answer from general knowledge as though it had.",
         ) if part)
-        logger.info("Search for %r: nothing on the subject in %d results", query, len(left_out))
+        logger.info("Search for %r: nothing on the subject in %d results", query, len(left_out) + len(unread))
         return (msg, []) if return_sources else msg
+
+    if not search_results:
+        return _nothing_on_it()
 
     # URL filter helper
     def url_passes_filters(url: str) -> bool:
@@ -783,7 +806,11 @@ def comprehensive_web_search(
     # unread at [4] and [5]. The caller asked for three and the filter it
     # supplied quietly reduced that to two.
     passing_urls = [r["url"] for r in search_results if url_passes_filters(r.get("url", ""))]
-    filtered_urls = passing_urls[:max_pages]
+    # The ones being checked are read beside the pages asked for, not in place
+    # of one.
+    checking = {r["url"] for r in checks}
+    to_read = {r["url"] for r in doubted}
+    filtered_urls = passing_urls[:max_pages] + [u for u in passing_urls[max_pages:] if u in to_read]
     if not passing_urls:
         logger.warning("All URLs filtered out by advanced criteria")
         # The search itself worked; the caller's filters excluded every result.
@@ -825,20 +852,30 @@ def comprehensive_web_search(
                 logger.error(f"Exception while fetching {url}: {str(e)}")
                 not_fetched.append((url, f"{type(e).__name__}: {e}"))
 
-    # `B3081`. A result that came with a title and no text is judged again on
-    # the page itself. A page with little on it (a cookie notice) says nothing
-    # either way.
-    bare = {r["url"] for r in search_results if r.get("url") and len(str(r.get("snippet") or "")) < 40}
+    # `B3081`. A result that said too little is judged again on the page
+    # itself. A page with little on it (a cookie notice) says nothing either way.
+    bare = {r["url"] for r in search_results if r.get("url") and len(str(r.get("snippet") or "")) < 40} | checking
     read = {c["_asked"]: c["content"] for c in fetched_content
             if c["_asked"] in bare and len(c["content"]) >= 500}
-    gone = {r["url"] for r in unsure if r["url"] not in read}
-    if read:
-        gone |= {r["url"] for r in on_subject.judge(
-            query, [r for r in search_results if r.get("url") in read], context, pages=read).dropped}
-    if gone and len(gone) < len(search_results):
-        left_out = left_out + [r for r in search_results if r.get("url") in gone]
+    off = {r["url"] for r in on_subject.judge(
+        query, [r for r in search_results if r.get("url") in read], context, pages=read).dropped} if read else set()
+    waiting = {r["url"] for r in [*unsure, *checks] if r["url"] not in read}
+    gone = off | waiting
+    if len(gone) >= len(search_results):
+        # Nothing is known to be about it. A title with no text beside it is
+        # shown for what it is; the rest is not.
+        gone -= {r["url"] for r in unsure if r["url"] in waiting}
+    if gone:
+        left_out = left_out + [r for r in search_results if r.get("url") in gone - (waiting & checking)]
+        unread = [r for r in checks if r["url"] in waiting] + unread
         search_results = [r for r in search_results if r.get("url") not in gone]
         fetched_content = [c for c in fetched_content if c["_asked"] not in gone]
+        not_fetched = [(url, why) for url, why in not_fetched if url not in gone]
+    search_results = search_results[:fetch_count]
+    listed = {r.get("url") for r in search_results}
+    fetched_content = [c for c in fetched_content if c["_asked"] in listed]
+    if not search_results:
+        return _nothing_on_it()
 
     # Build sources list for the frontend, and map each URL to its [i] number in
     # it so fetched content blocks can be labeled with the SAME index the model
@@ -917,6 +954,8 @@ def comprehensive_web_search(
         output_parts.append(f"Asked again as: {asked_again} (the first answer was mostly about something else)")
     if left_out:
         output_parts.append(on_subject.left_out_line(left_out))
+    if unread:
+        output_parts.append(on_subject.unread_line(unread))
     output_parts.append(_relevance_lines(relevance))
     output_parts.append("=" * 70)
     output_parts.append("")

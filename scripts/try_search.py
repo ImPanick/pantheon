@@ -68,9 +68,8 @@ def main(argv) -> int:
         for s in sources[:6]:
             site = urlparse(str(s.get("url") or "")).hostname or ""
             print(f"    - {str(s.get('title') or site)[:70]}  ({site})")
-        left = re.search(r"^.*[Ll]eft out.*$", block, re.M)
-        if left:
-            print("  " + left.group(0).strip()[:300])
+        for line in re.findall(r"^(?:Left out|Not read and not listed).*$", block, re.M):
+            print("  " + line.strip()[:400])
         good = good and bool(sources)
     print("\nEvery search found pages." if good
           else "\nAt least one search came back with no page; the engines' answers above say why.")

@@ -886,7 +886,8 @@ the next one is cut.
 - **Search finds what you asked about, and says so when it can't** (2026-12-26, `B3080`, `B3081`).
   The bundled SearXNG was seven months old: most of its engines had stopped answering, and one read
   only the first word of a search. It is current now. Pages about something else are left out before a
-  model reads them, and the conversation settles a word with more than one meaning without being sent.
+  model reads them, and the conversation settles a word with more than one meaning without being sent. A
+  page whose title does not say is opened before it is left out.
   Deep Research looks up the names in your question as you wrote them before it plans, and when search
   is down it stops in the first moments with the engine's own reason. Settings → Search → Engines shows
   who sees your searches and what each one last said. Only the engines you name are asked; the pin used

@@ -1,10 +1,10 @@
-# A fixed set for scoring whether a search stays on its subject (B3021).
+# A fixed set for scoring whether a search stays on its subject (B3081).
 # Used by tests/test_search_results_stay_on_the_subject.py. Written for that
 # test; no page here is a real one.
 #
 #   ? the query a model wrote      > what was said in the chat before it
 #   + a page on the subject        - a page about something else
-#   (title | snippet)
+#   (title | snippet | the page's own text, where its title and snippet say too little)
 #   = a page listed under another query that is on this subject as well (title)
 #
 # Every page of every case is in one index, so a query also meets the pages
@@ -225,6 +225,7 @@
 - Fire drill procedure | How a school runs a fire drill.
 - Football drills for beginners | Passing and dribbling practice.
 - UK drill music explained | The sound and where it came from.
+= Choosing a drill press
 
 ? boil eggs time
 + How long to boil eggs | Six minutes for soft, ten for hard: boiling time for eggs.
@@ -249,6 +250,7 @@
 - Starter motor symptoms | Clicks and a car that won't turn over.
 - Rising sea levels | How fast the ocean is rising.
 - Starter home prices | What a first house costs by city.
++ Day nine in my kitchen | A week and a half of flour and water. | I nearly threw it away this morning. For four days the jar did nothing at all: a few bubbles on the first evening, a smell like nail varnish, then a flat grey paste. What I had wrong was the temperature. My kitchen sits at sixteen degrees in winter, and a sourdough starter that is not rising is very often just cold. I moved the jar on top of the fridge, fed it twice a day with half rye flour, and threw out all but a spoonful each time. On the second day it had doubled by lunch. If yours has gone quiet after a lively start, that is normal as well: the first bubbles are other bacteria, and the yeast takes a week to win.
 
 ? replace bike chain
 + How to replace a bike chain | Break the old chain, size the new one and join it.
@@ -257,6 +259,7 @@
 - Dirt bike helmets | Sizing and safety ratings.
 - Supply chain explained | How goods move from factory to shop.
 - Gold chain necklace | Lengths and links.
+- Letters to the editor | What our readers had to say this week. | Sir, I read with interest your piece on the closure of the high street branch and wish to add that the nearest one is now nine miles away. My wife cannot drive. Sir, your columnist is wrong about the hedges. Sir, may I thank the young man who stopped to help when my bike went over on the ice outside the library; he would not give his name. Sir, the council intends to replace the benches in the park, at a cost it will not disclose, with benches on which it is not possible to sit. Sir, when will somebody do something about the clock. It has been twenty past four since the spring, and visitors have begun to remark on it.
 
 ? late rent notice california
 + California late rent notice | What a landlord must write in a 3 day notice for late rent in California.
@@ -281,6 +284,9 @@
 - HPE ProLiant DL380 power supply | Flex slot power supplies from 500 to 1600 W.
 - PC power supply tier list | Units ranked for gaming builds.
 - Power outage map | Supply faults in your area.
++ jdoe/basement-lab: The bare metal under my stairs | The bare metal under my stairs. Contribute to the project by opening an issue. | Contents: the platform, the cards, the noise, the bill. This is a write-up of the machines I run at home and what they cost me. The platform. I bought a used Gigabyte G292-Z20 at the start of the year from a reseller who was clearing out a render farm. It came with both 2200 W power supplies and no cards. The two supplies share the load, and the board refuses to start eight cards on one of them. On a household circuit I run them from two different outlets. The fans are the worst part: at idle they are louder than the washing machine, and I ended up with a script that sets the duty cycle by the hottest card.
+- Weeknight cooking with Ana | Recipes, menus and a little gossip from our kitchen. | Tonight is a simple one. Bring a wide pan up to a steady heat, add oil, then the onions, and leave them alone until they take on some color. While that happens, rinse the rice and set out the plates. My sister says the trick is patience, and she is right about that and about very little else. When the power went out last winter we made the same dish on a camping stove, and it was better. Stir in the stock a ladle at a time. A supply of good stock in the freezer makes the whole thing quick. Serve with lemon, parsley and whatever wine is open. Leftovers keep for two days in the fridge and make a fine lunch.
+- Dell PowerEdge R740 power supply units | Hot plug supplies for the R740 and how to pair them.
 
 ? MS261 carburetor
 + Stihl MS261 carburetor cleaning | Take the carburetor off an MS261 and clean the jets.
@@ -289,3 +295,27 @@
 - Motorcycle carburetor sync | Balance four carbs with a gauge.
 - Husqvarna 550 XP review | A felling saw with an automatic carburetor.
 - MS 150 bike ride | A two day charity ride.
++ Saturday in the shed | Notes from a man with too many saws. | The little saw would start cold, run for a minute and die as soon as I leaned on it. I had already changed the plug and the fuel filter. It is an MS261, the older one without the electronics, so there are screws to turn. I pulled the carburetor, soaked it, blew out the passages and fitted a new diaphragm. The inlet needle had a groove you could feel with a fingernail. After that it idled, but it was lean at full throttle, so I opened the high screw an eighth at a time until it stopped screaming and started to burble. Two tanks of fuel later it still pulls through oak as it did when it was new, and I have the evening back.
+- The long way round | A travel diary from the coast road. | We left before the sun was up and had the road to ourselves as far as the ferry. The boat was late, so we ate standing up on the quay and watched the gulls work the bins. On the other side the road climbs for an hour through gorse and sheep, and then there is the sea again, a long way down. The hotel had lost the booking but found us a room over the bar, which was loud until one and silent after. In the morning we walked out to the light and back. It rained the whole way, and nobody minded. We drove home by the inland road, which is shorter, and were sorry about it by the second roundabout.
+
+? DCD796 chuck wobble
++ DCD796 chuck replacement | Removing the chuck screw and fitting a new chuck to a DCD796 drill driver.
++ Is a little runout normal on a DCD796? | How much chuck wobble to accept on a DCD796 and when to return it.
++ My tools, ranked by regret | An honest list from a small workshop. | Number four is the drill. I use it every day and I would buy it again, but not from that shop. It is a DCD796, and out of the box the chuck had a wobble you could see from across the room. A long bit drew circles in the air. I took the screw out, which is a left hand thread and will fight you, knocked the chuck loose with an allen key and a mallet, cleaned the spindle and put it all back with a drop of thread lock. The wobble went from a millimeter to nothing I can measure. Number five is a jigsaw that I bought because it was orange. Number six is the workbench, and I built that one myself, so there is nobody to blame.
+- Choosing a drill press | Column size, quill travel and chuck capacity for a workshop drill press.
+- Office chair wobble fixes | Tighten the base and swap the casters on a chair that rocks.
+- Drill music, a history | How drill came out of Chicago and reached London.
+
+? BC547 pinout
++ BC547 datasheet | BC547 NPN transistor: pinout, gain and maximum ratings.
++ BC547 as a switch | The BC547 pinout with a base resistor worked out for a relay.
++ Lesson 6 | Notes for the evening class, room 12. | Bring the breadboard from last week, two resistors and an LED. Tonight we make a small current steer a larger one. The part in your bag is a BC547. Hold it with the flat face towards you and the legs down: from left to right they are the collector, the base and the emitter. That is the pinout to remember, and it is the thing that goes wrong most often, because other parts in the same package put the legs in another order. Put the LED and its resistor between the supply and the collector, the emitter to ground, and touch the base through ten kilohms to the supply. The LED lights. Take your finger away, and it goes out.
+- 2N3904 pinout | The 2N3904 transistor has its legs in the other order.
+- Bowling lane pin numbers | How the ten pins are numbered and what a split is.
+
+? how to get rid of condensation on windows in winter
++ Stop condensation on windows | Lower the humidity, warm the glass and air the room in winter.
++ Condensation inside double glazing | What it means when windows mist between the panes in winter.
++ The wet sill | One winter in an old flat. | Every morning from November there was a puddle on the sill, and by January there was black mold in the corner behind the curtain. The landlord said to wipe it. I bought a cheap meter instead, and it read seventy eight percent. That is the whole story: warm wet air meets cold glass. I stopped drying clothes in the bedroom, left the curtain a hand's width open at night, and ran the bathroom fan for half an hour after a shower. The condensation on the windows was half gone within a week. A small dehumidifier did the rest, and it costs less to run than I feared. On the coldest nights in winter there is still a thin line at the bottom of the pane, and I can live with that.
+- Windows 11 winter update problems | The update that stops Windows from starting and how to get rid of it.
+- Winter window displays | Shop windows dressed for the season in Vienna and Prague.
