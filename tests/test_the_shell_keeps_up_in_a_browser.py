@@ -495,13 +495,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SURFACES = [
   { name: 'rail', items: '#icon-rail [id^="rail-"]:not(#rail-resize-handle)' },
   { name: 'sidebar', reveal: ['.hamburger-btn', '#rail-chats', '#sidebar-toggle'], items: '#sidebar .session-item' },
-  { name: 'composer_menu', open: '#overflow-plus-btn', items: '#overflow-menu .overflow-menu-item', close: 'Escape' },
-  { name: 'model_picker', open: '#model-picker-btn', items: '#model-picker-menu button, #model-picker-list > *', close: 'Escape' },
-  { name: 'settings', open: '#rail-settings', within: '#settings-modal', items: '.settings-sidebar button, .settings-sidebar [role="tab"], .settings-sidebar a', close: 'Escape' },
-  { name: 'agents', open: '#rail-agents', within: 'top', close: 'Escape' },
-  { name: 'boards', open: '#rail-boards', within: 'top', close: 'Escape' },
+  { name: 'composer_menu', open: '#overflow-plus-btn', ready: '#overflow-menu', items: '#overflow-menu .overflow-menu-item', close: 'Escape' },
+  { name: 'model_picker', open: '#model-picker-btn', ready: '#model-picker-menu', items: '#model-picker-menu button, #model-picker-list > *', close: 'Escape' },
+  { name: 'settings', open: '#rail-settings', ready: '#settings-modal .modal-content', within: '#settings-modal', items: '.settings-sidebar button, .settings-sidebar [role="tab"], .settings-sidebar a', close: 'Escape' },
+  { name: 'agents', open: '#rail-agents', ready: '#agents-modal .agents-content', within: 'top', close: 'Escape' },
+  { name: 'boards', open: '#rail-boards', ready: '.bd-view:visible', within: '.bd-view', pageClass: 'boards-paged', close: 'Escape' },
   { name: 'code', open: '#rail-code', within: '#code-page',
-    ready: 'html.code-paged[data-code-layout] #code-page:not([hidden]) .cde-content', close: 'Escape' },
+    ready: 'html.code-paged[data-code-layout] #code-page:not([hidden]) .cde-content', pageClass: 'code-paged', close: 'Escape' },
   { name: 'apollo', open: '#rail-assistant', within: '#chat-container',
     ready: 'html.apollo-view #apollo-deck', close: 'Escape' },
 ];
@@ -554,7 +554,8 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
       const wins = [...document.querySelectorAll('.modal:not(.hidden):not(.modal-minimized) .modal-content, #code-page, #boards-page, #apollo-pane-modal .modal-content')]
         .filter(shown);
       root = wins.pop() || document.querySelector('main') || document;
-    } else if (within) root = document.querySelector(within) || document;
+    } else if (within) root = [...document.querySelectorAll(within)].find(shown);
+    if (!root) return [];
     const sel = items || 'button, a, [role="menuitem"], [role="tab"], [role="button"], .list-item, li';
     const seen = new Set();
     const out = [];
@@ -608,6 +609,7 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
   };
   const openClose = async (s) => {
     if (!s.open) return {};
+    if (!s.ready) throw new Error('Opened surface has no readiness marker: ' + s.name);
     if (s.name === 'apollo' && !await page.evaluate(() =>
       !document.documentElement.classList.contains('code-paged')
       && !document.documentElement.hasAttribute('data-code-layout')
@@ -631,14 +633,14 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
       return Date.now() - t; };
     const open_ms = await shownAfter(async () => {
       await page.click(s.open, { timeout: 5000 });
-      if (s.ready) await page.waitForSelector(s.ready, { state: 'visible', timeout: 60000 });
+      await page.waitForSelector(s.ready, { state: 'visible', timeout: 60000 });
     });
     await sleep(900);
     const conversation = s.name === 'code' ? await page.evaluate(() => {
       cancelAnimationFrame(window.__codeVisibilityFrame);
       return window.__codeVisibility;
     }) : null;
-    return { open_ms, surface_ready: !s.ready || await page.locator(s.ready).isVisible(), conversation,
+    return { open_ms, surface_ready: await page.locator(s.ready).isVisible(), conversation,
       standalone: s.name === 'apollo' ? await page.evaluate(() =>
         !document.documentElement.hasAttribute('data-code-layout')
         && !document.getElementById('code-ide-modal')) : undefined };
@@ -661,7 +663,11 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
         && !document.documentElement.hasAttribute('data-code-layout'), null, { timeout: 10000 });
     }
     // Pages (Code, Boards) stay open on Escape: back to the chat for the next.
-    if (s.within === 'top') { await page.evaluate(() => { if (location.hash.startsWith('#/')) location.hash = ''; }); await sleep(600); }
+    if (s.pageClass) {
+      await page.evaluate(() => { if (location.hash.startsWith('#/')) location.hash = ''; });
+      await page.waitForFunction(cls => !document.documentElement.classList.contains(cls), s.pageClass, { timeout: 10000 });
+      await sleep(600);
+    }
     return ms;
   };
   // What keeps animating with nobody touching the page: each running
