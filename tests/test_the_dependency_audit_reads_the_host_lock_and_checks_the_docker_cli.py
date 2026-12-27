@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""`B2665`, the monthly dependency audit of 2026-12-22. Two inputs reached the
+"""`B3205`, the monthly dependency audit of 2026-12-22. Two inputs reached the
 product with nothing checking them:
 
   * the Android host worker's hashed lock

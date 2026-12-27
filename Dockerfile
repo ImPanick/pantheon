@@ -11,7 +11,7 @@
 # share the base on purpose). tests/test_searxng_image_pinned.py holds every
 # Dockerfile to it.
 #
-# `B2664`, 2026-12-22 (the monthly dependency audit): moved to 3.14.11, the
+# `B3204`, 2026-12-22 (the monthly dependency audit): moved to 3.14.11, the
 # newest 3.14 on Docker Hub that day (index sha256:f184ac05…19f76).
 #
 # `D-2026-11-24-03`. 3.14 stays the line, and 3.15 (#92, #281) is not
@@ -176,7 +176,7 @@ ENV PANTHEON_NODE_MODULES=/opt/pantheon/node/node_modules
 # dockerd but not the client binary on slim, so grab the static client
 # tarball from download.docker.com instead.
 #
-# `B2665`, 2026-12-22 (the monthly dependency audit): 29.10.2, and the tarball is
+# `B3205`, 2026-12-22 (the monthly dependency audit): 29.10.2, and the tarball is
 # checked against its SHA-256 before it is unpacked. Until now this was the one
 # download in the image taken on the word of the connection alone. Docker
 # publishes no checksum file beside the static tarballs, so the two hashes are

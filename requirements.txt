@@ -121,12 +121,12 @@ chromadb-client==1.5.9
 # carries fifty-seven advisories that 13.0.0 closes (crafted-image decoders:
 # PNG, GIF, TIFF, JPEG, BMP, PDF, EPS), every one reachable from an uploaded
 # picture. 0.9.1 (2026-10-24) raises the cap to 14.0, so it moves with Pillow.
-# `B2661`, 2026-12-22: 0.10.0 keeps Pillow below 14.0 and allows
+# `B3201`, 2026-12-22: 0.10.0 keeps Pillow below 14.0 and allows
 # huggingface-hub below 3.0, which is what let the hub move to 2.x.
 fastembed==0.10.0
 # `B2191`. Imported directly (`services/tts/tts_service.py` fetches the voice
 # models with it; `docker/bake_piper_voice.py` bakes them). fastembed and
-# faster-whisper bring it. `B2661`, 2026-12-22 (the monthly dependency audit):
+# faster-whisper bring it. `B3201`, 2026-12-22 (the monthly dependency audit):
 # fastembed 0.10.0 allows <3.0 where 0.9.1 held it below 2.0, so it moved with
 # fastembed from 1.33.0 to 2.8.0, the newest. Every name and keyword the tree
 # calls (`hf_hub_download`, `snapshot_download`, `HfApi`, `list_repo_files`,
@@ -155,7 +155,7 @@ icalendar==7.3.3
 # pulls it in transitively.
 # `B2190`: held at 2.9.0.post0 while recurring-ical-events (which caldav reaches
 # through icalendar-searcher) declared `python-dateutil<3.0.0`.
-# `B2661`, 2026-12-22 (the monthly dependency audit): recurring-ical-events
+# `B3201`, 2026-12-22 (the monthly dependency audit): recurring-ical-events
 # 3.10.3 declares `<5.0.0`, so the hold's own condition is met and this moved
 # to 4.0.0; croniter 8.0.1 takes any dateutil. The file resolves on 3.11 and
 # 3.14 (`uv pip compile`), and the calendar, recurrence and schedule tests pass.

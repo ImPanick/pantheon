@@ -17,6 +17,6 @@ uvicorn==0.58.0
 # Fetches the weights while the image is built (`snapshot_download`); never
 # at run time (`HF_HUB_OFFLINE=1`). The newest 1.x: chatterbox-tts's
 # transformers 5.2.0 and gradio 6.8.0 both hold it below 2.0 (2.6.0 is out, 2026-12-05).
-# `B2661`: held below Pantheon's pin, which moved to 2.8.0 with fastembed 0.10.0;
+# `B3201`: held below Pantheon's pin, which moved to 2.8.0 with fastembed 0.10.0;
 # move it with a chatterbox-tts release whose gradio allows 2.
 huggingface-hub==1.33.0

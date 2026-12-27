@@ -5,7 +5,7 @@
 # direct dependencies; cffi and pycparser are cryptography's. av (PyAV) decodes
 # the phone screen's video and carries its own FFmpeg libraries; it needs none.
 # `B2193`: re-pinned to the newest releases on 2026-11-24 (hashes read from
-# PyPI's JSON API). `B2665`, 2026-12-22 (the monthly dependency audit): av
+# PyPI's JSON API). `B3205`, 2026-12-22 (the monthly dependency audit): av
 # 19.1.0, the rest still newest; pip-audit now reads this file too. PyAV 19 needs Python 3.12, and the host may run 3.11
 # (`docs/android-host.md`), so 3.11 keeps 18.1.1, the newest it installs.
 psutil==7.2.2 \

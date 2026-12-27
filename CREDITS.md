@@ -556,7 +556,7 @@ upstream's own `NOTICE` travels with it.
 `highlight.min.js` v11.13.0 from its own banner, `katex.min.js`
 `version:"0.19.1"`, `mermaid.min.js` `12.3.0`. (Measured 2026-08-27; re-read
 2026-09-16 after the bumps in `B331`, `B332`, `B334` and `B337`, and again
-2026-09-17 after `B335`, 2026-11-24 after `B2217` and `B2220`, and 2026-12-22 after `B2662`.)*
+2026-09-17 after `B335`, 2026-11-24 after `B2217` and `B2220`, and 2026-12-22 after `B3202`.)*
 
 **Every version in the table above is now checked against the shipped bytes.**
 See [How these stay current](#how-these-stay-current) — the versions here are no
@@ -1223,7 +1223,7 @@ modules; no byte of acorn reaches the image. Pinned exactly, with its sha512 in
 dependencies, published 2026-10-05. The CI suite installs it the same way to
 drive the stage's command.*
 
-*`bombadil` re-read on 2026-12-22 (`B2667`, the monthly dependency audit) at
+*`bombadil` re-read on 2026-12-22 (`B3207`, the monthly dependency audit) at
 0.9.0: `npm view` still says MIT with no dependencies. Read on 2026-12-05
 (`B2431`) from `package.json`, from
 `package-lock.json`'s recorded `"license": "MIT"` for the pinned 0.8.1, and

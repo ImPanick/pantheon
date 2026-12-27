@@ -46,7 +46,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WHEEL_SCRIPT = "docker/build-realesrgan-wheels.sh"
-# `B2665`. The Android host worker's hashed lock, installed by
+# `B3205`. The Android host worker's hashed lock, installed by
 # `workstation/native_android/bootstrap.py` with `--require-hashes` into the
 # worker's own venv. No requirements*.txt names these packages at these
 # versions, so until 2026-12-22 nothing audited them: Pillow 13.0.0's advisory

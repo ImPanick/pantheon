@@ -201,7 +201,7 @@ VENDORED = [
         "v11.13.0",
         files={"static/lib/highlight.min.js":
                "06304a5de1d3fa5b5d4029e6036b083d061e9f023f27e1ee9cc03a504fa92aba"},
-        note="Bumped from 11.12.0 on 2026-12-22 (B2662, the monthly dependency audit). "
+        note="Bumped from 11.12.0 on 2026-12-22 (B3202, the monthly dependency audit). "
              "No CVE at any version and no scanner will ever flag it. 11.12.0 "
              "carries unnumbered ReDoS fixes in the C/C++ and XML grammars, "
              "recorded only in the project's own CHANGES.md, and we highlight "
@@ -236,7 +236,7 @@ VENDORED = [
         "v9.19.0",
         files={"static/lib/docx.umd.min.js":
                "347fb302c8429032ee36474a09e2aaa4c108260643343cd554ff8334c185c440"},
-        note="Bumped from 9.16.0 on 2026-12-22 (B2662, the monthly dependency audit). "
+        note="Bumped from 9.16.0 on 2026-12-22 (B3202, the monthly dependency audit). "
              "Bumped from 9.7.1 on 2026-11-24 (B2219, D-2026-11-24-04, which "
              "overrides D-2026-10-29-02 §4's hold and closes B1673); 8.5.0 -> "
              "9.7.1 was B424. Upstream's `dist/index.umd.cjs` byte for byte, "
@@ -260,7 +260,7 @@ VENDORED = [
         "v1.13.1",
         files={"static/lib/mammoth.browser.min.js":
                "766d130ab1feed41391ca340ac880f04452688d435d696859b9e2f5c8bbbc10e"},
-        note="Bumped from 1.13.0 on 2026-12-22 (B2662, the monthly dependency audit). "
+        note="Bumped from 1.13.0 on 2026-12-22 (B3202, the monthly dependency audit). "
              "Bumped from 1.12.3 on 2026-11-24 (B2216, D-2026-11-24-04); "
              "1.8.0 -> 1.12.3 was B331. Upstream's `mammoth.browser.min.js` "
              "byte for byte. 1.13.0 replaces bluebird with native promises "
@@ -309,7 +309,7 @@ VENDORED = [
         "v3.5.2",
         files={"static/lib/purify.min.js":
                "4393b00a2550753ce7ea2b54034f88d9a0759242af9d28c4315823ee52aaf4f9"},
-        note="Bumped from 3.5.0 on 2026-12-22 (B2662, the monthly dependency audit). "
+        note="Bumped from 3.5.0 on 2026-12-22 (B3202, the monthly dependency audit). "
              "B421 took 3.4.17 as its own file; B2216 (2026-11-24, "
              "D-2026-11-24-04) moved it to 3.5.0, upstream's `dist/purify.min.js` "
              "byte for byte. On Pantheon's path: `_rasterisePdf` hands jsPDF's "
@@ -507,7 +507,7 @@ VENDORED = [
              "to Safari 17.4 / ES2024. The vscode-* packages inside moved to "
              "jsonrpc 9.0.3 and protocol/types 3.18.4, same MIT text. Not "
              "rendered in a browser here: run()/render() need a real SVG tree.",
-        behind_ok="B2666 — Mermaid 13.0.0 is a major release; it waits for a "
+        behind_ok="B3206 — Mermaid 13.0.0 is a major release; it waits for a "
                   "render check of every diagram type Pantheon draws, as 12.0.0 "
                   "did (B2220). Filed by the monthly dependency audit, 2026-12-22.",
         contains=(
@@ -561,7 +561,7 @@ VENDORED = [
              "(@replit/codemirror-lang-svelte 6.0.0), every one MIT and at npm "
              "`latest` that day, and exports legacy-modes' F# and Visual "
              "Basic; one copy of state, language and the Lezer runtime still, "
-             "and the same bytes on two builds. B2663 "
+             "and the same bytes on two builds. B3203 "
              "(2026-12-22, the monthly dependency audit) moved view to 6.44.4 (published that morning), "
              "lang-java 6.0.3, lang-yaml 6.1.4 and lsp-client 6.3.2, all npm "
              "`latest` that day; rebuilt on top of P33, the bytes are the same "

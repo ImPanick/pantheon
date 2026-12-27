@@ -32,7 +32,7 @@ because each one is behaviour a caller could see:
 3. **A list of content is a result.** v1 wrapped a returned list in a
    `CallToolResult`; a v2 handler must return one.
 
-And one the SDK stopped doing (`B2668`):
+And one the SDK stopped doing (`B3208`):
 
 5. **A failure to list tools reaches the client in its own words.** mcp 2.3
    sent a handler's exception text on the wire; 2.4.0 answers every exception

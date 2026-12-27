@@ -40,7 +40,7 @@
 # `oracle_8` and `oracle_9` only, read at its newest tag v1.5.2 and on master),
 # and `provision.sh` refuses a Rocky build whose desktop does not install. Rocky
 # 10 also needs an x86-64-v3 CPU, which Rocky 9 does not.
-# `B2664`, 2026-12-22 (the monthly dependency audit): Ubuntu noble-20261214 and
+# `B3204`, 2026-12-22 (the monthly dependency audit): Ubuntu noble-20261214 and
 # Debian trixie-20261218, the newest dated builds on Docker Hub that day, each
 # digest the multi-platform index's. Fedora 45 and Rocky 9.9.20261112.0 were
 # still the newest of their lines.
