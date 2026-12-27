@@ -3898,6 +3898,8 @@ branch and is not intended for production. Direct delivery to `dev` is authorize
 so the owner can pull it and create a local Docker instance for acceptance testing.
 This authorizes no update to `main` or deployment to the live Arcane instance.
 
+*Superseded 2026-12-27 by `D-2026-12-27-30`: a change reaches `dev` by pull request only.*
+
 ## D-2026-11-08-02 - Android isolation, explicit preview and selected file transfer
 
 The owner rejected the browser-with-a-device-overlay experience and required
@@ -5099,3 +5101,15 @@ The lines that cut a person off from a switch are ordinary ones, and the order o
 NX-OS and anything that only talks like a Cisco have no timer. The card says so, and the change is typed back if a check fails. None of it has met a real switch.
 
 **Changed the same day (`B2923`):** the change was kept as soon as Pantheon could sign in again, before the plan's checks, so one that let it in and broke what it was for stayed if Pantheon then stopped. The timer now runs five minutes instead of three and is ended last, once every check has passed. That holds for a plan's last steps, on three devices at most: a device has one timer, and what other kinds of step take can't be told.
+
+## D-2026-12-27-30 — Every agent works in its own branches, and `dev` takes pull requests only
+
+The owner, 2026-12-27: *"This will be one unified cohesive project. Going forward all agents will work within their respective branches."* Offered three rules (a prefix for each agent, `dev` by pull request only, one merge at a time after a green run), he answered: *"Open the PR. Give me the ID and i'll let codex know that's the new rules and binding docs going forward."*
+
+**Decided.** The rules are in the root `AGENTS.md`, which Codex reads by itself; `CLAUDE.md` is one line that hands Claude Code the same file. `CONTRIBUTING.md`, the pull request template and `.pantheon/AGENTS.md` point there and don't repeat them.
+
+**What it replaces.** Direct delivery to `dev`, allowed on 2026-11-08 in `D-2026-11-08-01`.
+
+**What it costs.** A one-line fix needs a pull request and a run too, and finished work waits its turn.
+
+**What holds it.** Nothing on GitHub: branch protection is on `main` only (`D-2026-11-24-04`), so a push to `dev` still goes through.

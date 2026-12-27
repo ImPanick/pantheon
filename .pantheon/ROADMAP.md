@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2139 | 78 | 0 | **1893** |
-| **Total** | | **2634** | **95** | **3** | **2368** |
+| Backlog | Bugs and hardening found in flight | 2140 | 78 | 0 | **1894** |
+| **Total** | | **2635** | **95** | **3** | **2369** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### One set of branch rules for every agent (2026-12-27)
+
+**2635 tracked, 2369 done.** `B3240`. The root `AGENTS.md` says which branches an agent works in and how a change reaches `dev`; `CONTRIBUTING.md`, the pull request template and the bug form no longer call `main` the only branch.
 
 ### Workstation, Code and shared editing (2026-12-27)
 
@@ -25425,3 +25429,4 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B3220** **Workstation and Code compete with chat for space.** Dock Code to the right of navigation and conversation. Verify: open from Workstation and a project link, switch surfaces, resize and recover the editor and terminal. - owner 2026-12-27, agent:codex-workstation
 - [x] **B3221** **Live labels obscure code and remote selections are hard to follow.** Keep names off source text, show team activity and revision state. Verify: type and undo from independent clients, check viewers, reduced motion and narrow layouts. - owner 2026-12-27, agent:codex-workstation
 - [x] **B3222** **A stale agent write can run into a teammate’s edit on the same line.** Hold overlaps for review. Verify: interleave a person and agent, change the target during review, check permissions and preserve other edits. - owner 2026-12-27, agent:codex-workstation
+- [x] **B3240** **The repository told agents to open pull requests against `main`, "the only branch", and Codex found no instructions at the root.** `AGENTS.md` and `CLAUDE.md` are new; `CONTRIBUTING.md`, the pull request template, the bug form and `.pantheon/AGENTS.md` agree with them (`D-2026-12-27-30`). `Verify:` `grep -rnE "only branch" CONTRIBUTING.md .github/pull_request_template.md .github/ISSUE_TEMPLATE` finds only the notes on what was corrected.
