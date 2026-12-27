@@ -260,10 +260,17 @@ recording may be read one day.
 
 **One plan for many machines, and jobs that outlast it (`B2920`–`B2922`, `B2930`, `B2931`).** A plan with “each” is held to every rule
 once for every machine, names on its card what each one is on the map, and is never typed on a console. A value one machine gave,
-such as the number of a rule, is used on that machine only. A long job runs under the same guard, hold and account as any change,
-and pressing *Stop* does not end it: the plan says so, and nothing is put back under it while it runs or while its machine can't
-say. What gear says of its neighbors is written by whatever is plugged in. It is offered to the person, twenty at a time, and never
+such as the number of a rule, is used on that machine only. What gear says of its neighbors is written by whatever is plugged in. It is offered to the person, twenty at a time, and never
 put on the map by itself. Commands in the history and in a saved record are shown without the passwords a pattern here knows.
+
+**A command that runs to its own end (`B3060`–`B3066`, `D-2026-12-27-01`).** Every approved command is a job of its machine, held by a
+small process of the account it runs as. It has no more rights for that: the guard, the hold file, the account and its list are asked
+before it starts, exactly as for any change. A name is taken once, so a line that was held up on its way starts nothing later. The
+account can ask after, stop and clear only its own jobs. While a hold is on, asking and stopping still work, and starting does not.
+A person who may change the machine can stop a job; an agent can't. Until Pantheon has read it, what a job said stands on that
+machine in a folder only its account can open, at most about 11,000 characters, and is then cleared. In Pantheon it is kept without the passwords a
+pattern here knows: with its plan, and on its own for two weeks. After a restart a plan goes on by itself only where everything is as it was on the approved card,
+and only within an hour. A job that nobody follows is not ended by anybody but the machine, a person there, or a *Stop*.
 
 **Zones a person draws (`B2797`–`B2799`, `B2786`–`B2789`, `D-2026-12-25-22`).** A zone kept apart has lines for what may start connections
 into and out of it. Every step and way back of a plan is read against them, and with one drawn, a change to a filter, a

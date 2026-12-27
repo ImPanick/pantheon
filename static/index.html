@@ -5056,6 +5056,7 @@
               <div class="admin-toggle-sub" style="margin-bottom:10px;line-height:1.5;">
                 Machines Apollo may ask how they are: disk, memory, failed services, a service's log, a container's log. It only reads, from a list of questions fixed on that machine, so nothing on a host changes. Reach a host one of two ways. <b>SSH</b>: Pantheon signs a certificate for each call that lasts five minutes and can run only those questions, over a post-quantum key exchange; you pin the host's key and run its setup script there once. <b>Runner</b>: for a host behind NAT or one that opens no port; it connects out to Pantheon over mutual TLS with ML-DSA certificates and ML-KEM key exchange, and needs OpenSSL 3.5 there. <b>Tailscale SSH</b>: Pantheon joins your tailnet as tag:pantheon and your tailnet policy decides which account it logs in as; Pantheon holds no key. <b>Network agent</b>: start it there with <code>python -m netagent.server --allow-diag --bind 0.0.0.0</code> and paste the address and the token it prints. When an alert names a host, the goal it opens asks that host too.
               </div>
+              <section id="hosts-jobs" class="host-jobs" aria-label="Running now" hidden></section>
               <div id="hosts-list" class="git-hosts-list"></div>
             </div>
           </div>

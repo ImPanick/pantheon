@@ -2027,8 +2027,10 @@ async def _execute_tool_block_impl(
             result = {"error": "host: plan mode only reads. Put the fix in the plan; "
                                "it runs once the plan is approved.", "exit_code": 1}
         else:
-            result = await run_host(content, owner=owner,
-                                    agent_id=getattr(tool_policy, "agent_id", None))
+            from src.host_jobs import heard_by      # `B3063`: its card shows a job as it runs
+            with heard_by(progress_cb):
+                result = await run_host(content, owner=owner,
+                                        agent_id=getattr(tool_policy, "agent_id", None))
     elif tool == "infra":
         # `B2722`. By name, with the owner, the chat and the workspace: whose
         # map, whose words, and where a check runs.
@@ -2039,10 +2041,12 @@ async def _execute_tool_block_impl(
             result = {"error": "infra: plan mode only reads. Put the change in the plan; "
                                "it runs once the plan is approved.", "exit_code": 1}
         else:
-            result = await run_infra(content, owner=owner, session_id=session_id,
-                                     agent_id=getattr(tool_policy, "agent_id", None),
-                                     station_workspace=station_workspace,
-                                     shown=approved_card)
+            from src.host_jobs import heard_by      # `B3063`
+            with heard_by(progress_cb):
+                result = await run_infra(content, owner=owner, session_id=session_id,
+                                         agent_id=getattr(tool_policy, "agent_id", None),
+                                         station_workspace=station_workspace,
+                                         shown=approved_card)
     elif tool == "telemetry":
         # `B2595`. By name, with the owner: whether they may read telemetry.
         from src.agent_tools.telemetry_tools import command_line as _tel_line, run_telemetry

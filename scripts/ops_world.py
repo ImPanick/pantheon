@@ -485,6 +485,7 @@ class _Place:
 def stand_in(world: World, patch: Callable[[Any, str, Any], None]) -> None:
     """Put `world` at the far end of every call. `patch(object, name, value)` is
     `setattr`, or a test's `monkeypatch.setattr`."""
+    from netagent import change as host_change
     from netagent import diag, guard
     from src import host_ssh, infra_check
 
@@ -506,13 +507,17 @@ def stand_in(world: World, patch: Callable[[Any, str, Any], None]) -> None:
             return {"guard": "none", "exit_code": 0}
         if payload.startswith("@keep"):
             return {"guard": "kept", "exit_code": 0}
+        if payload.startswith(("@ended", "@never", "@stop", "@done")):      # `B3060`: every job here is over at once
+            return {"allowed": True, "exit_code": 1, "output": "", "long": "unknown", "v": 2}
         armed = json.loads(payload.split(" ", 1)[1]) if payload.startswith("@guarded ") else None
-        command = armed["do"] if armed else payload
+        job = host_change._payload(payload.split(" ", 1)[1]) if payload.startswith("@long ") else None
+        command = (armed or job or {"do": payload})["do"]
         verdict = guard.check(command)
         if not verdict.allowed:
             return {"allowed": False, "error": verdict.reason, "rule": verdict.rule, "exit_code": 1}
         out, code = world.ran(name, command, tier == "root")
-        return {"exit_code": code, "output": out, "stderr": "", **({"guard": armed["id"]} if armed else {})}
+        return {"exit_code": code, "output": out, "stderr": "", **({"guard": armed["id"]} if armed else {}),
+                **({"allowed": True, "long": "ended", "v": 2} if job else {})}
 
     async def opened(self) -> Optional[str]:
         self.place = _Place(world)

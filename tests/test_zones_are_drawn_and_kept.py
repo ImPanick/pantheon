@@ -475,7 +475,7 @@ def test_a_plan_for_the_drawing_moves_checks_and_goes_back(drawn, monkeypatch):
     db, _ = drawn
     ran, answers = [], {"open": "silent"}
 
-    async def change(host, command, *, root=False, planned=False):
+    async def change(host, command, *, root=False, planned=False, job=None):
         ran.append((host["address"], command))
         return {"output": "", "exit_code": 0}
 
@@ -583,7 +583,7 @@ def test_a_machine_that_moves_is_kept_where_it_lands_or_puts_itself_back(timer, 
     net = tmp_path / "address"
     net.write_text("10.1.0.5")
 
-    async def change(host, line, *, root=False, planned=False):
+    async def change(host, line, *, root=False, planned=False, job=None):
         if net.read_text().strip() != host["address"]:
             await asyncio.sleep(0.05)
             return {"error": "no route", "exit_code": 1}

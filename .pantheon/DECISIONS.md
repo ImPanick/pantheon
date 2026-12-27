@@ -5099,3 +5099,27 @@ The lines that cut a person off from a switch are ordinary ones, and the order o
 NX-OS and anything that only talks like a Cisco have no timer. The card says so, and the change is typed back if a check fails. None of it has met a real switch.
 
 **Changed the same day (`B2923`):** the change was kept as soon as Pantheon could sign in again, before the plan's checks, so one that let it in and broke what it was for stayed if Pantheon then stopped. The timer now runs five minutes instead of three and is ended last, once every check has passed. That holds for a plan's last steps, on three devices at most: a device has one timer, and what other kinds of step take can't be told.
+
+---
+
+## D-2026-12-27-01 — A command a person approved belongs to its machine, whatever it is and however long it takes
+
+*Rows `B3060`–`B3066`. The owner, 2026-12-26, asked whether long jobs should run to the end, with live progress: "Yes, fix the cut-off".*
+
+**Decided:** the change gate starts every approved command as a process of its own (`netagent/change.py`, `@long`) and Pantheon asks how it stands (`src/host_jobs.py`). There is no time limit on the job and no list of commands that take long. A connection, a chat and a Pantheon can all end without ending it. Its end is what the machine says it is; where the machine can't know, that is what is said. A plan cut off by a restart goes on by itself, from the end of the step it was on (`src/infra_resume.py`).
+
+### Why
+
+A command was ended after five minutes on the machine and half a minute later here. An upgrade cut off there leaves packages unpacked and not configured, and the plan called that a failure and began to undo it. `B2920` let jobs with a known name go on for two hours. Anything else, a backup script or an image pulled by another tool, was still cut off, and after a restart nobody read how it had ended.
+
+### What was weighed
+
+- **A longer limit.** Any number is too short for some disk and too long for a command that hangs.
+- **`systemd-run`, `tmux` or `at`.** Not on every machine, and each needs a right of its own. The gate is there already, and needs only what it had.
+- **Only for commands known to take long.** The list was wrong the first time somebody wrapped one in a script.
+- **Leaving the rest of the plan to the person after every restart.** Then an update of Pantheon at night leaves work half done that a person had said yes to. After more than an hour away it is left to them, since a yes is for now.
+- **Answering a question it stands at.** What answers is a guess with root's rights. It is named, and the person decides.
+
+### What stays
+
+A machine set up earlier has the old gate until its setup script is run again, and is told apart by what it answers. A job whose watching process was killed on the machine is followed to its end, but how it ended is not known. On Windows a stop ends the job at once, without the half minute.

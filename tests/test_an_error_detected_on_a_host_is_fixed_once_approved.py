@@ -254,7 +254,7 @@ def world(tmp_path, monkeypatch):
     import src.secret_storage as ss
     engine = create_engine(f"sqlite:///{tmp_path / 'h.db'}", connect_args={"check_same_thread": False},
                            poolclass=NullPool)
-    cdb.Base.metadata.create_all(engine, tables=[cdb.ManagedHost.__table__])
+    cdb.Base.metadata.create_all(engine, tables=[cdb.ManagedHost.__table__, cdb.HostLongJob.__table__])
     monkeypatch.setattr(cdb, "SessionLocal", sessionmaker(bind=engine, autoflush=False, autocommit=False))
     monkeypatch.setattr(ss, "_KEY_PATH", tmp_path / ".app_key")
     monkeypatch.setattr(ss, "_ring", None)

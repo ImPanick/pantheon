@@ -853,6 +853,21 @@ def _source(name: str) -> str:
     return (Path(__file__).resolve().parents[1] / "netagent" / name).read_text(encoding="utf-8")
 
 
+def _jobs_stay(users: Sequence[str]) -> str:
+    """`B3060`. An approved command goes on when its connection ends. Where systemd's logind is
+    set to end whatever a login started once it closes, these accounts are left out of that,
+    beside those that were already."""
+    ask = "busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager"
+    return f"""if [ "$({ask} KillUserProcesses 2>/dev/null)" = "b true" ]; then
+  kept=$({ask} KillExcludeUsers | cut -d' ' -f3- | tr -d '"')
+  for who in {' '.join(users)}; do case " $kept " in *" $who "*) ;; *) kept="$kept $who";; esac; done
+  install -d -m 0755 /etc/systemd/logind.conf.d
+  printf '[Login]\nKillExcludeUsers=%s\n' "$kept" > /etc/systemd/logind.conf.d/60-pantheon.conf
+  systemctl kill -s HUP systemd-logind
+fi
+"""
+
+
 def _change_lines(user: str, elevate: List[str], root: bool = False) -> str:
     """`B2672`. The change account, its gate and what it may run as root:
     shared by both setups. The gate refuses everything while
@@ -891,7 +906,7 @@ PANTHEON_SUDO_END
 chmod 0440 /etc/sudoers.d/pantheon-change.tmp
 if command -v visudo >/dev/null 2>&1; then visudo -cf /etc/sudoers.d/pantheon-change.tmp; fi
 mv /etc/sudoers.d/pantheon-change.tmp /etc/sudoers.d/pantheon-change
-"""
+{_jobs_stay((user, ROOT_USER) if root else (user,))}"""
 
 
 def elevate_of(host: Dict[str, Any]) -> List[str]:
@@ -930,6 +945,8 @@ def tailscale_setup_script(host: Dict[str, Any]) -> str:
 #  - makes the account {change_user} for approved changes, its gate
 #    {CHANGE_COMMAND} (refuses all while /etc/pantheon/hold exists), and the
 #    sudoers drop-in listing what it may run as root{_root_words(host)}
+#  - where this machine ends what a login started once it closes (logind), leaves
+#    the jobs of these accounts to run to their end
 #  - the tailnet policy decides that Pantheon (tag:pantheon) may log in as
 #    {user} here; this script does not touch sshd or Tailscale
 set -eu
@@ -972,6 +989,8 @@ def setup_script(host: Dict[str, Any], origin: str) -> str:
 #    certificate forces {CHANGE_COMMAND}: it refuses everything while
 #    /etc/pantheon/hold exists, asks the compiled guard, and may run as root
 #    only what /etc/sudoers.d/pantheon-change lists{_root_words(host)}
+#  - where this machine ends what a login started once it closes (logind), leaves
+#    the jobs of these accounts to run to their end
 #  - installs the revocation list, and a timer that fetches it every 5 minutes
 set -eu
 umask 022

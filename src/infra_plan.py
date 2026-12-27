@@ -937,6 +937,14 @@ def _begin(owner: Optional[str], session_id: Optional[str], plan: Dict[str, Any]
 #: Plans this process is running now. A row that says running and is not here
 #: was cut off: the chat was stopped, or Pantheon was.
 _running: Dict[str, bool] = {}
+#: Plans this process gave up waiting for, that are not over (`B3061`), as they were then:
+#: one that was written since is carried on, here or by another copy of Pantheon.
+_let_go: Dict[str, Any] = {}
+
+
+def let_go(plan_id: str) -> None:
+    from core.database import InfraPlan
+    _let_go[plan_id] = _db(lambda db: (lambda r: r.updated_at if r else None)(db.get(InfraPlan, plan_id)))
 
 
 def _to_undo(row: Dict[str, Any]) -> bool:
@@ -974,6 +982,7 @@ async def _said_to_run(plan_id: str) -> AsyncIterator[None]:
             with contextlib.suppress(Exception):        # said again in a minute
                 await asyncio.to_thread(_db, say_so)
     _running[plan_id] = True
+    _let_go.pop(plan_id, None)
     saying = spawn_tracked(goes_on())
     try:
         yield
@@ -986,14 +995,21 @@ async def _said_to_run(plan_id: str) -> AsyncIterator[None]:
 def _live(row: Any) -> bool:
     """Whether a plan is being carried out: here, or by another copy of Pantheon
     on the same database, which writes down every step as it goes."""
-    if row.state not in ("running", "undoing"):
+    if row.state not in ("running", "undoing") or row.id in _let_go and row.updated_at == _let_go[row.id]:
         return False
     return row.id in _running or (row.updated_at > _BEGAN and row.updated_at > _now() - _QUIET)
 
 
-def _public(row: Any) -> Dict[str, Any]:
+def _public(row: Any, jobs: Any = ()) -> Dict[str, Any]:
+    """`jobs`: those of its steps that still run on their machines (`B3061`)."""
     results = json.loads(row.results or "[]")
-    state = "running" if _live(row) else "stopped" if row.state in ("running", "undoing") else row.state
+    live = _live(row)
+    # One nobody waits for here, whose job goes on there, is not over: it is taken up again.
+    state = "running" if live or jobs and row.state in ("running", "undoing") else "stopped" if row.state in ("running", "undoing") else row.state
+    for job in jobs:
+        for r in results:
+            if r.get("step") == job["step"]:
+                r["live"] = job
     return {"id": row.id, "title": row.title, "state": state, "session_id": row.session_id,
             "card": json.loads(row.card or "{}"), "results": results, "said": row.said or "",
             "can_put_back": state in ("done", "stopped", "failed") and any((_to_undo(r) or r.get("job")) and r.get("undo") for r in results),
@@ -1003,8 +1019,11 @@ def _public(row: Any) -> Dict[str, Any]:
 def listing(db, owner: Optional[str], limit: int = 10) -> List[Dict[str, Any]]:
     """The newest plans that ran, newest first."""
     from core.database import InfraPlan
-    return [_public(r) for r in db.query(InfraPlan).filter(InfraPlan.account == I.account(owner))
-            .order_by(InfraPlan.created_at.desc(), InfraPlan.id).limit(limit).all()]
+    from src import host_jobs as J
+    rows = (db.query(InfraPlan).filter(InfraPlan.account == I.account(owner))
+            .order_by(InfraPlan.created_at.desc(), InfraPlan.id).limit(limit).all())
+    jobs = J.of_plans(db, [r.id for r in rows])
+    return [_public(r, jobs.get(r.id, ())) for r in rows]
 
 
 def waiting(owner: Optional[str]) -> List[Dict[str, Any]]:
@@ -1076,6 +1095,9 @@ class _Run:
         self.held: Dict[int, Any] = {}        # step -> its change, while the device's own timer runs (`B2923`)
         self.did: List[Dict[str, Any]] = []   # what each step changed on the spare
         self.at: Dict[str, str] = {}          # host -> the address a step gave it (`B2788`)
+        self.past: Dict[int, Any] = {}        # step -> what it answered before Pantheon was restarted (`B3062`)
+        self.over: List[str] = []             # jobs that ended, until the plan has it written down
+        self.old_gate: Dict[str, Dict[str, Any]] = {}   # what was asked for a job: `old_gate` where its machine keeps none
 
     def known(self, act: Dict[str, Any]) -> Dict[str, str]:
         return known_to(act.get("lot"), self.saved, self.names)
@@ -1274,7 +1296,6 @@ class _Run:
 
     async def _command(self, act: Dict[str, Any], timer_undo: str) -> Dict[str, Any]:
         from src import hosts as H
-        from src.agent_tools.hosts_tools import _audit
         written = {**act, "do": timer_undo}
         try:
             command, timer_undo = self._with_saved(act["do"], act), self._with_saved(timer_undo, act)
@@ -1292,23 +1313,39 @@ class _Run:
         if act["machine"]["host"] in self.at:
             host = H.moved_to(host, self.at[act["machine"]["host"]])
         planned = "back" if act.get("back") else "step"
-        job = f"{'back' if act.get('back') else 'job'}:{act['n']}" if act.get("n") and not timer_undo and H.takes_long(command) else ""
-        if job:         # written down first, so whoever stops here can still ask how it ended
-            self.saved[job] = secrets.token_hex(16)
+        name = f"{'back' if act.get('back') else 'job'}:{act['n']}" if act.get("n") and not timer_undo else ""
+        job = None
+        if name:        # written down first, so whoever stops here can still ask how it ended
+            self.saved[name] = secrets.token_hex(16)
             await asyncio.to_thread(_keep, self.plan_id, saved=_plain(self))
+            job = {"id": self.saved[name], "owner": self.owner, "agent": self.agent, "session": self.session_id, "plan": self.plan_id,
+                   "step": act["n"], "back": bool(act.get("back")), "undo": say(act["undo"]) if act.get("undo") else ""}
+            self.old_gate[name] = job
         result = await (H.change_guarded(host, command, timer_undo, root=root, planned=planned,
                                          **({"then": act["lands"]} if act.get("lands") else {})) if timer_undo else
-                        H.change(host, command, root=root, planned=planned, **({"job": self.saved[job]} if job else {})))
-        if job and not result.get("unknown"):
-            self.saved.pop(job)
+                        H.change(host, command, root=root, planned=planned, job=job))
+        return await self.answered(act, host, command, result, name)
+
+    async def answered(self, act: Dict[str, Any], host: Dict[str, Any], command: str, result: Dict[str, Any], name: str = "") -> Dict[str, Any]:
+        """What a machine answered, audited and as a step says it. A job that may still run
+        there (`open`) keeps its `name`, so its end can be asked for."""
+        from src.agent_tools.hosts_tools import _audit
+        if name in self.saved and not result.get("open"):
+            self.over.append(self.saved.pop(name))
         await asyncio.to_thread(_audit, host, self.owner, self.agent, act.get("n", 0), command, result,
-                                plan=self.plan_id, **({"tier": "root"} if root else {}))
+                                plan=self.plan_id, **({"tier": "root"} if act.get("root") else {}))
         code = result.get("exit_code")
         ok = not result.get("error") and code == 0
         out = D.said("\n".join(t for t in ((result.get("output") or "").rstrip(), (result.get("stderr") or "").rstrip()) if t))
         said = (str(result.get("error")) if result.get("error") else f"exit {code}") if not ok else ""
-        return {"ok": ok, "said": _short("\n".join(t for t in (said, out) if t) or "done"),
+        return {"ok": ok, "said": _short("\n".join(t for t in (said, out) if t) or "done"), "job": bool(result.get("open")), "ran": bool(result.get("ran")),
                 "put_back": bool(result.get("put_back")), "unknown": bool(result.get("unknown") or result.get("timed_out"))}
+
+    async def written(self) -> None:
+        """The plan has it on its row: nobody has to be told of these ends again."""
+        from src import host_jobs as J
+        while self.over:
+            await asyncio.to_thread(J.settle, self.over.pop())
 
     def _with_saved(self, command: str, act: Dict[str, Any]) -> str:
         """A command with what earlier steps saved in place of `{name}`: a plain
@@ -1499,6 +1536,24 @@ def _short(text: str, most: int = SAID_MAX) -> str:
 
 
 
+async def still_as_seen(plan: Dict[str, Any], steps, checks, whole, owner: Optional[str], seen: Any, paths: Any,
+                        drawing: str) -> Tuple[Optional[str], Optional[List[str]]]:
+    """Why the plan is not what the yes was for any more, or None; and the zones it draws."""
+    problem = _moved(seen, _acts(steps, checks))
+    # The drawing may have changed since the card, and what a step opens with it.
+    opens = await asyncio.to_thread(_to_the_drawing, steps, checks, owner)
+    if problem:
+        return problem, None
+    if [opens.get(n, []) for n in range(len(steps))] != paths:
+        return "What this opens or closes between your zones is not what you saw. Ask for the plan again and look at it.", None
+    if "drawing" not in plan:
+        return None, None
+    now = await asyncio.to_thread(_drawing_card, plan, steps, whole, owner)
+    if now["drawing"]["digest"] != drawing:
+        return "The drawing is another one than when you saw this plan. Ask for the plan again and look at it.", None
+    return None, now["drawing"]["zones"]
+
+
 async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, session_id: Optional[str] = None,
                     agent: Optional[str] = None, station_workspace: Optional[str] = None, drawing: str = "",
                     paths: Any = None) -> Dict[str, Any]:
@@ -1509,21 +1564,12 @@ async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, se
     _, steps, checks = fit(plan, whole)
     run = _Run(owner, session_id, agent, station_workspace)
     run.names = _saves(plan)
-    problem, zones = _moved(seen, _acts(steps, checks)), None
-    if problem and agent:
+    problem, zones = await still_as_seen(plan, steps, checks, whole, owner, seen, paths, drawing)
+    if agent and _moved(seen, _acts(steps, checks)):
         _, theirs, looks = fit(plan, await asyncio.to_thread(_db, lambda db: _map(db, owner, None)))
         if _moved(seen, _acts(theirs, looks)) is None:
             problem = ("The person let other agents use a login this plan signs in with, and not this one. They change that "
                        "on the login, in Settings → Vault.")
-    # The drawing may have changed since the card, and what a step opens with it.
-    opens = await asyncio.to_thread(_to_the_drawing, steps, checks, owner)
-    if not problem and [opens.get(n, []) for n in range(len(steps))] != paths:
-        problem = "What this opens or closes between your zones is not what you saw. Ask for the plan again and look at it."
-    if not problem and "drawing" in plan:
-        now = await asyncio.to_thread(_drawing_card, plan, steps, whole, owner)
-        zones = now["drawing"]["zones"]
-        if now["drawing"]["digest"] != drawing:
-            problem = "The drawing is another one than when you saw this plan. Ask for the plan again and look at it."
     if not problem and on_consoles(plan):
         shown_now = await asyncio.to_thread(card, plan, whole, owner=owner)       # rehearsed, and still what it was
         if _over_console(steps):
@@ -1545,15 +1591,19 @@ async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, se
             return await _carried(run, plan, steps, checks, plan_id, zones)
 
 
-async def _carried(run: _Run, plan, steps, checks, plan_id: str, zones: Optional[List[str]]) -> Dict[str, Any]:
-    run.plan_id = plan_id
-    results: List[Dict[str, Any]] = []
+async def _carried(run: _Run, plan, steps, checks, plan_id: str, zones: Optional[List[str]],
+                   results: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """`results`: what its steps answered before Pantheon was restarted (`B3062`)."""
+    run.plan_id, results = plan_id, [] if results is None else results
     try:
         return await _carry(run, plan, steps, checks, plan_id, results, zones)
     except asyncio.CancelledError:
         if on_consoles(plan):
             await asyncio.shield(asyncio.create_task(_called_off(run, steps, results, plan_id)))
             raise
+        from src import host_jobs as J
+        if J.leaving() and any(k.startswith(("job:", "back:")) and not run.old_gate.get(k, {}).get("old_gate") for k in run.saved):
+            raise           # Pantheon is being restarted, and nobody stopped the plan: it is taken up again (`B3062`)
         # The person pressed Stop, or the chat went away. What ran stays as it
         # is, and is written down, so it can be put back by hand or by a press.
         goes_on = _stopped_here(run, steps, results)
@@ -1577,11 +1627,12 @@ def _stopped_here(run: _Run, steps, results: List[Dict[str, Any]]) -> str:
             continue
         if not row.get("step"):
             row.update(state="failed", said="It was stopped here.")
-        elif f"job:{row['step']}" in run.saved:
+        elif f"job:{row['step']}" in run.saved and not run.old_gate.get(f"job:{row['step']}", {}).get("old_gate"):
             row.update(state="unknown", job=True, said="It goes on there by itself until it ends. Stopping here did not stop it.",
                        **({"undo": say(steps[row["step"] - 1]["undo"])} if steps[row["step"] - 1].get("undo") else {}))
             said = f" Step {row['step']} goes on by itself on “{row['on']}” until it ends."
         else:
+            run.saved.pop(f"job:{row['step']}", None)       # a machine that keeps no jobs can't be asked for its end
             row.update(state="unknown", said="It was stopped here, so what it did is not known.")
     return said
 
@@ -1608,6 +1659,7 @@ async def _called_off(run: _Run, steps, results, plan_id: str) -> None:
 
     async def note(**more):
         await asyncio.to_thread(_keep, plan_id, results=results, saved=_plain(run), **more)
+        await run.written()
     stuck, left = await _undo(run, steps, _open_rows(steps, results, run.saved), note)
     await note(state=_after(stuck, run.saved), said=f"Stopped partway. {left}{_stay(steps, run.saved)}")
 
@@ -1670,10 +1722,13 @@ def _saves(plan: Dict[str, Any]) -> set:
 async def _carry(run: _Run, plan, steps, checks, plan_id: str, results: List[Dict[str, Any]], zones: Optional[List[str]] = None) -> Dict[str, Any]:
     async def note(**more):
         await asyncio.to_thread(_keep, plan_id, results=results, saved=_plain(run), **more)
+        await run.written()
 
     if plan.get("each"):
         return await _carry_each(run, plan, steps, checks, plan_id, results, note)
     failed = await _one_go(run, list(enumerate(steps, 1)), checks, results, note)
+    if _still_there(results):
+        return await _not_over(plan, plan_id, results, note)
     if failed:
         stuck, left = await _undo(run, steps, results, note)
         state = "failed" if stuck else "put_back"
@@ -1692,19 +1747,41 @@ async def _carry(run: _Run, plan, steps, checks, plan_id: str, results: List[Dic
     return {"ok": True, "text": _text(plan, results, said + "".join(f" {m['said']}" for m in made)), "plan": plan_id}
 
 
+def _still_there(results: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """`B3061`. The step whose machine stopped answering while its job runs: it goes on there."""
+    return next((r for r in results if r.get("job")), None)
+
+
+async def _not_over(plan: Dict[str, Any], plan_id: str, results: List[Dict[str, Any]], note: Any) -> Dict[str, Any]:
+    """Whoever asked for the plan is not kept any longer, and the plan is not over: nothing is
+    put back under a job that may still run, and the rest comes once its end is known
+    (`infra_resume.take_up`)."""
+    row = _still_there(results) or {}
+    row.update(state="running")
+    said = (f"Step {row.get('step')} is not over: {str(row.get('said') or '').splitlines()[0]} The plan goes on by itself once “{row.get('on')}” "
+            "answers, and the person is told how it ended.")
+    await note(said=said)
+    await asyncio.to_thread(let_go, plan_id)
+    return {"ok": False, "text": _text(plan, results, said), "plan": plan_id}
+
+
 async def _carry_each(run: _Run, plan, steps, checks, plan_id: str, results: List[Dict[str, Any]], note: Any) -> Dict[str, Any]:
     """`B2921`. One machine at a time. One that passed its checks is done, whatever
     becomes of the next; the first that fails is put back, and nothing goes on to the rest."""
-    names, failed, said = each_names(steps), "", ""
+    names, failed, said, before_it = each_names(steps), "", "", _finished(run.saved)
     for lot, name in enumerate(names):
-        mine: List[Dict[str, Any]] = []
+        if lot in before_it:
+            continue        # done and checked before Pantheon was restarted
+        mine = [r for r in results if (steps[r["step"] - 1].get("lot") if r.get("step") else r.get("lot")) == lot]
 
         async def on_it(**more):
             results[len(results) - on_it.had:] = mine
             on_it.had = len(mine)
             await note(**more)
-        on_it.had = 0
+        on_it.had = len(mine)
         failed = await _one_go(run, [(n, s) for n, s in enumerate(steps, 1) if s["lot"] == lot], [c for c in checks if c["lot"] == lot], mine, on_it)
+        if _still_there(mine):
+            return await _not_over(plan, plan_id, results, on_it)
         if failed:
             stuck, left = await _undo(run, steps, mine, on_it)
             before, after = names[:lot], names[lot + 1:]
@@ -1758,10 +1835,15 @@ async def _one_go(run: _Run, steps: List[Tuple[int, Dict[str, Any]]], checks, re
     """Steps in order, then checks, to the first that fails: what failed, or ""."""
     failed, open_ = "", {steps[i][0] for i in _held_open([s for _, s in steps])}
     for n, s in steps:
-        row = {"step": n, "on": s["entry"]["name"], "what": say(s), "state": "running", "ok": False}
-        results.append(row)
+        was = run.past.pop(n, None)         # `B3062`: a step from before Pantheon was restarted is never done again
+        row = next((r for r in results if r.get("step") == n), None) if was else None
+        if row and row["state"] == "done":
+            continue
+        if row is None:
+            row = {"step": n, "on": s["entry"]["name"], "what": say(s), "state": "running", "ok": False}
+            results.append(row)
         await note()
-        got = await run.act({**s, "n": n, "hold": n in open_, **({"lands": s["moves"]["to"]} if (s.get("moves") or {}).get("itself") else {})},
+        got = was or await run.act({**s, "n": n, "hold": n in open_, **({"lands": s["moves"]["to"]} if (s.get("moves") or {}).get("itself") else {})},
                             timer_undo=s["undo"]["do"] if s["timer"] else "")
         if got["ok"] and s.get("moves"):
             run.moved(s["moves"], s["moves"]["to"])
@@ -1812,7 +1894,7 @@ async def _undo(run: _Run, steps, results, note) -> Tuple[bool, str]:
                             timer_undo=s["do"] if move.get("itself") else "")
         if got["ok"] and move:
             run.moved(move, move["from"])
-        row["back"] = "done" if got["ok"] else "failed"
+        row["back"] = "done" if got["ok"] else "running" if got.get("job") else "failed"
         row["back_said"] = got["said"]
         back += got["ok"]
         if not got["ok"]:
@@ -1918,6 +2000,7 @@ def _text(plan: Dict[str, Any], results: List[Dict[str, Any]], said: str) -> str
 async def _jobs_ended(run: _Run, steps, results: List[Dict[str, Any]]) -> bool:
     """`B2920`. A long job that was still going when its plan was stopped: how it ended, as
     its step's row, and whether there was one. While it goes on nothing is put back under it."""
+    from src import host_jobs as J
     from src import hosts as H
     from src.agent_tools.hosts_tools import _admin
     asked, run.admin = False, await asyncio.to_thread(_admin, run.owner)
@@ -1927,23 +2010,28 @@ async def _jobs_ended(run: _Run, steps, results: List[Dict[str, Any]]) -> bool:
             if name not in run.saved:
                 continue
             asked, act = True, steps[row["step"] - 1]
-            act = act if what == "job" else act.get("undo") or act
+            act = {**(act if what == "job" else act.get("undo") or act), "n": row["step"]}
             try:
                 host = await asyncio.to_thread(H.pick, act["machine"]["host"], run.owner, admin=run.admin)
             except H.HostError as e:
                 raise I.InfraRefused(f"Nothing was changed. {e}", 409) from None
-            got = await H.job(host, run.saved[name], root=bool(act.get("root")))
+            got = await J.look(host, run.saved[name], root=bool(act.get("root")))
             if got["state"] in ("running", "silent"):
                 raise I.InfraRefused(f"Nothing was put back: step {row['step']} " + (
-                    f"still runs on “{row['on']}” by itself. Try again when it has ended." if got["state"] == "running" else
+                    f"still runs on “{row['on']}” by itself. Try again when it has ended, or stop it first." if got["state"] == "running" else
                     f"was still running on “{row['on']}” when this was stopped, and that machine does not answer now. Try again when it does."), 409)
-            run.saved.pop(name)
-            row.pop("job", None)
-            if got["state"] == "ended" and what == "back":
-                row["back"] = "done" if got["ok"] else "failed"
-            elif got["state"] == "ended":
-                row.update(ok=got["ok"], state="done" if got["ok"] else "failed", said=_short(D.said(got["said"]) or "done"))
+            _came_to(row, what, await run.answered(act, host, act["do"], got["result"], name))
     return asked
+
+
+def _came_to(row: Dict[str, Any], what: str, got: Dict[str, Any]) -> None:
+    """How a job ended, on its step's row: the step itself, or its way back."""
+    row.pop("job", None)
+    if what == "back":
+        row.update(back="done" if got["ok"] else "failed", back_said=got["said"])
+    else:
+        row.update({k: v for k, v in got.items() if v not in (False, {}, None) or k == "ok"})
+        row["state"] = "done" if got["ok"] else "unknown" if got["unknown"] else "failed"
 
 
 async def put_back(owner: Optional[str], plan_id: str, *, cut_off: bool = False) -> str:
@@ -1951,14 +2039,15 @@ async def put_back(owner: Optional[str], plan_id: str, *, cut_off: bool = False)
     what it put on the map taken off; the sentence that says how it went. `cut_off`: by
     itself after a restart (`recover`), and then only what was not finished."""
     from core.database import InfraPlan
+    from src import host_jobs as J
 
     def _row(db):
         row = db.query(InfraPlan).filter(InfraPlan.account == I.account(owner), InfraPlan.id == plan_id).first()
         if row is None:
             raise I.InfraRefused("That plan is not there any more.", 404)
         _count_cut(db, row)
-        if _live(row):
-            raise I.InfraRefused("It is running now. Wait until it is done.", 409)
+        if _live(row) or row.state == "running" and not cut_off and J.of_plans(db, [row.id]):
+            raise I.InfraRefused("It is running now. Wait until it is done, or stop the step that runs.", 409)
         if not _public(row)["can_put_back"]:
             raise I.InfraRefused("There is nothing of it left to put back.", 409)
         return row
@@ -1980,7 +2069,7 @@ async def put_back(owner: Optional[str], plan_id: str, *, cut_off: bool = False)
     except PlanRefused as e:
         raise I.InfraRefused(f"It can't be put back from here any more. {e}", 409) from None
     run = _Run(owner, session_id, None, None)
-    run.saved, run.names = saved, _saves(plan)
+    run.plan_id, run.saved, run.names = plan_id, saved, _saves(plan)
     for m in went:
         run.moved(m, m["to"])
     for r in results:
@@ -1988,6 +2077,9 @@ async def put_back(owner: Optional[str], plan_id: str, *, cut_off: bool = False)
             r.update(state="unknown", said="Pantheon stopped here, so what it did is not known.")
     if await _jobs_ended(run, steps, results):
         await asyncio.to_thread(_keep, plan_id, results=results, saved=saved)
+        await run.written()
+        if plan_id in _let_go:
+            await asyncio.to_thread(let_go, plan_id)        # written just now by this one
         as_read = (as_read[0], (await asyncio.to_thread(_db, lambda db: _row(db).updated_at)))
     rows = _open_rows(steps, results, saved) if cut_off else results
     need = [steps[r["step"] - 1] for r in rows if _to_undo(r) and steps[r["step"] - 1].get("undo")]
@@ -2034,7 +2126,8 @@ async def _went_back(run: _Run, plan, plan_id: str, steps, results, shown_card, 
     owner = run.owner
     try:
         async def note(**more):
-            await asyncio.to_thread(_keep, plan_id, results=results, **more)
+            await asyncio.to_thread(_keep, plan_id, results=results, saved=_plain(run), **more)
+            await run.written()
         stuck, said = await _undo(run, steps, _open_rows(steps, results, run.saved) if cut_off else results, note)
         said += _stay(steps, run.saved) if cut_off else ""
         off = await asyncio.to_thread(_off_map, owner, made)
@@ -2085,11 +2178,12 @@ async def recover(owner_of: Callable[[Any], Optional[str]]) -> int:
     restart: taken back now, because half a change is a state nobody rehearsed
     and the person may not be able to get in to do it. How many were."""
     from core.database import InfraPlan
+    from src import host_jobs as J
 
     def left(db):
         rows = db.query(InfraPlan).filter(InfraPlan.state.in_(("running", "undoing"))).all()
         return [(r.id, owner_of(r), r.state == "running") for r in rows if r.id not in _running and r.updated_at < _now() - _QUIET
-                and on_consoles(json.loads(r.plan))]
+                and on_consoles(json.loads(r.plan)) and not J.of_plans(db, [r.id])]      # not under a job that still runs
     done = 0
     for plan_id, owner, cut_off in await asyncio.to_thread(_db, left):
         try:
