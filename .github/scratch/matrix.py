@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 import json,sys
 sys.path.insert(0,"."); from scripts import ops_suite as S
 ids=[j["id"] for j in S.JOBS]

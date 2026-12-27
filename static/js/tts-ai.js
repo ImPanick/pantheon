@@ -426,23 +426,29 @@ class AITTSManager {
     // ── Streaming TTS (sentence-by-sentence) ──
 
     streamingStart(context = {}) {
+        if (this._streamDebounceTimer) clearTimeout(this._streamDebounceTimer);
+        this._streamDebounceTimer = null;
         this._streamContext = speechContext(context);
         this._streamSentencesSent = 0;
         this._streamActive = true;
         this._streamButton = null;
         this._streamResetFn = null;
+        return this._streamContext;
     }
 
-    streamingUpdate(accumulatedText) {
+    streamingUpdate(accumulatedText, context = this._streamContext) {
+        if (context !== this._streamContext) return;
         if (!this._streamActive || !this.speaks || !this.autoPlay) return;
         if (this._streamDebounceTimer) return;
         this._streamDebounceTimer = setTimeout(() => {
+            if (context !== this._streamContext) return;
             this._streamDebounceTimer = null;
-            this._processStreamingSentences(accumulatedText);
+            this._processStreamingSentences(accumulatedText, context);
         }, 150);
     }
 
-    _processStreamingSentences(accumulatedText) {
+    _processStreamingSentences(accumulatedText, context = this._streamContext) {
+        if (context !== this._streamContext) return;
         if (!this._streamActive) return;
 
         var text = accumulatedText
@@ -501,7 +507,8 @@ class AITTSManager {
         return btn;
     }
 
-    streamingAttachButton(button, resetFn) {
+    streamingAttachButton(button, resetFn, context = this._streamContext) {
+        if (context !== this._streamContext) return;
         this._streamButton = button;
         this._streamResetFn = resetFn;
         for (var i = 0; i < this._queue.length; i++) {
@@ -512,7 +519,8 @@ class AITTSManager {
         }
     }
 
-    streamingEnd(finalText) {
+    streamingEnd(finalText, context = this._streamContext) {
+        if (context !== this._streamContext) return;
         if (!this._streamActive) return;
         this._streamActive = false;
         if (this._streamDebounceTimer) {

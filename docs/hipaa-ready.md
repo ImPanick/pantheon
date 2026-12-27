@@ -125,6 +125,15 @@ per label under **Settings → Sensitivity labels**.
   labeled chat shows whether it was answered locally or by which cloud
   provider.
 
+Speech uses the originating chat's read access, labels and locality policy. A queued
+sentence keeps that origin even if another chat is opened. A provider that cannot
+satisfy the policy is refused; choose a local voice in Settings → Conversation.
+Browser speech for a restricted chat requires a device-local voice. Labeled speech
+is not read from or written to the disk speech cache, and speech responses are
+served with `Cache-Control: no-store`. Unread stream tickets expire after one minute.
+Direct speech API callers should provide `session_id`; requests without provenance
+stay local. Settings previews are explicit requests by a signed-in person.
+
 ## Post-quantum readiness
 
 The worry is someone recording traffic or copying the data folder today and

@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: "3.14"
           cache: pip
-      - run: pip install -q -r requirements.txt -r requirements-dev.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: |
           mkdir -p /tmp/m && python .github/scratch/model.py "${{ matrix.image }}" /tmp/m/m.gguf && ls -la /tmp/m
           docker run -d --name ll --user 0 --network host -v /tmp/m:/m --entrypoint /app/llama-server docker/model-runner:latest -m /m/m.gguf --jinja -c 32768 -np 1 -t 4 -b 1024 -ub 1024 --no-warmup --reasoning-budget 0 --port 9001 --host 127.0.0.1
@@ -56,7 +56,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: "20"
-      - run: pip install -q -r requirements.txt -r requirements-dev.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npx --no-install playwright install --with-deps chromium
       - run: python -m pytest -q -rs -s tests/test_the_network_page_in_a_browser.py -k "asks_for_the_access or drawn_before"

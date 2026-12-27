@@ -360,7 +360,7 @@ derived-operator: direct 67 · Depends 7 · total 74
 
 ## B · what gates the fifteen quiet route files (`P11-02d`)
 
-One row per route, **98 routes across the fifteen files** (re-derived 2026-10-01 with
+One row per route, **142 routes across the fifteen files** (re-derived 2026-10-01 with
 `B937`'s delete: the checker counted 97 before it, so the 96 written here on 2026-09-30
 with `P2-24`'s two was already one behind; it said 88 before that). Five of the fifteen make no
 auth call of their own — `routes/font_routes.py` was the sixth until `P2-24` — and the other ten do.
@@ -616,10 +616,11 @@ routes: 2
 
 #### `routes/tts_routes.py`
 
-routes: 11
+routes: 12
 
 | route | handler | gate | intended |
 |---|---|---|---|
+| `GET /api/tts/policy` | `speech_policy` | `middleware + get_current_user` | yes — resolves read access to the named source chat through `chat_access`, then returns only whether its current label or local-only space requires device-local speech. Locked chats refuse; absent provenance stays local. The response is not cached. `B3301`. |
 | `GET /api/tts/stats` | `get_tts_stats` | `middleware + get_current_user` | yes — counters for a local service, and which voice the caller will hear. `B1728`: `get_current_user` finds the caller's own Conversation voice (`personal_voice.choice_for`), never anyone else's, and `?warm=1` loads only that voice. `?for=server` is the server's voice, which Settings → Voice shows: a provider, a model and a voice, nothing kept per person. |
 | `GET /api/tts/voices` | `get_tts_voices` | `middleware` | yes — `B1730`. The voices on this server a person may choose for their own, whether each speaks here now and why not, and the server's voice. Names and labels only: it reads no person's choice, and Chatterbox's list is the sidecar's voices folder, which the operator fills. |
 | `POST /api/tts/synthesize` | `synthesize_speech` | `middleware + get_current_user` | yes — a signed-in user synthesising their own text, in the voice they chose for themselves (`B1728`): `get_current_user` finds whose choice to read. A "Hear it" preview names its own voice in the body and keeps nothing. |

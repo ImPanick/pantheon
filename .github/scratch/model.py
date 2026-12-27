@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 import json,urllib.request,sys,subprocess
 def get(u,h={}): return urllib.request.urlopen(urllib.request.Request(u,headers=h),timeout=60).read()
 repo,tag=sys.argv[1].split(":")

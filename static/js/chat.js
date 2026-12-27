@@ -3044,6 +3044,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     
     let abortCtrl = null;
     let streamingTTS = false;
+    let streamingTTSContext = null;
     try {
       // Re-enable auto-scroll when user sends a message
       uiModule.setAutoScroll(true);
@@ -3812,7 +3813,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       // the read-aloud button (`available`), which is a switch of its own.
       streamingTTS = !!(window.aiTTSManager && window.aiTTSManager.autoPlay && window.aiTTSManager.speaks
                         && !window.__pantheonVoiceCall);
-      if (streamingTTS) window.aiTTSManager.streamingStart({ sessionId: streamSessionId });
+      if (streamingTTS) streamingTTSContext = window.aiTTSManager.streamingStart({ sessionId: streamSessionId });
       _announceReply('start', streamSessionId);
       // Multi-bubble agent tracking
       let roundHolder = holder;       // Current AI text bubble (changes per round)
@@ -4618,7 +4619,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                       _announceReply('text', streamSessionId, _roundDisplayProjector.current());
                     }
                     _scheduleThinkingSpinner();
-                    if (streamingTTS) window.aiTTSManager.streamingUpdate(roundText);
+                    if (streamingTTS) window.aiTTSManager.streamingUpdate(roundText, streamingTTSContext);
                   }
                   continue;
                 }
@@ -4744,7 +4745,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                   }
                   _scheduleThinkingSpinner();
                   // Feed streaming TTS with accumulated text
-                  if (streamingTTS) window.aiTTSManager.streamingUpdate(roundText);
+                  if (streamingTTS) window.aiTTSManager.streamingUpdate(roundText, streamingTTSContext);
                 }
               } else if (json.type === 'research_progress') {
                 if (_isBg) continue; // Skip DOM updates in background
@@ -5575,7 +5576,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                 if (!_researchingStreamIds.has(streamSessionId)) {
                   spinner = _openRoundSpinner(newBody, _meter);   // `P4-23`: it carries the meter
                 }
-                if (streamingTTS) window.aiTTSManager._streamSentencesSent = 0;
+                if (streamingTTS && window.aiTTSManager._streamContext === streamingTTSContext) window.aiTTSManager._streamSentencesSent = 0;
                 _announceReply('round', streamSessionId);
                 uiModule.scrollHistory();
               } else if (json.type === 'budget_exceeded') {
@@ -6000,8 +6001,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
             };
             if (streamingTTS) {
               // Flush remaining partial sentence and attach the real button
-              window.aiTTSManager.streamingEnd(accumulated);
-              window.aiTTSManager.streamingAttachButton(ttsBtn, resetFn);
+              window.aiTTSManager.streamingEnd(accumulated, streamingTTSContext);
+              window.aiTTSManager.streamingAttachButton(ttsBtn, resetFn, streamingTTSContext);
               // If still playing sentences from the stream, show stop icon
               if (window.aiTTSManager.isPlaying || window.aiTTSManager._processing) {
                 ttsBtn.innerHTML = ICON_STOP_TTS;

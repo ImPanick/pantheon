@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2193 | 78 | 0 | **1947** |
-| **Total** | | **2688** | **95** | **3** | **2422** |
+| Backlog | Bugs and hardening found in flight | 2204 | 79 | 0 | **1955** |
+| **Total** | | **2699** | **96** | **3** | **2430** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,11 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Dev consolidation and speech privacy (2026-12-27)
+
+**2699 tracked, 2430 done.** Twenty-seven branch heads joined with their history; compatibility holds retained. `B3301`, `B3302` implemented and checked with fixtures; the final combined CI is pending. `934495b3` → this integration.
+
 
 ### Workstation, Code and shared editing (2026-12-27)
 

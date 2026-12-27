@@ -4,7 +4,7 @@
 /** B3301: browser speech must obey the source chat's server-resolved policy. */
 export async function speechRequiresLocalVoice(sessionId, fetchImpl = globalThis.fetch) {
   const response = await fetchImpl('/api/tts/policy?session_id=' + encodeURIComponent(sessionId || ''),
-    { credentials: 'same-origin' });
+    { credentials: 'same-origin', cache: 'no-store' });
   const body = await response.json();
   if (!response.ok) throw new Error((body.detail && body.detail.message) || 'The speech policy could not be read.');
   return body.local_only !== false;

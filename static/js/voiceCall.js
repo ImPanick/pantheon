@@ -364,7 +364,7 @@ export class CallSpeaker {
     };
     this.onPiece(item.text);
     // A pause the browser kept through a stop would hold this one too.
-    if (this.synth.paused) { try { this.synth.resume(); } catch (_) { /* gone */ } }
+    if (!this.paused && this.synth.paused) { try { this.synth.resume(); } catch (_) { /* gone */ } }
     this.synth.speak(u);
     this._setBusy();
   }

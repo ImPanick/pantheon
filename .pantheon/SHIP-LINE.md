@@ -1083,3 +1083,7 @@ matters here:
   sits between tags; stamping a build ref needs the `Dockerfile` and the
   workflows. `B454` — the published image tag would move 1.0.3 → 0.1.0, which is
   backwards, and nobody has looked at whether any image exists.
+
+| `B3301` | tracked | security | Speech is bound to its source chat and checked against the existing label policy; focused route and browser fixtures pass. Full integrated CI remains pending before promotion. |
+
+| `B3302` | tracked | security | Idle speech is retired after its TTL, including without a later request; cancellation and access expiry have focused fixture coverage. Full integrated CI remains pending before promotion. |

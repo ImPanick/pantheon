@@ -25,7 +25,7 @@ def speech(voice_world, monkeypatch, tmp_path):
         db.SensitivityLabel(key="private", name="Private", cloud_policy="local_only"),
         db.SensitivityLabel(key="baa", name="BAA", cloud_policy="baa_only"),
         db.SensitivityLabel(key="locked", name="Locked", cloud_policy="local_only", key_mode="strict",
-                            kek_ref="env:FIXTURE_MISSING_LABEL_KEY"),
+                            kek_ref="env:FIXTURE_MISSING_LABEL_KEY", key_locked_at=db.utcnow_naive()),
         db.Session(id="plain", name="Fixture", owner="alice", endpoint_url="http://127.0.0.1:9/v1", model="fixture"),
         db.Session(id="private", name="Fixture", owner="alice", label_set="private", endpoint_url="http://127.0.0.1:9/v1", model="fixture"),
         db.Session(id="baa", name="Fixture", owner="alice", label_set="baa", endpoint_url="http://127.0.0.1:9/v1", model="fixture"),
@@ -59,6 +59,7 @@ def test_an_unlabeled_chat_keeps_its_configured_voice(speech):
     response = speech.client.post("/api/tts/synthesize", json={"text": "Fixture words.", "session_id": "plain"})
     assert response.status_code == 200, response.text
     assert len(speech.world.api.spoken()) == 1
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_a_baa_restricted_chat_checks_the_actual_provider(speech, monkeypatch):
@@ -100,6 +101,13 @@ def test_a_person_can_still_preview_the_configured_voice(speech):
     assert response.status_code == 200, response.text
 
 
+def test_preview_does_not_override_an_explicit_private_origin(speech):
+    response = speech.client.post("/api/tts/synthesize",
+                                  json={"text": "Fixture.", "preview": True, "session_id": "private"})
+    assert response.status_code == 403
+    assert speech.world.api.spoken() == []
+
+
 def test_a_delegated_request_cannot_claim_the_browser_preview_exception(speech):
     from core.middleware import INTERNAL_TOOL_HEADER
     response = speech.client.post("/api/tts/synthesize", headers={INTERNAL_TOOL_HEADER: "fixture"},
@@ -119,6 +127,22 @@ def test_a_locked_chat_is_not_spoken_even_by_a_local_voice(speech):
     response = speech.client.post("/api/tts/synthesize", json={"text": "Fixture.", "session_id": "locked"})
     assert response.status_code == 423, response.text
     assert list(speech.service.cache_dir.iterdir()) == []
+
+
+def test_chatterbox_uses_only_the_checked_destination(monkeypatch):
+    from services.tts.chatterbox_client import ChatterboxClient
+    sent = []
+    monkeypatch.setenv("PANTHEON_CHATTERBOX_URL", "http://127.0.0.1:9912")
+
+    def post(url, **kwargs):
+        sent.append((url, kwargs))
+        return SimpleNamespace(status_code=200, content=b"fixture-not-real-audio")
+
+    service = ChatterboxClient(get=lambda *a, **kw: None, post=post)
+    monkeypatch.setattr(service, "health", lambda **kw: {"ok": True})
+    assert service.synthesize("Fixture words.") == b"fixture-not-real-audio"
+    assert sent[0][0] == "http://127.0.0.1:9912/v1/audio/speech"
+    assert sent[0][1]["follow_redirects"] is False
 
 
 @pytest.mark.parametrize("timer_fires", [False, True])

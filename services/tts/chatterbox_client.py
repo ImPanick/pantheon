@@ -113,7 +113,7 @@ class ChatterboxClient:
         _get, post = self._http()
         from src.route_locality import check_route
         check_route(base)
-        r = post(base + "/v1/audio/speech", timeout=_SPEAK_TIMEOUT, json={
+        r = post(base + "/v1/audio/speech", timeout=_SPEAK_TIMEOUT, follow_redirects=False, json={
             "model": "chatterbox-turbo", "input": text, "voice": voice,
             "response_format": "wav", "speed": speed})
         if getattr(r, "status_code", 0) != 200:

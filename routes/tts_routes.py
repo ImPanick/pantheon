@@ -9,7 +9,7 @@ themselves.
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 import asyncio
 import logging
@@ -93,7 +93,8 @@ def setup_tts_routes(tts_service):
         # A browser voice has no server-verified provider/BAA identity. For a
         # restricted chat it must therefore be a device-local voice.
         guard = await asyncio.to_thread(_speech_guard, TTSRequest(text="", session_id=session_id), http)
-        return {"local_only": bool(guard and guard.reach != "allow")}
+        return JSONResponse({"local_only": bool(guard and guard.reach != "allow")},
+                            headers={"Cache-Control": "no-store"})
 
     @router.get("/stats")
     async def get_tts_stats(request: Request):
@@ -183,7 +184,7 @@ def setup_tts_routes(tts_service):
                         status_code=500,
                         detail={"message": _said("Synthesis failed")}
                     )
-                return {"audio": audio_b64}
+                return JSONResponse({"audio": audio_b64}, headers={"Cache-Control": "no-store"})
             
             else:  # audio format
                 audio_data = await asyncio.to_thread(
@@ -199,6 +200,7 @@ def setup_tts_routes(tts_service):
                 is_mp3 = audio_data[:3] == b'ID3' or (len(audio_data) >= 2 and audio_data[0] == 0xff and (audio_data[1] & 0xe0) == 0xe0)
                 mime = "audio/mpeg" if is_mp3 else "audio/wav"
                 headers = {
+                    "Cache-Control": "no-store",
                     "Content-Disposition": "inline; filename=speech.mp3" if "mpeg" in mime else "inline; filename=speech.wav"
                 }
                 spoke = getattr(tts_service, "voice_for", None)
@@ -219,7 +221,7 @@ def setup_tts_routes(tts_service):
         except HTTPException:
             raise
         except RouteRefused as e:
-            raise HTTPException(403, detail={"message": str(e)}) from None
+            raise HTTPException(403, detail={"message": f"{e} Choose a local voice in Settings → Conversation."}) from None
         except Exception as e:
             logger.error(f"Synthesis error: {e}", exc_info=True)
             raise HTTPException(
@@ -255,14 +257,14 @@ def setup_tts_routes(tts_service):
                 opened = await asyncio.to_thread(
                     speech_stream.open_stream, tts_service, request.text, choice, owner)
             except RouteRefused as e:
-                raise HTTPException(403, detail={"message": str(e)}) from None
+                raise HTTPException(403, detail={"message": f"{e} Choose a local voice in Settings → Conversation."}) from None
             except RuntimeError as e:
                 raise HTTPException(status_code=500, detail={"message": str(e) or "Synthesis failed"})
         body = {"url": f"/api/tts/stream/{opened['ticket']}", "media_type": opened["media_type"]}
         fell_back = getattr(tts_service, "fallback_reason", None)
         if callable(fell_back) and fell_back():
             body["fallback_reason"] = fell_back()
-        return body
+        return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
     @router.get("/stream/{ticket}")
     async def read_speech_stream(ticket: str, http: Request):
