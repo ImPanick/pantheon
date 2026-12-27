@@ -199,9 +199,9 @@ export function accessAsk(id, summary, where = '') {
 }
 
 /** Before a card's answer is sent: true once what it asks for is given, and at once for a
- *  no or a card that asks for nothing. */
+ *  no. A card that asks for nothing has no form, and its answer doesn't come by here. */
 export async function givenFirst(form, decision) {
-  return !form || decision === 'deny' || form.give();
+  return decision === 'deny' || form.give();
 }
 
 export default { accessAsk, asksOf, givenFirst };

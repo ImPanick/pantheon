@@ -415,7 +415,7 @@ def _entry_of(host: Dict[str, Any], owner: Optional[str], admin: bool) -> Option
 
 def gate_is_old(host: Dict[str, Any]) -> bool:
     with _lock:
-        at, old = _gates.get(host["id"], (0.0, False))
+        at, old = _gates.get(host.get("id"), (0.0, False))
     return old and time.monotonic() - at < GATE_KNOWN_SECONDS
 
 

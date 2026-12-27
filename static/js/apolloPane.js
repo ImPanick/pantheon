@@ -260,7 +260,7 @@ function _fixRow(a) {
   const pair = [];
   const answer = (decision, said) => () => pressOnce(pair, async () => {
     try {
-      if (!await givenFirst(more, decision)) return;
+      if (more && !await givenFirst(more, decision)) return;
       await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
         method: 'POST', body: { approval_id: a.approval_id, decision },
       });
@@ -314,7 +314,7 @@ function _approvalRow(a) {
   const pair = [];
   const answer = (decision, said) => () => pressOnce(pair, async () => {
     try {
-      if (!await givenFirst(more, decision)) return;
+      if (more && !await givenFirst(more, decision)) return;
       await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
         method: 'POST', body: { approval_id: a.approval_id, decision },
       });

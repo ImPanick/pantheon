@@ -505,11 +505,12 @@ export function createNetworkRoom(host) {
 
   /** Goes on once what is asked for is given; until then the button waits. */
   async function _given(ev, more, go) {
+    if (!more) return go();
     const b = ev.currentTarget;
     b.disabled = true;
     const ok = await givenFirst(more, 'yes');
     b.disabled = false;
-    if (ok) await go();
+    return ok ? go() : null;
   }
 
   function _drawPlan() {

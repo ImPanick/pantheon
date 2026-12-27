@@ -364,23 +364,31 @@ def _long(verb: str, rest: str, execute: Callable[..., Dict[str, object]], *, de
     if not _GUARD_ID.match(key):
         return _refused("That is not a long job.")
     folder = _guard_dir()
-    if not any(folder.glob(f"{key}.*")) and os.access(ONCE_JOBS, os.R_OK | os.X_OK):
+    if not any(f.name.startswith(f"{key}.") for f in folder.iterdir()) and os.access(ONCE_JOBS, os.R_OK | os.X_OK):
         folder = ONCE_JOBS
     try:
-        return {**json.loads((folder / f"{key}.ended").read_text()), "long": "ended"}
+        return {**_read(folder, f"{key}.ended"), "long": "ended"}
     except (OSError, ValueError):
         pass        # not ended, or never here: the next question says which
     try:
-        ask = json.loads((folder / f"{key}.running").read_text())
+        ask = _read(folder, f"{key}.running")
     except (OSError, ValueError):
         return _answer(1, "No job by that name was started here.", long="unknown")
     if time.time() > float(ask["until"]) + 60 or ask.get("boot") != _boot() or ask.get("pid") and not _alive(int(ask["pid"]), ask.get("born")):
         try:        # it may have ended between the two looks
-            return {**json.loads((folder / f"{key}.ended").read_text()), "long": "ended"}
+            return {**_read(folder, f"{key}.ended"), "long": "ended"}
         except (OSError, ValueError):
             pass    # it left no ending: said below
         return _answer(1, "It was cut off, by a restart or by hand, and how far it got is not known.", long="lost")
     return _answer(0, f"Running for {int(time.time() - float(ask['since']))} seconds.", long="running")
+
+
+def _read(folder: Path, name: str) -> Dict[str, object]:
+    """A job's file as the folder itself lists it, so what was sent only ever picks one that is there."""
+    for f in folder.iterdir():
+        if f.name == name:
+            return json.loads(f.read_text())
+    raise FileNotFoundError(name)
 
 
 def _boot() -> str:
