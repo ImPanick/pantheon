@@ -71,24 +71,42 @@ _FLEET_RESEARCH = re.compile(r'"action"\s*:\s*"research"', re.I)
 #: A lead is told to open its report with this when any part isn't met
 #: (`runs.apollo_brief`), the way a reviewer opens with `Verdict:`.
 NOT_DONE_MARK = "Not done:"
+#: "I couldn't find any broken links" is what came of looking, not a failure to.
+_NONE_THERE = (r"(?! (?:find|see|detect|spot|reproduce|identify|locate) (?:any|anything|a single|(?:further |other |more |known |"
+               r"obvious |security )*(?:errors|issues|problems|bugs|faults|evidence|signs?|traces?|indications?|proof|duplicates|"
+               r"broken|bad|dead|failed|failing|missing|vulnerabilities|conflicts|leaks|regressions))\b)")
 _NOT_DONE = re.compile(
-    r"^\W*(?:not (?:yet )?(?:done|finished|complete[d]?|met|possible)\b|incomplete\b"
+    r"^\W*(?:not (?:yet )?(?:done|finished|complete[d]?|met|possible)\b|incomplete\b(?=\W*(?:$|[.:;,!—–-]))"
     r"|(?:only )?part(?:ly|ially) (?:done|finished|complete[d]?)\b"
-    r"|(?:i[’']?m |i am |we are |we[’']re )?(?:very |so )?sorry\b"
+    r"|(?:i[’']?m |i am |we are |we[’']re )?(?:very |so )?sorry\b(?=.*\b(?:not|no|unable|failed|cannot|\w+n[’']?t|as an ai)\b)"
     r"|(?:unable|failed) to\b"
     r"|(?:i|we)(?:[’']m| am| are| was| were)? (?:could ?n[’']?o?t|can ?n[’']?o?t|can[’']t|unable to|"
     r"not able to|wasn[’']t able to|weren[’']t able to|did ?n[’']?o?t manage to|didn[’']t manage to|"
-    r"failed to|have failed to)\b"
-    r"(?! (?:find|see|detect|spot|reproduce) (?:any|anything|a single)\b))", re.I)
+    r"failed to|have failed to)\b)"
+    rf"{_NONE_THERE}", re.I)
 #: A change claimed as this run's own doing: "Wrote notes.md", "I restarted
 #: it", "The service is fixed". "It was changed on Monday" is a finding.
 _DID = (r"(?:wrote|written|created|added|updated|fixed|repaired|resolved|installed|configured|set up|saved|sent|"
         r"deleted|removed|moved|renamed|deployed|built|restarted|started|stopped|enabled|disabled|changed|"
         r"edited|replaced|migrated|upgraded|published|pushed|committed|generated|implemented|refactored|"
         r"cleaned up|made)")
-_CLAIMS = re.compile(rf"^\W*(?:done\W+)?(?:successfully )?{_DID}\b|\b(?:I|we)(?:[’']ve| have)?"
-                     rf"(?: now| also| successfully)* {_DID}\b|\b(?:is|are|has been|have been)"
-                     rf"(?: now| all| both| successfully)* {_DID}\b", re.I)
+#: What follows a word like that where it is a finding: who did it, when, in what version,
+#: or that there was nothing to do.
+_FOUND = (r"(?!\s+(?:no|nothing|none|sure|by|since|as of|until|every|daily|weekly|monthly|hourly|nightly|yearly|annually"
+          r"|(?:in|on|with|from|as) (?:version |release |early |late )?v?\d|(?:in|on) (?:version|release|mon|tue|wed|thu|fri|sat|sun|jan|feb|"
+          r"mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*)\b)")
+#: Of itself such a word says how something is, not that this run made it so: "Docker is
+#: installed on three hosts", "it is written in Rust".
+_MENDED = r"(?:fixed|repaired|resolved|restarted|cleaned up|migrated|upgraded|refactored|implemented|deleted|removed|renamed|replaced)"
+_CLAIMS = re.compile(rf"^\W*(?:done\W+)?(?:successfully )?{_DID}\b{_FOUND}(?! (?:in|of|from) (?!/|the |your |a |~)\w+\W)"
+                     rf"|\b(?:I|we)(?:[’']ve| have)?(?: now| also| successfully)* {_DID}\b{_FOUND}"
+                     rf"|\b(?:is|are) (?:now |all |both |successfully )*{_MENDED}\b{_FOUND}"
+                     rf"|\b(?:is|are)(?: all| both)? (?:now|successfully) {_DID}\b{_FOUND}"
+                     rf"|\b(?:has been|have been)(?: now| all| both| successfully)* {_DID}\b{_FOUND}", re.I)
+#: A change whose whole product is the words of the report: "I made a short comparison".
+_IN_WORDS = re.compile(r"\b(?:wrote|written|created|made|built|generated|added|updated) (?:up )?(?:you )?(?:a|an|the|this|your|some|\w+) (?:[\w-]+ ){0,4}?"
+                       r"(?:summary|comparison|list|shortlist|table|overview|outline|draft|proposal|recommendations?|analysis|breakdown|"
+                       r"answer|report|note|timeline|review)\b(?!.*(?:/|\w\.\w{1,5}\b|\b(?:saved|file|folder|sent|calendar|doc|document)\b))", re.I)
 #: Shell commands that print and leave nothing behind. A line with anything
 #: else in it, or that redirects, is taken as able to change something.
 _LOOKS = frozenset("ls cat pwd df du free head tail grep egrep rg wc stat file ps uname whoami id date which "
@@ -139,13 +157,38 @@ def changes(step: Any) -> bool:
 
 
 def claims_a_change(line: Any) -> bool:
-    return bool(_CLAIMS.search(str(line or "")))
+    line = str(line or "")
+    return bool(_CLAIMS.search(line)) and not _IN_WORDS.search(line)
 
 
 def last_failure(steps: Optional[Iterable[Any]]) -> Optional[Dict[str, Any]]:
-    """The last call on the goal, when it failed or was refused."""
-    last = next((s for s in reversed(list(steps or ())) if works(s)), None)
+    """The last call on the goal, when it failed or was refused. A log that was full
+    before the run's end doesn't have it."""
+    steps = list(steps or ())
+    if any(isinstance(s, dict) and s.get("kind") == "capped" for s in steps):
+        return None
+    last = next((s for s in reversed(steps) if works(s)), None)
     return last if last is not None and last.get("status") in ("error", "blocked") else None
+
+
+_SEARCHES = re.compile(r"(?:^|[|;&]\s*)(?:[ef]?grep|rg|pgrep|which)\b[^|;&]*$")
+_SAYS_NONE = re.compile(r"\b(?:no|none|nothing|not|zero|0|without|any|every|all|gone)\b", re.I)
+
+
+def unsettles(step: Optional[Dict[str, Any]], steps: Iterable[Any], outcome: str, said: str) -> bool:
+    """Whether the call a run ended on, having failed, speaks against its report. One
+    that could only have looked does so when the report claims a change, or when no
+    other call went through: one page of five that didn't open is no reason to doubt an
+    answer read off the other four. And a search that found nothing bears out a report
+    that says there is nothing."""
+    if step is None:
+        return False
+    if step.get("status") != "error" or changes({**step, "status": "ok"}):
+        return True
+    if step.get("tool") == "bash" and _SEARCHES.search(str(step.get("detail") or "").strip()) \
+            and str(step.get("output") or "").strip() in ("", "(no output)") and _SAYS_NONE.search(said):
+        return False
+    return claims_a_change(outcome) or not worked(steps)
 
 
 def kept_steps(text: Any) -> List[Any]:
@@ -160,10 +203,19 @@ def last_words(answer: Any, last: Optional[str]) -> Tuple[str, str]:
     """`(report, words)`: the body of the run's report section, and everything
     it said after its last call on the goal, tool calls taken out. `last` is
     that stretch when the scheduler kept it; without it the whole answer is."""
+    body, words = _said(answer if last is None else last)
+    if words or last is None:
+        return body, words
+    # Some models write their report beside their last call and have nothing to add to it.
+    body, before = _said(answer)
+    return (body, before) if body else ("", "")
+
+
+def _said(text: Any) -> Tuple[str, str]:
     from src.agents.runtime import REPORT_HEADING
     from src.text_helpers import strip_think
     from src.tool_parsing import strip_tool_blocks
-    words = strip_tool_blocks(str((answer if last is None else last) or "")).strip()
+    words = strip_tool_blocks(str(text or "")).strip()
     words = strip_think(words, prose=False).strip()        # reasoning alone says nothing
     words = strip_think(words, prose=True, prompt_echo=True).strip() or words
     at = list(re.finditer(rf"^\s*{re.escape(REPORT_HEADING)}\b[ \t:]*", words, re.M | re.I))
@@ -180,14 +232,32 @@ def reads_not_done(line: Any) -> bool:
     return bool(_NOT_DONE.match(str(line or "").strip()))
 
 
+#: What many models close on once the work is done. Nobody has to answer it.
+_OFFERS_MORE = re.compile(
+    r"\b(?:anything|something) else\b|\bany(?:thing)? (?:more|other|further)\b"
+    r"|^\W*(?:would you like|do you want|want|shall i|should i|need)\b.*\b(?:also|as well|too|more detail(?:s|ed)?|more specific|further|"
+    r"next|another|additional)\b", re.I)
+
+
+def answer_in(text: str, goal: Any) -> str:
+    """`text` from its answer on: a report may open with the goal's own question."""
+    first, _, rest = str(text or "").strip().partition("\n")
+    asked, said = (set(re.findall(r"\w+", str(t or "").lower())) for t in (goal, first))
+    again = _ENDS_ASKING.search(first) and said and len(asked & said) >= 0.6 * len(said)
+    return rest.strip() if again and rest.strip() else str(text or "")
+
+
 def question_in(report: str, words: str, outcome: str) -> Optional[str]:
     """The question a run ended on instead of an outcome: its outcome line is
-    one, or, in a run that gave no report section, its last line is."""
+    one, or, in a run that gave no report section, its last line is. An offer
+    to do more is no question."""
     if _ENDS_ASKING.search(outcome or ""):
         return outcome
     if report:
         return None
     lines = [line.strip().lstrip("#-*• ").strip() for line in str(words or "").splitlines() if line.strip()]
+    if len(lines) > 1 and _OFFERS_MORE.search(lines[-1]):
+        return None
     return lines[-1] if lines and _ENDS_ASKING.search(lines[-1]) else None
 
 
@@ -207,7 +277,7 @@ def read(*, report: str, words: str, outcome: str, heard: bool,
         return NOT_DONE
     if steps is None:
         return None
-    if last_failure(steps):
+    if unsettles(last_failure(steps), steps, outcome, report or words):
         return FAILED
     if vouched:
         return None

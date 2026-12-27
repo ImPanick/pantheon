@@ -192,3 +192,28 @@ def test_a_plan_of_typed_lines_and_commands_is_cut_off_step_by_step(yard, monkey
     monkeypatch.setattr(P, "_keep", lambda plan_id, **fields: kept.update(fields))
     asyncio.run(P._called_off(Run(), steps, [dict(done), dict(now)], plan_id))
     assert undone == [["no vlan 30"]] and kept["state"] == "failed" and "Step 2 may have changed something" in kept["said"]
+
+
+def test_a_change_the_machine_refused_is_not_one_that_may_have_run(monkeypatch):
+    """Its first answer was lost, and asked again the machine says that it never ran."""
+    from src import hosts as H
+    said = iter([{"error": "The connection was lost.", "exit_code": 1}, {"guard": "failed", "exit_code": 1}])
+
+    async def change(host, line, **more):
+        return next(said)
+
+    async def fine(host, root=False):
+        return None
+    monkeypatch.setattr(H, "change", change)
+    monkeypatch.setattr(H, "guard_problem", fine)
+    got = asyncio.run(H.change_guarded({"name": "Rack"}, "ufw enable", "ufw disable", seconds=0.01))
+    assert "refused it, so nothing was changed" in got["error"]
+    assert not H._lost(got) and not got["unknown"] and not got["put_back"]
+
+
+@pytest.mark.parametrize("body,failed", [
+    ('{"error": "0"}', False), ('{"errors": "none"}', False), ('{"error": null, "ok": true}', False), ('{"errors": []}', False),
+    ('{"error": true}', True), ('{"ok": false}', True), ('{"errors": ["no such rule"]}', True), ('{"error": "none of these exist"}', True),
+])
+def test_an_answer_that_says_there_is_no_error_is_no_failure(body, failed):
+    assert bool(G.failed_inside(body)) is failed

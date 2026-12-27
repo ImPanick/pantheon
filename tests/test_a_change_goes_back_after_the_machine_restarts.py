@@ -84,3 +84,22 @@ def test_the_setup_has_each_account_do_so_when_the_machine_starts(root):
     enabled = next(ln for ln in script.splitlines() if "systemctl enable" in ln).split()[2:]
     assert enabled == [f"pantheon-resume@{who}.service" for who in ((S.CHANGE_USER, S.ROOT_USER) if root else (S.CHANGE_USER,))]
     compile(script.split("resume.py <<'PANTHEON_LIB_END'\n")[1].split("PANTHEON_LIB_END")[0], "resume.py", "exec")
+
+
+@pytest.mark.parametrize("booted", [True, False])
+def test_the_setup_goes_on_where_systemd_is_installed_and_not_running(tmp_path, booted):
+    """In a container, or beside another init, `systemctl` is there and answers nothing."""
+    root, bin_ = tmp_path / "root", tmp_path / "bin"
+    for d in ("usr/local/lib/pantheon", "etc/systemd/system", *(["run/systemd/system"] if booted else [])):
+        (root / d).mkdir(parents=True)
+    bin_.mkdir()
+    (bin_ / "systemctl").write_text("#!/bin/sh\n" + ("exit 0" if booted else "echo not booted >&2; exit 1"))
+    (bin_ / "systemctl").chmod(0o755)
+    script = S._resume_lines(("pantheon-change",))
+    for at in ("/usr/local/lib", "/etc/", "/run/"):
+        script = script.replace(at, f"{root}{at}")
+    ran = subprocess.run(["sh", "-c", "set -eu\n" + script + "echo to the end"], capture_output=True, text=True,
+                         env={"PATH": f"{bin_}:/usr/bin:/bin"})
+    assert ran.returncode == 0 and "to the end" in ran.stdout, ran.stderr
+    unit, cron = root / "etc/systemd/system/pantheon-resume@.service", root / "etc/cron.d/pantheon-resume"
+    assert (unit.exists(), cron.exists()) == (booted, not booted)

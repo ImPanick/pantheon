@@ -888,7 +888,7 @@ def _resume_lines(accounts: Tuple[str, ...]) -> str:
     return f"""cat > /usr/local/lib/pantheon/resume.py <<'PANTHEON_LIB_END'
 {RESUME}PANTHEON_LIB_END
 chmod 0644 /usr/local/lib/pantheon/resume.py
-if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   cat > /etc/systemd/system/pantheon-resume@.service <<'PANTHEON_UNIT_END'
 [Unit]
 Description=Put back a change Pantheon (%i) could not confirm before this machine restarted
@@ -902,6 +902,7 @@ PANTHEON_UNIT_END
   systemctl daemon-reload
   systemctl enable {' '.join(f'pantheon-resume@{who}.service' for who in accounts)}
 else
+  install -d -m 0755 /etc/cron.d
   printf '%s\\n' {' '.join(f"'@reboot {who} /usr/bin/env python3 -I /usr/local/lib/pantheon/resume.py'" for who in accounts)} > /etc/cron.d/pantheon-resume
 fi
 """
@@ -1066,7 +1067,7 @@ else
 fi
 PANTHEON_KRL_END
 chmod 0700 /usr/local/sbin/pantheon-krl
-if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   cat > /etc/systemd/system/pantheon-krl.service <<'PANTHEON_UNIT_END'
 [Unit]
 Description=Fetch Pantheon's SSH revocation list
@@ -1086,6 +1087,7 @@ PANTHEON_TIMER_END
   systemctl daemon-reload
   systemctl enable --now pantheon-krl.timer
 else
+  install -d -m 0755 /etc/cron.d
   echo '*/5 * * * * root /usr/local/sbin/pantheon-krl' > /etc/cron.d/pantheon-krl
 fi
 

@@ -63,7 +63,7 @@ def test_a_plan_kept_from_before_the_way_in_was_sealed_still_goes_back(yard):  #
 
 
 @pytest.mark.parametrize("undo,idle", [
-    ("true", True), (":", True), ("echo nothing to undo", True), ("ufw status; exit 0", False), ("cat /etc/hosts 2>&1 | head -3", True),
+    ("date -s 12:00", False), ("true", True), (":", True), ("echo nothing to undo", True), ("ufw status; exit 0", False), ("cat /etc/hosts 2>&1 | head -3", True),
     ("systemctl status ssh >/dev/null || true", True), ("GET /api/rules", True),
     ("echo x > /etc/y", False), ("cat a | tee b", False), ("echo $(rm x)", False), ("systemctl reload ssh", False), ("echo 'it isn", False),
     ("ufw delete allow 80", False), ("{ rm x; }", False), ("DELETE /api/rules/7", False),
@@ -86,6 +86,10 @@ def test_an_undo_that_changes_nothing_is_none(undo, idle):
     ({"do": "echo up", "expect": "up"}, False), ({"do": "test -e /a; echo ok", "expect": "ok"}, False),
     ({"do": "test -e /a && echo ok", "expect": "ok"}, True), ({"do": "ss -ltn | grep -q :80"}, True), ({"do": "systemctl is-active web"}, True),
     ({"do": "ss -ltn || true", "expect": ":80"}, True), ({"do": "cat /a; echo; cat /b", "expect": "x"}, True), ({"do": "test -e /a || exit 1"}, True),
+    ({"do": "test -f /a && echo yes || echo no", "expect": "yes"}, True), ({"do": "[ -e /a ] && echo there || echo gone", "expect": "there"}, True),
+    ({"do": "systemctl is-active web; echo done", "expect": "active"}, True), ({"do": "ip addr show eth0; echo", "expect": "eth0"}, True),
+    ({"do": "grep -c 0 /a; echo $?", "expect": "0"}, True), ({"do": "! ss -ltn | grep 5432"}, True), ({"do": "true && echo ok", "expect": "ok"}, False),
+    ({"do": "curl -fsS http://localhost/health | grep ok"}, True), ({"do": "test -e /a; echo a; echo b", "expect": "b"}, False),
     ({"do": "for i in 1 2; do curl -f x && exit 0; done; exit 1"}, True),
 ])
 def test_a_check_that_always_passes_is_none(check, proves):
@@ -115,7 +119,7 @@ def test_a_check_reads_the_whole_answer_and_no_opposite_for_the_word(yard):  # n
 
 @pytest.mark.parametrize("text,expect,said", [
     ("inactive", "active", False), ("Up 2 hours (unhealthy)", "healthy", False), ("State: active (running)", "Active", True),
-    ("vlan30 up", "30", True), ('{"id":7}', '"id":7', True), ("two\n  words", "two words", True), ("anything", "", False),
+    ("服务状态正常", "正常", True), ("vlan30 up", "30", True), ('{"id":7}', '"id":7', True), ("two\n  words", "two words", True), ("anything", "", False),
 ])
 def test_what_an_answer_holds(text, expect, said):
     assert R.holds(text, expect) is said
@@ -142,6 +146,34 @@ def test_what_can_cut_the_way_in_needs_a_way_back(command):
                                      "mkdir -p /srv/net", "systemctl isolated-thing", "cp a.tc b", "sysctl -w vm.swappiness=10"])
 def test_what_does_not_touch_it_needs_none(command):
     assert P.parse({"title": "x", "steps": [{"on": "Rack", "do": command}]})
+
+
+@pytest.mark.parametrize("look", [
+    "resolvectl query example.com", "resolvectl status | grep 1.1.1.1", "networkctl status eth0", "sysctl net.ipv4.ip_forward",
+    "sysctl -n net.ipv4.ip_forward | grep 1", "ethtool eth0", "ethtool -i eth0", "tc qdisc show dev eth0", "tc -s qdisc", "conntrack -L | wc -l",
+    "vtysh -c 'show ip bgp summary'", "pgrep openvpn", "journalctl -u openvpn@site -n 20", "pfctl -s rules", "service openvpn status",
+    "cat /proc/sys/net/ipv4/ip_forward | grep 1", "ps aux | grep dhclient",
+])
+def test_asking_the_network_something_is_a_look(look):
+    assert P.parse({"title": "x", "steps": [{"on": "Rack", "do": "touch a"}], "check": [{"on": "Rack", "do": look}]})["check"][0]["do"] == look
+
+
+@pytest.mark.parametrize("command", [
+    "sysctl net.ipv4.ip_forward=0", "vtysh -c 'show ip bgp' -c 'conf t'", "resolvectl dns eth0 1.1.1.1", "resolvectl status; networkctl down eth0",
+    "ethtool -s eth0 speed 100", "tc qdisc del dev eth0 root", "conntrack -D -s 10.0.0.1", "sysctl -p /etc/sysctl.d/net.ipv4.conf",
+    "echo $(networkctl down eth0)", "journalctl --vacuum-time=1s; systemctl stop openvpn", "pfctl -sr; pfctl -d",
+])
+def test_what_changes_the_network_is_no_check(command):
+    with pytest.raises(P.PlanRefused, match="would change something"):
+        P.parse({"title": "x", "steps": [{"on": "Rack", "do": "touch a"}], "check": [{"on": "Rack", "do": command}]})
+
+
+@pytest.mark.parametrize("command,several", [
+    ("cd /opt/app && docker compose up -d", False), ("useradd -c 'A & B (C)' x", False), ("export A=1; make install", False),
+    ("useradd x && mkdir /srv/x", True), ("rm a; rm b", True), ("test -f a && cp a b", False),
+])
+def test_only_two_changes_in_one_command_can_leave_half_of_it(command, several):
+    assert P._several(command) is several
 
 
 def test_a_card_says_how_many_more_it_did_not_name():

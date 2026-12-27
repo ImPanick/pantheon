@@ -75,6 +75,8 @@ def canonical_url(url: str) -> str:
     if port and port not in (80, 443):
         host = f"{host}:{port}"
     path = quote(unicodedata.normalize("NFC", unquote(parts.path)), safe="/:@!$&'()*+,;=~-._") or "/"
+    if host in ("doi.org", "dx.doi.org"):       # one register under two names, and it doesn't tell letters' case apart
+        host, path = "doi.org", path.lower()
     path = re.sub(r"/+", "/", path)
     path = re.sub(r"/amp/?$", "/", path)
     path = re.sub(r"\.amp(\.html)?$", r"\1", path)
@@ -501,12 +503,26 @@ def cites_inside(text: str) -> str:
 _OWN_NUMBER_RE = re.compile(r"(?<![\w\])\\`])[ \t]*\[\^?\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*\](?![(:\[])")
 
 
+#: `[0, 1]`, or two numbers after a word for a range: numbers, and no citation.
+_RANGE_RE = re.compile(r"\[0+(?:\s*[,;–-]\s*\d+)?\]\Z|(?:\b(?:scale|range|interval|between|bounds?|set|vector|list|array)(?: of| from| is)?|[∈=])"
+                       r"[ \t]*\[\d+(?:\s*[,;–-]\s*\d+)+\]\Z", re.I)
+_AS_WRITTEN_RE = re.compile(
+    r"(^[ \t]{0,3}(?:```[^\n]*\n(?:(?![ \t]{0,3}```).*(?:\n|\Z))*|~~~[^\n]*\n(?:(?![ \t]{0,3}~~~).*(?:\n|\Z))*)(?:[ \t]{0,3}(?:```|~~~)[^\n]*)?"
+    r"|(?<!`)`[^`\n]+`(?!`)|\$\$[^$]+\$\$|(?<![\\$\w])\$(?=\S)[^$\n]*\\[^$\n]*(?<=\S)\$(?!\d))", re.M)
+
+
 def bind_citations(text: str, ledger: EvidenceLedger,
                    numbering: Dict[str, int]) -> str:
     """Replace ``[E3, E7]`` with numbered links to the pages those claims came
     from. An id the ledger does not hold is dropped. ``numbering`` maps a
     canonical URL to its reference number and grows as new pages are cited. A
-    number the writer put there itself is dropped: it points at no page."""
+    number the writer put there itself is dropped: it points at no page. Code
+    and formulas are left as written: a list or a range there cites nothing."""
+    return "".join(piece if n % 2 else _bind(piece, ledger, numbering)
+                   for n, piece in enumerate(_AS_WRITTEN_RE.split(text or "")))
+
+
+def _bind(text: str, ledger: EvidenceLedger, numbering: Dict[str, int]) -> str:
     def _sub(m):
         links = []
         done: Set[int] = set()
@@ -523,7 +539,7 @@ def bind_citations(text: str, ledger: EvidenceLedger,
             done.add(n)
             links.append(f"[{n}]({md_url(e['url'])})")
         return (" " + "".join(links)) if links else ""
-    out = _CITE_RE.sub(_sub, _OWN_NUMBER_RE.sub("", text or ""))
+    out = _CITE_RE.sub(_sub, _OWN_NUMBER_RE.sub(lambda m: m.group(0) if _RANGE_RE.search(text[:m.end()]) else "", text))
     return re.sub(r"\s+([.,;:])", r"\1", re.sub(r" {2,}", " ", out))
 
 

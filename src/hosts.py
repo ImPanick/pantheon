@@ -1286,7 +1286,8 @@ async def change_guarded(host: Dict[str, Any], command: str, undo: str, *, root:
     return {**{k: v for k, v in result.items() if k in ("output", "stderr")},
             "error": said or f"After it, Pantheon could not reach “{host.get('name')}”. The host puts it back by "
                              "itself, and has not answered yet.",
-            "exit_code": 1, "put_back": state.get("guard") == "undone", "unknown": said is None}
+            "exit_code": 1, "put_back": state.get("guard") == "undone", "unknown": said is None,
+            **({"refused": True} if state.get("guard") == "failed" else {})}
 
 
 def _pauses() -> Iterator[float]:

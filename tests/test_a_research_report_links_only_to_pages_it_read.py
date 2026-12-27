@@ -79,6 +79,8 @@ def test_a_link_to_a_page_that_was_read_and_code_are_left_as_written(text):
 
 
 @pytest.mark.parametrize("read,cited", [
+    ("http://dx.doi.org/10.1000/ABC(99)1:2;3-4", "https://doi.org/10.1000/abc(99)1:2;3-4"),
+    ("https://x.example/a.pdf", "http://x.example/a.pdf#page=3"),
     ("https://real.example/a", "http://www.real.example/a/?utm_source=x&fbclid=1#part"),
     ("https://en.wikipedia.org/wiki/Foo_(bar)", "https://en.m.wikipedia.org/wiki/Foo_%28bar%29"),
     ("https://real.example/caf%C3%A9", "https://real.example/café"),
@@ -131,6 +133,15 @@ def test_a_number_the_writer_put_there_itself_points_at_nothing_and_goes():
     out = bind_citations("It grew [E1] [7]. It shrank [12, 13]. See x[0] and [E9].", led, numbers)
     assert out == f"It grew [1]({READ}). It shrank. See x[0] and."
     assert numbers == {canonical_url(READ): 1}
+
+
+@pytest.mark.parametrize("text,left", [
+    ("The value lies in [0, 1].", None), ("On a scale of [1, 10] it is 7.", None), ("With $x \\in [1, 2]$ it holds.", None),
+    ("```python\nif a:\n    x = [1]\n    y = a [2, 3] ;\n```\nDone.", None), ("Use `f [1]  ;` here.", None),
+    ("As shown [3].", "As shown."), ("Two studies [3, 7] agree.", "Two studies agree."), ("It costs $5 and [2] \\$6.", "It costs $5 and \\$6."),
+])
+def test_a_range_a_formula_and_code_are_not_citations(text, left):
+    assert bind_citations(text, EvidenceLedger([]), {}) == (left or text)
 
 
 @pytest.mark.parametrize("written,ids", [

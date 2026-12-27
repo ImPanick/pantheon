@@ -45,7 +45,7 @@ def bind_active_plan(holder) -> None:
 #: writes `[~]` or `[-]` for a step it is on, skipped or gave up, and `[]` for
 #: one it hasn't begun; read as no step at all, such a step left the plan and
 #: the plan read finished.
-STEP_BOX = r"^\s*(?:[-*+]|\d+[.)])\s*\[([^\]\n]?)\](?!\()"
+STEP_BOX = r"^\s*(?:[-*+]|\d+[.)])\s*\[[ \t]*([^\]\n]?)\ufe0f?[ \t]*\](?!\()"
 TICKS = frozenset("xX✓✔✅☑")
 _STEP = re.compile(STEP_BOX, re.M)
 
