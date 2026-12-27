@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2139 | 78 | 0 | **1893** |
-| **Total** | | **2634** | **95** | **3** | **2368** |
+| Backlog | Bugs and hardening found in flight | 2140 | 78 | 0 | **1893** |
+| **Total** | | **2635** | **95** | **3** | **2368** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Code idle and Apollo probe (2026-12-27)
+
+**2635 tracked, 2368 done.** `B3306` claimed: reproduce the Code idle regression and restore a mandatory Apollo idle probe; the 60-frame cap stays. Investigation only.
 
 ### Workstation, Code and shared editing (2026-12-27)
 
@@ -25425,3 +25429,5 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B3220** **Workstation and Code compete with chat for space.** Dock Code to the right of navigation and conversation. Verify: open from Workstation and a project link, switch surfaces, resize and recover the editor and terminal. - owner 2026-12-27, agent:codex-workstation
 - [x] **B3221** **Live labels obscure code and remote selections are hard to follow.** Keep names off source text, show team activity and revision state. Verify: type and undo from independent clients, check viewers, reduced motion and narrow layouts. - owner 2026-12-27, agent:codex-workstation
 - [x] **B3222** **A stale agent write can run into a teammate’s edit on the same line.** Hold overlaps for review. Verify: interleave a person and agent, change the target during review, check permissions and preserve other edits. - owner 2026-12-27, agent:codex-workstation
+
+- [·] **B3306** **Code redraws while idle and the browser idle check no longer measures Apollo after `287c8717`.** Trace and remove idle work without losing collaboration or animation features; require the real Apollo probe to run and keep the 60-frame cap. `Verify:` repeated real-browser Code/Apollo traces, `tests/test_the_shell_keeps_up_in_a_browser.py`, adversarial comparison and tracker checks. Atomic layout and mandatory probes implemented; repeated-browser verification pending. — owner 2026-12-27, agent:`codex`

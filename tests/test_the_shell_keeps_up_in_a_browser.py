@@ -488,6 +488,7 @@ def test_the_shell_reports_what_it_costs(served, tmp_path):
 _HOVER_SCRIPT = r"""
 const { chromium } = require('playwright');
 const [BASE, USER, PASSWORD] = process.argv.slice(2);
+const IDLE_ONLY = process.argv[5] === 'idle';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SURFACES = [
   { name: 'rail', items: '#icon-rail [id^="rail-"]:not(#rail-resize-handle)' },
@@ -497,8 +498,10 @@ const SURFACES = [
   { name: 'settings', open: '#rail-settings', within: '#settings-modal', items: '.settings-sidebar button, .settings-sidebar [role="tab"], .settings-sidebar a', close: 'Escape' },
   { name: 'agents', open: '#rail-agents', within: 'top', close: 'Escape' },
   { name: 'boards', open: '#rail-boards', within: 'top', close: 'Escape' },
-  { name: 'code', open: '#rail-code', within: 'top', close: 'Escape' },
-  { name: 'apollo', open: '#rail-assistant', within: 'top', close: 'Escape' },
+  { name: 'code', open: '#rail-code', within: '#code-page',
+    ready: 'html.code-paged[data-code-layout] #code-page:not([hidden]) .cde-content', close: 'Escape' },
+  { name: 'apollo', open: '#rail-assistant', within: '#chat-container',
+    ready: 'html.apollo-view #apollo-deck', close: 'Escape' },
 ];
 const ALL = '*, *::before, *::after';
 const MODES = {
@@ -546,7 +549,7 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
         && getComputedStyle(el).visibility !== 'hidden'; };
     let root = document;
     if (within === 'top') {
-      const wins = [...document.querySelectorAll('.modal:not(.hidden):not(.modal-minimized) .modal-content, #code-page, [id*="boards"], #apollo-pane-modal .modal-content')]
+      const wins = [...document.querySelectorAll('.modal:not(.hidden):not(.modal-minimized) .modal-content, #code-page, #boards-page, #apollo-pane-modal .modal-content')]
         .filter(shown);
       root = wins.pop() || document.querySelector('main') || document;
     } else if (within) root = document.querySelector(within) || document;
@@ -603,12 +606,31 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
   };
   const openClose = async (s) => {
     if (!s.open) return {};
+    if (s.name === 'code') await page.evaluate(() => {
+      // A wide Code page keeps the native conversation mounted and visible,
+      // including while the page/dock layout is being committed.
+      const chat = document.getElementById('chat-container');
+      window.__codeVisibility = { frames: 0, hidden: 0 };
+      const tick = () => {
+        window.__codeVisibility.frames++;
+        if (!chat || !chat.getClientRects().length || getComputedStyle(chat).display === 'none') window.__codeVisibility.hidden++;
+        window.__codeVisibilityFrame = requestAnimationFrame(tick);
+      };
+      window.__codeVisibilityFrame = requestAnimationFrame(tick);
+    });
     const shownAfter = async (fn) => { const t = Date.now(); await fn();
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       return Date.now() - t; };
-    const open_ms = await shownAfter(async () => { await page.click(s.open, { timeout: 5000 }); await sleep(0); });
+    const open_ms = await shownAfter(async () => {
+      await page.click(s.open, { timeout: 5000 });
+      if (s.ready) await page.waitForSelector(s.ready, { state: 'visible', timeout: 60000 });
+    });
     await sleep(900);
-    return { open_ms };
+    const conversation = s.name === 'code' ? await page.evaluate(() => {
+      cancelAnimationFrame(window.__codeVisibilityFrame);
+      return window.__codeVisibility;
+    }) : null;
+    return { open_ms, surface_ready: !s.ready || await page.locator(s.ready).isVisible(), conversation };
   };
   const close = async (s) => {
     if (!s.close) return 0;
@@ -664,6 +686,7 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
     return { on: first.on, first_frame: first.colour, settled: settled.colour, landed: first.colour === settled.colour };
   };
   const idleDraw = async () => {
+    const start = performance.now();
     await browser.startTracing(page, { categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'viz'] });
     await sleep(3000);
     const ev = (JSON.parse((await browser.stopTracing()).toString()).traceEvents) || [];
@@ -672,16 +695,18 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
       if (['Paint', 'RasterTask', 'Display::DrawAndSwap', 'CompositeLayers'].includes(e.name) && e.dur) draw += e.dur;
       if (e.name === 'Display::DrawAndSwap') frames++;
     }
-    return { draw_ms_in_3s: Math.round(draw / 1000), frames_drawn_in_3s: frames };
+    return { draw_ms_in_3s: Math.round(draw / 1000), frames_drawn_in_3s: frames,
+      measured_ms: Math.round(performance.now() - start) };
   };
   const out = { gpu, errors, idle_home: { running: await running(), ...(await idleDraw()) } };
   let sheet = null;
-  for (const mode of Object.keys(MODES)) {
+  for (const mode of (IDLE_ONLY ? ['shipped'] : Object.keys(MODES))) {
     out[mode] = {};
     if (sheet) { await sheet.evaluate((el) => el.remove()); sheet = null; }
     if (MODES[mode]) sheet = await page.addStyleTag({ content: MODES[mode] });
     await sleep(300);
     for (const s of SURFACES) {
+      if (IDLE_ONLY && !['code', 'apollo'].includes(s.name)) continue;
       if (mode !== 'shipped' && mode !== 'effects_off' && !HEAVY.has(s.name)) continue;
       try {
         const oc = await openClose(s);
@@ -748,20 +773,74 @@ def _cpu_and_memory(pid: int, seconds: float) -> dict:
         return {}
 
 
-def test_menus_and_hover_report_what_they_cost(served, tmp_path):
-    host_idle = _cpu_and_memory(served.pid, 15)
+def _hover_report(served, tmp_path, *, idle_only=False):
     script = tmp_path / "hover_perf.js"
     script.write_text(_HOVER_SCRIPT, encoding="utf-8")
     env = dict(os.environ, NODE_PATH=str(ROOT / "node_modules"))
-    done = subprocess.run([NODE, str(script), served.url, USER, PASSWORD],
+    done = subprocess.run([NODE, str(script), served.url, USER, PASSWORD, "idle" if idle_only else "all"],
                           cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=900)
     line = next((ln for ln in done.stdout.splitlines() if ln.startswith("HOVER_PERF ")), None)
     print(done.stdout[-20000:])
     print(done.stderr[-4000:])
+    assert done.returncode == 0, done.stderr[-3000:]
     assert line, f"the hover probe did not finish:\n{done.stdout[-4000:]}\n{done.stderr[-4000:]}"
     report = json.loads(line[len("HOVER_PERF "):])
-    report["host_idle_no_page"] = host_idle
     print("HOVER_PERF_PRETTY\n" + json.dumps(report, indent=1))
+    (tmp_path / "hover-report.json").write_text(json.dumps(report, indent=2))
+    return report
+
+
+def _open_idle_frames(shipped, names=OPEN_IDLE_SURFACES):
+    frames = {}
+    for name in names:
+        surface = shipped.get(name) or {}
+        assert not surface.get("skipped") and not surface.get("error"), f"{name} was not measured: {surface}"
+        assert surface.get("surface_ready") is True and surface.get("points", 0) > 0, f"{name} did not reach its surface: {surface}"
+        idle = surface.get("idle_open") or {}
+        got = idle.get("frames_drawn_in_3s")
+        assert type(got) is int and got >= 0, f"{name} has no real frame measurement: {idle}"
+        duration = idle.get("measured_ms")
+        assert isinstance(duration, (int, float)) and duration >= 2900, f"{name} did not run the three-second probe: {idle}"
+        assert got <= OPEN_IDLE_FRAMES_CAP, f"{name} open and untouched drew {got} frames in 3 s"
+        frames[name] = got
+    return frames
+
+
+@pytest.mark.parametrize("broken", [
+    {}, {"skipped": "nothing to point at"}, {"error": "surface did not open"},
+    {"surface_ready": False, "points": 2},
+    {"surface_ready": True, "points": 0},
+    {"surface_ready": True, "points": 2, "idle_open": {}},
+    {"surface_ready": True, "points": 2, "idle_open": {"frames_drawn_in_3s": 0}},
+    {"surface_ready": True, "points": 2, "idle_open": {"frames_drawn_in_3s": 0, "measured_ms": 0}},
+    {"surface_ready": True, "points": 2, "idle_open": {"frames_drawn_in_3s": 61, "measured_ms": 3000}},
+])
+def test_an_unmeasured_or_over_budget_apollo_is_never_zero(broken):
+    with pytest.raises(AssertionError):
+        _open_idle_frames({"apollo": broken}, ("apollo",))
+
+
+def test_a_real_zero_frame_measurement_is_allowed():
+    surface = {"surface_ready": True, "points": 2,
+               "idle_open": {"frames_drawn_in_3s": 0, "measured_ms": 3000}}
+    assert _open_idle_frames({"apollo": surface}, ("apollo",)) == {"apollo": 0}
+
+
+@pytest.mark.parametrize("repeat", range(3))
+def test_code_and_apollo_are_really_measured_at_rest(served, tmp_path, repeat):
+    report = _hover_report(served, tmp_path, idle_only=True)
+    shipped = report.get("shipped", {})
+    frames = _open_idle_frames(shipped, ("code", "apollo"))
+    conversation = shipped["code"].get("conversation") or {}
+    assert conversation.get("frames", 0) > 0 and conversation.get("hidden") == 0, conversation
+    print("IDLE_REPEAT " + json.dumps({"repeat": repeat, "frames": frames,
+                                      "conversation": conversation}))
+
+
+def test_menus_and_hover_report_what_they_cost(served, tmp_path):
+    host_idle = _cpu_and_memory(served.pid, 15)
+    report = _hover_report(served, tmp_path)
+    report["host_idle_no_page"] = host_idle
 
     shipped = report.get("shipped", {})
     # The lit row is the one under the pointer: its colour on the next frame
@@ -779,8 +858,6 @@ def test_menus_and_hover_report_what_they_cost(served, tmp_path):
     # 2,261 ms in 3 s when the halo moved box-shadow over the blurred window.
     frames = report["idle_home"].get("frames_drawn_in_3s", 0)
     assert frames <= HOME_IDLE_FRAMES_CAP, f"the home page drew {frames} frames in 3 s with nobody touching it"
-    for name in OPEN_IDLE_SURFACES:
-        got = ((shipped.get(name) or {}).get("idle_open") or {}).get("frames_drawn_in_3s", 0)
-        assert got <= OPEN_IDLE_FRAMES_CAP, f"{name} open and untouched drew {got} frames in 3 s"
+    _open_idle_frames(shipped)
     idle = (shipped.get("settings") or {}).get("idle_open") or {}
     assert idle.get("draw_ms_in_3s", 0) <= SETTINGS_IDLE_DRAW_CAP_MS, f"Settings at rest drew {idle}"
