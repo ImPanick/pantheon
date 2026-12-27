@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // static/js/speechText.js
 
+/** B3301: browser speech must obey the source chat's server-resolved policy. */
+export async function speechRequiresLocalVoice(sessionId, fetchImpl = globalThis.fetch) {
+  const response = await fetchImpl('/api/tts/policy?session_id=' + encodeURIComponent(sessionId || ''),
+    { credentials: 'same-origin' });
+  const body = await response.json();
+  if (!response.ok) throw new Error((body.detail && body.detail.message) || 'The speech policy could not be read.');
+  return body.local_only !== false;
+}
+
 /**
  * `B1718`. What a reply says out loud, and where to break it so the first
  * words are spoken while the rest is still being written.

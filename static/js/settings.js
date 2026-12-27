@@ -1752,7 +1752,7 @@ async function initTtsSettings() {
             headers: { 'Content-Type': 'application/json' },
             // `B1730`: `engine: ''` is the server's voice, which this card
             // sets, never the one this admin chose for themselves.
-            body: JSON.stringify({ text: _VOICE_PREVIEW, format: 'audio', engine: '' })
+            body: JSON.stringify({ text: _VOICE_PREVIEW, format: 'audio', engine: '', preview: true })
           });
           if (!res.ok) {
             var err = await res.json().catch(function() { return {}; });

@@ -111,6 +111,8 @@ class ChatterboxClient:
         if not base:
             raise RuntimeError(self.health()["reason"])
         _get, post = self._http()
+        from src.route_locality import check_route
+        check_route(base)
         r = post(base + "/v1/audio/speech", timeout=_SPEAK_TIMEOUT, json={
             "model": "chatterbox-turbo", "input": text, "voice": voice,
             "response_format": "wav", "speed": speed})

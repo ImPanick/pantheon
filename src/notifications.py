@@ -341,10 +341,10 @@ def labeled_subject(db, subject: Any) -> bool:
         kind, ref = "chat", (snap[0] if snap else "")
     if kind == "chat":
         row = db.query(Session.label_set).filter(Session.id == ref).first()
-        return bool(row and row[0])
+        return row is None or bool(row[0])
     if kind == "goal":
         row = db.query(ApolloTask.label_set).filter(ApolloTask.id == ref).first()
-        return bool(row and row[0])
+        return row is None or bool(row[0])
     return False
 
 

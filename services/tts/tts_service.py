@@ -444,6 +444,9 @@ class TTSService:
         return hashlib.sha256(raw.encode()).hexdigest()
 
     def _get_cached(self, key: str) -> Optional[bytes]:
+        from src import nobody_mode
+        if not nobody_mode.current_policy().tts_cache:
+            return None
         for ext in (".mp3", ".wav"):
             path = self.cache_dir / f"{key}{ext}"
             if path.exists():
@@ -564,6 +567,8 @@ class TTSService:
         finally:
             db.close()
 
+        from src.route_locality import check_route
+        check_route(base_url)
         url = base_url + "/audio/speech"
         headers = {"Content-Type": "application/json"}
         if api_key:
@@ -597,6 +602,30 @@ class TTSService:
 
     # ── Public interface ──
 
+    def check_speech_route(self, choice: Optional[dict] = None, *, provider: Optional[str] = None) -> None:
+        """B3301: check the actual speech destination before cache or text I/O."""
+        from src.route_locality import current_guard, check_route, RouteRefused
+        guard = current_guard()
+        if guard is None:
+            return
+        if guard.locked:
+            raise RouteRefused(guard.locked)
+        if provider is None:
+            provider, _model, _voice, _speed, _why = self._resolve(self._load_settings(), choice)
+        if provider == "elevenlabs":
+            check_route(elevenlabs.API_BASE)
+        elif provider == "chatterbox":
+            from services.tts.chatterbox_client import chatterbox_url
+            check_route(chatterbox_url())
+        elif isinstance(provider, str) and provider.startswith("endpoint:"):
+            from src.database import SessionLocal, ModelEndpoint
+            db = SessionLocal()
+            try:
+                row = db.query(ModelEndpoint).filter(ModelEndpoint.id == provider.split(":", 1)[1]).first()
+                check_route(row.base_url if row else None)
+            finally:
+                db.close()
+
     def synthesize(self, text: str, use_cache: bool = True,
                    choice: Optional[dict] = None) -> Optional[bytes]:
         """The audio for `text` in the voice this person hears (`_resolve`:
@@ -606,6 +635,7 @@ class TTSService:
         if settings.get("tts_enabled") is False:
             return None
         provider, model, voice, speed, _why = self._resolve(settings, choice)
+        self.check_speech_route(choice, provider=provider)
 
         if provider in ("disabled", "browser"):
             if provider == "browser":
@@ -726,6 +756,7 @@ class TTSService:
         sentence."""
         settings = self._load_settings()
         provider, model, voice, speed, _why = self._resolve(settings, choice)
+        self.check_speech_route(choice, provider=provider)
         if settings.get("tts_enabled") is False or provider != "elevenlabs":
             audio = self.synthesize(text, choice=choice) if choice else self.synthesize(text)
             if not audio:

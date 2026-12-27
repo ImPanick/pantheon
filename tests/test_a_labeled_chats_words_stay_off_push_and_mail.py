@@ -64,7 +64,8 @@ def _send(world, subject, title="olivia shared the chat Results with you", body=
 
 @pytest.mark.parametrize("subject,quiet", [
     ("chat:s-health", True), ("snapshot:snap-1", True), ("goal:g-health", True),
-    ("chat:s-plain", False), ("board:b1", False), ("", False), ("chat:gone", False),
+    ("chat:s-plain", False), ("board:b1", False), ("", False), ("chat:gone", True),
+    ("snapshot:gone", True), ("goal:gone", True),
 ])
 def test_which_subjects_are_labeled(world, subject, quiet):
     from src.notifications import labeled_subject

@@ -36,7 +36,7 @@
  * `initVoiceCall` wires the page's.
  */
 
-import { SpeechChunker } from './speechText.js';
+import { SpeechChunker, speechRequiresLocalVoice } from './speechText.js';
 import { VoiceCapture, TurnDetector, encodeWav, PAUSES } from './voiceCapture.js';
 
 // `B2638`. Where a streamed sentence plays from (`routes/tts_routes.py`).
@@ -177,8 +177,9 @@ async function detailOf(res) {
  */
 export class CallSpeaker {
   constructor({ mode, fetchImpl, player, synth, Utterance, onBusy, onPiece, onFailure, createUrl, revokeUrl,
-                voiceName, rate, stream }) {
+                voiceName, rate, stream, sessionId = () => '' }) {
     this.mode = mode;
+    this.sessionId = sessionId;
     this.fetch = fetchImpl;
     this.player = player;
     this.synth = synth;
@@ -218,7 +219,7 @@ export class CallSpeaker {
 
   enqueue(pieces) {
     if (this.mode === 'none' || this.silenced) return;
-    for (const text of pieces || []) if (text && String(text).trim()) this.queue.push({ text: String(text).trim() });
+    for (const text of pieces || []) if (text && String(text).trim()) this.queue.push({ text: String(text).trim(), sessionId: this.sessionId(), incognito: !!globalThis.document?.getElementById('incognito-toggle')?.checked });
     this._prefetch();
     this._next();
     this._setBusy();
@@ -235,9 +236,7 @@ export class CallSpeaker {
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         // `B2097`: in Nobody, spoken and not kept in the speech cache.
-        body: JSON.stringify(Object.assign({ text: item.text, format: 'audio' },
-          (typeof document !== 'undefined' && document.getElementById('incognito-toggle')?.checked)
-            ? { incognito: true } : {})),
+        body: JSON.stringify({ text: item.text, format: 'audio', session_id: item.sessionId || null, incognito: item.incognito }),
         signal: item.controller ? item.controller.signal : undefined,
       })).then(async (res) => {
         if (!res.ok) return { error: (await detailOf(res)) || `the server answered ${res.status}` };
@@ -260,7 +259,13 @@ export class CallSpeaker {
     const gen = this.generation;
     this.playing = item;
     if (this.mode === 'browser') {
-      this._sayInBrowser(item, gen);
+      this._sayInBrowser(item, gen).catch((e) => {
+        if (gen !== this.generation || this.playing !== item) return;
+        this.queue.shift();
+        this.playing = null;
+        this._failed((e && e.message) || 'The speech policy could not be read.');
+        this._next();
+      });
       return;
     }
     const got = await item.audio;
@@ -327,10 +332,16 @@ export class CallSpeaker {
     return voices.find((v) => named(v) === this.voiceName) || voices.find((v) => named(v).includes(this.voiceName)) || null;
   }
 
-  _sayInBrowser(item, gen) {
+  async _sayInBrowser(item, gen) {
+    const localOnly = await speechRequiresLocalVoice(item.sessionId, this.fetch);
+    if (gen !== this.generation || this.playing !== item) return;
+    const picked = this._browserVoice();
+    const voice = localOnly
+      ? (picked?.localService ? picked : (this.synth.getVoices() || []).find((v) => v.localService))
+      : picked;
+    if (localOnly && !voice) throw new Error('This chat needs a device-local voice. Choose a voice on this server.');
     const u = new this.Utterance(item.text);
     if (this.rate !== 1) u.rate = this.rate;
-    const voice = this._browserVoice();
     if (voice) u.voice = voice;
     // Held while it is said: Chrome never ends an utterance nothing holds.
     item.utterance = u;
@@ -990,6 +1001,7 @@ export function createVoiceCall(deps) {
     call.bargeIn = voice.barge_in !== false;
     call.speaker = new CallSpeaker({
       mode: plan.mode,
+      sessionId: () => call.sessionId || (chat.sessionId ? chat.sessionId() : ''),
       fetchImpl,
       player,
       synth: media.synth,

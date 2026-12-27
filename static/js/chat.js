@@ -3812,7 +3812,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       // the read-aloud button (`available`), which is a switch of its own.
       streamingTTS = !!(window.aiTTSManager && window.aiTTSManager.autoPlay && window.aiTTSManager.speaks
                         && !window.__pantheonVoiceCall);
-      if (streamingTTS) window.aiTTSManager.streamingStart();
+      if (streamingTTS) window.aiTTSManager.streamingStart({ sessionId: streamSessionId });
       _announceReply('start', streamSessionId);
       // Multi-bubble agent tracking
       let roundHolder = holder;       // Current AI text bubble (changes per round)
@@ -5978,7 +5978,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
 		          }
 		        } catch (_) {}
 	        if (addAITTSButton && accumulated && window.aiTTSManager?._provider !== 'disabled' && window.aiTTSManager?.available) {
-	          addAITTSButton(footerTarget, accumulated);
+	          addAITTSButton(footerTarget, accumulated, streamSessionId);
 	        }
         _announceReply('end', streamSessionId,
                        _streamDisplayText(roundReplyText !== null ? roundReplyText : roundText));
@@ -6011,7 +6011,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
               }
             } else {
               // Non-streaming fallback (autoPlay toggled mid-stream, etc.)
-              window.aiTTSManager.enqueue(accumulated, ttsBtn, resetFn);
+              window.aiTTSManager.enqueue(accumulated, ttsBtn, resetFn, { sessionId: streamSessionId });
             }
           }
         }
