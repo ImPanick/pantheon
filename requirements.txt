@@ -40,7 +40,7 @@
 # beside the pin. They are the reason the pin may not move past a boundary, and
 # deleting them would lose that reason.
 
-fastapi==0.168.4
+fastapi==0.168.5
 # `B2191`. Imported directly (`app.py`, `core/middleware.py`, `src/`,
 # `routes/`: middleware, responses, the static mounts, the test client) and
 # until now pinned only through FastAPI, which floats it: FastAPI 0.165
@@ -62,7 +62,7 @@ websockets==17.4
 # Not imported: FastAPI imports it (as `python_multipart`) to parse every
 # `Form`/`File` body, and refuses to register an upload route without it.
 python-multipart==0.0.37
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 httpx==0.29.0
 # Range before pinning: >=1.0,<2.0. httpcore 2.x is a breaking rewrite of the
 # transport layer httpx sits on; do not move this pin to 2.x without moving
@@ -143,7 +143,7 @@ pillow==13.0.0
 youtube-transcript-api==1.2.6
 # Markdown rendering for research reports (src/visual_report.py).
 # Imported at module-top so it's a hard core dep, not optional.
-markdown==3.11.4
+markdown==3.11.5
 # HTML sanitizer for rendered research reports (src/visual_report.py). Report
 # content is untrusted (LLM output over crawled pages) and report pages run
 # under a relaxed CSP, so the rendered HTML is allowlist-sanitized.
@@ -202,7 +202,7 @@ bcrypt==5.1.0
 # `mcp_oauth`, `mcp_servers` or import `mcp`, the tree before this change
 # failed 81 tests and errored 19 on 2.3.0 (7 files would not collect), where
 # 1.30.0 passed all of them; after it, those files and five more pass on 2.3.0.
-mcp==2.4.0
+mcp==2.4.1
 # `B2191`. Imported directly (`src/mcp_tool_server.py` validates a tool call's
 # arguments against the tool's input schema before the tool runs); the MCP
 # SDK and chromadb-client bring it today.
@@ -215,7 +215,7 @@ croniter==8.0.1
 # (`B621`); everything else at runtime uses `httpx` above. starlette.testclient
 # prefers it too, since Starlette 1.2.0, and warns on every TestClient import
 # when only classic httpx is present.
-httpx2==2.18.1
+httpx2==2.18.2
 # DATABASE_URL defaults to sqlite (core/database.py), but when pointed at an
 # external Postgres, SQLAlchemy's postgresql dialect imports psycopg2 inside
 # create_engine() and raises ModuleNotFoundError if missing. -binary avoids

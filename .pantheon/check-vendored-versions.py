@@ -231,12 +231,12 @@ VENDORED = [
              "the SheetJS section of CREDITS.md before 'fixing' this.",
     ),
     Vendored(
-        "docx", "docx", "9.19.0", "2026-12-22",
-        "https://registry.npmjs.org/docx/-/docx-9.19.0.tgz",
-        "v9.19.0",
+        "docx", "docx", "9.21.0", "2026-12-27",
+        "https://registry.npmjs.org/docx/-/docx-9.21.0.tgz",
+        "v9.21.0",
         files={"static/lib/docx.umd.min.js":
-               "347fb302c8429032ee36474a09e2aaa4c108260643343cd554ff8334c185c440"},
-        note="Bumped from 9.16.0 on 2026-12-22 (B3202, the monthly dependency audit). "
+               "9deccb1d8c097f1c97c4bb506ea87265a152fde5fc9e5799ceeef06b1d93a898"},
+        note="Bumped from 9.16.0 on 2026-12-22 and to 9.21.0 on 2026-12-27 (B3202, the monthly dependency audit). "
              "Bumped from 9.7.1 on 2026-11-24 (B2219, D-2026-11-24-04, which "
              "overrides D-2026-10-29-02 §4's hold and closes B1673); 8.5.0 -> "
              "9.7.1 was B424. Upstream's `dist/index.umd.cjs` byte for byte, "
@@ -402,16 +402,17 @@ VENDORED = [
     # question with a different answer (`Law 1`), and CREDITS.md says which
     # release was the last to carry the file.
     Vendored(
-        "KaTeX", "katex", "0.19.1", "2026-11-24",
-        "https://registry.npmjs.org/katex/-/katex-0.19.1.tgz",
-        "v0.19.1",
+        "KaTeX", "katex", "0.19.3", "2026-12-27",
+        "https://registry.npmjs.org/katex/-/katex-0.19.3.tgz",
+        "v0.19.3",
         files={
             "static/lib/katex/katex.min.js":
-                "fa140498b8cfc8302cbe5e7cb1bdbc1f952bc38b3fa258ede09e73edbf9a74bc",
+                "77f0f3640297ee2311544427574bb0566b641b75a32fd5efc5aff8727cb3d73a",
             "static/lib/katex/katex.min.css":
-                "00e0b094171b07f58422075f469b4feac2b2f7bce1aeec943c08da4d697f4dcf",
+                "ec8d7bb3a153f90c47853d8759e63cb60154ddb1f06f8d46b815c26e6a23da96",
         },
-        note="Bumped from 0.16.22 on 2026-09-17 (B335), across two 0.x minors "
+        note="Bumped from 0.19.1 on 2026-12-27 (B3202, the monthly dependency audit). "
+             "Bumped from 0.16.22 on 2026-09-17 (B335), across two 0.x minors "
              "that are both semver-breaking. Zero advisories either side. "
              "0.17.0's break is the internal `__defineFunction` extension API "
              "and 0.18.0's is the CSS class prefix (`base` -> `katex-base`, "
@@ -428,9 +429,9 @@ VENDORED = [
              "tests/test_vendored_bumps_still_render.py drives both.",
     ),
     Vendored(
-        "KaTeX fonts", "katex", "0.19.1", "2026-11-24",
-        "https://registry.npmjs.org/katex/-/katex-0.19.1.tgz",
-        "v0.19.1",
+        "KaTeX fonts", "katex", "0.19.3", "2026-12-27",
+        "https://registry.npmjs.org/katex/-/katex-0.19.3.tgz",
+        "v0.19.3",
         files={
             "static/lib/katex/fonts/KaTeX_AMS-Regular.woff2":
                 "0cdd387c9590a1a9f9794560022dbb59654a7d86f187aa0c81495ad42d3a7308",
@@ -473,7 +474,8 @@ VENDORED = [
             "static/lib/katex/fonts/KaTeX_Typewriter-Regular.woff2":
                 "71d517d67827787cfabdf186914cc3358eda539e37931941f2b2fd4a21f68c0b",
         },
-        note="Shipped with KaTeX and versioned with it — the fonts are in the "
+        note="Bumped from 0.19.1 on 2026-12-27 (B3202, the monthly dependency audit). "
+             "Shipped with KaTeX and versioned with it — the fonts are in the "
              "same npm tarball. The row CREDITS.md links the OFL text from is "
              "in the font table rather than the library table, and it carries "
              "the version now; before 2026-09-16 it carried none, so a font "
@@ -525,12 +527,12 @@ VENDORED = [
         ),
     ),
     Vendored(
-        "CodeMirror", "@codemirror/view", "6.44.4", "2026-12-22",
-        "https://registry.npmjs.org/@codemirror/view/-/view-6.44.4.tgz",
-        "v6.44.4",
+        "CodeMirror", "@codemirror/view", "6.44.5", "2026-12-27",
+        "https://registry.npmjs.org/@codemirror/view/-/view-6.44.5.tgz",
+        "v6.44.5",
         build="cd scripts/codemirror && npm ci && npm run build",
         files={"static/lib/codemirror/codemirror.min.js":
-               "d76efb20f3168b28fc5932a81e66ab4c4c3d03d5424b42f184b9da9c9ff6c9ef"},
+               "4d71bae4b86f46978e1f338901c37819db8d209f6f7552b201ada684ac480788"},
         note="`code-ide` P2 (B2321), the Code surface's editor. Built, not "
              "upstream's bytes: CodeMirror 6 ships ES modules that import "
              "each other by package name, so esbuild bundles "
@@ -562,7 +564,7 @@ VENDORED = [
              "`latest` that day, and exports legacy-modes' F# and Visual "
              "Basic; one copy of state, language and the Lezer runtime still, "
              "and the same bytes on two builds. B3203 "
-             "(2026-12-22, the monthly dependency audit) moved view to 6.44.4 (published that morning), "
+             "(2026-12-22, the monthly dependency audit) moved view to 6.44.4 (published that morning) and on 2026-12-27 to 6.44.5, "
              "lang-java 6.0.3, lang-yaml 6.1.4 and lsp-client 6.3.2, all npm "
              "`latest` that day; rebuilt on top of P33, the bytes are the same "
              "on every `npm ci && npm run build` (measured twice).",

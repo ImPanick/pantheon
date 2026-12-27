@@ -428,7 +428,7 @@ embedded licence banner.
 |---|---|---|---|
 | [highlight.js](https://github.com/highlightjs/highlight.js) v11.13.0 | `highlight.min.js` | Code syntax highlighting | BSD-3-Clause ([`licenses/highlight.js-BSD-3-Clause.txt`](licenses/highlight.js-BSD-3-Clause.txt)) |
 | [SheetJS / xlsx](https://github.com/SheetJS/sheetjs) v0.20.3 | `xlsx.full.min.js` | Spreadsheet (`.xlsx`) read/write | Apache-2.0 ([`licenses/SheetJS-Apache-2.0.txt`](licenses/SheetJS-Apache-2.0.txt)) |
-| [docx](https://github.com/dolanmiu/docx) v9.19.0 | `docx.umd.min.js` (upstream's `dist/index.umd.cjs`, byte for byte; v8.5.0 through 2026-10-29, v9.7.1 through 2026-11-24) | Generate `.docx` documents | MIT ([`licenses/docx-MIT-LICENSE.txt`](licenses/docx-MIT-LICENSE.txt)) |
+| [docx](https://github.com/dolanmiu/docx) v9.21.0 | `docx.umd.min.js` (upstream's `dist/index.umd.cjs`, byte for byte; v8.5.0 through 2026-10-29, v9.7.1 through 2026-11-24) | Generate `.docx` documents | MIT ([`licenses/docx-MIT-LICENSE.txt`](licenses/docx-MIT-LICENSE.txt)) |
 | [mammoth.js](https://github.com/mwilliamson/mammoth.js) v1.13.1 | `mammoth.browser.min.js` | Convert `.docx` → HTML | BSD-2-Clause ([`licenses/mammoth.js-BSD-2-Clause.txt`](licenses/mammoth.js-BSD-2-Clause.txt)) |
 | [jsPDF](https://github.com/parallax/jsPDF) v4.2.1 | `jspdf.umd.min.js` (inside `html2pdf.bundle.min.js` at v4.0.0 through 2026-10-29) | The PDF a document exports as where the browser cannot print it — its own `html()` (`B421`) | MIT ([`licenses/jsPDF-MIT-LICENSE.txt`](licenses/jsPDF-MIT-LICENSE.txt)) |
 | [html2canvas](https://github.com/niklasvh/html2canvas) v1.4.1 | `html2canvas.min.js` (inside `html2pdf.bundle.min.js` through 2026-10-29) | Lays the document out and draws it into jsPDF's canvas | MIT ([`licenses/html2canvas-MIT-LICENSE.txt`](licenses/html2canvas-MIT-LICENSE.txt)) |
@@ -520,13 +520,13 @@ embedded licence banner.
 | [set-immediate-shim](https://github.com/sindresorhus/set-immediate-shim) v1.0.1 | bundled inside `mammoth.browser.min.js` (in JSZip 3.7.1's `dist/jszip.min.js`) | `setImmediate` shim inside JSZip's own build | MIT ([`licenses/set-immediate-shim-MIT-LICENSE.txt`](licenses/set-immediate-shim-MIT-LICENSE.txt)) |
 | [underscore](https://github.com/jashkenas/underscore) v1.13.1 | bundled inside `mammoth.browser.min.js` | Collection helpers, in mammoth and `lop` | MIT ([`licenses/underscore-MIT-LICENSE.txt`](licenses/underscore-MIT-LICENSE.txt)) |
 | [xmlbuilder](https://github.com/oozcitak/xmlbuilder-js) v10.0.0 | bundled inside `mammoth.browser.min.js` | Writes XML, behind mammoth's style-map embedding | MIT ([`licenses/xmlbuilder-MIT-LICENSE.txt`](licenses/xmlbuilder-MIT-LICENSE.txt)) |
-| [KaTeX](https://github.com/KaTeX/KaTeX) v0.19.1 | `katex/katex.min.{js,css}` + `katex/fonts/*.woff2` | Math typesetting | MIT ([`licenses/KaTeX-MIT-LICENSE.txt`](licenses/KaTeX-MIT-LICENSE.txt)) |
+| [KaTeX](https://github.com/KaTeX/KaTeX) v0.19.3 | `katex/katex.min.{js,css}` + `katex/fonts/*.woff2` | Math typesetting | MIT ([`licenses/KaTeX-MIT-LICENSE.txt`](licenses/KaTeX-MIT-LICENSE.txt)) |
 | [Mermaid](https://github.com/mermaid-js/mermaid) v12.3.0 | `mermaid.min.js` | Diagrams from text | MIT ([`licenses/Mermaid-MIT-LICENSE.txt`](licenses/Mermaid-MIT-LICENSE.txt)) |
 | [vscode-languageserver](https://github.com/microsoft/vscode-languageserver-node) — `vscode-jsonrpc` v9.0.3, `vscode-languageserver-protocol` v3.18.4, `vscode-languageserver-types` v3.18.4 (v8.2.0, v3.17.5, v3.17.5 through Mermaid 11.17.2) | bundled inside `mermaid.min.js` | Language-server plumbing behind Mermaid's parsers | MIT ([`licenses/vscode-languageserver-MIT-LICENSE.txt`](licenses/vscode-languageserver-MIT-LICENSE.txt)) |
 | [Lodash](https://github.com/lodash/lodash) (`lodash-es`) | bundled inside `mermaid.min.js` | Utility library behind Mermaid's config merge | MIT ([`licenses/lodash-MIT-LICENSE.txt`](licenses/lodash-MIT-LICENSE.txt)) |
 | [Cytoscape](https://github.com/cytoscape/cytoscape.js) | bundled inside `mermaid.min.js` | Graph layout behind Mermaid's mindmap/architecture diagrams | MIT ([`licenses/cytoscape-MIT-LICENSE.txt`](licenses/cytoscape-MIT-LICENSE.txt)) |
 | [elkjs](https://github.com/kieler/elkjs) v0.12.0 (the Eclipse Layout Kernel) | bundled inside `mermaid.min.js` from Mermaid 12.0 | The ELK graph layouts Mermaid 12 registers; Pantheon asks Mermaid for `dagre`, so ELK draws only a diagram whose own front matter asks for it | EPL-2.0 or GPL-3.0-or-later ([`licenses/elkjs-EPL-2.0-LICENSE.txt`](licenses/elkjs-EPL-2.0-LICENSE.txt); see *Licence scope*) |
-| [CodeMirror](https://codemirror.net/) 6 — `@codemirror/view` v6.44.4 with state, commands, language, search, autocomplete, lint, merge, lsp-client, twenty language packs and legacy-modes; the Lezer parsers; `@replit/codemirror-vim`, `-emacs` and `-lang-svelte` (full list and versions in `.pantheon/vendored-builds/codemirror.json`) | `codemirror/codemirror.min.js`, built by esbuild from `scripts/codemirror/` | The Code surface's editor | MIT ([`licenses/codemirror-MIT-LICENSE.txt`](licenses/codemirror-MIT-LICENSE.txt)) |
+| [CodeMirror](https://codemirror.net/) 6 — `@codemirror/view` v6.44.5 with state, commands, language, search, autocomplete, lint, merge, lsp-client, twenty language packs and legacy-modes; the Lezer parsers; `@replit/codemirror-vim`, `-emacs` and `-lang-svelte` (full list and versions in `.pantheon/vendored-builds/codemirror.json`) | `codemirror/codemirror.min.js`, built by esbuild from `scripts/codemirror/` | The Code surface's editor | MIT ([`licenses/codemirror-MIT-LICENSE.txt`](licenses/codemirror-MIT-LICENSE.txt)) |
 | [marked](https://github.com/markedjs/marked) v18.4.0 | bundled inside `codemirror/codemirror.min.js` | Renders a language server's hover and completion docs (through `@codemirror/lsp-client`) | MIT ([`licenses/marked-MIT-LICENSE.txt`](licenses/marked-MIT-LICENSE.txt)) |
 | [xterm.js](https://github.com/xtermjs/xterm.js) v6.0.0 with `@xterm/addon-fit`, `-search`, `-unicode11` and `-webgl` | `xterm/xterm.min.js`, built by esbuild from `scripts/xterm/`, and `xterm/xterm.css` | The Code surface's terminal | MIT ([`licenses/xterm-MIT-LICENSE.txt`](licenses/xterm-MIT-LICENSE.txt)) |
 | [Pyodide](https://github.com/pyodide/pyodide) 314.0.8 | `pyodide/{pyodide.js,pyodide.asm.mjs,pyodide.asm.wasm,python_stdlib.zip,pyodide-lock.json}` | In-browser Python runtime for `” ```python ”` code blocks | MPL-2.0 ([`licenses/Pyodide-MPL-2.0.txt`](licenses/Pyodide-MPL-2.0.txt)) |
@@ -554,9 +554,9 @@ upstream's own `NOTICE` travels with it.
 
 *Versions read out of the shipped bundles, not carried from a document:
 `highlight.min.js` v11.13.0 from its own banner, `katex.min.js`
-`version:"0.19.1"`, `mermaid.min.js` `12.3.0`. (Measured 2026-08-27; re-read
+`version:"0.19.3"`, `mermaid.min.js` `12.3.0`. (Measured 2026-08-27; re-read
 2026-09-16 after the bumps in `B331`, `B332`, `B334` and `B337`, and again
-2026-09-17 after `B335`, 2026-11-24 after `B2217` and `B2220`, and 2026-12-22 after `B3202`.)*
+2026-09-17 after `B335`, 2026-11-24 after `B2217` and `B2220`, 2026-12-22 after `B3202`, and 2026-12-27 after its second pass.)*
 
 **Every version in the table above is now checked against the shipped bytes.**
 See [How these stay current](#how-these-stay-current) — the versions here are no
@@ -1048,7 +1048,7 @@ and whose Reserved Font Name the subset does not use.
 | [Inter](https://github.com/rsms/inter) v4.1 | `static/fonts/Inter-{Regular,Medium,SemiBold}.woff2`, `static/lib/pdf-fonts/Inter-{Regular,Bold,Italic,BoldItalic}.ttf` | SIL Open Font License 1.1 ([`licenses/Inter-OFL.txt`](licenses/Inter-OFL.txt)) | Rasmus Andersson | none declared |
 | [Noto Sans CJK](https://github.com/notofonts/noto-cjk) SC v2.004, two subsets | `static/lib/pdf-fonts/NotoSansCJKsc-{Regular,Symbols}.subset.ttf` | SIL Open Font License 1.1 ([`licenses/NotoSansCJK-OFL.txt`](licenses/NotoSansCJK-OFL.txt)) | Adobe, for Google's Noto project | **yes — `Source`**, which the subset's name does not use |
 | [OpenDyslexic](https://opendyslexic.org/) | `static/fonts/OpenDyslexic-{Regular,Bold}.woff2` | SIL Open Font License 1.1 ([`licenses/OpenDyslexic-OFL.txt`](licenses/OpenDyslexic-OFL.txt)) | Abbie Gonzalez | **yes — `OpenDyslexic`** |
-| KaTeX (20 faces) v0.19.1 | `static/lib/katex/fonts/*.woff2` | SIL Open Font License 1.1 ([`licenses/KaTeX-fonts-OFL.txt`](licenses/KaTeX-fonts-OFL.txt)) | Design Science, Inc. and Khan Academy | **yes — every face** |
+| KaTeX (20 faces) v0.19.3 | `static/lib/katex/fonts/*.woff2` | SIL Open Font License 1.1 ([`licenses/KaTeX-fonts-OFL.txt`](licenses/KaTeX-fonts-OFL.txt)) | Design Science, Inc. and Khan Academy | **yes — every face** |
 
 **The fallback PDF's faces (`B1674`, `D-2026-10-29-03` §3).** `static/lib/pdf-fonts/`
 holds what *Print as PDF* embeds when the browser's print frame cannot print and
