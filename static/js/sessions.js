@@ -15,6 +15,7 @@ import { initModelPicker, updateModelPicker } from './modelPicker.js?v=20260722c
 import { topPortalZ } from './toolWindowZOrder.js';
 import { chevronIcon, forkIcon } from './icons.js';
 import backStack from './backStack.js';   // `P23-01`
+import { byHand } from './pages.js';   // `B3000`
 import { onToolVisibilityApplied, toolShown } from './ui_visibility.js';   // `B1194`
 import approvalModeModule from './approvalMode.js';   // `D-2026-10-09-01` §2
 import { getDefaultChat } from './appConfig.js';   // `B1228`
@@ -444,6 +445,19 @@ function _syncAttachmentsToSession() {
   } catch (_) {}
 }
 
+/** No chat in the address any more. A page that is up keeps its own (`B3000`). */
+function _writeNoChatUrl() {
+  if (!backStack.isPageHash(window.location.hash)) history.replaceState(null, '', window.location.pathname);
+}
+
+/** The open chat as an address beneath a page: '' for none, and for the ones
+ *  that never have one (Apollo's, a task's). */
+function _chatHash() {
+  const meta = sessions.find((s) => s.id === currentSessionId);
+  return currentSessionId && !(meta && (meta.folder === 'Assistant' || meta.folder === 'Tasks')) ? '#' + currentSessionId : '';
+}
+backStack.configure({ chatHash: _chatHash });
+
 /** Clear current session from UI (after delete/archive). */
 function _deselectCurrentSession(sid) {
   if (currentSessionId !== sid) return;
@@ -454,7 +468,7 @@ function _deselectCurrentSession(sid) {
   uiModule.el('current-meta').textContent = 'Pantheon Chat';
   paintLabelChrome(null);   // `B2415`
   Storage.remove('lastSessionId');
-  history.replaceState(null, '', window.location.pathname);
+  _writeNoChatUrl();
   if (window.chatModule && window.chatModule.showWelcomeScreen) {
     window.chatModule.showWelcomeScreen();
   }
@@ -2402,16 +2416,16 @@ export async function loadSessions() {
     const _isTransient = (s) => !!s && (s.folder === 'Assistant' || s.folder === 'Tasks');
     const _realSessions = activeSessions.filter(s => !_isTransient(s));
     let hashId = window.location.hash.replace('#', '');
-    // `code-ide` P12: on the Code page (`#/code…`, `codePage.js`) the last
-    // chat is restored behind the page, as on a reload of any other window.
-    const _onCodePage = /^\/(code|boards)(\/|$)/.test(hashId);   // and Boards (`boardsPage.js`)
-    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onCodePage
+    // `code-ide` P12: on a full page (`#/code…`, `#/boards…`, `#/network…`) the
+    // last chat is restored behind it, as on a reload of any other window.
+    const _onAPage = backStack.isPageHash('#' + hashId);
+    if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId) || _onAPage
         || hashId === '/workstation'   // the VM's window, over the chat as it is
         || /^\/(documents|research|workflows)\//.test(hashId)) {   // `B2557`: an inbox link to something shared
       hashId = '';
     }
     const _isFirstLoad = !sessionStorage.getItem('pan-session-active');
-    const _freshRootLoad = !_rootFreshChatApplied && !hashId && !_onCodePage && !currentSessionId && !_pendingChat;
+    const _freshRootLoad = !_rootFreshChatApplied && !hashId && !_onAPage && !currentSessionId && !_pendingChat;
     if (_freshRootLoad) {
       _rootFreshChatApplied = true;
       Storage.remove('lastSessionId');
@@ -2554,6 +2568,7 @@ export async function loadSessions() {
 export function chatSwitchIsAnEntry(prevSessionId, id, { fromHistory = false, replace = false,
   hash = window.location.hash } = {}) {
   if (!id || fromHistory || replace) return false;
+  if (backStack.isPageHash(hash)) return true;   // `B3000`: picked from a page, so Back is the page
   if (prevSessionId) return prevSessionId !== id && hash === '#' + prevSessionId;
   return !hash;
 }
@@ -2564,10 +2579,10 @@ export function chatSwitchIsAnEntry(prevSessionId, id, { fromHistory = false, re
  *  written by the back stack (`backStack.chatSwitched`). */
 function _writeChatUrl(id, prevSessionId, { fromHistory = false, replace = false } = {}) {
   if (window.location.hash === '#' + id) return;
-  // `code-ide` P12: a chat Pantheon restores behind the Code page leaves the
-  // page's address alone; a chat the person picks is a new entry, and the
-  // page steps aside for it (`codePage.js`, on `pantheon:session-changed`).
-  if ((replace || fromHistory) && /^#\/(code|boards)(\/|$)/.test(window.location.hash)) return;
+  // `code-ide` P12: a chat Pantheon restores behind a page leaves the page's
+  // address alone; a chat the person picks is a new entry, and the page steps
+  // aside for it (`pantheon:address`, `backStack.js`).
+  if (backStack.isPageHash(window.location.hash) && (replace || fromHistory || !byHand())) return;
   backStack.chatSwitched(id, { push: chatSwitchIsAnEntry(prevSessionId, id, { fromHistory, replace }) });
 }
 
@@ -2610,6 +2625,8 @@ export async function selectSession(id, { keepSidebar = false, showLoading = tru
       // Update URL hash without triggering hashchange handler.
       //
       _writeChatUrl(id, prevSessionId, { fromHistory, replace });
+    } else if (backStack.isPageHash(window.location.hash) && !fromHistory && !replace && byHand()) {
+      backStack.leavePage();   // `B3000`: it has no address of its own, and a page is not over it
     }
     // Restore character preset for persistent chats
     try {
@@ -3002,7 +3019,8 @@ export function createDirectChat(url, modelId, endpointId, opts = {}) {
   try { document.dispatchEvent(new CustomEvent('pantheon:session-cleared')); } catch (_) { /* a listener's throw is its own */ }
   try { window.__pantheonLastSelectedSessionId = ''; } catch (_) {}
   Storage.remove('lastSessionId');
-  history.replaceState(null, '', window.location.pathname);
+  if (backStack.isPageHash(window.location.hash) && byHand()) backStack.leavePage();
+  _writeNoChatUrl();
   document.querySelectorAll('.list-item.active-session, .session-item.active').forEach(el => {
     el.classList.remove('active-session', 'active');
   });
@@ -3133,7 +3151,7 @@ export async function materializePendingSession() {
     } catch (_) {}
     if (!isIncognito) {
       Storage.set('lastSessionId', payload.id);
-      history.replaceState(null, '', '#' + payload.id);
+      if (!backStack.isPageHash(window.location.hash)) history.replaceState(null, '', '#' + payload.id);
     }
 
     // Reload the sidebar in the background. Awaiting this used to block the first
@@ -3248,7 +3266,7 @@ export function setCurrentSessionId(id) {
     _suppressNextSessionLoading = true;
     paintLabelChrome(null);   // `B2415`: no chat, no banner
     Storage.remove('lastSessionId');
-    history.replaceState(null, '', window.location.pathname);
+    _writeNoChatUrl();
     document.querySelectorAll('.list-item.active-session, .session-item.active').forEach(el => {
       el.classList.remove('active-session', 'active');
     });
@@ -3386,7 +3404,7 @@ export function initDragSort() {
 function _onHashChange() {
   const hashId = window.location.hash.replace('#', '');
   if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId)) return;
-  if (/^\/(code|boards)(\/|$)/.test(hashId)) return;   // the Code and Boards pages route themselves (`codePage.js`, `boardsPage.js`)
+  if (backStack.isPageHash('#' + hashId)) return;   // the full pages route themselves (`pages.js`)
   // `B2557`: the inbox's links to a shared document, research report or the
   // workflows published to your groups open where they live (`document.js`,
   // `documentLibrary.js`, `workflows.js`), and are no chat id.

@@ -80,6 +80,7 @@ _PREAMBLE = (
     "const uiModule = { showError: (m) => errors.push(m) };\n"
     "const Storage = { set() {}, remove() {} };\n"
     "globalThis.history = { replaceState() {} };\n"
+    "const backStack = { isPageHash: () => false };\n"   # no page over the chat here
     "function _markIncognito() {}\n"
     "async function loadSessions() {}\n"
     "let nextChat = { id: 'chat-new' };\n"

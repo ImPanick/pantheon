@@ -3949,7 +3949,7 @@ html.network-paged #code-page, html.network-paged #boards-page { display: none !
 .net-title { flex: 0 0 auto; }
 .net-count { font-size: 12px; color: var(--ck-text-2); font-variant-numeric: tabular-nums; }
 .net-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-html.cockpit .net-tools [data-part="talk"] { display: none; }
+html.cockpit .net-tools [data-part="talk"], html.cockpit .net-side > [data-part="sheet-back"] { display: none; }
 .net-shelf, .net-side, .net-canvas { min-height: 0; min-width: 0; border: 1px solid var(--ck-edge); border-radius: var(--ck-r-m); }
 .net-shelf, .net-side { background: var(--ck-glass-solid); box-shadow: inset 0 1px 0 var(--ck-sheen-hi); }
 /* What the vault holds stays in reach however long the palette is. */
@@ -4050,7 +4050,10 @@ html.cockpit .infra-plan-back .infra-plan-n { background: var(--fg-muted); }
   html.network-paged #network-page { padding: 10px; }
   .net-room { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); gap: 8px; }
   .net-title { font-size: 22px; }
-  .net-tools { margin-left: 0; flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  /* Close stands beside the menu button, in the title's own row. */
+  html.cockpit .net-bar .page-close { min-height: 38px; margin: 0 46px 0 auto; }
+  html.cockpit .net-side > [data-part="sheet-back"] { display: inline-flex; flex: 0 0 auto; min-height: 42px; margin: 10px 12px 0; }
+  .net-tools { order: 1; flex: 1 1 100%; margin-left: 0; flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
   html.cockpit .net-tools .bd-btn { flex: 0 0 auto; min-height: 38px; }
   html.cockpit .net-tools [data-part="talk"] { display: inline-flex; order: -1; }
   .net-canvas { grid-row: 2; }
@@ -4131,6 +4134,21 @@ html.cockpit .bd-find[hidden] { display: none; }
 html.cockpit .bd-find:focus-within { border-color: var(--ck-accent-line); box-shadow: 0 0 0 3px var(--ck-accent-wash); }
 html.cockpit .bd-find input { flex: 1 1 auto; min-width: 0; border: 0; background: transparent; color: var(--ck-text); font: inherit; font-size: 13px; outline: none; }
 html.cockpit .bd-tools { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+
+/* `B3000`: a phone's Document lies over the whole screen; under a page it waits,
+   as the column beside the chat does on a desktop. */
+@media (max-width: 768px) {
+  html.network-paged #doc-editor-pane, html.boards-paged #doc-editor-pane, html.code-paged #doc-editor-pane { display: none !important; }
+}
+/* `B3000`: a page's own Close, the same place and look on each. */
+html.cockpit .page-close { flex: 0 0 auto; gap: 8px; }
+.page-close-x { font-size: 13px; line-height: 1; }
+/* What is said on a page is said under its bar, not over Close. */
+html.cockpit:is(.network-paged, .boards-paged, .code-paged) .toast { top: 64px; }
+@media (max-width: 768px) {
+  html.cockpit:is(.network-paged, .boards-paged, .code-paged) .toast { top: 118px; }
+  html.cockpit .toast:not(.show) { pointer-events: none; }   /* on its way out, it takes no press */
+}
 
 /* buttons: raised glass, a primary lit with the accent */
 html.cockpit .bd-btn {

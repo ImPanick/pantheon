@@ -31,6 +31,7 @@ import { STOP_GLYPH, chevronGlyph } from './icons.js';
 import { offerPeople } from './peoplePicker.js';   // `B2552`
 import { offerMentions } from './mentions.js';   // `B2555`
 import { passbackAfter } from './agentStops.js';   // `B3011`
+import { closeButton } from './pages.js';   // `B3000`
 
 const API_MS = 15000;
 const WATCH_MS = 20000;
@@ -266,6 +267,7 @@ export function createBoardView(host, opts = {}) {
   tools.appendChild(issuesBtn);
   tools.appendChild(settings);
   tools.appendChild(seatBtn);
+  if (seat === 'page') tools.appendChild(closeButton('Boards'));
 
   head.appendChild(ident);
   head.appendChild(pilot);
@@ -1260,7 +1262,7 @@ export function createBoardView(host, opts = {}) {
         q.appendChild(_el('p', 'bd-ask-q', g.question));
         if (can) {
           const f = _el('form', 'bd-ask-f');
-          const a = _input('textarea', '', { rows: 2, maxlength: 8000, placeholder: 'Your answer', 'aria-label': 'Your answer' });
+          const a = _input('textarea', '', { rows: 2, maxlength: 8000, placeholder: 'Your answer', 'aria-label': 'Your answer', 'data-unsent': '' });
           const send = _btn('is-primary is-small', 'Answer', null, { type: 'submit' });
           f.appendChild(a);
           f.appendChild(send);
@@ -1373,7 +1375,7 @@ export function createBoardView(host, opts = {}) {
     if (!(c.comments || []).length) wrap.appendChild(_el('p', 'bd-lane-none', 'No comments yet.'));
     if (can) {
       const f = _el('form', 'bd-comment-f');
-      const t = _input('textarea', '', { rows: 2, maxlength: 8000, placeholder: 'Comment, or tell the lead something. @name tells a person', 'aria-label': 'Comment' });
+      const t = _input('textarea', '', { rows: 2, maxlength: 8000, placeholder: 'Comment, or tell the lead something. @name tells a person', 'aria-label': 'Comment', 'data-unsent': '' });
       const send = _btn('is-small', 'Comment', null, { type: 'submit' });
       f.appendChild(t);
       f.appendChild(send);

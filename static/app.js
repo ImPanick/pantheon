@@ -48,6 +48,7 @@ import settingsModule from './js/settings.js?v=20261009census';
 import * as WindowManager from './js/modalManager.js?v=20261009census';
 // `P23-01`. One back stack: Back = Escape = `←`, the URL names the top window.
 import backStack from './js/backStack.js';
+import { initPages } from './js/pages.js';   // `B3000`
 import { dismissOrRemove } from './js/escMenuStack.js';   // `B1295`
 import { printHtmlInFrame } from './js/printFrame.js';   // `B1320`, `B1333`
 // `D-2026-10-09-01` §4. The phone's turn controls: the chip that replaces the
@@ -1230,6 +1231,11 @@ function initializeEventListeners() {
     });
   }
 
+  // `B3000`. What takes a full page down: another tile, its Close, Escape, and any
+  // other address (`pantheon:address`, which each page below follows, also when
+  // it is left before it was up).
+  initPages();
+
   // `code-ide` P12 (`B2332`). Code as its own page, at `#/code` (and
   // `#/code/<project>/<file>`). The sidebar's Code and `#rail-code` open it as a
   // new entry, so Back returns to the chat; the page seats the one Code window
@@ -1241,9 +1247,7 @@ function initializeEventListeners() {
     console.error('The Code page did not load:', err);
     uiModule.showError('The Code page did not load. Reload the page and try again.');
   });
-  window.addEventListener('hashchange', () => { if (_onCodeRoute() || _codePaged()) _routeCode(); });
-  // A chat the person picks while the page shows: the page steps aside for it.
-  document.addEventListener('pantheon:session-changed', () => { if (_codePaged() && !_onCodeRoute()) _routeCode(); });
+  document.addEventListener('pantheon:address', (e) => { if (_onCodeRoute() || _codePaged() || e.detail.was.startsWith('#/code')) _routeCode(); });
   if (_onCodeRoute()) _routeCode();
   const toolCodeBtn = el('tool-code-btn');
   if (toolCodeBtn) toolCodeBtn.addEventListener('click', () => { _codePage().then((p) => p.go()).catch(() => _routeCode()); });
@@ -1258,8 +1262,7 @@ function initializeEventListeners() {
     console.error('The Network page did not load:', err);
     uiModule.showError('The Network page did not load. Reload the page and try again.');
   });
-  window.addEventListener('hashchange', () => { if (_onNetworkRoute() || _networkPaged()) _routeNetwork(); });
-  document.addEventListener('pantheon:session-changed', () => { if (_networkPaged() && !_onNetworkRoute()) _routeNetwork(); });
+  document.addEventListener('pantheon:address', (e) => { if (_onNetworkRoute() || _networkPaged() || e.detail.was.startsWith('#/network')) _routeNetwork(); });
   if (_onNetworkRoute()) _routeNetwork();
   const toolNetworkBtn = el('tool-network-btn');
   if (toolNetworkBtn) toolNetworkBtn.addEventListener('click', () => { _networkPage().then((p) => p.go()).catch(() => _routeNetwork()); });
@@ -1275,8 +1278,7 @@ function initializeEventListeners() {
     console.error('The Boards page did not load:', err);
     uiModule.showError('The Boards page did not load. Reload the page and try again.');
   });
-  window.addEventListener('hashchange', () => { if (_onBoardsRoute() || _boardsPaged()) _routeBoards(); });
-  document.addEventListener('pantheon:session-changed', () => { if (_boardsPaged() && !_onBoardsRoute()) _routeBoards(); });
+  document.addEventListener('pantheon:address', (e) => { if (_onBoardsRoute() || _boardsPaged() || e.detail.was.startsWith('#/boards')) _routeBoards(); });
   if (_onBoardsRoute()) _routeBoards();
   // `B2681`. An Autopilot notice opens Settings → Host access, where its
   // window is, then drops its own address so a reload does not reopen it.

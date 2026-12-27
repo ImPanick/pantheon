@@ -53249,6 +53249,7 @@ fieldset.infra-zone-starts { margin: 0; padding: 0; border: 0; min-width: 0; }
 .infra-handle .infra-handle-reach { fill: transparent; stroke: none; }
 .infra-node:hover > .infra-handle, .infra-node.infra-chosen > .infra-handle, .infra-node:focus-visible > .infra-handle { opacity: 1; }
 .infra-join { cursor: pointer; }
+.infra-labels > g { cursor: pointer; pointer-events: auto; }
 .infra-line { fill: none; stroke: color-mix(in srgb, var(--fg) 55%, var(--bg)); stroke-width: 1.8; stroke-linejoin: round; pointer-events: none; }
 .infra-line-reach { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
 .infra-line-draft { stroke-dasharray: 5 4; }
@@ -53256,6 +53257,17 @@ fieldset.infra-zone-starts { margin: 0; padding: 0; border: 0; min-width: 0; }
 .infra-label { font-size: 10px; fill: var(--fg); text-anchor: middle; }
 .infra-label-back { fill: var(--bg); stroke: var(--border); stroke-width: 1; }
 @media (hover: none) { .infra-node > .infra-handle { opacity: 1; } }
+/* `B3001`. The × on what is chosen, which is marked by its own edge and not by a box round it. */
+.infra-zone:focus-visible > rect { stroke: var(--fg); stroke-width: 2.4; }
+.infra-svg .infra-chosen { --focus-ring-width: 0px; }
+.infra-svg [tabindex]:focus { outline: none; }   /* the browser's own box, on a press; a key's ring is the global one */
+.infra-x { cursor: pointer; }
+.infra-x circle { fill: var(--color-error); stroke: var(--panel); stroke-width: 1.5; }
+.infra-x .infra-x-reach { fill: transparent; stroke: none; }
+.infra-x path { fill: none; stroke: var(--panel); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+.infra-x:hover circle:not(.infra-x-reach) { stroke: var(--fg); }
+.infra-zone-line { cursor: pointer; }
+.infra-zone-line.infra-chosen .infra-line, .infra-zone-line:hover .infra-line, .infra-zone-line:focus-visible .infra-line { stroke: var(--fg); stroke-width: 3; }
 /* `B2729`. Let Apollo in. */
 .infra-way-in, .infra-way-in-next { display: flex; flex-direction: column; align-items: stretch; gap: 10px; min-width: 0; flex: 1 1 100%; }
 .infra-way-in .infra-form-line { align-items: flex-end; }

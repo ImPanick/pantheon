@@ -5502,6 +5502,11 @@ export function placed(where) {
   requestAnimationFrame(() => { for (const g of _groups) if (g.view) g.view.requestMeasure(); });
 }
 
+/** On a phone, to its chip: there is nowhere beside the chat to stand. */
+export function putAway() {
+  if (_win && window.matchMedia('(max-width: 768px)').matches) Modals.minimize(MODAL_ID);
+}
+
 function _togglePage() {
   const page = codePage();
   if (page.isShown()) return page.dock();

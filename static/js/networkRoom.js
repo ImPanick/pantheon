@@ -22,6 +22,8 @@ import { STATE_WORDS, isPlan, overlay, planCard } from './infraPlan.js';
 import { btn, createSurface, el, icon, when } from './infraSurface.js';
 import { drawZone, itIsSo, mayKeep, putInZone, zoneForm } from './infraZones.js';
 import * as Store from './infraStore.js';
+import { closeButton, unsaved } from './pages.js';
+import uiModule from './ui.js';
 
 /** What the palette offers, by what a person looks for. The words are what a
  *  new thing is called until it has a name. */
@@ -37,6 +39,8 @@ export const PALETTE = [
 const REST_S = 20;
 /** How often a running plan is asked how it stands. */
 const PLAN_MS = 1200;
+/** What was typed to Apollo and not sent when the page was left. */
+let _halfSaid = '';
 const RUNS_ON = new Set(['vm', 'container', 'service', 'database']);
 const WORDS = Object.fromEntries(PALETTE.flatMap(([, rows]) => rows));
 
@@ -88,7 +92,7 @@ function _build(host) {
   }
   parts['check-all'].dataset.infraCheck = '';
   tools.appendChild(keep('talk', _tool('Apollo', 'Tell Apollo what to do', 'talk')));
-  bar.appendChild(tools);
+  bar.append(tools, closeButton('Network'));
 
   const shelf = keep('shelf', el('aside', 'net-shelf'));
   shelf.setAttribute('aria-label', 'Things to add');
@@ -117,6 +121,9 @@ function _build(host) {
   const plans = keep('plans', el('details', 'infra-changes net-changes'));
   plans.append(el('summary', '', "Apollo's plans"), keep('plans-list', el('div')));
   const top = el('div', 'net-side-top');
+  // A phone's sheet covers the drawing: its own way back to it.
+  const back = keep('sheet-back', _tool('Back to the drawing', '', 'sheet-back'));
+  side.append(back);
   top.append(plan, suggestions, under, plans, changes);
   side.append(top);
   room.append(bar, shelf, canvas, side);
@@ -141,7 +148,7 @@ export function createNetworkRoom(host) {
     seat: 'page',
     part: (name) => (name === 'kinds' ? document.getElementById('infra-kinds') : parts[name]),
     hooks: {
-      selected: (id, zone = '') => { _about = id; _aboutZone = zone; _sheet(id || zone ? 'details' : ''); _drawAbout(); },
+      selected: (id, zone = '', other = false) => { _about = id; _aboutZone = zone; _sheet(id || zone || other ? 'details' : ''); _drawAbout(); },
       drawn: _drawn,
       nothing: () => [],
       over: (entries) => overlay(entries, _plan),
@@ -304,9 +311,12 @@ export function createNetworkRoom(host) {
     form.append(why);
 
     let ending = false;
+    let saving = null;
     const close = () => { ending = true; form.remove(); if (_box === mine) _box = null; };
-    const mine = { close };
-    const save = async () => {
+    // Leaving the page keeps it, as a press anywhere else does.
+    const mine = { close, settle: async () => { await (saving || save()); return why.hidden; } };
+    const save = () => { saving = _save().finally(() => { saving = null; }); return saving; };
+    const _save = async () => {
       if (ending) return;
       ending = true;
       const typed = address.value.trim();
@@ -376,7 +386,7 @@ export function createNetworkRoom(host) {
     const down = data.entries.filter((e) => e.seen && (e.seen.state === 'down' || e.seen.state === 'error')).length;
     parts.count.textContent = n ? `${n} thing${n === 1 ? '' : 's'}${down ? `, ${down} not right` : ''}` : '';
     parts.hello.hidden = n > 0 || data.networks.some((z) => z.at && z.yours);
-    parts.undo.disabled = !data.changes.some((c) => c.state === 'applied');
+    parts.undo.disabled = !surface.canUndo();
     _drawShelf(data);
     _takePlans(data.plans || []);
     _drift(data.drawing);
@@ -541,17 +551,18 @@ export function createNetworkRoom(host) {
     }));
   }
 
-  const _undo = () => {
-    const last = Store.current().changes.find((c) => c.state === 'applied');
-    if (last) surface.answer(last.id, 'undo');
-  };
+  const _undo = () => surface.undoLast();
 
   function _key(ev) {
-    if (ev.key === 'Escape' && _drawing) { _boxing(false); return; }
+    if (ev.defaultPrevented) return;
     if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === 'z' && !/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) {
       ev.preventDefault();
       _undo();
     }
+    // Delete is for what is chosen, wherever the focus went since; a button and
+    // a field keep their keys.
+    if ((ev.key === 'Delete' || ev.key === 'Backspace') && (ev.target === document.body || parts.canvas.contains(ev.target)) && !_box
+        && surface.map()?.removeChosen()) ev.preventDefault();
   }
 
   // ── Apollo, at the side ───────────────────────────────────────────────────
@@ -585,6 +596,9 @@ export function createNetworkRoom(host) {
     const about = el('div', 'net-about');
     parts.about = about;
     _chat.el.querySelector('form').before(about);
+    // A message half typed is there again when the page is.
+    _chat.el.dataset.kept = '';
+    _chat.el.querySelector('textarea').value = _halfSaid;
     parts.side.appendChild(_chat.el);
     _drawAbout();
   }
@@ -605,17 +619,35 @@ export function createNetworkRoom(host) {
     _sheet(parts.side.dataset.sheet === 'apollo' ? '' : 'apollo');
     if (parts.side.dataset.sheet) _chat?.focus();
   });
+  parts['sheet-back'].addEventListener('click', () => { if (surface.picked()) surface.select(null); _sheet(''); });
   parts.undo.addEventListener('click', _undo);
   document.addEventListener('keydown', _key);
   _off.push(() => document.removeEventListener('keydown', _key));
 
+  let _gone = false;
+
+  /** Escape: the innermost thing open here. False when there is none. */
+  function peel() {
+    if (_box) _box.close();
+    else if (_drawing) _boxing(false);
+    else if (surface.picked()) {
+      if (!unsaved()) surface.select(null);
+      else uiModule.askBeforeLeaving('This form', { canSave: false }).then((a) => { if (a === 'discard') surface.select(null); });
+    } else if (parts.side.dataset.sheet) _sheet('');
+    else return false;
+    return true;
+  }
+
   async function open(id = '') {
     await surface.open();
+    if (_gone) return;       // left while it was being read
     if (!_chat) _mountChat();
     if (id && surface.entry(id)) { surface.select(id); surface.map().reveal(id); }
   }
 
   function destroy() {
+    _gone = true;
+    _halfSaid = _chat?.el.querySelector('textarea').value || '';
     _box?.close();
     _stopRest();
     clearTimeout(_watching);
@@ -625,7 +657,7 @@ export function createNetworkRoom(host) {
     _chat = null;
   }
 
-  return { open, destroy };
+  return { open, destroy, peel, half: () => !!_box?.settle, settle: async () => (_box?.settle ? _box.settle() : true) };
 }
 
 export default { createNetworkRoom, spareName, PALETTE };

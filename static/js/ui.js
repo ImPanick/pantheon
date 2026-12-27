@@ -13,6 +13,7 @@ import { nextToolWindowZ, topToolWindowZ, toolWindowZ } from './toolWindowZOrder
 import { prefersReducedMotion, scrollBehavior, whenShut } from './motion.js';
 import { esc } from './util/escapeHtml.js';
 import backStack from './backStack.js';
+import * as pages from './pages.js';   // `B3000`
 
 let toastEl = null;
 let autoScrollEnabled = true;
@@ -1773,7 +1774,8 @@ if (!window._odyEscExpandGuard) {
   //   5. the top window, by z — through its own close path, so a window that
   //      asks before it closes still asks; Back and `←` close it the same way.
   //      Notes keeps its own layered Escape (`notes.js`).
-  //   6. nothing open: the phone drawer, then the document pane (to its chip),
+  //   6. nothing open: the phone drawer, then a full page (`pages.js`: what is
+  //      open on it, then the page), then the document pane (to its chip),
   //      then — unless a reply is streaming, when the key is its Stop
   //      (`B1243`) — an open thinking block.
   const _OWN_ESCAPE_DIALOGS = ['styled-confirm-overlay', 'styled-prompt-overlay'];
@@ -1781,7 +1783,7 @@ if (!window._odyEscExpandGuard) {
     const n = document.getElementById(id);
     return !!(n && !n.classList.contains('hidden') && n.style.display !== 'none');
   };
-  const _inWindow = (t) => !!(t && t.closest && t.closest('.modal, .doc-editor-pane, .notes-pane'));
+  const _inWindow = (t) => !!(t && t.closest && t.closest('.modal, .doc-editor-pane, .notes-pane, .network-page, .boards-page'));
   // Windows in other modules whose own Escape listener peels layers the stack
   // does not hold: Calendar's settings panel and event form, the Gallery's
   // photo (its *← Back*) and editor, the Forge's highlighted row and open
@@ -1845,6 +1847,12 @@ if (!window._odyEscExpandGuard) {
     }
     if (stackTop === 'notes-panel') return;        // `notes.js` peels its own layers
     if (stackTop === backStack.DRAWER) { done(); Modals.closeWindow(stackTop); return; }
+    if (pages.shownPage()) {
+      if (document.querySelector('dialog[open]')) return;   // the browser closes it
+      done();
+      pages.escapePage();
+      return;
+    }
 
     const dm = window.documentModule;
     if (dm && typeof dm.isPanelOpen === 'function' && dm.isPanelOpen()) {
