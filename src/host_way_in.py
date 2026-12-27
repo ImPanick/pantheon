@@ -42,7 +42,7 @@ from src import hosts as H
 
 logger = logging.getLogger(__name__)
 
-SETUP_SECONDS = 180
+SETUP_SECONDS = S.SETUP_SECONDS
 SAID_MAX = 600
 
 
@@ -214,7 +214,7 @@ async def open_up(owner: str, entry: Dict[str, Any], *, key: str, port: Any, log
                             detail={"backend": "ssh", "how": "let in from the map, with a login used once"})
     await asyncio.to_thread(H.audit_root, owner, host, there)
     changes = await asyncio.to_thread(H.may_change, host, owner, admin=admin)
-    return {"host": host["name"], "sentence": f"Apollo is in. It answers {len(answered.get('verbs') or [])} questions about “{entry['name']}”"
+    return {"host": host["name"], "made": made, "sentence": f"Apollo is in. It answers {len(answered.get('verbs') or [])} questions about “{entry['name']}”"
             + (", and runs a command there only when you say yes to it." if changes else
                ". It can look and not change anything: an admin turns on “Fix hosts” for your account.")}
 

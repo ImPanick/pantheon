@@ -210,8 +210,9 @@ time the plan runs or is put back, nothing runs. A letter that can't be seen on 
   account of its own (`pantheon-once`), made by a login used once and kept nowhere: the host's `sshd` lets it run the change gate
   alone and until a time, `sudo` ends at the same time, and the gate runs only that plan's commands, whole, with one plain word
   where an earlier step fills one in, never as the program. The hold file and the guard are asked first. It is taken back when the
-  plan ends, when the card is refused, replaced or runs out, and after 15 minutes unused; a machine that can't be reached then
-  ends it by its own clock. The empty account stays on the machine. Each yes and its end are rows in the access audit.
+  plan ends, when the card is refused, replaced or runs out, and after 15 minutes unused. The machine itself does that, once
+  nothing of the plan runs there any more, so stopping a plan never cuts a command or a way back off from the rights it runs
+  with; one that can't be reached ends it by its own clock, within a day. The empty account stays on the machine. Each yes and its end are rows in the access audit.
 - *A switched-off tool* asks only where the person's own switch is the one reason it is off. An account's rights, an admin's
   setting, a label, Nobody mode, plan mode, an agent's or a step's own list still refuse, and so does a run nobody watches. It
   stays withheld from every run the model starts itself.

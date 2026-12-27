@@ -1111,6 +1111,8 @@ async def job(host: Dict[str, Any], key: str, *, root: bool) -> Dict[str, Any]:
     """`B2920`. How a long job stands, asked once: `state` is `running`, `ended` (with
     `ok` and `said`), `lost` where the host does not know how it ended, or `silent`."""
     got = await _sent(host, f"@ended {key}", root=root)
+    if root and got.get("long") == "unknown":       # it ran on what was lent once, whose jobs the change account may ask after
+        got = await _sent(host, f"@ended {key}", root=False)
     if got.get("long") == "ended":
         said = "\n".join(t for t in ((got.get("output") or "").rstrip(), (got.get("stderr") or "").rstrip()) if t)
         return {"state": "ended", "ok": not got.get("error") and got.get("exit_code") == 0, "said": str(got.get("error") or said)}

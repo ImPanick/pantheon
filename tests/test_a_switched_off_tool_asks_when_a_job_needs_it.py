@@ -21,7 +21,7 @@ from src.agent_loop import _find_tools_refusal, _switched_off_here
 from src.tool_approvals import tool_approval_store
 from src.tool_policy import (
     GENERIC_REFUSALS, WITHHELD_BY_FEATURE, WITHHELD_BY_PLAN_MODE, WITHHELD_BY_POLICY, WITHHELD_BY_PRIVILEGE,
-    WITHHELD_BY_SWITCH, WITHHELD_BY_VM_ASK, RouteWithholds, build_effective_tool_policy,
+    WITHHELD_BY_LEFT_OUT, WITHHELD_BY_SWITCH, WITHHELD_BY_VM_ASK, RouteWithholds, build_effective_tool_policy, switch_named_in,
 )
 from test_the_assistant_cannot_give_itself_more_reach import _cards, _drive
 
@@ -208,6 +208,23 @@ def test_the_names_beside_a_switch_keep_their_words():
     assert denied.copy().askable("python")
     assert denied.give({"host_shell", "bash"}) == {"host_shell"} and denied.blocks("bash") and not denied.askable("host_shell")
     assert policy.reason_for("host_shell") in GENERIC_REFUSALS and not policy.without({"host_shell"}).blocks("host_shell")
+
+
+def test_a_tool_the_route_left_out_is_not_called_switched_off(monkeypatch, tmp_path):
+    kept = RouteWithholds().deny({"bash"}, WITHHELD_BY_LEFT_OUT)
+    policy = build_effective_tool_policy(disabled_tools=kept.names(), last_user_message="go")
+    events, _ = _run(monkeypatch, tmp_path, [_bash(tmp_path / "one"), "Done."], off=(kept.finish(policy.all_disabled_names()), policy))
+    card, = _cards(events)
+    assert card["question"] == "“bash” was left out of this message. Let this answer use it?" and "off" not in card["description"].split()
+    assert kept.nobody_to_ask().reasons_for("bash") == {WITHHELD_BY_POLICY}
+
+
+@pytest.mark.parametrize("said, names", [
+    ("look it up on the web", ("web_search",)), ("find it online", ("web_search",)), ("search google for it", ("web_search",)),
+    ("check my Google calendar", ()), ("find the bug in web/app.js", ()), ("open a terminal", ("bash",)), (None, ()),
+])
+def test_which_switch_a_persons_words_name(said, names):
+    assert switch_named_in(said) == names
 
 
 CHILD = '```subtask\n{"action": "start", "agent": "general", "description": "d", "prompt": "fix it"}\n```'

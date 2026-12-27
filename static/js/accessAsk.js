@@ -88,13 +88,20 @@ function _machine(ask, items) {
   items.then((all) => {
     all.filter((i) => ['login', 'key'].includes(i.kind) && i.id !== known).forEach((i) => pick.append(new Option(i.label, i.id)));
   });
-  box.append(_field(`Sign in to ${ask.on} once with`, pick), typed);
+  const who = _field(`Sign in to ${ask.on} once with`, pick);
+  box.append(who, typed);
   const always = ask.always ? _check(ask.always) : null;
   if (always) box.append(always.row);
+  let first = null;         // the machine whose login this one uses too
+  const login = () => (first ? first.login() : pick.value ? { item: pick.value } : { username: user.value.trim(), secret: secret.value });
   return {
     box,
+    login,
+    known: known || '',
+    /** The login of another machine on the card, or its own again with null. */
+    like: (other) => { first = other; who.hidden = !!other; if (other) typed.hidden = true; else which(); },
     read: () => ({
-      ...(pick.value ? { item: pick.value } : { username: user.value.trim(), secret: secret.value }),
+      ...login(),
       ...(always && always.box.checked ? { always: true } : {}),
       ...(mine && mine.box.checked && key ? { key, port: Number(port.value) || 22 } : {}),
     }),
@@ -132,6 +139,14 @@ function _form(id, asks) {
     }
     box.append(one);
   });
+  if (machines.size > 1) {
+    const [head, ...rest] = machines.values();
+    const same = _check(`Use this login on all ${machines.size} machines`, rest.every((m) => m.known === head.known));
+    const tell = () => rest.forEach((m) => m.like(same.box.checked ? head : null));
+    same.box.addEventListener('change', tell);
+    tell();
+    head.box.append(same.row);
+  }
   const say = _el('p', 'access-ask-say', machines.size ? 'It signs in once with that, to set this up. Apollo never sees the login.' : '');
   say.setAttribute('role', 'status');
   box.append(say);

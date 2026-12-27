@@ -82,6 +82,12 @@ _GUARD_ID = re.compile(r"^[0-9a-f]{32}\Z")
 #: `B3040`. What a person lent, a file for each plan, and what takes one back.
 ONCE_DIR = Path("/etc/pantheon/once")
 ONCE_END = ("sudo", "-n", "/usr/local/sbin/pantheon-once-end")
+#: Where the jobs of that account stand, which the change account may read: a long one is
+#: asked after when the plan it was for is over, and what was lent with it.
+ONCE_JOBS = Path("/var/lib/pantheon-once") / GUARD_DIR
+#: Files this process holds, and what it leaves running holds after it (`_hold`).
+_KEPT: List[int] = []
+_MODE = [0o600]
 NOT_LENT = "This is not one of the commands a person let run as root here for this plan, or its time is over. Nothing was run."
 #: What may stand where a command was approved with a `{name}` in it: one plain id
 #: (`src/infra_request.PLAIN`).
@@ -101,6 +107,40 @@ def lent(command: str, plan: str, folder: Optional[Path] = None) -> bool:
         return False
 
 
+def _hold(plan: str, folder: Optional[Path], *, end: bool = False, wait: bool = False) -> bool:
+    """Mark that something of `plan` runs here, for as long as this process or one it leaves
+    behind lives; `end` asks for the plan's end instead, which is there once nothing does."""
+    import fcntl        # only on a machine that has accounts to lend root to
+    fd = os.open((folder or ONCE_DIR) / f"{plan}.json", os.O_RDONLY)
+    try:
+        fcntl.flock(fd, (fcntl.LOCK_EX if end else fcntl.LOCK_SH) | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:
+        os.close(fd)
+        return False
+    _KEPT.append(fd)
+    return True
+
+
+def _take_back(plan: str, folder: Optional[Path]) -> Dict[str, object]:
+    """`@over`. Now where nothing of the plan runs any more; else as soon as that is so: a
+    command cut off in the middle of its own `sudo`, or a way back that can't be run, is
+    worse than an hour more for commands a person said yes to."""
+    def end() -> Dict[str, object]:
+        code, out, err = finish([*ONCE_END, plan], 30, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+        return {"allowed": True, "exit_code": code, "output": _truncate(out), "stderr": _truncate(err)}
+    try:
+        if _hold(plan, folder, end=True):
+            return end()
+        if _ends_with_us():
+            return _answer(1, ENDS_WITH_US, once="runs")
+        _leave_running(lambda: _hold(plan, folder, end=True, wait=True) and end(), True)
+    except FileNotFoundError:
+        return _answer(0, "It was taken back already.")
+    except OSError as e:
+        return _refused(f"What was lent could not be taken back now ({e.__class__.__name__}).")
+    return _answer(0, "Something of it still runs here, and it is taken back when that ends.", once="runs")
+
+
 def run_once(line: str, *, folder: Optional[Path] = None) -> Dict[str, object]:
     """`run` for the account that may be root: `@plan <id> <line>`. Each command in the line is
     held to what that plan was lent before anything starts, its way back too. What a timer or a
@@ -111,8 +151,7 @@ def run_once(line: str, *, folder: Optional[Path] = None) -> Dict[str, object]:
     line = line.strip()
     verb, _, rest = line.partition(" ")
     if verb == "@over":
-        code, out, err = finish([*ONCE_END, plan], 30, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
-        return {"allowed": True, "exit_code": code, "output": _truncate(out), "stderr": _truncate(err)}
+        return _take_back(plan, folder)
     if verb in ("@guarded", "@long"):
         try:
             ask = json.loads(rest)
@@ -124,6 +163,12 @@ def run_once(line: str, *, folder: Optional[Path] = None) -> Dict[str, object]:
     else:
         asked = [line]
     if not all(lent(c, plan, folder) for c in asked):
+        return _refused(NOT_LENT)
+    _MODE[0] = 0o640        # its folder is the change account's to read, and nobody else's
+    try:
+        if asked and not _hold(plan, folder):
+            return _refused(NOT_LENT)       # it is being taken back this very moment
+    except OSError:
         return _refused(NOT_LENT)
     return run(line, detach=line.startswith("@"))
 
@@ -309,7 +354,7 @@ def _long(verb: str, rest: str, execute: Callable[..., Dict[str, object]], *, de
             _tidy(folder)
             if any(folder.glob(f"{key}.*")):
                 return _refused("That job was started here already.")
-            with open(os.open(folder / f"{key}.running", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            with open(os.open(folder / f"{key}.running", os.O_WRONLY | os.O_CREAT | os.O_EXCL, _MODE[0]), "w") as f:
                 json.dump({"since": time.time(), "until": time.time() + minutes * 60, "boot": _boot()}, f)
             _leave_running(lambda: _to_its_end(folder, key, do, minutes * 60, execute), detach)
         except OSError as e:
@@ -319,6 +364,8 @@ def _long(verb: str, rest: str, execute: Callable[..., Dict[str, object]], *, de
     if not _GUARD_ID.match(key):
         return _refused("That is not a long job.")
     folder = _guard_dir()
+    if not any(folder.glob(f"{key}.*")) and os.access(ONCE_JOBS, os.R_OK | os.X_OK):
+        folder = ONCE_JOBS
     try:
         return {**json.loads((folder / f"{key}.ended").read_text()), "long": "ended"}
     except (OSError, ValueError):
@@ -370,11 +417,12 @@ def _to_its_end(folder: Path, key: str, do: str, seconds: int, execute: Callable
     going = folder / f"{key}.running"
     begun = folder / f"{key}.begun"
     begun.write_text(json.dumps({**json.loads(going.read_text()), "pid": os.getpid(), "born": _born(os.getpid())}))
+    os.chmod(begun, _MODE[0])
     os.rename(begun, going)
     result = execute(do, seconds)
     done = folder / f"{key}.ending"
     done.write_text(json.dumps(result))
-    os.chmod(done, 0o600)
+    os.chmod(done, _MODE[0])
     os.rename(done, folder / f"{key}.ended")
     going.unlink(missing_ok=True)
 
@@ -414,7 +462,11 @@ def _tidy(folder: Path) -> None:
 
 
 def _put_back(folder: Path, key: str, undo: str, seconds: int, execute: Callable[[str], Dict[str, object]]) -> None:
-    time.sleep(seconds)
+    until = time.monotonic() + seconds
+    while (left := until - time.monotonic()) > 0:       # kept, and it has nothing to wait for
+        time.sleep(min(left, 1.0))
+        if not (folder / f"{key}.armed").exists():
+            return
     if not _claim(folder, key, "undoing"):
         return
     result = execute(undo)
@@ -464,7 +516,12 @@ def _leave_running(work: Callable[[], None], detach: bool) -> None:
         nothing = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):
             os.dup2(nothing, fd)
-        os.closerange(3, 256)
+        for fd in range(3, 256):
+            if fd not in _KEPT:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass        # it wasn't open
         work()
     finally:
         os._exit(0)
