@@ -191,15 +191,14 @@ def _renamed_here(app_state: Any, old: str, new: str) -> None:
     scheduler = get_task_scheduler()
     if scheduler is not None:
         scheduler.rename_notifications(old, new)
-    handler = getattr(app_state, "research_handler", None)
-    if handler is not None:
-        handler.rename_owner(old, new)
     _forget_here(app_state, _names([old]))
 
 
 def renamed(app_state: Any, old: str, new: str) -> None:
-    """The person at *old* is at *new* now, on every copy: their research and
-    what waits for them to collect go along, and the rest is looked up again.
+    """The person at *old* is at *new* now, on every copy: what waits for them
+    to collect goes along, and the rest is looked up again. Their running
+    research went along here before its files did (`rename_user`), and does on
+    the other copies when they hear of it (`listen`).
     Other work that runs under the old name ends at its next step
     (`src.owner_ids.RunsFor`)."""
     _renamed_here(app_state, old, new)
@@ -224,7 +223,10 @@ def listen(app_state: Any) -> None:
     async def _heard(body: Any, _origin: str) -> None:
         names, now = _names((body or {}).get("names") or ()), (body or {}).get("now")
         if now:
+            handler = getattr(app_state, "research_handler", None)
             for old in names:
+                if handler is not None:
+                    await asyncio.to_thread(handler.rename_owner, old, now)
                 await asyncio.to_thread(_renamed_here, app_state, old, now)
         elif names:
             await _stop_here(app_state, names, (), ())
