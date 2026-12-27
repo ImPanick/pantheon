@@ -37,7 +37,7 @@ export function createCodeWorkspace(deps) {
   const compact = () => layout === 'compact';
   const team = createTogether({ ...deps, openTeam });
   const discussion = makeElement('section', 'cde-discussion');
-  discussion.setAttribute('aria-label', 'Workstation conversations');
+  discussion.setAttribute('aria-label', 'Workstation chats');
   const title = makeElement('div', 'cde-discussion-title');
   title.append(makeElement('span', 'cde-wordmark', 'Pantheon'),
     ibtn('search', 'Search chats and commands', () => byId('rail-search-btn')?.click()),
@@ -224,7 +224,7 @@ export function createCodeWorkspace(deps) {
   const divider = makeElement('div', 'cde-conversation-resize');
   divider.tabIndex = 0;
   divider.setAttribute('role', 'separator');
-  divider.setAttribute('aria-label', 'Conversation width');
+  divider.setAttribute('aria-label', 'Chat width');
   divider.setAttribute('aria-orientation', 'vertical');
   function width(x) {
     const max = Math.min(innerWidth * .44, innerWidth - 654);
@@ -317,7 +317,7 @@ export function createCodeWorkspace(deps) {
         closeDiscussion();
         win.modal.dataset.station = layout;
       }
-      const name = next === 'focus' ? 'Show conversations' : 'Focus the editor';
+      const name = next === 'focus' ? 'Show chats' : 'Focus the editor';
       focusBtn.title = name;
       focusBtn.setAttribute('aria-label', name);
       focusBtn.setAttribute('aria-pressed', String(next === 'focus'));

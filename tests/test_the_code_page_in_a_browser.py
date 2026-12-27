@@ -1048,6 +1048,10 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       await sharedEditor(p).waitFor({ timeout: 90000 });
       await p.locator('.cde-live-strip:visible').waitFor({ timeout: 90000 });
     };
+    const made = await page.request.post(BASE + '/api/session', { form: {
+      name: 'Station notes', model: 'm', endpoint_url: 'http://127.0.0.1:9/v1', skip_validation: 'true',
+    } });
+    const chatId = (await made.json()).id;
     await join(page);
     const agent = page.locator('[data-conversation="agent"]');
     await agent.click();
@@ -1104,6 +1108,24 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     await page.keyboard.press('Escape');
     await page.locator('.cde-side').waitFor({ state: 'hidden' });
     out.compactReturn = await page.locator(editor).first().isVisible() && page.url().endsWith('/together.py');
+
+    // Use real pointer input. A visible drawer can still pass clicks to the
+    // underlying conversation when the phone sidebar is collapsed.
+    // Enter through a phone-sized page, with the site's phone sidebar
+    // collapsed. A resize alone leaves the desktop sidebar setting intact.
+    await page.goto('about:blank');
+    await join(page);
+    const address = page.url();
+    await page.locator('.cde-open-conversation:visible').click();
+    await page.locator('.cde-discussion-title [aria-label="Show or hide navigation"]').click();
+    const row = page.locator('#sidebar .list-item[data-session-id="' + chatId + '"]').first();
+    if (!await row.isVisible()) await page.locator('#chats-section-title').click({ timeout: 5000 });
+    await row.click({ timeout: 5000 });
+    await page.waitForFunction(id => window.__pantheonLastSelectedSessionId === id
+      && !document.documentElement.hasAttribute('data-code-drawer'), chatId, { timeout: 8000 });
+    await page.locator('.cde-discussion-back:visible').click();
+    await sharedEditor(page).waitFor({ timeout: 8000 });
+    out.phoneChat = page.url() === address;
   } catch (e) {
     out.stationFailure = String(e.stack || e);
   }
@@ -1143,6 +1165,10 @@ def test_workstation_retains_both_conversations_and_the_editor(run):
     assert run.get("chatToBar") and run.get("barToChat"), run.get("stationFailure")
     assert run.get("agentToBar") and run.get("barToAgent"), run.get("stationFailure")
     assert run.get("compactReturn"), run.get("stationFailure")
+
+
+def test_phone_chat_drawer_accepts_input_and_returns_to_the_same_file(run):
+    assert run.get("phoneChat"), run.get("stationFailure")
 
 
 def test_file_discussion_and_independent_undo_reach_the_other_view(run):
