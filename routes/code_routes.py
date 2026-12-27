@@ -217,6 +217,8 @@ and by agents, speaking `@codemirror/collab`'s protocol. Each takes
                                `ok: false` when it is behind (pull, rebase, push).
   POST /api/code/live/pull     the changes after `version`, waiting up to
                                `wait_ms`, and the other editors' cursors.
+  POST /api/code/live/review   inspect snapshots, discuss this file, or resolve
+                               a proposal against the current shared revision.
   POST /api/code/live/save     write the document to disk now.
   POST /api/code/live/leave    this editor closed the file.
   GET  /api/code/live/kept     the project's files with unsaved text kept
@@ -2715,6 +2717,22 @@ def setup_code_routes() -> APIRouter:
             return await LV.pull(room, full, user=owner, client_id=body.get("client"),
                                  version=body.get("version"), wait_s=wait_s, sel=body.get("sel"),
                                  seen_peers=body.get("peers_sig"))
+        except LV.LiveError as e:
+            raise _live_http(e)
+        except WorkstationError as e:
+            raise _http(e)
+
+    @router.post("/live/review")
+    async def code_live_review(request: Request):
+        body = await _json(request)
+        action = str(body.get("action") or "")
+        place, full, owner, room = await _live_place(request, body, read=action == "inspect")
+        await place.real(_rel(body.get("path")), full)
+        try:
+            return await LV.review(room, full, user=owner, client_id=body.get("client"),
+                                   action=action, proposal=body.get("proposal"),
+                                   version=body.get("version"), message=body.get("message"),
+                                   viewer=place.role == "viewer")
         except LV.LiveError as e:
             raise _live_http(e)
         except WorkstationError as e:

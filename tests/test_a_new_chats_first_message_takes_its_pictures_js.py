@@ -50,7 +50,8 @@ pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="node binary no
 def _materialize_source() -> str:
     src = SESSIONS.read_text(encoding="utf-8")
     at = src.index("export async function materializePendingSession(")
-    return js_definition(src, at).replace("export async function", "async function", 1)
+    guard = js_definition(src, src.index("function _besideCode("))
+    return guard + "\n" + js_definition(src, at).replace("export async function", "async function", 1)
 
 
 # The B893 shim, plus: the strip's drawn children readable as names, and a

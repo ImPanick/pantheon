@@ -80,7 +80,7 @@ export function hashLinkClick() {
 }
 """
 
-_SESSIONS = _cut(SESSIONS_JS, "function chatSwitchIsAnEntry(", "function _writeChatUrl(",
+_SESSIONS = _cut(SESSIONS_JS, "function _besideCode(", "function chatSwitchIsAnEntry(", "function _writeChatUrl(",
                  "function _onHashChange(", "function _welcomeFromHistory(",
                  "function _deselectCurrentSession(", "function _syncAttachmentsToSession(")
 
@@ -146,6 +146,20 @@ def _case(box, script, start="/", chat=None):
 
 
 # ── B1239 · the phone drawer ───────────────────────────────────────────────
+
+def test_picking_a_chat_beside_code_keeps_the_project_address(box):
+    o = _case(box, """
+        window.document = document;
+        document.documentElement ??= {};
+        document.documentElement.dataset ??= {};
+        document.documentElement.dataset.codeLayout = 'split';
+        await selectSession('chatA');
+        await selectSession('chatB');
+        await step(); await settle();
+        out(here());
+    """, start="/#/code/orbit/src/passes.ts")
+    assert o == {"url": "/#/code/orbit/src/passes.ts", "n": 1, "chat": "chatB"}
+
 
 def test_two_chats_picked_in_the_phone_drawer_are_two_entries_and_back_walks_them(box):
     """`P23-00`'s third sentence at 390×844: ☰ → A → ☰ → B; Back is A; Back is

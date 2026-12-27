@@ -355,11 +355,12 @@ def _tidy(edits: Iterable[Tuple[int, int, str]]) -> List[Tuple[int, int, str]]:
 class _Moved:
     """Where a place in a text is after `edits` (apart and in order)."""
 
-    def __init__(self, edits: Sequence[Tuple[int, int, str]]):
+    def __init__(self, edits: Sequence[Tuple[int, int, str]], *, wire: bool = False):
         self.edits = edits
+        self.length = _u16_len if wire else len
         self.starts = [a for a, _b, _ in edits]
         self.ends = [b for _a, b, _ in edits]
-        self.by = [0, *accumulate(len(ins) - (b - a) for a, b, ins in edits)]
+        self.by = [0, *accumulate(self.length(ins) - (b - a) for a, b, ins in edits)]
 
     def at(self, p: int, after: bool) -> int:
         """`p` in the text the edits made. `after`: past an insertion made
@@ -368,7 +369,7 @@ class _Moved:
         if k < len(self.edits) and self.ends[k] == p and (self.starts[k] < p or after):
             k += 1
         if k < len(self.edits) and self.starts[k] < p < self.ends[k]:
-            return self.starts[k] + self.by[k] + (len(self.edits[k][2]) if after else 0)
+            return self.starts[k] + self.by[k] + (self.length(self.edits[k][2]) if after else 0)
         return p + self.by[k]
 
     def cuts(self, f: int, t: int) -> List[int]:
@@ -387,9 +388,13 @@ def merge3(base: str, ours: str, theirs: str) -> List[Tuple[int, int, str]]:
     """The edits that bring `theirs`' changes to `base` into `ours`, keeping
     every change `ours` made: what both deleted is gone once; text `ours`
     wrote inside a span `theirs` replaced stays, and theirs lands after it."""
-    mine = _Moved(diff(base, ours))
+    local = diff(base, ours)
+    mine = _Moved(local)
+    same = set(local)
     out: List[Tuple[int, int, str]] = []
     for f, t, ins in diff(base, theirs):
+        if (f, t, ins) in same:
+            continue   # made on both sides already, including a shared insertion
         # The base text theirs removed that ours left alone, piece by piece.
         cuts = mine.cuts(f, t)
         for x, y in zip(cuts, cuts[1:]):
@@ -418,11 +423,113 @@ class Peer:
     sel: Optional[Dict[str, int]] = None   # {"anchor", "head", "version"}
     seen: float = field(default_factory=time.monotonic)
     autosave: bool = True   # `B2443`: this person's editor writes on its own after typing
+    typed: int = -1       # revision of last edit, not a cursor motion
     viewer: bool = False    # reads along in a shared project, and never writes
 
     def public(self) -> Dict[str, Any]:
         return {"id": self.client_id, "name": self.name, "kind": self.kind,
-                "color": self.color, "sel": self.sel}
+                "color": self.color, "sel": self.sel, "typed": self.typed, "viewer": self.viewer}
+
+
+
+# Review belongs to the live document. Only an authenticated editor in that
+# document can decide, and only against the version they actually reviewed.
+# The bounded previews on the pull channel never contain another file.
+@dataclass
+class _Target:
+    """One overlap, with a separate line number for each source snapshot."""
+    base_at: int
+    base_line: int
+    incoming_line: int
+    at: int      # code-point offset in the current shared text
+    line: int    # current shared line, shown beside the live editor
+
+    def line_in(self, base: str, text: str) -> int:
+        if base == text:
+            return self.base_line
+        at = _Moved(diff(base, text)).at(self.base_at, True)
+        return text.count("\n", 0, at) + 1
+
+
+@dataclass
+class _Proposal:
+    id: str
+    name: str
+    key: str
+    base: str
+    version: Optional[int]
+    incoming: str
+    target: _Target
+    author: str = ""
+    ready: Optional[int] = None
+    candidate: Optional[str] = None
+    sample: str = field(init=False)
+    prepared_sample: str = ""
+    prepared_line: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        self.sample = _sample(self.incoming, self.target.incoming_line)
+
+    def summary(self, version: int) -> Dict[str, Any]:
+        prepared = self.ready == version and self.candidate is not None
+        return {"id": self.id, "name": self.name, "line": self.target.line,
+                "base": self.version, "editor": self.author,
+                "ready": prepared, "preview": self.prepared_sample if prepared else self.sample}
+
+
+def _sample(text: str, number: int) -> str:
+    """A short line for the in-editor hint. Review always has the full text."""
+    start = 0
+    for _ in range(max(0, number - 1)):
+        start = text.find("\n", start) + 1
+        if start == 0:
+            return ""
+    return text[start:start + 200].partition("\n")[0]
+
+
+def _touches(text: str, edits: Sequence[Tuple[int, int, str]]) -> List[Tuple[int, int]]:
+    """Intervals of source lines. Adding whole lines *before* a line doesn't
+    change it, but two writers inserting at the same boundary do overlap."""
+    out = []
+    for a, b, ins in edits:
+        start = text.rfind("\n", 0, a) + 1
+        if a == b == start and ins.endswith("\n"):
+            out.append((2 * a - 1, 2 * a - 1))
+            continue
+        end = text.find("\n", max(a, b - 1))
+        out.append((2 * start, 2 * (len(text) if end < 0 else end)))
+    return out
+
+
+def _overlap(base: str, shared: str, proposed: str) -> Optional[_Target]:
+    if base == shared or base == proposed or shared == proposed:
+        return None
+    # A tool can read an intervening save. Identical changes already
+    # present on both sides are neither competing edits nor new input.
+    local, remote = diff(base, shared), diff(base, proposed)
+    common = set(local).intersection(remote)
+    mine = _touches(base, [edit for edit in local if edit not in common])
+    index = 0
+    for left, right in _touches(base, [edit for edit in remote if edit not in common]):
+        while index < len(mine) and mine[index][1] < left:
+            index += 1
+        if index < len(mine) and mine[index][0] <= right:
+            pos = (max(left, mine[index][0]) + 1) // 2
+            at = _Moved(local).at(pos, True)
+            proposed_at = _Moved(remote).at(pos, True)
+            return _Target(pos, base.count("\n", 0, pos) + 1, proposed.count("\n", 0, proposed_at) + 1,
+                           at, shared.count("\n", 0, at) + 1)
+    return None
+
+
+def _combine(base: str, shared: str, proposed: str) -> Optional[str]:
+    """Only combine disjoint spans. In particular two replacements of one
+    token must not be concatenated or applied in winner-takes-all order."""
+    edits = sorted(set(diff(base, shared) + diff(base, proposed)))
+    for (a, b, _), (c, d, _) in zip(edits, edits[1:]):
+        if c < b or (a == b == c == d):
+            return None
+    return apply_edits(base, edits)
 
 
 class LiveDoc:
@@ -437,6 +544,13 @@ class LiveDoc:
         self.version = 0
         self.log: List[Dict[str, Any]] = []   # the changes since `log_start`
         self.log_start = 0
+        self.disk_version: Optional[int] = 0
+        self.sequence = 0
+        self.drafts: Dict[str, Dict[str, Any]] = {}
+        self.exit_after_tool: Optional[Tuple[bool, str]] = None
+        self.quarantined: Optional[str] = None  # restore the saved copy before any normal disk merge
+        self.proposals: Dict[str, _Proposal] = {}
+        self.messages: List[Dict[str, Any]] = []
         self.disk_text = text                 # what the file holds, as far as this knows
         self.disk_sha = _sha(text)
         self.eol = "\n"                       # `B2442`: the line ending the file is written with
@@ -481,6 +595,73 @@ class LiveDoc:
         self._event.set()
         self._event = asyncio.Event()
 
+    def saved_revision(self) -> Optional[int]:
+        return self.disk_version if self.unsaved() else self.version
+
+    def activity(self) -> Dict[str, Any]:
+        return {"saved": self.saved_revision(),
+                "proposals": [p.summary(self.version) for p in self.proposals.values()],
+                "drafts": list(self.drafts.values()), "messages": list(self.messages)}
+
+    def publish(self) -> None:
+        self.sequence += 1
+        self._bump()
+
+    def hold_proposal(self, p: _Proposal) -> None:
+        # A repeated tool attempt must not replace a teammate's open review.
+        if any(q.key == p.key and q.incoming == p.incoming for q in self.proposals.values()):
+            return
+        if len(self.proposals) >= 4:
+            raise LiveError(409, "Resolve an existing proposal before adding another.")
+        self.proposals[p.id] = p
+        self.publish()
+
+    def agent_change(self, edits, client_id: str, who: str, name: str, kind: str) -> None:
+        self._take(edits, client_id, who)
+        peer = self.peers.get(client_id)
+        if peer is None:
+            peer = self.peers[client_id] = Peer(client_id, who, name, kind, self.color_for())
+        peer.seen = time.monotonic()
+        peer.typed = self.version
+        last = edits[-1]
+        at = _u16_len(self.text[: _Moved(edits).at(last[1], True)])
+        peer.sel = {"anchor": at, "head": at, "version": self.version}
+        self._bump()
+        _keep_soon(self)
+
+    def map_targets(self, edits: List[Tuple[int, int, str]]) -> None:
+        # A teammate can add a header or remove a line while review is
+        # pending. Keep the editor hint and the comparison on the same text.
+        if not self.proposals or not edits:
+            return
+        moved = _Moved(edits)
+        for proposal in self.proposals.values():
+            target = proposal.target
+            target.at = moved.at(target.at, True)
+            line = self.text.count("\n", 0, target.at) + 1
+            if line != target.line:
+                target.line = line
+                self.sequence += 1
+
+    def map_peers(self, changes: List[Any]) -> None:
+        """The wire and the cursors both use UTF-16. Move an idle person's
+        selection through the new edit so later presence polls can't undo it."""
+        if not any(p.sel for p in self.peers.values()):
+            return
+        pos = 0
+        spans = []
+        for part in changes:
+            if isinstance(part, int):
+                pos += part
+            else:
+                spans.append((pos, pos + part[0], "\n".join(part[1:])))
+                pos += part[0]
+        moved = _Moved(spans, wire=True)
+        for p in self.peers.values():
+            if p.sel:
+                p.sel = {"anchor": moved.at(p.sel["anchor"], False),
+                         "head": moved.at(p.sel["head"], False), "version": self.version + 1}
+
     def color_for(self) -> int:
         c = self._colors % _PALETTE
         self._colors += 1
@@ -496,7 +677,10 @@ class LiveDoc:
                 continue
             if p.kind != "person" and now - p.seen > AGENT_SHOWN_S:
                 continue
-            out.append(p.public())
+            info = p.public()
+            if me in self.peers and p.kind == "person" and self.peers[me].who == p.who:
+                info["same_user"] = True
+            out.append(info)
         return out
 
     def _forget_old(self) -> None:
@@ -533,7 +717,9 @@ class LiveDoc:
         """Apply `edits` (on the current text) as one change by `client_id`."""
         changes = to_json(self.text, edits)
         self.text = apply_edits(self.text, edits)
+        self.map_targets(edits)
         entry = {"changes": changes, "clientID": client_id, "who": who}
+        self.map_peers(changes)
         self.log.append(entry)
         self.version += 1
         if len(self.log) > LOG_MAX:
@@ -565,6 +751,8 @@ class LiveDoc:
             raise LiveError(413, f"A file edited live holds up to {LIVE_MAX_BYTES:,} bytes.")
         for changes, edits, before in staged:
             self.text = apply_edits(before, edits)
+            self.map_targets(edits)
+            self.map_peers(changes)
             self.log.append({"changes": changes, "clientID": peer.client_id, "who": peer.who})
             self.version += 1
         if len(self.log) > LOG_MAX:
@@ -572,6 +760,7 @@ class LiveDoc:
             self.log = self.log[drop:]
             self.log_start += drop
         if staged:
+            peer.typed = self.version
             self.unsaved_by.add(peer.who)
             self.dirty_at = time.monotonic()
             self._bump()
@@ -582,21 +771,17 @@ class LiveDoc:
         """Bring a change made on disk (from `base` to `disk`) into the document,
         keeping what the people typed meanwhile. True when anything changed.
         The caller holds the lock: the comparing is done beside the loop."""
-        edits = await asyncio.to_thread(merge3, base, self.text, disk)
+        edits = [] if disk == self.text else await asyncio.to_thread(merge3, base, self.text, disk)
         self.disk_text = disk
         self.disk_sha = _sha(disk)
         if not edits:
+            if not self.unsaved():
+                self.disk_version = self.version
             return False
-        self._take(edits, client_id, who)
-        peer = self.peers.get(client_id)
-        if peer is None:
-            peer = self.peers[client_id] = Peer(client_id, who, name, kind, self.color_for())
-        peer.seen = time.monotonic()
-        last = edits[-1]
-        at = _u16_len(self.text[: _Moved(edits).at(last[1], True)])
-        peer.sel = {"anchor": at, "head": at, "version": self.version}
-        self._bump()
-        _keep_soon(self)
+        self.disk_version = None
+        self.agent_change(edits, client_id, who, name, kind)
+        if not self.unsaved():
+            self.disk_version = self.version
         return True
 
 
@@ -741,6 +926,7 @@ def _restore_kept(doc: LiveDoc) -> None:
         HX.drop(doc.room, doc.path)
         return
     doc.text = text
+    doc.disk_version = None
     doc.unsaved_by.add("")
     doc.restored = {"at": kept["at"], "merged": kept["base"] != doc.disk_text}
 
@@ -775,6 +961,8 @@ async def flush(doc: LiveDoc, *, kind: str = "auto", who: str = "") -> bool:
     """Write the document to disk if it differs; True when it wrote. What
     something else wrote there meanwhile is merged first, not written over."""
     async with doc.lock:
+        if doc.drafts:
+            return False
         if doc.unsaved():
             await check_disk_locked(doc)
         return await _flush_locked(doc, kind=kind, who=who)
@@ -790,6 +978,7 @@ async def _flush_locked(doc: LiveDoc, *, kind: str = "auto", who: str = "") -> b
     await doc.client.write(doc.account, doc.path, data, make_dirs=True)
     _record_soon(doc, data, kind=kind, who=who, before=on_disk(doc.disk_text, doc.eol).encode("utf-8"))
     doc.disk_text = text
+    doc.disk_version = doc.version
     doc.disk_sha = _sha(text)
     doc.unsaved_by.clear()
     _forget_kept(doc)   # `B2573`: the file holds it now
@@ -824,14 +1013,28 @@ def _schedule_flush(doc: LiveDoc) -> None:
     doc._flush_task = asyncio.get_running_loop().create_task(later())
 
 
+async def _restore_saved(doc: LiveDoc, disk: str) -> bool:
+    """Never fold an unreviewed write back in as a terminal edit after an IO error."""
+    if doc.quarantined is None:
+        return False
+    replaced = disk == doc.quarantined
+    if replaced:
+        data = on_disk(doc.disk_text, doc.eol).encode("utf-8")
+        await doc.client.write(doc.account, doc.path, data, make_dirs=True)
+    doc.quarantined = None
+    return replaced
+
+
 async def check_disk(doc: LiveDoc, *, force: bool = False) -> bool:
     """Read the file again and merge in a change made outside the editor."""
     if doc.hold or (not force and time.monotonic() - doc.last_check < DISK_CHECK_S):
         return False
-    doc.last_check = time.monotonic()
     async with doc.lock:
+        if doc.hold or doc.gone:  # a tool may have started while we waited
+            return False
+        doc.last_check = time.monotonic()
         disk = await _read_disk(doc.client, doc.account, doc.path)
-        if disk is None or _sha(disk) == doc.disk_sha:
+        if disk is None or await _restore_saved(doc, disk) or _sha(disk) == doc.disk_sha:
             return False
         return await doc.merge_disk(doc.disk_text, disk, client_id="workstation", who=WORKSTATION,
                                     name=WORKSTATION, kind="workstation")
@@ -906,6 +1109,7 @@ async def _join_locked(doc: LiveDoc, cid: str, user: str, name: str, auto: Optio
     _roster_soon()
     out = {"version": doc.version, "text": doc.text, "client": cid, "color": peer.color,
            "peers": doc.peer_list(cid), "unsaved": doc.unsaved()}
+    out["activity"] = doc.activity()
     if doc.unsaved():
         out["disk"] = doc.disk_text   # `B2573`: what the file holds, for the editor's marks
     if doc.restored is not None:
@@ -982,7 +1186,7 @@ async def pull(account: str, path: str, *, user: str, client_id: Any, version: A
     async with doc.lock:
         peer = _peer(doc, cid, user)
         if sel is not None:
-            s = _sel(sel, v)
+            s = _sel(sel, v) if v == doc.version else None
             if s is not None and s != peer.sel:
                 peer.sel = s
                 doc._bump()
@@ -996,13 +1200,18 @@ async def pull(account: str, path: str, *, user: str, client_id: Any, version: A
         got = doc.since(v)
         if got is None:
             return {"reset": True, "version": doc.version, "text": doc.text,
-                    "peers": doc.peer_list(cid), "unsaved": doc.unsaved()}
+                    "peers": doc.peer_list(cid), "unsaved": doc.unsaved(), "activity": doc.activity()}
         peers = doc.peer_list(cid)
         # `B2443`: a save by anyone changes the mark, so a waiting editor hears of it.
-        sig = _peers_sig(peers) + ("u" if doc.unsaved() else "s")
+        # Don't retransmit a whole conversation on each keystroke. A
+        # prepared proposal also becomes stale on the first later edit.
+        ready = any(p.ready == doc.version for p in doc.proposals.values())
+        suffix = f":{doc.sequence}:{doc.saved_revision()}:{int(ready)}"
+        sig = _peers_sig(peers) + ("u" if doc.unsaved() else "s") + suffix
         if got or sig != marker or time.monotonic() >= deadline:
             return {"updates": got, "version": doc.version, "peers": peers, "peers_sig": sig,
-                    "unsaved": doc.unsaved()}
+                    "unsaved": doc.unsaved(),
+                    **({} if marker.endswith(suffix) else {"activity": doc.activity()})}
         doc._bind()
         ev = doc._event
         assert ev is not None
@@ -1013,8 +1222,78 @@ async def pull(account: str, path: str, *, user: str, client_id: Any, version: A
 
 
 def _peers_sig(peers: List[Dict[str, Any]]) -> str:
-    return hashlib.sha1(repr(sorted((p["id"], p["kind"], repr(p["sel"])) for p in peers))
+    return hashlib.sha1(repr(sorted((p["id"], p["kind"], p.get("name"), p.get("typed"),
+                                     p.get("viewer"), p.get("same_user"), repr(p["sel"])) for p in peers))
                         .encode()).hexdigest()[:16]
+
+
+
+async def review(account: str, path: str, *, user: str, client_id: Any,
+                 action: str, proposal: Any = None, version: Any = None,
+                 message: Any = None, viewer: bool = False) -> Dict[str, Any]:
+    """The shared file's snapshots, discussion and agent proposals. No client
+    can supply the replacement text, the author, a room, or the file base."""
+    doc = doc_for(account, path)
+    if doc is None:
+        raise LiveError(409, "The live file has closed.")
+    async with doc.lock:
+        peer = _peer(doc, _client_id(client_id), user)
+        if action != "inspect" and (viewer or peer.viewer):
+            raise LiveError(403, "Only editors can change this file or its discussion.")
+        if doc.gone:
+            raise LiveError(409, "The live file has closed.")
+        if action == "message":
+            if not isinstance(message, str) or not 0 < len(message.strip()) <= 1000:
+                raise LiveError(400, "Write a message of up to 1,000 characters.")
+            doc.messages.append({"id": uuid.uuid4().hex, "author": peer.name,
+                                 "text": message.strip(), "version": doc.version})
+            del doc.messages[:-50]
+            doc.publish()
+            return {"ok": True}
+        if not doc.hold:
+            await check_disk_locked(doc)
+        if action != "inspect" and (type(version) is not int or version != doc.version):
+            raise LiveError(409, "The file changed. Review the latest shared text.")
+        if action == "inspect" and proposal is None:
+            return {"shared": doc.text, "saved": doc.disk_text,
+                    "version": doc.version, "saved_version": doc.saved_revision()}
+        p = doc.proposals.get(str(proposal))
+        if p is None:
+            raise LiveError(409, "This proposal is no longer open.")
+        if action == "refresh":
+            candidate = await asyncio.to_thread(_combine, p.base, doc.text, p.incoming)
+            if candidate is None:
+                raise LiveError(409, "Both edits change the same text. Keep the shared line and edit it manually.")
+            if len(candidate.encode("utf-8")) > LIVE_MAX_BYTES:
+                raise LiveError(413, "The combined change is too large to edit live.")
+            prepared_line = await asyncio.to_thread(p.target.line_in, p.base, candidate)
+            p.ready = doc.version
+            p.candidate = candidate
+            p.prepared_line = prepared_line
+            p.prepared_sample = _sample(candidate, prepared_line)
+            doc.publish()
+        elif action in ("keep", "apply"):
+            if action == "apply":
+                if doc.hold or p.ready != doc.version or p.candidate is None:
+                    raise LiveError(409, "The proposal needs a fresh review before it can be applied.")
+                edits = await asyncio.to_thread(diff, doc.text, p.candidate)
+                if edits:
+                    doc.agent_change(edits, "agent-" + _slug(p.key), "agent:" + p.key, p.name, "agent")
+                    doc.unsaved_by.add(user)
+                    if doc.autosaves():
+                        _schedule_flush(doc)
+            del doc.proposals[p.id]
+            doc.publish()
+            return {"ok": True, "version": doc.version}
+        elif action != "inspect":
+            raise LiveError(400, "Choose a review action.")
+        ready = p.ready == doc.version and p.candidate is not None
+        saved_line = await asyncio.to_thread(p.target.line_in, p.base, doc.disk_text)
+        return {"version": doc.version, "saved_version": doc.saved_revision(),
+                "base_line": p.target.base_line, "saved_line": saved_line,
+                "proposed_line": p.prepared_line if ready else p.target.incoming_line,
+                "shared": doc.text, "saved": doc.disk_text, "base": p.base,
+                "proposed": p.candidate if ready else p.incoming, "proposal": p.summary(doc.version)}
 
 
 async def save(account: str, path: str, *, user: str, client_id: Any) -> Dict[str, Any]:
@@ -1024,6 +1303,8 @@ async def save(account: str, path: str, *, user: str, client_id: Any) -> Dict[st
         raise LiveError(409, "Open the file again: nobody has it open live.")
     async with doc.lock:
         _peer(doc, _client_id(client_id), user)
+        if doc.drafts:
+            raise LiveError(423, "An agent is writing this file. Your typing is still shared. Save again when it finishes.")
         await check_disk_locked(doc)
         await _flush_locked(doc, kind="save", who=user)
         # The file's own hash, endings and all, so a later plain save's base matches it.
@@ -1034,7 +1315,7 @@ async def save(account: str, path: str, *, user: str, client_id: Any) -> Dict[st
 async def check_disk_locked(doc: LiveDoc) -> None:
     disk = await _read_disk(doc.client, doc.account, doc.path)
     doc.last_check = time.monotonic()
-    if disk is not None and _sha(disk) != doc.disk_sha:
+    if disk is not None and not await _restore_saved(doc, disk) and _sha(disk) != doc.disk_sha:
         await doc.merge_disk(doc.disk_text, disk, client_id="workstation", who=WORKSTATION,
                              name=WORKSTATION, kind="workstation")
 
@@ -1063,33 +1344,46 @@ async def leave(account: str, path: str, *, user: str, client_id: Any,
             doc._bump()
             _roster_soon()
             writes = not doc.editors() or (peer.autosave and not doc.autosaves())
-        if doc.people():
-            if keep and writes and doc.unsaved():
-                await check_disk_locked(doc)
-                await _flush_locked(doc, kind="save", who=user)
-        else:
-            try:
-                if keep:
-                    try:
-                        if doc.unsaved():
-                            await check_disk_locked(doc)
-                        await _flush_locked(doc, kind="save", who=user)
-                    except BaseException:
-                        # `B2600`: the write was cut (the workstation went mid-save).
-                        # The document goes with this tab, so keep its text now: the
-                        # next open puts it back as unsaved.
-                        await asyncio.to_thread(_keep_now, doc)
-                        raise
-                elif doc.unsaved_by:
+        if not doc.people() or (keep and writes):
+            if doc.drafts:
+                # The tool can already have written its bytes. Only its
+                # finish can tell whether they belong in the shared text.
+                doc.exit_after_tool = (keep, user)
+                if keep or doc.unsaved_by:
                     await asyncio.to_thread(_keep_now, doc)
-                else:
-                    # `B2573`: Don't save, or autosave off and not saved: they let it go.
-                    doc.let_go = True
-                    await asyncio.to_thread(_forget_kept, doc)
-            finally:
-                doc.gone = True
-                _docs.pop((doc.room, path), None)
+            else:
+                await _settle_leave(doc, keep, user)
     return {"left": True}
+
+
+async def _settle_leave(doc: LiveDoc, keep: bool, user: str) -> None:
+    """Called with the room locked. Someone may have rejoined during a tool."""
+    if doc.people():
+        if keep and doc.unsaved():
+            await check_disk_locked(doc)
+            await _flush_locked(doc, kind="save", who=user)
+    else:
+        try:
+            if keep:
+                try:
+                    if doc.unsaved():
+                        await check_disk_locked(doc)
+                    await _flush_locked(doc, kind="save", who=user)
+                except BaseException:
+                    # `B2600`: the write was cut (the workstation went mid-save).
+                    # The document goes with this tab, so keep its text now: the
+                    # next open puts it back as unsaved.
+                    await asyncio.to_thread(_keep_now, doc)
+                    raise
+            elif doc.unsaved_by:
+                await asyncio.to_thread(_keep_now, doc)
+            else:
+                # `B2573`: Don't save, or autosave off and not saved: they let it go.
+                doc.let_go = True
+                await asyncio.to_thread(_forget_kept, doc)
+        finally:
+            doc.gone = True
+            _docs.pop((doc.room, doc.path), None)
 
 
 # ── agents (`run_in_workstation`) ────────────────────────────────────────────
@@ -1111,15 +1405,22 @@ class AgentTurn:
         self.account = account
         self.key = agent_key
         self.name = agent_name
+        self.id = uuid.uuid4().hex
+        self.versions: Dict[LiveDoc, int] = {}
+        self.bases: Dict[LiveDoc, str] = {}
+        self.conflicts: set = set()
         self.docs: List[Tuple[LiveDoc, str]] = []   # each held document, and its disk text
 
     async def __aenter__(self) -> "AgentTurn":
         for doc in docs_of(self.account, _shared_rooms(self.account)):
             try:
                 async with doc.lock:
-                    await check_disk_locked(doc)
-                    await _flush_locked(doc)
+                    if not doc.hold:
+                        await check_disk_locked(doc)
+                        await _flush_locked(doc)
                     doc.hold += 1
+                    self.versions[doc] = doc.version
+                    self.bases[doc] = doc.disk_text
                     self.docs.append((doc, doc.disk_text))
             except Exception as e:  # noqa: BLE001 — an unwritable document is left as it is
                 logger.info("live document %s: not written before a tool: %s",
@@ -1129,17 +1430,73 @@ class AgentTurn:
     async def __aexit__(self, *exc) -> None:
         await self.finish(())
 
+    async def preview(self, path: str, text: str, base: Optional[str] = None) -> None:
+        """Called after the tool's normal access and content checks, before
+        writing. Publish only the intended file change, never model tokens."""
+        for doc, before in self.docs:
+            if doc.path != path or doc.gone:
+                continue
+            async with doc.lock:
+                if doc.drafts.keys() - {self.id}:
+                    raise LiveError(409, "Another agent is writing this file.")
+                if (len(doc.proposals) >= 4 or doc.quarantined is not None
+                        or any(p.key == self.key for p in doc.proposals.values())):
+                    raise LiveError(409, "Resolve this file’s pending reviews before writing again.")
+                original = before if base is None else base.replace("\r\n", "\n")
+                incoming = text.replace("\r\n", "\n")
+                if original == incoming:
+                    continue
+                if max(len(incoming.encode()), len(original.encode())) > LIVE_MAX_BYTES:
+                    raise LiveError(413, "This edit is too large for an open live file.")
+                if await self._conflict(doc, original, incoming):
+                    raise LiveError(409, "A teammate edited that line. Your proposal is held for review. Do not retry the write.")
+                edits = await asyncio.to_thread(diff, original, incoming)
+                if edits:
+                    line = original.count("\n", 0, edits[0][0]) + 1
+                    doc.drafts[self.id] = {"name": self.name, "line": line, "base": self.versions[doc],
+                                           "preview": _sample(incoming, line)}
+                    doc.publish()
+
+    async def _conflict(self, doc: LiveDoc, base: str, incoming: str) -> bool:
+        if doc.gone:
+            return False
+        target = await asyncio.to_thread(_overlap, base, doc.text, incoming)
+        if target is None:
+            return False
+        rev = self.versions[doc]
+        # Attribute the conflict to a writer only when the changes since this base have one author.
+        recent = doc.since(rev)
+        names = {u["who"] for u in recent or []}
+        author = next(iter(names)) if len(names) == 1 else ""
+        if base != self.bases[doc]:
+            rev = None  # the agent read an earlier copy, not this turn's snapshot
+            author = ""
+        doc.hold_proposal(_Proposal(uuid.uuid4().hex, self.name, self.key, base, rev, incoming, target, author))
+        self.conflicts.add(doc.path)
+        return True
+
     async def finish(self, written: Iterable[str]) -> None:
         wrote = set(written or ())
         docs, self.docs = self.docs, []
         for doc, before in docs:
             try:
                 async with doc.lock:
+                    if doc.drafts.pop(self.id, None) is not None:
+                        doc.publish()
+                    if doc.drafts:
+                        continue
                     disk = await _read_disk(doc.client, doc.account, doc.path)
                     doc.last_check = time.monotonic()
                     if disk is not None and _sha(disk) != doc.disk_sha:
                         base = await asyncio.to_thread(_made_from, disk, before, doc.disk_text)
                         if doc.path in wrote:
+                            # A person can type between preview and write, even
+                            # while the formatter runs. Recheck under the same
+                            # lock as the merge and restore only the saved bytes.
+                            if await self._conflict(doc, before, disk):
+                                doc.quarantined = disk
+                                await _restore_saved(doc, disk)
+                                continue
                             # `B2574`: what the agent wrote, as it wrote it, in the file's timeline.
                             _record_soon(doc, on_disk(disk, doc.eol).encode("utf-8"), kind="agent",
                                          who=self.name or self.key,
@@ -1151,13 +1508,22 @@ class AgentTurn:
                                                  name=WORKSTATION, kind="workstation")
                     # What the people typed while the tool ran goes to disk too, unless
                     # the last of them has closed the file and settled that already.
-                    if not doc.gone:
+                    if not doc.gone and not doc.exit_after_tool and doc.path not in self.conflicts:
                         await _flush_locked(doc)
             except Exception as e:  # noqa: BLE001 — the disk check merges it later
                 logger.info("live document %s: not merged after a tool: %s",
                             doc.path, type(e).__name__)
             finally:
                 doc.hold = max(0, doc.hold - 1)
+                if doc.exit_after_tool and not doc.drafts:
+                    async with doc.lock:
+                        if doc.exit_after_tool and not doc.drafts and not doc.gone:
+                            pending, doc.exit_after_tool = doc.exit_after_tool, None
+                            try:
+                                await _settle_leave(doc, *pending)
+                            except Exception as e:  # the unsaved text was kept at close
+                                logger.info("live document %s: deferred close failed: %s",
+                                            doc.path, type(e).__name__)
 
 
 def _shared_rooms(account: str) -> List[str]:
@@ -1311,6 +1677,8 @@ async def _heard(body: Dict[str, Any], origin: str) -> Optional[Dict[str, Any]]:
         return {"held": 0}
     written = [str(p) for p in (body.get("written") or []) if isinstance(p, str)]
     await got[0].finish(written)
+    if got[0].conflicts:
+        return {"merged": False, "review": True}
     return {"merged": True}
 
 
@@ -1366,6 +1734,7 @@ class FarAgentTurn:
         self.name = agent_name
         self.id = uuid.uuid4().hex
         self.held = False
+        self.conflicts = False
 
     async def __aenter__(self) -> "FarAgentTurn":
         from src import bus
@@ -1382,8 +1751,9 @@ class FarAgentTurn:
             return
         self.held = False
         from src import bus
-        await bus.ask("live", {"turn": "finish", "id": self.id,
-                               "written": _written_to_send(written)}, wait=FAR_HOLD_WAIT_S)
+        reply = await bus.ask("live", {"turn": "finish", "id": self.id,
+                                       "written": _written_to_send(written)}, wait=FAR_HOLD_WAIT_S)
+        self.conflicts = isinstance(reply, dict) and bool(reply.get("review"))
 
 
 def _listen() -> None:

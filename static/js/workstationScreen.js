@@ -1432,6 +1432,14 @@ function _build() {
   cu.hidden = true;
   paste.hidden = true;
   copy.hidden = true;
+  // Open the same Code surface as the rail, with its current project.
+  const code = _button('wsv-open-code', 'Code', () => {
+    import('./codePage.js').then(m => m.codePage().go()).catch(() => {
+      statusText.textContent = 'Could not open Code. Try again.';
+    });
+  });
+  code.title = 'Open the Code editor in this workstation';
+  actions.appendChild(code);
   actions.appendChild(cu);
   actions.appendChild(copy);
   actions.appendChild(paste);

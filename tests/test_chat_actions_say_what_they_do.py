@@ -93,7 +93,8 @@ def test_archiving_the_open_chat_leaves_it(sandbox, open_chat, expect_left):
         const handler = %s;
         await handler();
         console.log(JSON.stringify(Object.assign(calls, { current: currentSessionId, history: box.innerHTML })));
-    """ % (json.dumps(open_chat), _cut(JS / "sessions.js", "function _deselectCurrentSession("), _archive_listener()))
+    """ % (json.dumps(open_chat), _cut(JS / "sessions.js", "function _besideCode(") + "\n" +
+           _cut(JS / "sessions.js", "function _deselectCurrentSession("), _archive_listener()))
     assert out["toasts"] == ["Chat archived"]
     assert out["loads"] == 1
     if expect_left:

@@ -454,7 +454,7 @@ function _deselectCurrentSession(sid) {
   uiModule.el('current-meta').textContent = 'Pantheon Chat';
   paintLabelChrome(null);   // `B2415`
   Storage.remove('lastSessionId');
-  history.replaceState(null, '', window.location.pathname);
+  if (!_besideCode()) history.replaceState(null, '', window.location.pathname);
   if (window.chatModule && window.chatModule.showWelcomeScreen) {
     window.chatModule.showWelcomeScreen();
   }
@@ -2558,12 +2558,18 @@ export function chatSwitchIsAnEntry(prevSessionId, id, { fromHistory = false, re
   return !hash;
 }
 
+// Beside Code, a conversation switch belongs to the left pane. Keep the
+// project and file address (also while a new chat receives its first id).
+function _besideCode() {
+  return !!window.document?.documentElement?.dataset?.codeLayout && /^#\/code(\/|$)/.test(window.location.hash);
+}
+
 /** `P23-01` (CHAT-U-1, CHAT-M-7). The chat into the URL. This was always
  *  `replaceState`, so three chats visited left `history.length` at 2 and Back
  *  left the app; a person's switch is a new entry now (`chatSwitchIsAnEntry`),
  *  written by the back stack (`backStack.chatSwitched`). */
 function _writeChatUrl(id, prevSessionId, { fromHistory = false, replace = false } = {}) {
-  if (window.location.hash === '#' + id) return;
+  if (window.location.hash === '#' + id || _besideCode()) return;
   // `code-ide` P12: a chat Pantheon restores behind the Code page leaves the
   // page's address alone; a chat the person picks is a new entry, and the
   // page steps aside for it (`codePage.js`, on `pantheon:session-changed`).
@@ -3002,7 +3008,7 @@ export function createDirectChat(url, modelId, endpointId, opts = {}) {
   try { document.dispatchEvent(new CustomEvent('pantheon:session-cleared')); } catch (_) { /* a listener's throw is its own */ }
   try { window.__pantheonLastSelectedSessionId = ''; } catch (_) {}
   Storage.remove('lastSessionId');
-  history.replaceState(null, '', window.location.pathname);
+  if (!_besideCode()) history.replaceState(null, '', window.location.pathname);
   document.querySelectorAll('.list-item.active-session, .session-item.active').forEach(el => {
     el.classList.remove('active-session', 'active');
   });
@@ -3133,7 +3139,7 @@ export async function materializePendingSession() {
     } catch (_) {}
     if (!isIncognito) {
       Storage.set('lastSessionId', payload.id);
-      history.replaceState(null, '', '#' + payload.id);
+      if (!_besideCode()) history.replaceState(null, '', '#' + payload.id);
     }
 
     // Reload the sidebar in the background. Awaiting this used to block the first
@@ -3248,7 +3254,7 @@ export function setCurrentSessionId(id) {
     _suppressNextSessionLoading = true;
     paintLabelChrome(null);   // `B2415`: no chat, no banner
     Storage.remove('lastSessionId');
-    history.replaceState(null, '', window.location.pathname);
+    if (!_besideCode()) history.replaceState(null, '', window.location.pathname);
     document.querySelectorAll('.list-item.active-session, .session-item.active').forEach(el => {
       el.classList.remove('active-session', 'active');
     });

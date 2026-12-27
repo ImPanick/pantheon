@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2136 | 78 | 0 | **1890** |
-| **Total** | | **2631** | **95** | **3** | **2365** |
+| Backlog | Bugs and hardening found in flight | 2139 | 78 | 0 | **1893** |
+| **Total** | | **2634** | **95** | **3** | **2368** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Workstation, Code and shared editing (2026-12-27)
+
+**2634 tracked, 2368 done.** Code stays beside the conversation. Shared editing shows who is working and holds overlapping agent changes for review (B3220–B3222).
 
 ### Two faults of the switch work, found by an outside look and closed (2026-12-26)
 
@@ -25418,3 +25422,6 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B2931** **"Is everything all right?" was one call for each machine.** `host` `diagnose` with `all`, or with names, asks them at once; alike answers are told together and one that didn't answer is named. A change never goes that way. `tests/test_one_question_goes_to_every_machine_at_once.py`.
 - [x] **B2923** **A switch was told to keep a change before anybody had checked it.** The device's own timer was ended as soon as Pantheon could sign in again, so a change that let it in and broke the VLAN it was for was kept if Pantheon stopped during the checks. `src/command_lines.py`, `src/infra_plan.py`: the timer runs until every check has passed; a failed check goes back by the device's own line where its maker has one, and what somebody else typed meanwhile stays. `tests/test_a_switch_keeps_its_own_timer_until_the_checks_passed.py`.
 - [x] **B2924** **The card said “reversible” beside `qm destroy --purge`.** `src/shell_reading.py`: removing a virtual machine, a container, a volume, a pool, a snapshot or a backup, and wiping or formatting a disk with the makers' own tools, is destructive on the card, and to a mode that asks only for what can't be undone. `tests/test_removing_a_machine_or_a_disk_is_said_on_the_card.py`.
+- [x] **B3220** **Workstation and Code compete with chat for space.** Dock Code to the right of navigation and conversation. Verify: open from Workstation and a project link, switch surfaces, resize and recover the editor and terminal. - owner 2026-12-27, agent:codex-workstation
+- [x] **B3221** **Live labels obscure code and remote selections are hard to follow.** Keep names off source text, show team activity and revision state. Verify: type and undo from independent clients, check viewers, reduced motion and narrow layouts. - owner 2026-12-27, agent:codex-workstation
+- [x] **B3222** **A stale agent write can run into a teammate’s edit on the same line.** Hold overlaps for review. Verify: interleave a person and agent, change the target during review, check permissions and preserve other edits. - owner 2026-12-27, agent:codex-workstation
