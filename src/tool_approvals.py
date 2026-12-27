@@ -1152,7 +1152,7 @@ class ToolApprovalStore:
         self._announce_expired(expired)
         return len(expired)
 
-    def retire_for_session(self, *, owner: Any, session_id: Any) -> bool:
+    def retire_for_session(self, *, owner: Any, session_id: Any, keep: bool = False) -> bool:
         """Discard pending actions superseded by an ordinary user turn.
 
         Returns whether any retired action carried external provenance, so the
@@ -1163,6 +1163,10 @@ class ToolApprovalStore:
         it is the run's question, answered from the run, and the message was
         typed into the chat its step writes into. Its taint is still answered
         here, so the new turn carries it exactly as it would have.
+
+        `B3010`. ``keep`` retires none, and answers their taint all the same:
+        the turn was passed on from another chat, by a person who did not have
+        these cards in front of them.
         """
         now = time.time()
         normalized_owner = _normalized_owner(owner)
@@ -1184,7 +1188,7 @@ class ToolApprovalStore:
                 for approval_id in in_session
             )
             for approval_id in in_session:
-                if not self._pending[approval_id].held_by_run:
+                if not keep and not self._pending[approval_id].held_by_run:
                     self._pending.pop(approval_id, None)
         self._announce_expired(expired)
         return carried_taint

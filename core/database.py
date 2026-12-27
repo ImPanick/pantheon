@@ -3007,6 +3007,38 @@ class ApolloNote(TimestampMixin, Base):
     )
 
 
+class ApolloPassback(TimestampMixin, Base):
+    """`B3010`. A message the person typed to an agent that was for Apollo:
+    where it was typed, where it went and what became of it
+    (`src/apollo/passback.py`). The words are the chats' own; they are kept
+    here only while a message that has no row in a chat waits to be sent.
+    A new table (`create_all` is its migration)."""
+    __tablename__ = "apollo_passbacks"
+
+    id              = Column(String, primary_key=True)
+    owner           = Column(String, nullable=False, index=True)
+    from_session    = Column(String, nullable=True, index=True)
+    from_message_id = Column(String, nullable=True)
+    agent_id        = Column(String, nullable=True)
+    agent_name      = Column(String, nullable=False, default="")
+    task_id         = Column(String, nullable=True)
+    space_id        = Column(String, nullable=True)
+    to_session      = Column(String, nullable=True)
+    to_message_id   = Column(String, nullable=True)
+    #: `whole`, or `part` when the agent does its own part of it.
+    part            = Column(String, nullable=False, default="whole")
+    #: `passback.STATES`.
+    state           = Column(String, nullable=False)
+    why             = Column(Text, nullable=True)
+    #: How it was typed (which door, which switches were on), as JSON, so it
+    #: can be given back to the agent the same way.
+    how             = Column(Text, nullable=True)
+    words           = Column(Text, nullable=True)
+    run_id          = Column(String, nullable=True)
+    #: The goals Apollo started for it, as a JSON list of ids.
+    goals           = Column(Text, nullable=True)
+
+
 class ApolloSpace(TimestampMixin, Base):
     """One of a person's spaces: an area of work or life under Apollo's top layer.
 

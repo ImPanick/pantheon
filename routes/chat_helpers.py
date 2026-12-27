@@ -21,6 +21,7 @@ from src.model_context import estimate_tokens, get_context_length
 from src.auth_helpers import effective_user, request_is_a_person
 from src.prompt_security import untrusted_context_message
 from src.attachment_refs import attachment_ref
+from src.apollo import passback as _passback
 from src.tool_policy import tool_toggle_enabled
 from routes.prefs_routes import _load_for_user as load_prefs_for_user
 
@@ -1322,7 +1323,10 @@ async def build_chat_context(
         # waited — and a send is the write a person makes first.
         user_message = await asyncio.to_thread(
             add_user_message, sess, chat_handler, preprocessed, incognito=False,
-            from_person=request_is_a_person(request),
+            # `B3010`. Words said to an agent and passed on are the person's
+            # own, but they were not said here: nothing that waits in Apollo's
+            # chat for their yes takes them as one.
+            from_person=request_is_a_person(request) and _passback.arriving(request) is None,
             # Named only when there is one, so a stand-in for this call that
             # predates it is still called the way it was.
             **({"project": project} if project else {}),

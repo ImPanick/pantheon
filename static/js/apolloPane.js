@@ -36,6 +36,7 @@ import { isPlan, planCard } from './infraPlan.js';   // `B2727`
 import * as Sp from './apolloSpaces.js';
 import * as Orb from './apolloOrb.js';
 import { labelBadges } from './chatLabels.js';   // `B2429`
+import { passbackAfter } from './agentStops.js';   // `B3011`
 
 export const MODAL_ID = 'apollo-pane-modal';
 const REFRESH_MS = 8000;
@@ -218,8 +219,10 @@ function _answerBox(task, after) {
     send.disabled = true;
     try {
       const out = await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/answer`, { method: 'POST', body: { answer: words } });
-      _say(out && out.started ? 'Sent. The lead is back on it.' : 'Sent.');
       input.value = '';
+      passbackAfter(form, out && out.handed);          // `B3011`
+      if (out && out.handed && out.handed.gone) { _say(out.handed.line); return; }
+      _say(out && out.started ? 'Sent. The lead is back on it.' : 'Sent.');
       if (after) after();
     } catch (err) {
       _say(err.message);
@@ -276,7 +279,7 @@ function _fixRow(a) {
         await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
           method: 'POST', body: { approval_id: a.approval_id, decision: 'deny' },
         });
-        await _api(`/api/apollo/tasks/${encodeURIComponent(a.task_id)}/answer`, { method: 'POST', body: { answer: box.value.trim() } });
+        await _api(`/api/apollo/tasks/${encodeURIComponent(a.task_id)}/answer`, { method: 'POST', body: { answer: box.value.trim(), for_lead: true } });
         _say('Sent. The lead proposes it again as a new card.');
       } catch (err) { _say(err.message); }
       await _refresh();

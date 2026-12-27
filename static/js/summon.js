@@ -60,6 +60,26 @@ export function dismiss() {
   sync();
 }
 
+/** `B3012`. Apollo's page is Apollo's: an agent summoned into the chat before
+ *  it steps aside there, and is back with the chat. It used to stay summoned
+ *  with its chip hidden, so what was typed to Apollo went to that agent. One
+ *  summoned on Apollo's page (`@`) shows its chip there like anywhere. */
+export function putAway() {
+  const s = getSummoned();
+  if (!s) return;
+  Storage.set(KEYS.SUMMONED_AWAY, JSON.stringify(s));
+  dismiss();
+}
+
+export function bringBack() {
+  const raw = Storage.get(KEYS.SUMMONED_AWAY, '');
+  Storage.remove(KEYS.SUMMONED_AWAY);
+  let was = null;
+  try { was = typeof raw === 'string' ? JSON.parse(raw || 'null') : raw; } catch (_) { was = null; }
+  if (was && was.id) summon({ id: String(was.id), name: String(was.name || was.id) });
+  else dismiss();
+}
+
 export function applyMode(_mode) {
   sync();
 }

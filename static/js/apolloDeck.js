@@ -46,6 +46,7 @@ import * as D from './apolloDeckModel.js';
 import * as Sp from './apolloSpaces.js';
 import { createTaskChat, popOutTaskChat } from './apolloTaskChat.js';
 import { renderText } from './apolloText.js';
+import { passbackAfter } from './agentStops.js';   // `B3011`
 
 const DECK_ID = 'apollo-deck';
 const POLL_MS = 5000;
@@ -540,8 +541,10 @@ function _answerBox(task) {
     send.disabled = true;
     try {
       const out = await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/answer`, { method: 'POST', body: { answer: words } });
-      _say(out && out.started ? 'Sent. The lead is back on it.' : 'Sent.');
       input.value = '';
+      passbackAfter(form, out && out.handed);          // `B3011`
+      if (out && out.handed && out.handed.gone) { _say(out.handed.line); return; }
+      _say(out && out.started ? 'Sent. The lead is back on it.' : 'Sent.');
       refresh();
     } catch (err) {
       _say(err.message);

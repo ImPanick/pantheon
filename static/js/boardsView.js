@@ -30,6 +30,7 @@ import { createPlan } from './boardsPlan.js';
 import { STOP_GLYPH, chevronGlyph } from './icons.js';
 import { offerPeople } from './peoplePicker.js';   // `B2552`
 import { offerMentions } from './mentions.js';   // `B2555`
+import { passbackAfter } from './agentStops.js';   // `B3011`
 
 const API_MS = 15000;
 const WATCH_MS = 20000;
@@ -1268,7 +1269,10 @@ export function createBoardView(host, opts = {}) {
             const words = a.value.trim();
             if (!words) { a.focus(); return; }
             const got = await act(`/api/boards/cards/${encodeURIComponent(c.id)}/answer`, { answer: words }, send, 'Sending…');
-            if (got) toast('Answered. The lead picks it up from here.');
+            if (!got) return;
+            toast(got.handed && got.handed.gone ? got.handed.line : 'Answered. The lead picks it up from here.');
+            // `B3011`: the card is drawn again by now, with its question if it kept it.
+            passbackAfter(drawer.querySelector('.bd-ask-f') || drawer.querySelector('.bd-goal-h'), got.handed);
           });
           q.appendChild(f);
         }

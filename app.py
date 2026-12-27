@@ -2394,6 +2394,16 @@ async def _startup_event():
     from src.notifications import delivery_loop as _notification_delivery_loop
     _as_leader(_notification_delivery_loop)
 
+    # `B3010`. A message on its way to a busy Apollo waits in this process; one
+    # that a restart cut off is marked so, and said. One copy runs it.
+    async def _passbacks_cut_off():
+        from src.apollo.passback import recover
+        try:
+            await asyncio.to_thread(recover)
+        except Exception:  # noqa: BLE001 — never stops a start
+            logger.warning("Messages on their way to Apollo were not looked over", exc_info=True)
+    _as_leader(_passbacks_cut_off)
+
     # `B560`. An unanswered approval is denied at its deadline, not whenever
     # the store is next touched: on an idle box nothing else would reach
     # `_purge_expired_locked`. Jittered, a few seconds apart.

@@ -130,6 +130,12 @@ def claim_turn(session_id: str) -> bool:
     return True
 
 
+def is_preparing(session_id: str) -> bool:
+    """Whether a request is preparing the chat's next turn (`claim_turn`)."""
+    other = _PREPARING.get(session_id)
+    return other is not None and not other.done()
+
+
 def is_active(session_id: str) -> bool:
     r = _RUNS.get(session_id)
     return bool(r and r.status == "running")

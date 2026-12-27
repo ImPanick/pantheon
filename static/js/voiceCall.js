@@ -494,7 +494,7 @@ class BrowserHearing {
  * One voice chat. `deps`:
  *   chat     { sendTurn(text) → 'sent'|'queued'|false, queueTurn(text) → bool,
  *              stopReply(), isBusy(), sessionId(),
- *              canSteer() → bool, steerTurn(text) → Promise<'steered'|'queued'|false> }
+ *              canSteer() → bool, steerTurn(text) → Promise<'steered'|'handed'|'queued'|false> }
  *   fetch    the page's fetch
  *   render   (view) → draws the bar; view is
  *            { on, phase, words, caption, note, setup, muted, level, speaking }
@@ -810,6 +810,13 @@ export function createVoiceCall(deps) {
     if (!sent) {
       call.awaitingReply = false;
       setNote('That could not be sent to this chat.');
+      settle();
+      return;
+    }
+    if (sent === 'handed') {
+      // `B3011`: it was for Apollo, who has it. The run goes on as it was.
+      call.awaitingReply = false;
+      setNote('That was for Apollo, so it went to Apollo.');
       settle();
       return;
     }

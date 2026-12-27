@@ -148,7 +148,7 @@ def test_the_chat_route_pins_them_in_an_apollo_chat_only():
     # The owner's Code run, 2026-12-12: a chat holding plan cards pins `board`
     # beside Apollo's own (`src/boards/plans.held_in_chat`).
     assert ("pinned_tools=((set(_apollo.TOOLS) if _apollo_frame and not _summoned else set())\n"
-            "                                      | ({\"board\"} if _held_cards else set())) or None,") in src
+            "                                      | ({\"board\"} if _held_cards else set())\n") in src
 
 
 def test_a_pin_survives_every_selection_path_and_is_capped_with_the_rest():
