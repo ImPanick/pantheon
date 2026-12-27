@@ -42,6 +42,7 @@ package or its Chromium is missing.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import signal
@@ -606,6 +607,12 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
   };
   const openClose = async (s) => {
     if (!s.open) return {};
+    if (s.name === 'apollo' && !await page.evaluate(() =>
+      !document.documentElement.classList.contains('code-paged')
+      && !document.documentElement.hasAttribute('data-code-layout')
+      && !document.getElementById('code-ide-modal'))) {
+      throw new Error('Apollo probe requires Code to be closed first');
+    }
     if (s.name === 'code') await page.evaluate(() => {
       // A wide Code page keeps the native conversation mounted and visible,
       // including while the page/dock layout is being committed.
@@ -630,7 +637,10 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
       cancelAnimationFrame(window.__codeVisibilityFrame);
       return window.__codeVisibility;
     }) : null;
-    return { open_ms, surface_ready: !s.ready || await page.locator(s.ready).isVisible(), conversation };
+    return { open_ms, surface_ready: !s.ready || await page.locator(s.ready).isVisible(), conversation,
+      standalone: s.name === 'apollo' ? await page.evaluate(() =>
+        !document.documentElement.hasAttribute('data-code-layout')
+        && !document.getElementById('code-ide-modal')) : undefined };
   };
   const close = async (s) => {
     if (!s.close) return 0;
@@ -639,6 +649,16 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const ms = Date.now() - t;
     await sleep(400);
+    // Code's target container is independent of how its window is closed.
+    // Escape may only dismiss its project picker. Close through its own
+    // control and wait for teardown before measuring standalone Apollo.
+    if (s.name === 'code') {
+      const button = page.locator('#code-ide-modal .cde-header > .close-btn');
+      if (await button.isVisible()) await button.click();
+      await page.waitForSelector('#code-ide-modal', { state: 'detached', timeout: 10000 });
+      await page.waitForFunction(() => !document.documentElement.classList.contains('code-paged')
+        && !document.documentElement.hasAttribute('data-code-layout'), null, { timeout: 10000 });
+    }
     // Pages (Code, Boards) stay open on Escape: back to the chat for the next.
     if (s.within === 'top') { await page.evaluate(() => { if (location.hash.startsWith('#/')) location.hash = ''; }); await sleep(600); }
     return ms;
@@ -800,7 +820,7 @@ def _open_idle_frames(shipped, names=OPEN_IDLE_SURFACES):
         got = idle.get("frames_drawn_in_3s")
         assert type(got) is int and got >= 0, f"{name} has no real frame measurement: {idle}"
         duration = idle.get("measured_ms")
-        assert isinstance(duration, (int, float)) and duration >= 2900, f"{name} did not run the three-second probe: {idle}"
+        assert isinstance(duration, (int, float)) and math.isfinite(duration) and duration >= 2900, f"{name} did not run the three-second probe: {idle}"
         assert got <= OPEN_IDLE_FRAMES_CAP, f"{name} open and untouched drew {got} frames in 3 s"
         frames[name] = got
     return frames
@@ -831,10 +851,11 @@ def test_code_and_apollo_are_really_measured_at_rest(served, tmp_path, repeat):
     report = _hover_report(served, tmp_path, idle_only=True)
     shipped = report.get("shipped", {})
     frames = _open_idle_frames(shipped, ("code", "apollo"))
+    assert shipped["apollo"].get("standalone") is True
     conversation = shipped["code"].get("conversation") or {}
     assert conversation.get("frames", 0) > 0 and conversation.get("hidden") == 0, conversation
     print("IDLE_REPEAT " + json.dumps({"repeat": repeat, "frames": frames,
-                                      "conversation": conversation}))
+                                      "conversation": conversation, "apollo_standalone": True}))
 
 
 def test_menus_and_hover_report_what_they_cost(served, tmp_path):
@@ -859,5 +880,6 @@ def test_menus_and_hover_report_what_they_cost(served, tmp_path):
     frames = report["idle_home"].get("frames_drawn_in_3s", 0)
     assert frames <= HOME_IDLE_FRAMES_CAP, f"the home page drew {frames} frames in 3 s with nobody touching it"
     _open_idle_frames(shipped)
+    assert shipped["apollo"].get("standalone") is True
     idle = (shipped.get("settings") or {}).get("idle_open") or {}
     assert idle.get("draw_ms_in_3s", 0) <= SETTINGS_IDLE_DRAW_CAP_MS, f"Settings at rest drew {idle}"
