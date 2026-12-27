@@ -836,6 +836,7 @@ _SETTING_SWITCHES: Mapping[str, tuple[str, frozenset[ToolEffect]]] = MappingProx
 _SETTING_DESTINATIONS: Mapping[str, str] = MappingProxyType({
     "otlp_endpoint": "push this instance's metrics to",
     "search_url": "send every web search to the search server at",
+    "searxng_engines": "have SearXNG pass every web search to",
     "search_provider": "send every web search to",
     "research_search_provider": "send Deep Research's searches to",
     "reminder_email_to": "email your reminders to",

@@ -5193,3 +5193,46 @@ presses Done. That is how a plain question put to Apollo as a goal already ended
 That the work was the right work. One call that has nothing to do with the goal, followed by "done", still reads
 Done; so do open steps reworded into ticked ones. An admin's judge model (`agents_judge`) reads further, and is off as
 shipped. A refusal and a claimed change are recognized in English only.
+
+---
+
+## D-2026-12-26-04 — A search is held to its subject on this machine, and the conversation is not sent
+
+*Rows `B3080`, `B3081`. The owner, 2026-12-26: "a lot of the time i tell it to look up "server" stuff - I can see it sifting through fucking restaurant shit".*
+
+**Decided:** which meaning of a word was meant is decided after the engines answer, here, by comparing their results with the conversation. The conversation is never part of a request. The one thing that can be taken from it is a word standing next to the query's own ("rack server"), and only for a query of a word or two whose results were about something else. A private address, key or machine name does not leave in a query unless the person typed it in that message.
+
+### Why
+
+Sending the context would find better pages and would hand a conversation to whichever engine answers (`P16-10`). Adding OR terms was tried and made results worse (`query.enhance_query`).
+
+### What was weighed
+
+- **A list of meanings, or of blocked sites.** It fixes the word somebody complained about and no other.
+- **Asking the model to judge each result.** A call for every search on a local model, and a small one keeps the restaurant.
+- **Dropping harder.** At twice the threshold the fixed set gains a point and three real result lists lose half their good pages.
+
+### What stays
+
+Which outside engines are asked is still the operator's choice, and a search with none of them left is refused, not widened.
+
+---
+
+## D-2026-12-26-05 — A fresh install's searches go to Google and DuckDuckGo
+
+*Row `B3080`. The owner, 2026-12-26, asked which engines Pantheon should send searches to: "Google and DuckDuckGo".*
+
+**Decided:** the stock list is `google cse,duckduckgo`. It is a default and nothing more: a list set in Settings → Search or in `SEARXNG_GENERAL_ENGINES` stands as it was set.
+
+### Why
+
+Of `bing,mojeek,presearch`, SearXNG still has Bing. Two engines that do not share a block list mean one can answer while the other refuses. Both were already receiving these searches through the leak `B3080` closed, so nobody new sees them.
+
+### What was weighed
+
+- **DuckDuckGo alone.** Google sees nothing, and a self-hosted SearXNG that DuckDuckGo blocks has no search at all.
+- **Bing alone.** What was left of the old list, and the weakest results.
+
+### What stays
+
+`P16-10`: a search goes to the engines named and to no others, and one they all refuse says so and is not widened.

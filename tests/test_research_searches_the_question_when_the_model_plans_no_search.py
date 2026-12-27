@@ -81,16 +81,21 @@ def test_a_run_whose_model_plans_nothing_searches_once_and_still_says_why_it_sto
     async def _llm(_messages, **_kwargs):
         return ""
 
-    async def _search(queries, _question):
-        searched.append(list(queries))
+    async def _search(query):
+        searched.append(query)
         return []
 
+    async def _never(queries, _question):
+        raise AssertionError(f"a second search for the same thing: {queries}")
+
     r._create_plan, r._classify_category, r._llm = _plan, _category, _llm
-    r._search_and_extract = _search
+    r._search, r._search_and_extract = _search, _never
 
     answer = asyncio.run(r.research(QUESTION))
 
-    assert searched == [["new in Lisbon"]]
+    # `B3080`: the question is searched before the model plans, so a model that
+    # plans nothing has nothing left to add to it.
+    assert searched == ["new in Lisbon"]
     assert r.stopped == "no_queries"
     assert answer == "No information could be gathered for this question."
 

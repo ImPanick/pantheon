@@ -160,6 +160,7 @@ from src.agent_tools import (
 from src import empty_replies   # `B2940`, `B2941`
 from src.tool_parsing import unread_call_in_text   # `B2940`
 from src.active_plan import ActivePlan, bind_active_plan   # `B1415`
+from src.search_subject import bind as bind_search_subject   # `B3081`
 from src.failure_explain import FAILURE_KEY   # `B2340`
 from src.agent_tools.document_tools import bind_turn_document, new_turn_document  # `B1599`
 from src.agent_tools.document_tools import normalize_document_language  # `B2026`
@@ -1749,13 +1750,13 @@ Do NOT use Python/requests for web lookup/search/latest/current requests when `w
     # a docstring. The record belongs here, where the register is defined.
     "web_search": """\
 ```web_search
-<search query>
+<the subject in full, 2 to 8 words, names as the user wrote them>
 ```
 Or with JSON for fresh news:
 ```web_search
 {"query": "<your query>", "time_filter": "day"}
 ```
-Search the web for a SINGLE quick fact/lookup mid-task. For news / "today" / "latest" queries, pass `time_filter` ("day", "week", "month", or "year"). NOT for "research X" / "do research on X" / "look into X" requests — those mean a multi-source DEEP RESEARCH job, which is a different tool; this turn's own tool list says whether it is available. web_search is one quick query.
+Search the web for a SINGLE quick fact/lookup mid-task. For news / "today" / "latest" queries, pass `time_filter` ("day", "week", "month", or "year"). NOT for "research X" / "do research on X" / "look into X" requests — those mean a multi-source DEEP RESEARCH job, which is a different tool; this turn's own tool list says whether it is available.
 If this `web_search` tool section is visible, search is available. Do NOT tell the user web/search tools are unavailable.
 Use this rather than shell, curl, Python or scraping code for web lookup/search/latest/current requests.""",
 
@@ -11073,6 +11074,7 @@ async def stream_agent_loop(
             bind_run_limits(_run_limits)
             bind_tool_call_started_by(workload)  # `B1061`
             bind_active_plan(_plan_holder)       # `B1415`
+            bind_search_subject(messages)        # `B3081`
             bind_turn_document(_doc_holder)      # `B1599`
             bind_run_files(_run_files)           # `B1660`
             bind_friend_context(_friend_ctx)     # `B2590`
@@ -13682,6 +13684,7 @@ async def stream_agent_loop(
                     bind_run_limits(_run_limits)
                     bind_tool_call_started_by(workload)  # `B1061`
                     bind_active_plan(_plan_holder)       # `B1415`
+                    bind_search_subject(messages)        # `B3081`
                     bind_turn_document(_doc_holder)      # `B1599`
                     bind_run_files(_run_files)           # `B1660`
                     bind_friend_context(_friend_ctx)     # `B2590`

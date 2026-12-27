@@ -915,6 +915,17 @@ the next one is cut.
 - **"Hello" in Agent mode no longer carries the browser's tools** (2026-12-27, `B3109`), which was most of
   what a local model read before its first word.
 
+- **Search finds what you asked about, and says so when it can't** (2026-12-26, `B3080`, `B3081`).
+  The bundled SearXNG was seven months old: most of its engines had stopped answering, and one read
+  only the first word of a search. It is current now. Pages about something else are left out before a
+  model reads them, and the conversation settles a word with more than one meaning without being sent. A
+  page whose title does not say is opened before it is left out.
+  Deep Research looks up the names in your question as you wrote them before it plans, and when search
+  is down it stops in the first moments with the engine's own reason. Settings → Search → Engines shows
+  who sees your searches and what each one last said. Only the engines you name are asked; the pin used
+  to let Google, Brave, DuckDuckGo, Startpage and Wikipedia in as well. A stock install asks Google and
+  DuckDuckGo, in place of Bing, Mojeek and Presearch; a list you set yourself is kept.
+
 - **Going to another board as a card closed could leave you on the old one.** The card's
   drawer says it closed a moment after it does, and the page then wrote the old board's
   address over the new one.

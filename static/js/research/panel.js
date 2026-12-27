@@ -211,7 +211,8 @@ function _ensureOrbit() {
  *  "1 research", "0 research" and "0 researches". */
 const _FAIL_NOTE = {
   no_queries: 'The model gave no search queries.',
-  no_results: 'The search engine returned nothing.',
+  no_results: 'The searches ran and found nothing on this.',
+  search_down: 'Web search is not working. Open Settings → Search and press Test.',   // `B3080`
   no_search_provider: 'No search engine is set up — Settings → Search.',
   '': 'Nothing was found.',
 };
@@ -1186,19 +1187,19 @@ function _buildJobCard(job) {
     const failed = srcCount === 0;
     if (failed) card.classList.add('research-job-failed');
     const doneBadge = failed
-      ? `<span class="research-cat-badge research-cat-failed">${_cancelIcon} no results</span>`
+      ? `<span class="research-cat-badge research-cat-failed">${_cancelIcon} ${job.stopped === 'search_down' ? 'search is down' : 'no results'}</span>`
       : (job.category ? `<span class="research-cat-badge">${_esc(job.category)}</span>` : `<span class="research-cat-badge research-cat-standard">standard</span>`);
     // `BRAIN-M-6` (P23-02): the note says why, from the run's own reason
     // (`stopped`); it blamed the question or the search engine whatever had
     // happened — including a model that planned no search at all.
     const failNote = failed
-      ? `<div class="research-job-failnote">${_esc(_FAIL_NOTE[job.stopped] || _FAIL_NOTE[''])}</div>`
+      ? `<div class="research-job-failnote">${_esc(job.stoppedWhy || _FAIL_NOTE[job.stopped] || _FAIL_NOTE[''])}</div>`
       : '';
     const thumbSource = (job.sources || []).find(s => s && (s.image || s.og_image));
     const thumbUrl = job.thumbnail || thumbSource?.image || thumbSource?.og_image || '';
     const thumbnail = thumbUrl
       ? `<img class="research-job-thumb" src="${_esc(thumbUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
-      : '<span class="research-job-thumb research-job-thumb-empty" aria-hidden="true"></span>';
+      : '';   // `B3080`: no picture, no box. An empty frame read as one that failed to load.
     card.innerHTML = `
       <div class="research-job-header">
         <span class="research-job-query">${_esc(job.query)}</span>${doneBadge}
