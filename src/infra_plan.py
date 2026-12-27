@@ -124,17 +124,38 @@ _COMMAND_WORDS = re.compile(
     r"|/etc/(hosts\.(allow|deny)|pf\.conf|sudoers|pantheon|default/ufw|init\.d/net)", re.I)
 
 
+#: Those of them that only ask, as a check after such a step does.
+_ASKS = re.compile(
+    r"^(sudo\s+(-n\s+)?)?(/(usr/)?s?bin/)?("
+    r"resolvectl(\s+(query|status|statistics)\b.*)?|networkctl(\s+(status|list|lldp)\b.*)?"
+    r"|ethtool(\s+(-[aceghiklmnSux]|--show-[\w-]+|--driver|--statistics))?\s+[\w.@:-]+"
+    r"|tc(\s+-\w+)*\s+(qdisc|class|filter|action)(\s+(show|list|ls)\b.*)?|conntrack\s+-[LSCG]\b.*|pfctl(\s+-v+)*\s+-s\s*\w+|ipfw\s+(list|show)\b.*"
+    r"|sysctl(\s+-[Nabenq]+)*(\s+[\w*][\w.*/-]*)+|vtysh(\s+-c\s+show\b(?:(?!\s-c\s).)*)+|birdc\s+show\b.*"
+    r"|swanctl\s+(-[lLS]|--list-[\w-]+|--stats)|ipsec\s+(status|statusall|version)|wpa_cli(\s+-i\s*\S+)?\s+status"
+    r"|service\s+\S+\s+status|journalctl\b(?!.*--(vacuum|rotate|flush|sync|relinquish)).*"
+    r"|(pgrep|pidof|which|wc|lsmod|ps|command\s+-v)\b.*)$", re.I | re.S)
+
+
 class PlanRefused(ValueError):
     """A sentence: what is wrong with the plan, for the model or the person."""
 
 
 def touches_network(command: str) -> bool:
-    return bool(NETWORK_WORDS.search(command) or _COMMAND_WORDS.search(command)) and not _ONLY_LOOKS.match(command)
+    if _ONLY_LOOKS.match(command):
+        return False
+    return bool(NETWORK_WORDS.search(command) or _COMMAND_WORDS.search(command) and not _only_asks(command))
+
+
+def _only_asks(command: str) -> bool:
+    """Whether every part of a command that names such a program only asks it something."""
+    parts = _parts(command)
+    lines = [" ".join(said) for _, said in parts or ()]
+    return parts is not None and all(_ASKS.match(line) or _ONLY_LOOKS.match(line) or not _COMMAND_WORDS.search(line) for line in lines)
 
 
 #: Programs that change nothing, whatever they are given, and those of them that also
 #: always end well.
-_IDLE = frozenset(("true", ":", "echo", "printf", "sleep", "date", "exit", "test", "["))
+_IDLE = frozenset(("true", ":", "echo", "printf", "sleep", "date", "exit", "test", "[", "cd", "pwd", "set", "export", "unset", "umask"))
 _ENDS_WELL = frozenset(("true", ":", "echo", "printf", "sleep", "date"))
 
 
@@ -187,16 +208,21 @@ def never_fails(command: str) -> bool:
 def _proves_nothing(command: str, expect: str) -> bool:
     """Whether a check would pass whatever the steps did: it can't end badly, and what it
     must say is not asked for, or is what it says by itself."""
-    parts = _parts(command) or [("", ["?"])]
-    how, last = parts[-1]
-    itself = changes_nothing(command) and all(said[0] in _IDLE for _, said in parts) or how == ";" and last[0] in ("echo", "printf")
-    return never_fails(command) and (not expect or itself and R.holds(" ".join(w for _, said in parts for w in said[1:]), expect))
+    if not never_fails(command):
+        return False
+    well, anyway = False, []
+    for how, said in _parts(command) or ():
+        if said[0] in ("echo", "printf") and (how in ("", ";") or how == "&&" and well):
+            anyway += said[1:]
+        this = said[0] in _ENDS_WELL
+        well = this and well if how == "&&" else this or well if how == "||" else this
+    return not expect or R.holds(" ".join(anyway), expect)
 
 
 def _several(command: str) -> bool:
     """Whether a command is more than one, so it can end badly with some of it done."""
     parts = _parts(command)
-    return bool(re.search(r"[;&|]", command)) if parts is None else sum(not changes_nothing(" ".join(said)) for _, said in parts) > 1
+    return bool(re.search(r"[;&|]", re.sub(r"'[^']*'|\"[^\"]*\"", "", command))) if parts is None else sum(not changes_nothing(" ".join(said)) for _, said in parts) > 1
 
 
 def _puts_nothing_back(undo: Dict[str, Any]) -> bool:

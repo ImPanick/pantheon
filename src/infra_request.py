@@ -92,11 +92,15 @@ def unseen(text: str) -> bool:
 _SHAPES = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 
 
+_NO_SPACES = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+
+
 def holds(text: str, expect: str) -> bool:
     """Whether an answer says what a check expects: “active” is not said by “inactive”,
     nor “healthy” by “unhealthy”."""
     want = " ".join(expect.casefold().split())
-    begins = r"(?<![^\W\d_])" if want[:1].isalpha() else ""
+    # Only where words are written apart: in Chinese or Thai a letter before it is no part of it.
+    begins = r"(?<![^\W\d_])" if want[:1].isalpha() and not _NO_SPACES.match(want) else ""
     return bool(want) and re.search(begins + re.escape(want), " ".join(text.casefold().split())) is not None
 
 
