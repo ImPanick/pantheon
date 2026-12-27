@@ -264,7 +264,25 @@ def _card(store, *, owner="alice", session="session-1", held=False):
     )
 
 
-def test_a_new_card_is_pushed_to_its_owners_devices(monkeypatch):
+@pytest.fixture
+def approval_chat(monkeypatch):
+    """Known unlabeled provenance for the detailed approval, using the real reader."""
+    import core.database as cdb
+    from tests.helpers.sqlite_db import make_temp_sqlite
+    factory, engine, handle = make_temp_sqlite(cdb.Base.metadata)
+    monkeypatch.setattr(cdb, "SessionLocal", factory)
+    with factory() as db:
+        db.add(cdb.Session(id="session-1", owner="alice", name="Fixture",
+                           endpoint_url="http://127.0.0.1:9/v1", model="fixture"))
+        db.commit()
+    try:
+        yield
+    finally:
+        engine.dispose()
+        handle.close()
+
+
+def test_a_new_card_is_pushed_to_its_owners_devices(monkeypatch, approval_chat):
     from src import paced_http
     sent = _Sent()
     monkeypatch.setattr(paced_http, "post", sent)

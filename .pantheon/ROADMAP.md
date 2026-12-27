@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2139 | 78 | 0 | **1893** |
-| **Total** | | **2634** | **95** | **3** | **2368** |
+| Backlog | Bugs and hardening found in flight | 2140 | 78 | 0 | **1893** |
+| **Total** | | **2635** | **95** | **3** | **2368** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### CI privacy fixture reconciliation — in progress (2026-12-27)
+
+**2635 tracked, 2368 done.** `B3308`: explicit provenance fixtures and the retained manual-job contract pass 176 checks on current dev and 214 on PR #352; full exact-head CI and review remain pending.
 
 ### Workstation, Code and shared editing (2026-12-27)
 
@@ -25425,3 +25429,4 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B3220** **Workstation and Code compete with chat for space.** Dock Code to the right of navigation and conversation. Verify: open from Workstation and a project link, switch surfaces, resize and recover the editor and terminal. - owner 2026-12-27, agent:codex-workstation
 - [x] **B3221** **Live labels obscure code and remote selections are hard to follow.** Keep names off source text, show team activity and revision state. Verify: type and undo from independent clients, check viewers, reduced motion and narrow layouts. - owner 2026-12-27, agent:codex-workstation
 - [x] **B3222** **A stale agent write can run into a teammate’s edit on the same line.** Hold overlaps for review. Verify: interleave a person and agent, change the target during review, check permissions and preserve other edits. - owner 2026-12-27, agent:codex-workstation
+- [·] **B3308** **Privacy integration fixtures need real chat provenance and the retained manual jobs in their inventory.** Nine failures reproduced on PR #352 at 81aae6a5 with all 41 core pins matched. Seed known unlabeled chats for detailed notifications and read-aloud, keep Nobody cache controls on an explicit permitted destination, retain restricted/unknown coverage, and recount the ship-line prose. `Verify:` all nine reproduced before repair; 176 checks pass on dev and 214 on PR #352 with their separate exact core pins. Allowed and restricted privacy cases pass; original assertions and application controls remain. Tracker/CI contract pass; full exact-head CI and review remain pending. The separate unpublished 64eff25ca candidate remains outstanding. — owner 2026-12-27, agent:`codex`

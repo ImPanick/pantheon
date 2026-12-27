@@ -506,6 +506,10 @@ forward, which is the failure `B44` is named after.
 
 ---
 
+Re-measured 2026-12-27 for `B3308`: **78 filed, 80 closed**, open **269 → 267** over the last ten distinct waves.
+
+**Direction as of 2026-12-27: the open count is falling.**
+
 ## 2. What "blocking" means here
 
 A row **blocks** if it stops this repository being made public and used by a
@@ -1036,6 +1040,7 @@ weakest one in this document: it means nobody adjudicated them individually.
 | `B2412` | tracked | security | the rule read *security* in a labeled chat's sealed tags: new work in the same phase as `B2413`; before it no chat carried a label, so no tag a stranger relies on was plaintext by mistake |
 | `B2413` | tracked | security | the rule read *security* in a new label's isolation: a labeled chat kept out of search, the vector index, memory, skills, webhooks and the cross-chat tools. Before this phase no chat carried a label, so nothing a stranger already relies on was open; it is new work, claimed until the owner has tested it |
 | `B2452` | tracked | security | the rule read *security* in where `data/auth.json` and `data/sessions.json` keep second-factor secrets and session tokens. Reading either file takes access to the data folder, which already holds `data/.app_key` and the database, so nothing a stranger relies on opens that was closed before; it is hardening the compliance map (`COMPLIANCE.md` G7) asks for, filed 2026-12-09 and not built until the owner picks it |
+| `B3308` | tracked | process | Explicit chat provenance and retained manual-job contracts passed 176 checks on dev and 214 on PR #352; original application privacy controls and assertions remain. Full CI and review are pending. |
 
 ---
 

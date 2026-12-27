@@ -61,6 +61,7 @@ class _World:
         from routes.auth_routes import SESSION_COOKIE
         client = TestClient(self.app)
         client.cookies.set(SESSION_COOKIE, self.auth.tokens[name])
+        client.speech_session_id = f"voice-{name}"
         return client
 
     def chatterbox(self, up: bool):
@@ -119,8 +120,22 @@ def world(auth, datadir, monkeypatch, tmp_path):
     monkeypatch.setenv("PANTHEON_CHATTERBOX_URL", URL)
     monkeypatch.setattr(T, "ChatterboxClient", lambda: side.client(clock))
 
+    # Read-aloud carries its actual originating chat, rather than asking the
+    # no-provenance path to trust an unclassified speech destination.
+    import core.database as cdb
+    import core.auth
+    from tests.helpers.sqlite_db import make_temp_sqlite
+    factory, engine, handle = make_temp_sqlite(cdb.Base.metadata)
+    monkeypatch.setattr(cdb, "SessionLocal", factory)
+    monkeypatch.setattr(core.auth, "_SHARED_AUTH_MANAGER", auth)
+    with factory() as db:
+        db.add_all([cdb.Session(id=f"voice-{name}", owner=name, name="Fixture",
+                               endpoint_url="http://127.0.0.1:9/v1", model="fixture")
+                    for name in auth.tokens])
+        db.commit()
     service = T.TTSService(cache_dir=str(tmp_path / "tts-cache"))
     app = FastAPI()
+    app.state.auth_manager = auth
 
     @app.middleware("http")
     async def _authenticate(request, call_next):
@@ -129,11 +144,16 @@ def world(auth, datadir, monkeypatch, tmp_path):
 
     app.include_router(setup_tts_routes(service))
     app.include_router(prefs.setup_prefs_routes())
-    return _World(app, auth, side, clock, sessions, phonemes, piper, model, seed)
+    try:
+        yield _World(app, auth, side, clock, sessions, phonemes, piper, model, seed)
+    finally:
+        engine.dispose()
+        handle.close()
 
 
 def _say(client, text, **body):
-    return client.post("/api/tts/synthesize", json={"text": text, "format": "audio", **body})
+    return client.post("/api/tts/synthesize", json={"text": text, "format": "audio",
+                                                "session_id": client.speech_session_id, **body})
 
 
 def _keep(client, voice):
