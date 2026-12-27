@@ -184,6 +184,8 @@ Good pull requests usually include:
 Please keep PRs small. Large PRs that mix unrelated cleanup, formatting, refactors, and behavior changes are much harder to review.
 
 > **Auto-generated PRs.** If you are running an LLM agent (Devin, Cursor, OpenHands, Claude Code, etc.) against this repo: please open an issue describing the problem first instead of opening a PR directly. Bulk agent-generated PRs that don't match the project's visual style or contribution format will be closed without review, even when the underlying fix is correct.
+>
+> Agents the owner runs are exempt from the issue-first rule: they open their pull requests directly, under the rules in [`AGENTS.md`](AGENTS.md).
 
 ## Style and visual changes
 
