@@ -2401,9 +2401,6 @@ def setup_gallery_routes() -> APIRouter:
             if not chat_url:
                 return {"error": "No vision-capable endpoint configured"}
 
-            # Call vision model — format differs between Anthropic and OpenAI
-            from src.llm_core import _detect_provider, _restricts_temperature, _uses_max_completion_tokens
-            provider = _detect_provider(chat_url)
             tag_prompt = (
                 "Analyze this photo. Return ONLY a comma-separated list of tags. "
                 "Include: objects, people (describe by appearance — age range, gender), "
@@ -2412,54 +2409,22 @@ def setup_gallery_routes() -> APIRouter:
                 "Be specific but concise. 10-25 tags. No explanation, just tags."
             )
 
-            if provider == "anthropic":
-                payload = {
-                    "model": model_name,
-                    "max_tokens": 200,
-                    "messages": [{
-                        "role": "user",
-                        "content": [
-                            {"type": "image", "source": {
-                                "type": "base64", "media_type": mime, "data": b64,
-                            }},
-                            {"type": "text", "text": tag_prompt},
-                        ],
-                    }],
-                }
-            else:
-                _tok_key = "max_completion_tokens" if _uses_max_completion_tokens(model_name) else "max_tokens"
-                payload = {
-                    "model": model_name,
-                    "messages": [{
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": tag_prompt},
-                            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                        ],
-                    }],
-                    _tok_key: 200,
-                    "temperature": 0.3,
-                }
-                # Reasoning models (o1/o3/o4/gpt-5) reject an explicit temperature.
-                if _restricts_temperature(model_name):
-                    payload.pop("temperature", None)
-
-            h = {"Content-Type": "application/json"}
-            if headers:
-                h.update(headers)
-
-            async with httpx.AsyncClient(timeout=60,
-                                         mounts=paced_http.direct_mounts(chat_url)) as client:
-                resp = await client.post(chat_url, json=payload, headers=h)
-                if resp.status_code != 200:
-                    logger.error("ai_tag vision model: status %s: %s", resp.status_code, resp.text[:500])
-                    return {"error": "Vision model request failed"}
-                data = resp.json()
-                # Anthropic returns content[0].text, OpenAI returns choices[0].message.content
-                if provider == "anthropic":
-                    content = (data.get("content") or [{}])[0].get("text", "")
-                else:
-                    content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+            # `B2941`: the one door every other model call goes through. This built
+            # its own request, one shape per provider, and missed what that door
+            # knows: which fields a model takes, that a model may reason first
+            # (its answer is then not the first block), and OpenAI's other API.
+            from src.llm_core import llm_call_async
+            try:
+                content = await llm_call_async(
+                    chat_url, model_name,
+                    [{"role": "user", "content": [
+                        {"type": "text", "text": tag_prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                    ]}],
+                    temperature=0.3, max_tokens=200, headers=headers, timeout=60)
+            except HTTPException as exc:
+                logger.error("ai_tag vision model: status %s: %s", exc.status_code, str(exc.detail)[:500])
+                return {"error": "Vision model request failed"}
 
             # Clean up tags
             tags = [t.strip().lower() for t in content.split(",") if t.strip()]

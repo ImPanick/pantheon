@@ -251,7 +251,9 @@ export function acpView({ api, project, status, filesChanged, drawCard, onState 
       if (ready && ready.name) _name = ready.name;
       // `B2441`: the files it wrote, so the tree, Watch and the pending list follow them.
       const wrote = events.filter((e) => e.type === 'wrote' && e.path).map((e) => e.path);
-      if (events.some((e) => e.type === 'wrote')) filesChanged(wrote.length ? wrote : null);
+      // `changed` (`B2943`): it changed files with its own tools that were on the list already.
+      const more = events.some((e) => e.type === 'changed');
+      if (more || events.some((e) => e.type === 'wrote')) filesChanged(!more && wrote.length ? wrote : null);
       if (events.length) paint();
       if (_state === 'ended') { _sid = ''; _said(''); return; }
     }

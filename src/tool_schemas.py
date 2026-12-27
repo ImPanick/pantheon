@@ -3027,21 +3027,50 @@ def dispatch_name_for(name: str) -> Optional[str]:
     return None
 
 
-def function_call_to_tool_block(name: str, arguments: str) -> Optional[ToolBlock]:
-    """Convert a native function call into a ToolBlock for the existing execution pipeline."""
+def _arguments_end_early(raw: str) -> bool:
+    """Whether this JSON stops before its own end: inside a string, or with a
+    brace or bracket still open. A reply that hit its length limit, or a stream
+    that dropped, leaves a call like that."""
+    in_string = escaped = False
+    depth = 0
+    for ch in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "{[":
+            depth += 1
+        elif ch in "}]":
+            depth -= 1
+    return in_string or depth > 0
+
+
+def _read_call_arguments(name: str, arguments) -> tuple:
+    """`(args, "")` for a call that can be read, `(None, why)` for one that can't.
+
+    `B2940`. The one reading of a native call's arguments. The converter below
+    refuses on it and `unread_call_reason` says why, so what the model is told
+    can never differ from what was refused (`Law 7`)."""
     tool_type = _TOOL_NAME_MAP.get(name, name)
     try:
         if not arguments or (isinstance(arguments, str) and not arguments.strip()):
             args = {}
         else:
             args = json.loads(arguments) if isinstance(arguments, str) else arguments
-    except (json.JSONDecodeError, TypeError):
+    except (ValueError, TypeError, RecursionError) as exc:
         args = _repair_document_function_args(tool_type, arguments)
-        if args is not None:
-            logger.warning(f"Repaired malformed document function call arguments for {name}")
-        else:
+        if args is None:
             logger.error(f"Failed to parse function call arguments for {name}: {arguments}")
-            return None
+            if isinstance(arguments, str) and _arguments_end_early(arguments):
+                return None, "its arguments were cut off before the end"
+            detail = f" ({exc.msg}, at character {exc.pos + 1})" if isinstance(exc, json.JSONDecodeError) else ""
+            return None, f"its arguments are not valid JSON{detail}"
+        logger.warning(f"Repaired malformed document function call arguments for {name}")
 
     # Some models emit valid JSON that isn't an object (e.g. a bare array
     # ["ls -la"], string, or number) as function arguments. Most local tools keep
@@ -3052,13 +3081,40 @@ def function_call_to_tool_block(name: str, arguments: str) -> Optional[ToolBlock
     if not isinstance(args, dict):
         if tool_type.startswith("mcp__email__") or name in BUILTIN_EMAIL_TOOLS:
             logger.warning(f"Non-object email function call arguments for {name}: {args!r}; rejecting")
-            return None
+            return None, "its arguments are not a JSON object"
         logger.warning(f"Non-object function call arguments for {name}: {args!r}; treating as empty")
         args = {}
 
     required_args = _REQUIRED_NATIVE_TOOL_ARGS.get(tool_type)
     if required_args and not any(str(args.get(key) or "").strip() for key in required_args):
         logger.warning(f"Rejecting empty required arguments for function call {name}: {args!r}")
+        return None, f"it came without `{required_args[0]}`"
+    return args, ""
+
+
+def unread_call_reason(name: str, arguments) -> str:
+    """`B2940`. Why a call to a tool that exists could not be read, in words for
+    the model and the person; `""` when it can be, or when no such tool exists
+    (`dispatch_name_for` answers for those)."""
+    if dispatch_name_for(name) is None:
+        return ""
+    return _read_call_arguments(name, arguments)[1]
+
+
+def required_argument_names(name: str) -> list:
+    """The arguments a built-in tool's schema requires, in its order."""
+    for schema in FUNCTION_TOOL_SCHEMAS:
+        fn = schema.get("function") or {}
+        if fn.get("name") == name:
+            return list((fn.get("parameters") or {}).get("required") or [])
+    return []
+
+
+def function_call_to_tool_block(name: str, arguments: str) -> Optional[ToolBlock]:
+    """Convert a native function call into a ToolBlock for the existing execution pipeline."""
+    tool_type = _TOOL_NAME_MAP.get(name, name)
+    args, _why = _read_call_arguments(name, arguments)
+    if args is None:
         return None
 
     # `B1354` (agent:`fx11-reach`, `Law 7`). The three checks that were here

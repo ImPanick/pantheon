@@ -948,7 +948,7 @@ async function initReasoningCachePanel() {
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       say(modeSel.value === 'off' ? 'The reasoning cache is off for you.'
-        : modeSel.value === 'auto' ? 'The cache picks what to keep by itself, and runs whenever its models are all local.'
+        : modeSel.value === 'auto' ? 'The cache learns and checks by itself while its models are all local; the model still answers every turn.'
         : modeSel.value === 'shadow' ? 'Entries are built and checked; the model still answers every turn.'
         : 'An entry that has agreed with the model enough times answers in its place.');
       _rcRenderEntries();

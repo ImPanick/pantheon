@@ -18,7 +18,8 @@ most `MAX_ATTEMPTS` times:
 
   * the code passes the sandbox's allowlist;
   * the target model, reading the original request, pulls out the same
-    parameter values the builder named (an extraction round trip);
+    parameter values the builder named (an extraction round trip), and agrees
+    that `applies_when` covers it;
   * run on them, the code's reply is judged the same answer as the model's,
     by the builder and the judge both;
   * the target model pulls each made-up request's values out correctly.
@@ -37,7 +38,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from src.reasoning_cache import roles, store
 from src.reasoning_cache.invoke import (READ_EFFECT_NAMES, Miss, answer as run_answer,
-                                        extract_params, first_json_object)
+                                        check_applies, extract_params, first_json_object)
 from src.reasoning_cache.sandbox import FINAL_REPLY_KEY, CodeRefused, EntryFailed, check_code
 
 logger = logging.getLogger(__name__)
@@ -164,7 +165,8 @@ async def _say(owner: Optional[str], convo: List[Dict[str, str]], ask: str,
 
 
 async def _check(owner: Optional[str], t: Transcript, parameters: List[Dict[str, str]],
-                 code: str, variants: Sequence[Any]) -> Optional[str]:
+                 code: str, variants: Sequence[Any],
+                 applies_when: str = "") -> Optional[str]:
     """Why this implementation fails, or None when it passes every check."""
     try:
         check_code(code, "solve")
@@ -180,10 +182,19 @@ async def _check(owner: Optional[str], t: Transcript, parameters: List[Dict[str,
         return (f"From the original request the small model read {json.dumps(got)}, "
                 f"not {json.dumps(expected)}. Name and describe the parameters so the "
                 "values are unambiguous.")
+    # No `request` here: the condition itself must cover the request it came
+    # from, not the fact that the words are the same (`B2942`).
     entry = {"code": code, "root": "solve", "parameters": parameters,
-             "tools": [s.tool for s in t.tools]}
+             "applies_when": applies_when, "tools": [s.tool for s in t.tools]}
     try:
-        result = await run_answer(entry, t.request, owner, workload="background")
+        await check_applies(entry, t.request, got, owner, workload="background")
+    except Miss:
+        return ("The small model, asked whether applies_when covers the original "
+                f"request, said no. It was: {applies_when!r}. Write one sentence that "
+                "plainly covers it and every request that differs only in the parameters.")
+    try:
+        result = await run_answer(dict(entry, request=t.request), t.request, owner,
+                                  workload="background")
     except (Miss, EntryFailed, CodeRefused) as exc:
         return f"Running the code on the original request failed: {exc}."
     if not await judges_agree(owner, t.request, t.answer, result.reply):
@@ -237,7 +248,8 @@ async def _build(owner: str, scope: str, t: Transcript) -> Optional[str]:
     for _attempt in range(MAX_ATTEMPTS):
         spec = first_json_object(await _say(owner, convo, ask, max_tokens=4000)) or {}
         code = str(spec.get("code") or "")
-        why = await _check(owner, t, parameters, code, spec.get("variants") or [])
+        why = await _check(owner, t, parameters, code, spec.get("variants") or [],
+                           str(spec.get("applies_when") or "")[:2000])
         if why is None:
             from core.database import SessionLocal
 

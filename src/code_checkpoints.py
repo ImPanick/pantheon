@@ -116,12 +116,22 @@ async def _ensure(client, account: str, home: str, project: str) -> str:
 
 async def checkpoint(client, account: str, home: str, project: str, *, when: str,
                      session: str = "", message: Any = "", tool: str = "",
-                     force: bool = False, agent: Any = "") -> Optional[Dict]:
+                     force: bool = False, agent: Any = "", noted: bool = False,
+                     only: Optional[List[str]] = None) -> Optional[Dict]:
     """Record the project now. Returns the checkpoint, or None when nothing
     changed since the last one (no commit is made then) — unless `force`, for
     a mark that has to be in the history even when the files are the same (a
-    message's start, a revert)."""
+    message's start, a revert).
+
+    `B2943`: a mark takes in whatever is there, so what an outside agent at work
+    in the project has written so far is noted as its own first, whoever makes
+    the mark. Not for a tool's `after`, whose changes were noted just before it,
+    nor where the caller has done it (`noted`). `only` records just those files
+    (paths in the project), for a save by the person while an agent works."""
     from src.agent_tools.git_tools import outside_only
+    if not noted and when != "after":
+        from src import code_acp
+        await code_acp.settle(account, project)
     gdir = await _ensure(client, account, home, project)
     g = _git(gdir, project)
     body = (f"{_clean(when, 20)}: {_clean(tool, 60) or 'checkpoint'}\n\n"
@@ -130,8 +140,12 @@ async def checkpoint(client, account: str, home: str, project: str, *, when: str
             f"Pantheon-Tool: {_clean(tool, 60)}\n"
             f"Pantheon-When: {_clean(when, 20)}\n"
             + (f"Pantheon-Agent: {_clean(agent, 120)}\n" if _clean(agent, 120) else ""))
-    script = outside_only(g, project) + (
-        f"{g} add -A . >/dev/null 2>&1 || {g} add -A --ignore-errors . >/dev/null 2>&1 || true; "
+    if only is None:
+        stage = f"{g} add -A . >/dev/null 2>&1 || {g} add -A --ignore-errors . >/dev/null 2>&1 || true; "
+    else:
+        stage = "".join(f"{g} --literal-pathspecs add -A -- {shlex.quote(p)} >/dev/null 2>&1 || true; "
+                        for p in only)
+    script = outside_only(g, project) + stage + (
         f"if {'false' if force else 'true'} && {g} rev-parse -q --verify HEAD >/dev/null "
         f"&& {g} diff --cached --quiet HEAD; "
         f"then echo SAME; else {g} commit -q --no-verify --allow-empty -F - && {g} rev-parse HEAD; fi"

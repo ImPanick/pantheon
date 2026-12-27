@@ -27,6 +27,7 @@ import re
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from src import empty_replies
 from src.apollo import budget as B
 from src.apollo import tasks as T
 from src.apollo.errors import ApolloRefused
@@ -291,8 +292,7 @@ def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
 # placeholder. Each reached `report_landed` as the lead's report, so a goal on
 # a model that was unloaded, or an endpoint that was down, read **Done** with
 # that sentence as its outcome.
-EMPTY_ANSWERS = ("The model returned an empty response. Please try again or switch to a "
-                 "different model.", "(no output)")
+EMPTY_ANSWERS = (empty_replies.EMPTY, "(no output)")
 _STREAM_ERROR = re.compile(r"\*\[Stream error: (.*?)\]\*", re.S)
 
 
@@ -307,6 +307,7 @@ def model_gave_nothing(answer: Any, model: Any = None) -> Optional[str]:
     rest = _STREAM_ERROR.sub("", text)
     for notice in EMPTY_ANSWERS:
         rest = rest.replace(notice, "")
+    rest, why = empty_replies.without_notices(rest)
     who = model_words(model)
     # The cause follows only for a caller that knows the run (`model` given,
     # even empty); a bare check answers the plain sentence.
@@ -318,7 +319,7 @@ def model_gave_nothing(answer: Any, model: Any = None) -> Optional[str]:
     if errors:
         err = _first_line(errors[-1], 140).rstrip(".")
         return f"{who} stopped with an error: {err}. {cause(err)}".strip()
-    return f"{who} answered nothing. {cause('')}".strip()
+    return f"{who} {why or 'answered nothing'}. {cause('')}".strip()
 
 
 def model_words(model: Any) -> str:
