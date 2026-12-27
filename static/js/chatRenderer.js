@@ -4163,10 +4163,11 @@ export function renderAskUserCard(payload, options) {
     scope.className = 'ask-user-scope-note';
     scope.textContent = 'Runs exactly these commands, once. The next fix asks again.';
     card.appendChild(scope);
-  } else if (isToolApproval) {
+  } else if (isToolApproval && aq.asks_for !== 'switch') {      // that one says how long under its question (`B3044`)
     const scope = document.createElement('div');
     scope.className = 'ask-user-scope-note';
-    scope.textContent = 'This task stops at the end of this request; this chat stops asking here again.';
+    scope.textContent = (aq.summary && aq.summary.kind === 'infra_plan') ? 'Runs this plan, once. The next one asks again.'
+      : 'This task stops at the end of this request; this chat stops asking here again.';
     card.appendChild(scope);
   }
 

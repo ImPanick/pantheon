@@ -632,6 +632,7 @@ finish(async () => {
     width.push(await page.evaluate(() => { const b = document.querySelector('#ask-shot .access-ask'); return b.scrollWidth <= b.clientWidth + 1; }));
     await shot(name);
   }
+  out.once = await page.locator('#ask-shot .ask-user-scope-note').textContent();
   out.fits = width;
   await page.click('#ask-shot button[data-decision="approve_once"]');
   await page.waitForFunction(() => window.__said.length);
@@ -656,6 +657,7 @@ def test_a_plan_asks_for_the_access_it_lacks_where_it_is_answered(world, tmp_pat
     linked = {"machines": {"Quarry machine": {"item": "v1"}}}
     assert out["back"] == [2, "back:p1", linked] and out["fits"] == [True, True]
     assert out["chat"] == [["approve_once"], "p1", linked]
+    assert out["once"] == "Runs this plan, once. The next one asks again."
 
 
 def test_a_switch_is_given_its_command_line_in_three_presses(world, tmp_path):  # noqa: F811
