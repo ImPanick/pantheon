@@ -788,6 +788,7 @@ def _restarted(once, monkeypatch, card, content, when, *, meanwhile=lambda: None
         monkeypatch.setattr(J, name, value)
     monkeypatch.setattr(J, "owner_of", lambda account: "ada")
     monkeypatch.setattr(P, "owner_of", lambda row: "ada")
+    monkeypatch.setattr(J, "_leaves", False)        # `J.leave()` is for good, and other tests come after this one
     yes = _yes(card)
 
     async def go():
@@ -797,7 +798,7 @@ def _restarted(once, monkeypatch, card, content, when, *, meanwhile=lambda: None
         J.leave()
         run.cancel()
         await asyncio.gather(run, return_exceptions=True)
-        monkeypatch.setattr(J, "_leaves", False)
+        J._leaves = False
         monkeypatch.setattr(P, "_BEGAN", P._now())
         P._running.clear()
         Q._given.clear()
