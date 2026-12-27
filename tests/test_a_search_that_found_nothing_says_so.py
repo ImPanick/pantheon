@@ -136,8 +136,9 @@ def test_the_result_block_says_the_results_do_not_match(offline):  # noqa: F811
 
     out = core.comprehensive_web_search(OWNER_QUERY, max_pages=5)
 
-    assert "Relevance: weak" in out or "Relevance: none" in out, out[:800]
-    assert "do not match" in out, "the block does not say the results miss the query"
+    # `B3081`: the five are left out, by name, and the block says why.
+    assert out.startswith("No search result was about this."), out[:800]
+    assert "about something else: Old (film) - Wikipedia" in out, out[:800]
     # The measurement, not an adjective.
     assert "1 of 9" in out, out[:800]
     # And the words that are missing, so the model can say what it could not find.
@@ -183,8 +184,8 @@ def test_the_instructions_tell_the_model_what_to_do_with_a_bad_match(offline):  
 
     out = core.comprehensive_web_search(OWNER_QUERY, max_pages=5)
 
-    tail = out[out.index("IMPORTANT INSTRUCTIONS"):]
-    assert "do not answer from general knowledge" in tail.lower(), tail
+    assert "do not answer from general knowledge" in out.lower(), out
+    assert "Search once more with words that name the subject in full" in out
 
 
 def test_a_search_with_no_results_at_all_still_reports_honestly(offline):  # noqa: F811

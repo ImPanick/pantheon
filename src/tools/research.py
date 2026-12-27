@@ -8,6 +8,7 @@ tools.
 ``_internal_headers`` and ``_INTERNAL_BASE`` still live in
 tool_implementations.py and are pulled back function-locally where needed.
 """
+import asyncio
 import re
 from typing import Any, Dict, Optional
 
@@ -132,6 +133,12 @@ async def do_trigger_research(content: str, owner: Optional[str] = None) -> Dict
     topic = args.get("topic", "") or args.get("query", "")
     if not topic:
         return {"error": "topic (or query) is required", "exit_code": 1}
+    # `B3081`. The question a model writes is searched as it stands.
+    from src import search_subject
+    topic = await asyncio.to_thread(search_subject.for_outside, str(topic), owner)
+    if not topic:
+        return {"error": "The topic was only a private address or name. Name the subject to research.",
+                "exit_code": 1}
     payload: Dict[str, Any] = {"query": topic}
     # Optional knobs the research panel supports.
     if args.get("max_rounds") is not None:

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # src/chat_processor.py
+import asyncio
 import copy
 import logging
 
@@ -144,15 +145,44 @@ _content_tokens = memory_retrieval.content_tokens
 
 
 
-def search_query_messages(message: str) -> List[Dict[str, str]]:
+def search_query_messages(message: str, conversation: str = "") -> List[Dict[str, str]]:
     """The request that asks the model for a web search query (`B2138`: one
-    text for the sync and async paths)."""
-    return [
+    text for the sync and async paths).
+
+    ``conversation`` (`B3081`): what was said before. The message alone was
+    asked about, so "look up server cooling" was searched as those words and
+    the engine chose the subject."""
+    out = [
         {"role": "system", "content": (
-            "Extract a concise search query from the user's message. "
+            "Write one web search query for the user's newest message. "
+            "Name the subject in full, 2 to 8 words, so it means the same to someone who has not read "
+            "the conversation: a word with more than one meaning needs the word that settles it. "
+            "Write a product or model name exactly as the user did, and add no maker or model they did not name. "
+            "Leave out addresses, hostnames and anything else private. "
             "Reply ONLY with the query.")},
-        {"role": "user", "content": message},
     ]
+    if conversation.strip():
+        out.append({"role": "user", "content": (
+            "Earlier in the conversation, only to tell what the newest message is about:\n"
+            + conversation.strip()[-2000:])})
+    out.append({"role": "user", "content": message})
+    return out
+
+
+def _said_before(message: str, session: Any) -> str:
+    """The conversation up to this message, for the search it asks for."""
+    from src import search_subject
+    history = list(getattr(session, "history", None) or [])
+    if history and search_subject.read(history[-1:])[0].strip() == (message or "").strip():
+        history = history[:-1]
+    return search_subject.read(history)[1]
+
+
+def _query_for_outside(query: str, message: str, session: Any) -> str:
+    """`B3081`: without a private address, a key or a machine's name from the
+    person's map, unless this message holds it."""
+    from services.search.relevance import keep_private, private_names
+    return keep_private(query, typed=message, names=private_names(getattr(session, "owner", None)))
 
 
 def settle_search_query(message: str, generated: Optional[str]) -> str:
@@ -189,14 +219,17 @@ async def generate_search_query(message: str, session: Any) -> str:
     from src.llm_core import llm_call_async
     try:
         generated = await llm_call_async(
-            session.endpoint_url, session.model, search_query_messages(message),
+            session.endpoint_url, session.model,
+            search_query_messages(message, _said_before(message, session)),
             headers=session.headers, temperature=0.1, max_tokens=50, timeout=15,
             max_retries=1, workload="foreground", thinking=False,
         )
     except Exception as e:
         logger.warning(f"Failed to generate search query via LLM, using fallback: {e}")
         generated = None
-    return settle_search_query(message, generated if isinstance(generated, str) or generated is None else "")
+    query = settle_search_query(message, generated if isinstance(generated, str) or generated is None else "")
+    # Off the event loop: the names come from the database.
+    return await asyncio.to_thread(_query_for_outside, query, message, session)
 
 class ChatProcessor:
     def __init__(self, memory_manager, personal_docs_manager, memory_vector=None, skills_manager=None):
@@ -581,7 +614,7 @@ class ChatProcessor:
                         generated_query = llm_call(
                             t_url,
                             t_model,
-                            search_query_messages(message),
+                            search_query_messages(message, _said_before(message, session)),
                             headers=t_headers,
                             temperature=0.1,
                             max_tokens=50,
@@ -594,14 +627,18 @@ class ChatProcessor:
                         # LLM failed (exception/error) -> fall back to original user query
                         logger.warning(f"Failed to generate search query via LLM, using fallback: {e}")
                         generated_query = None
-                    search_query = settle_search_query(message, generated_query)
+                    search_query = _query_for_outside(
+                        settle_search_query(message, generated_query), message, session)
 
                 if search_query:
                     # Execute web search using the final selected query
                     _web_report: dict = {}
+                    from src import search_subject
+                    _about = ({"context": f"{_said_before(message, session)}\n{message}"}   # `B3081`
+                              if search_subject.takes(comprehensive_web_search, "context") else {})
                     web_context, web_sources = comprehensive_web_search(
                         search_query, time_filter=time_filter, return_sources=True,
-                        report=_web_report,
+                        report=_web_report, **_about,
                     )
                     self._last_web_sync = _web_report.get("sync")   # `B492`
                     preface.append(untrusted_context_message("web search results", web_context))

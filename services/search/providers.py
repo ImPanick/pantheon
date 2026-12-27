@@ -12,7 +12,8 @@ from bs4 import BeautifulSoup
 
 from src import paced_http
 from src.constants import SEARXNG_INSTANCE, REQUEST_TIMEOUT, WEB_FETCH_USER_AGENT
-from .analytics import RateLimitError, error_logger
+from . import engines as search_engines
+from .analytics import RateLimitError, SearchDownError, error_logger
 from .query import NEWS_TERMS, is_news_query
 
 logger = logging.getLogger(__name__)
@@ -170,11 +171,28 @@ def _safesearch_for(provider: str) -> Optional[str]:
 # every consumer reads.
 _NEWS_HINTS = NEWS_TERMS
 
-# Default general engines (google/duckduckgo/brave/startpage/wikipedia) are
-# routinely rate-limited / CAPTCHA-blocked on this instance and return nothing.
-# Pin engines that actually respond so non-news queries get results without any
-# third-party API fallback. Override via SEARXNG_GENERAL_ENGINES.
+# The engines a general search names when neither Settings nor the environment
+# does (`services/search/engines.py`). Naming them is a choice about who sees
+# the query, so a search with none that this SearXNG has is refused in words
+# rather than sent to all of its engines.
 _GENERAL_ENGINES = os.environ.get("SEARXNG_GENERAL_ENGINES", "bing,mojeek,presearch")
+
+
+def _general_engines() -> List[str]:
+    """The engines a general search goes to: Settings, the environment, stock."""
+    return search_engines.chosen(_get_search_settings(), _GENERAL_ENGINES)
+
+
+def searxng_engines() -> dict:
+    """What Settings → Search shows of the engines: the choice, the layer that
+    made it, and each engine's last answer (`B3080`)."""
+    settings = _get_search_settings()
+    names = _general_engines()
+    stored = str(settings.get(search_engines.SETTING) or "").strip()
+    instance = _get_search_instance()
+    return {"chosen": names, "set_here": bool(stored),
+            "reachable": search_engines.roster(instance) is not None,
+            "engines": search_engines.listing(instance, names)}
 
 
 def _widen_engines_allowed() -> bool:
@@ -234,7 +252,11 @@ def _searxng_params(query: str, time_filter: Optional[str] = None,
         "language": "en",
         "safesearch": _safesearch_for("searxng"),
     }
-    is_news = time_filter is not None or is_news_query(query)
+    # `B3080`: a year is not news. Deep Research asks for the last year when an
+    # answer depends on current prices or releases, and that sent every one of
+    # its searches to the news engines: none of them knows a part number, and
+    # none of them is an engine the operator named.
+    is_news = time_filter in ("day", "week", "month") or is_news_query(query)
     if is_news and categories == "general":
         params["categories"] = "news"
         if time_filter in ("day", "week", "month", "year"):
@@ -243,10 +265,20 @@ def _searxng_params(query: str, time_filter: Optional[str] = None,
             params["time_range"] = "week" if time_filter in ("day", "week") else time_filter
     else:
         params["categories"] = categories
-        # Route general queries to engines that aren't blocked (default general
-        # set returns 0 on this instance — see _GENERAL_ENGINES).
-        if categories == "general" and _GENERAL_ENGINES:
-            params["engines"] = _GENERAL_ENGINES
+        names = _general_engines() if categories == "general" else []
+        if names:
+            params["engines"] = ",".join(names)
+            if time_filter == "year":
+                params["time_range"] = time_filter
+    return params
+
+
+def _as_sent(params: dict) -> dict:
+    """``params`` as SearXNG has to be given them. `B3080`: it searches the
+    engines named AND every engine of the category named, so a search that
+    names its engines names no category."""
+    if params.get("engines"):
+        return {k: v for k, v in params.items() if k != "categories"}
     return params
 
 
@@ -264,29 +296,69 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
     # `B1809`. Bound before the `try`: the parameters of the request that
     # failed are what the HTML fallback below is sent with.
     active_params = params
+    here = search_engines.roster(instance) if _general_engines() else None
+    # Every engine asked, and the ones that did not answer, over the whole call.
+    asked: List[str] = []
+    refused: dict = {}
+
+    def _parse_results(results):
+        return [
+            {
+                "title": r.get("title", ""),
+                "url": r.get("url", ""),
+                "snippet": r.get("content", ""),
+            }
+            for r in results[:count]
+            if r.get("url")
+        ]
+
+    def _pinned(search_params):
+        """The search with its engines checked against this instance's."""
+        names = search_engines.parse(search_params.get("engines"))
+        if not names:
+            return search_params
+        able = search_engines.usable(names, here)
+        if not able:
+            raise search_engines.none_here(names)
+        out = {**search_params, "engines": ",".join(able)}
+        if out.get("time_range"):
+            dated = search_engines.dated(able, here)
+            if dated:
+                out["engines"] = ",".join(dated)
+            else:
+                out.pop("time_range")
+        return out
+
+    def _run(search_params):
+        search_params = _pinned(search_params)
+        response = paced_http.get_sync(   # `B1533`
+            f"{instance}/search",
+            params=_as_sent(search_params),
+            headers=headers or None,
+            timeout=15,
+        )
+        response.raise_for_status()
+        data = response.json()
+        names = search_engines.parse(search_params.get("engines"))
+        found = data.get("results", []) if isinstance(data, dict) else []
+        search_engines.note(names, data, len(found))
+        bad = dict(search_engines.unanswered(data))
+        asked.extend(n for n in (names or bad) if n not in asked)
+        for n in asked:
+            if n in bad:
+                refused.setdefault(n, bad[n])
+            elif n in names:
+                refused.pop(n, None)
+        return _parse_results(found), data
+
+    def _all_refused(search_params, data) -> bool:
+        """Did every engine this one search named refuse? Asking again, in
+        another language or for no date, only makes the refusal last longer."""
+        names = search_engines.parse(_pinned(search_params).get("engines"))
+        bad = dict(search_engines.unanswered(data))
+        return bool(names) and all(n in bad for n in names)
+
     try:
-        def _parse_results(results):
-            return [
-                {
-                    "title": r.get("title", ""),
-                    "url": r.get("url", ""),
-                    "snippet": r.get("content", ""),
-                }
-                for r in results[:count]
-                if r.get("url")
-            ]
-
-        def _run(search_params):
-            response = paced_http.get_sync(   # `B1533`
-                f"{instance}/search",
-                params=search_params,
-                headers=headers or None,
-                timeout=15,
-            )
-            response.raise_for_status()
-            data = response.json()
-            return _parse_results(data.get("results", [])), data
-
         parsed, data = _run(active_params)
         if not parsed and is_news and categories == "general":
             # Some self-hosted SearXNG configs have no working news engines.
@@ -299,15 +371,18 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
                 "categories": "general",
                 "safesearch": _safesearch_for("searxng"),
             }
-            if _GENERAL_ENGINES:
-                fallback["engines"] = _GENERAL_ENGINES
+            if _general_engines():
+                fallback["engines"] = ",".join(_general_engines())
             logger.info(
                 "SearXNG news search returned 0 results for %r; retrying general engines",
                 query,
             )
             active_params = fallback
             parsed, data = _run(active_params)
-        if not parsed and active_params.get("language"):
+        if not parsed and active_params.get("time_range") and not is_news and not _all_refused(active_params, data):
+            active_params = {k: v for k, v in active_params.items() if k != "time_range"}
+            parsed, data = _run(active_params)
+        if not parsed and active_params.get("language") and not _all_refused(active_params, data):
             fallback = dict(active_params)
             fallback.pop("language", None)
             logger.info(
@@ -319,7 +394,7 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
         if not parsed and active_params.get("engines"):
             # `P16-10`. Dropping `engines` does not "retry harder" — it hands the
             # query to whatever `use_default_settings: true` enables, which is
-            # SearXNG's full default set: Google, DuckDuckGo, Brave, Startpage.
+            # the instance's own default set: Google, DuckDuckGo and the rest.
             # Those are exactly the engines an operator excluded by pinning
             # `SEARXNG_GENERAL_ENGINES` in the first place, and the widening
             # happened silently, on the third try, with an INFO line that read
@@ -353,17 +428,22 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
                     query, active_params.get("engines"),
                 )
         logger.info(f"SearXNG JSON API returned {len(parsed)} results for: {query}")
-        if not parsed:
-            unresponsive = data.get("unresponsive_engines") if isinstance(data, dict) else None
-            if unresponsive:
-                logger.info(f"SearXNG unresponsive engines for {query!r}: {unresponsive}")
+        if not parsed and refused:
+            logger.warning("SearXNG engines that did not answer: %s", search_engines.unanswered(data))
+            if all(n in refused for n in asked):
+                # `B3080`: nobody searched, so "nothing matched" would be untrue.
+                raise search_engines.blocked([(n, refused[n]) for n in asked])
         return parsed
+    except SearchDownError:
+        raise
     except Exception as e:
         logger.warning(f"SearXNG JSON API search failed: {e}")
+        search_engines.forget(instance)
         html_results = searxng_search(query, max_results=count, search_params=active_params)
         if html_results:
             logger.info(f"SearXNG HTML fallback returned {len(html_results)} results for: {query}")
-        return html_results
+            return html_results
+        raise search_engines.unreachable(instance, e) from e
 
 
 def searxng_search(query, max_results=10, *, search_params=None):
@@ -386,6 +466,7 @@ def searxng_search(query, max_results=10, *, search_params=None):
         # they answer.
         params = {key: value for key, value in (search_params or {}).items()
                   if key in ("categories", "engines", "language", "time_range")}
+        params = _as_sent(params)
         params.update(q=query, safesearch=_safesearch_for("searxng"))
         response = paced_http.get_sync(   # `B1533`
             f"{instance}/search",

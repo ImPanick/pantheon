@@ -1,0 +1,291 @@
+# A fixed set for scoring whether a search stays on its subject (B3021).
+# Used by tests/test_search_results_stay_on_the_subject.py. Written for that
+# test; no page here is a real one.
+#
+#   ? the query a model wrote      > what was said in the chat before it
+#   + a page on the subject        - a page about something else
+#   (title | snippet)
+#   = a page listed under another query that is on this subject as well (title)
+#
+# Every page of every case is in one index, so a query also meets the pages
+# of all the other cases.
+
+? server
+> I put a new GPU server in the rack last week. The rack server in the lab runs hot and the fans are loud.
++ Rack server buying guide | How to choose a rack server: CPU sockets, GPU slots, drive bays and power supplies compared.
++ Best GPU servers for a small lab | Rack GPU servers with four or eight cards, their noise levels and cooling needs.
++ Quieting a loud rack server | Fan curves, airflow and firmware settings that make a rack server bearable at home.
++ 2U rack server cooling explained | Why a 2U server needs high static pressure fans and how a rack changes airflow.
+- Server job description | A server greets guests, takes orders and serves food and drinks in a restaurant.
+- How to become a restaurant server | Skills, pay and tips for restaurant servers and waiters.
+- What does a server make in tips? | Average hourly pay and tips for servers in casual and fine dining restaurants.
+- Server uniform ideas | Aprons, shirts and shoes for restaurant serving staff.
+- Best Minecraft servers | A list of popular Minecraft servers to join this month.
+= Garage rack cooling options
+= Server cooling: air and liquid compared
+= Safe inlet temperatures for servers
+= G292-Z20 GPU server specifications
+
+? server cooling
+> The rack in my garage has two hypervisors and a GPU box. Temperatures climb in summer.
++ Garage rack cooling options | Cooling a server rack in a garage: vents, a mini split and hot aisle tricks.
++ Server cooling: air and liquid compared | How data center servers are cooled, with temperatures for each method.
++ Safe inlet temperatures for servers | ASHRAE inlet temperature ranges and what happens to server hardware above them.
+- Ice water service tips | How a server keeps drinks cold and refills water glasses for guests.
+- Walk-in cooler repair | Commercial kitchen refrigeration service for restaurants.
+= 2U rack server cooling explained
+= Best GPU servers for a small lab
+= Quieting a loud rack server
+
+? python
+> My script reads a CSV and crashes on the encoding. I use python 3.13 with pandas.
++ Python csv module documentation | Reading and writing CSV files in Python, with encoding and newline handling.
++ Fix UnicodeDecodeError when pandas reads a CSV | Pass the right encoding to read_csv in pandas and Python.
++ Python 3.13 release notes | What changed in Python 3.13, with the new interpreter and removed modules.
+- Ball python care sheet | Feeding, heating and humidity for a pet ball python snake.
+- Reticulated python | The longest snake in the world lives in southeast Asia.
+- Monty Python sketches ranked | The best sketches of the British comedy troupe.
+
+? jaguar habitat
++ Where jaguars live | The jaguar's habitat runs from Mexico to Argentina: rainforest, swamp and grassland.
++ Jaguar conservation and habitat loss | Deforestation breaks jaguar habitat into pieces across the Amazon.
++ Panthera onca | The jaguar is the largest cat of the Americas and its habitat is near water.
+- Jaguar F-Pace review | The Jaguar SUV drives well and its cabin is quiet.
+- Used Jaguar XF for sale | Low mileage Jaguar saloons with service history.
+- Jacksonville Jaguars schedule | Game times and results for the season.
+
+? mercury
+> We are doing the solar system with my daughter's class. She wants to know why the planet closest to the sun has no moons.
++ Mercury facts | Mercury is the smallest planet of the solar system and the closest to the Sun.
++ Why does Mercury have no moons? | The planet is too close to the Sun to keep a moon in orbit.
++ MESSENGER mission results | What the spacecraft found at the planet Mercury, the closest to the Sun.
+- Mercury in fish | Which fish have high mercury levels and how much is safe to eat.
+- Freddie Mercury biography | The life of the singer of Queen.
+- Mercury thermometer disposal | How to clean up and hand in a broken mercury thermometer.
+- Mercury Marine outboard prices | Outboard motors from 2.5 to 600 horsepower.
+
+? spring transaction rollback
++ Transaction rollback rules in Spring | When a Spring transaction rolls back and how rollbackFor changes it.
++ Why @Transactional does not roll back | Checked exceptions and self calls in Spring transactions.
++ Testing rollback with Spring Boot | Each test runs in a transaction and rolls back at the end.
+- Spring cleaning checklist | Room by room jobs for a spring clean of the house.
+- When does spring start? | Dates of the spring equinox in both hemispheres.
+- Garage door spring replacement | Cost and safety when a torsion spring breaks.
+
+? bass
+> I'm putting new strings on my bass guitar and the intonation is off on the low string.
++ How to set bass guitar intonation | Move the saddle until the string is in tune at the 12th fret.
++ Bass guitar string gauges | Which string set suits standard and drop tuning on a bass guitar.
++ Setting up a bass guitar | Truss rod, action and intonation on a bass guitar step by step.
+- Largemouth bass fishing tips | Lures and seasons for bass fishing in lakes.
+- Sea bass recipe | Pan fried sea bass with lemon and capers.
+- Bass Pro Shops store hours | Opening times for the outdoor retailer.
+
+? crane load chart
++ How to read a crane load chart | Boom length, radius and rated capacity on a mobile crane load chart.
++ Mobile crane capacity tables | Load charts for all terrain cranes from 40 to 500 tonnes.
++ Crane lift planning basics | Use the load chart, ground bearing pressure and rigging weight to plan a lift.
+- Sandhill crane migration | Where to see cranes in spring and autumn.
+- Ichabod Crane | The schoolteacher in the legend of Sleepy Hollow.
+- Frasier Crane quotes | Lines from the radio psychiatrist.
+
+? java garbage collection tuning
++ Tuning G1 garbage collection | Heap regions, pause targets and logging for the Java G1 collector.
++ ZGC in production | Low pause garbage collection in Java with large heaps.
++ Java GC logs explained | How to read garbage collection logs and tune the heap.
+- Java island travel guide | Volcanoes, temples and beaches on the Indonesian island of Java.
+- Java coffee beans | Tasting notes for beans grown on Java.
+- Garbage collection schedule | Bin days and holiday changes for city residents.
+
+? apple pruning
++ How to prune an apple tree | Winter pruning of apple trees for shape and fruit.
++ Pruning old apple trees | Bring a neglected apple tree back over three winters of pruning.
++ Summer pruning of trained apples | Cordons and espaliers: when to prune apple shoots.
+- Apple iPhone deals | Trade in and monthly prices for the newest phones.
+- Apple stock price today | Shares of Apple on the Nasdaq.
+- Apple Watch bands | Straps in leather, steel and rubber.
+
+? rust
+> The wheel arches of my old truck are going. I ground one back to metal and want to stop it coming back.
++ Stopping rust on wheel arches | Grind to bare metal, treat the rust and prime a truck's wheel arches.
++ Best rust converter for car metal | Converters that turn rust into a paintable coat on bare metal.
++ How to repair rust holes in a truck bed | Cut out the metal, weld a patch and seal it against rust.
+- The Rust Programming Language | Ownership, borrowing and lifetimes in Rust.
+- Rust game server wipe schedule | When the survival game Rust wipes each month.
+- cargo build fails with a linker error | Install the right linker for the Rust toolchain.
+
+? shell script loop over files
++ Loop over files in bash | A shell script for loop over files with spaces in their names.
++ find and while read in shell scripts | Process many files safely in a loop in a shell script.
++ Shell scripting basics | Variables, loops and tests in a shell script that handles files.
+- Sea shell identification | Names and pictures of shells found on Atlantic beaches.
+- Shell station near me | Fuel prices and opening hours at Shell stations.
+- Taco shells from scratch | Fold and fry corn tortillas into crisp shells.
+
+? port
+> The switch shows port 24 flapping and the SFP module gets warm. The port went err-disabled twice today.
++ Why a switch port is err-disabled | Causes and recovery for an err-disabled switch port.
++ Port flapping on a managed switch | Find out why a switch port goes up and down: cable, SFP module, spanning tree.
++ Warm SFP modules | How warm an SFP module in a switch port may get, and when to replace it.
+- Port wine explained | Ruby, tawny and vintage port from the Douro valley.
+- Port of Rotterdam | Container volumes at the largest port of Europe.
+- Port Angeles ferry times | Sailings to Victoria and fares for cars.
+
+? kernel panic after update
++ Kernel panic after a Linux update | Boot the previous kernel and rebuild the initramfs.
++ Reading a kernel panic message | What a panic trace tells you about the driver that failed.
++ Roll back a kernel on Debian | Hold the kernel package when an update breaks boot.
+- Popcorn kernel varieties | Butterfly and mushroom kernels and which pops best.
+- Panic attack first aid | What to do in the first minutes of a panic attack.
+- Corn kernel removal tools | Strip an ear of corn in seconds.
+
+? seal replacement front loader
++ Replace a front loader door seal | Change the door seal of a front loader washing machine in an hour.
++ Front loader seal mould | Clean or replace the rubber seal on a front loader washer.
++ Door gasket part numbers | Seals for front loader washers by model.
+- Harbor seal facts | Where harbor seals live and what they eat.
+- Navy SEAL training | The stages of selection for the teams.
+- How to seal a driveway | Clean, fill the cracks and roll on the sealer.
+
+? pitch deck length
++ How long should a pitch deck be? | Ten to fifteen slides: the length investors read.
++ Pitch deck template for seed rounds | The slides of a pitch deck and how long to spend on each.
++ What investors read in a deck | Time spent on each slide of a pitch deck, measured.
+- Football pitch size | Length and width of a pitch in metres.
+- Perfect pitch test | Can you name a note without a reference?
+- Deck building permit | When a wooden deck needs a permit and what length of joist to use.
+
+? mouse
+> There are droppings behind the stove and something is chewing the cereal boxes. I found a gap by the pipe.
++ How to get rid of a mouse in the kitchen | Traps, sealing the gap at a pipe and cleaning up droppings.
++ Mouse droppings: what to do | Clean mouse droppings safely and find where they get in.
++ Where mice get in | Seal every gap round a pipe wider than a pencil to keep a mouse out.
+- Best wireless mouse | Ergonomic and gaming mice tested for battery life.
+- Mickey Mouse history | The first cartoons and how the character changed.
+- Mouse pad sizes | Desk mats from small to extended.
+
+? delta
+> We land in Atlanta at 5 and the next flight is with Delta at 5:50. My bag is checked through.
++ Delta minimum connection times in Atlanta | How long a connection between two Delta flights needs at Atlanta.
++ Delta checked bag rules | What happens to a checked bag on a Delta connection.
++ Missed connection on Delta | How Delta rebooks you when a flight lands late.
+- Mississippi River Delta | How sediment builds the land at the river's mouth.
+- Delta faucet repair kit | Cartridges and seals for a dripping kitchen tap.
+- Delta method in statistics | Approximate the variance of a function of an estimator.
+
+? amazon deforestation 2026
++ Amazon deforestation figures | Satellite data on Amazon forest loss this year by state.
++ What drives deforestation in the Amazon | Cattle, soy and roads behind forest loss.
++ Deforestation falls in the Brazilian Amazon | The latest alerts show less forest cleared.
+- Amazon Prime membership price | Monthly and yearly cost of Prime.
+- Amazon careers | Warehouse and corporate jobs.
+- Amazon return policy | Send an order back within 30 days.
+= Jaguar conservation and habitat loss
+
+? cell
+> For the solar build I have sixteen LiFePO4 cells and a BMS. One battery cell sits 80 millivolts above the rest.
++ Balancing LiFePO4 cells | Top balance battery cells so none runs away from the rest of the pack.
++ Battery cell voltage drift | Why one LiFePO4 cell reads higher and what the BMS does about it.
++ Building a 16 cell battery for solar | Compress, wire and balance a LiFePO4 pack with a BMS.
+- Cell biology chapter 1 | The nucleus, membrane and organelles of a cell.
+- Cell phone plans compared | Prepaid and unlimited phone plans.
+- Sickle cell disease | Symptoms and treatment.
+
+? plant maintenance shutdown schedule
++ Planning a plant shutdown | Schedule maintenance work for a refinery or factory shutdown.
++ Shutdown maintenance checklist | Isolation, inspection and restart in a plant maintenance shutdown.
++ Turnaround scheduling | Critical path schedules for plant maintenance teams.
+- House plant watering schedule | How often to water common plants indoors.
+- Plant based recipes | Quick dinners without meat.
+- Tomato plant diseases | Spots, wilt and blight in pictures.
+
+? crown cost
+> The dentist says the molar with the old filling is cracked and needs a crown.
++ How much does a dental crown cost? | Prices for porcelain and metal crowns with and without insurance.
++ Crown or filling for a cracked molar | When a dentist puts a crown on a cracked tooth.
++ Same day crowns | Cost of a dental crown milled at the dentist's.
+- Crown molding installation cost | Price per foot to fit molding in a room.
+- The Crown season guide | Every episode of the royal drama.
+- Toyota Crown price | Trim levels and cost of the saloon.
+
+? bridge
+> VLAN 20 works on the host but the virtual machines on vmbr0 get no address. The bridge is VLAN aware.
++ VLAN aware bridge on Proxmox | Set up vmbr0 as a VLAN aware bridge for virtual machines.
++ Linux bridge and VLAN filtering | How a bridge passes tagged frames to virtual machines on a host.
++ Virtual machines get no address behind a bridge | Check the VLAN tag, the bridge and the trunk port.
+- Rules of bridge | Bidding and play in the card game.
+- Golden Gate Bridge visit | Parking, views and walking across.
+- Dental bridge or implant | Cost and life of a bridge.
+
+? drill
+> Tapping M6 holes in stainless on the press. The cobalt drill squeals and goes blue.
++ Drilling stainless steel | Speeds, feed and cobalt drill bits for holes in stainless.
++ Tap drill sizes | Which drill to use before tapping an M6 hole.
++ Why a drill bit turns blue | Too much speed on stainless: cool the cobalt drill and press harder.
+- Fire drill procedure | How a school runs a fire drill.
+- Football drills for beginners | Passing and dribbling practice.
+- UK drill music explained | The sound and where it came from.
+
+? boil eggs time
++ How long to boil eggs | Six minutes for soft, ten for hard: boiling time for eggs.
++ Perfect boiled eggs | Time from the boil and an ice bath for eggs that peel.
++ Egg timer chart | Minutes to boil an egg by size.
+- Easter egg hunt ideas | Hide eggs in the garden.
+- Boil water notice | What to do when the city says to boil tap water.
+- Skin boil treatment | Warm compresses and when to see a doctor.
+
+? renew passport online
++ Renew a passport online | Who can renew a passport online and what it costs.
++ Passport renewal processing times | How long an online or posted renewal takes.
++ Passport photo rules | The photo to upload when you renew a passport online.
+- Ski resort season passport | Lift tickets for five mountains.
+- Renew a library card online | Extend your card in two minutes.
+- Online banking renewal | Change your card before it expires.
+
+? sourdough starter not rising
++ Why your sourdough starter isn't rising | Temperature, flour and feeding fixes for a sleepy starter.
++ Feeding a sourdough starter | Ratios and times that make a starter rise.
++ Revive a sourdough starter | Bring a starter back from the fridge.
+- Starter motor symptoms | Clicks and a car that won't turn over.
+- Rising sea levels | How fast the ocean is rising.
+- Starter home prices | What a first house costs by city.
+
+? replace bike chain
++ How to replace a bike chain | Break the old chain, size the new one and join it.
++ When to replace a bicycle chain | Measure bike chain wear with a gauge.
++ Bike chain compatibility | 10, 11 and 12 speed chains.
+- Dirt bike helmets | Sizing and safety ratings.
+- Supply chain explained | How goods move from factory to shop.
+- Gold chain necklace | Lengths and links.
+
+? late rent notice california
++ California late rent notice | What a landlord must write in a 3 day notice for late rent in California.
++ Late fees on rent in California | How much a landlord may charge when rent is late.
++ 3 day notice to pay rent or quit | The California form and how to serve it.
+- California weather notice | Heat and wind warnings by county.
+- Rent a car in California | Prices at the airports.
+- Late night food in California | Open after midnight.
+
+? turmeric blood thinner interaction
++ Turmeric and blood thinners | Why turmeric can raise bleeding risk with warfarin.
++ Curcumin drug interactions | Blood thinners and other medicines that interact with turmeric.
++ Supplements to stop before surgery | Turmeric, garlic and fish oil thin the blood.
+- Turmeric latte recipe | Milk, honey and spice.
+- Paint thinner disposal | Where to take solvents.
+- Blood type diet | What people say it does.
+
+? G292-Z20 power supply
++ G292-Z20 GPU server specifications | Dual 2200 W power supplies, eight GPU slots and one EPYC socket.
++ G292-Z20 user manual | Installing the power supply and GPU cards in the 2U chassis.
++ Gigabyte G292-Z20 review | Noise, power draw and airflow with eight cards.
+- HPE ProLiant DL380 power supply | Flex slot power supplies from 500 to 1600 W.
+- PC power supply tier list | Units ranked for gaming builds.
+- Power outage map | Supply faults in your area.
+
+? MS261 carburetor
++ Stihl MS261 carburetor cleaning | Take the carburetor off an MS261 and clean the jets.
++ MS261 C-M M-Tronic explained | The MS261 has no screws on its carburetor: how it tunes itself.
++ MS261 bogs down | Fuel filter, carburetor and calibration steps for the MS261.
+- Motorcycle carburetor sync | Balance four carbs with a gauge.
+- Husqvarna 550 XP review | A felling saw with an automatic carburetor.
+- MS 150 bike ride | A two day charity ride.

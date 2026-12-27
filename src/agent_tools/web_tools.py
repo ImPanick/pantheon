@@ -38,6 +38,15 @@ class WebSearchTool:
             # sends a query to the news index.
             from services.search.query import freshness_for
             time_filter = freshness_for(query)
+        # `B3081`. A model writes the query from the whole conversation, private
+        # parts included; those stay here.
+        from src import search_subject
+        owner = ctx.get("owner") if isinstance(ctx, dict) else None
+        asked = query
+        query = await asyncio.to_thread(search_subject.for_outside, query, owner)
+        if not query:
+            return {"error": "web_search: that query was only a private address or name, and it was not sent to "
+                             "a search engine. Search for the subject instead.", "exit_code": 1}
         loop = asyncio.get_running_loop()
         started = time.monotonic()
         # `B1806`. Whether this request is capped is asked here, before the
@@ -54,14 +63,12 @@ class WebSearchTool:
             _no_cap = False
         search_kwargs = {"max_pages": max_pages, "time_filter": time_filter,
                          "return_sources": True}
-        if not _no_cap:
-            try:
-                if "budget" in inspect.signature(comprehensive_web_search).parameters:
-                    search_kwargs["budget"] = MAX_OUTPUT_CHARS
-            except (TypeError, ValueError):
-                # A shim with no signature is sent no budget; the hard cut
-                # below still bounds what it returns.
-                pass
+        # A shim that takes no budget is sent none; the hard cut below still
+        # bounds what it returns.
+        if not _no_cap and search_subject.takes(comprehensive_web_search, "budget"):
+            search_kwargs["budget"] = MAX_OUTPUT_CHARS
+        if search_subject.takes(comprehensive_web_search, "context"):
+            search_kwargs["context"] = search_subject.conversation()
         if progress_cb:
             await progress_cb({
                 "elapsed_s": 0,
@@ -98,6 +105,8 @@ class WebSearchTool:
             })
         # The last guard, for a block whose kept lines alone are over budget.
         output = text if _no_cap else (text[:MAX_OUTPUT_CHARS] if len(text) > MAX_OUTPUT_CHARS else text)
+        if query != " ".join(asked.split()):
+            output = "A private address or name was taken out of the query before it was sent.\n" + output
         if sources:
             output += "\n\n<!-- SOURCES:" + json.dumps(sources) + " -->"
         return {"output": output, "exit_code": 0}

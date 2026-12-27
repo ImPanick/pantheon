@@ -265,7 +265,7 @@ services:
         condition: any
 
   searxng:
-    image: docker.io/searxng/searxng:2026.5.31-7159b8aed
+    image: docker.io/searxng/searxng:2026.12.26-34c191342
     # The same wrapper as `docker-compose.yml`'s: the settings file is made
     # from the template with a secret of its own, then migrated.
     entrypoint:

@@ -145,7 +145,7 @@ console.log(JSON.stringify({
     proc = subprocess.run(["node", str(case)], capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr
     got = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert got["notes"] == ["The model gave no search queries.", "The search engine returned nothing.",
+    assert got["notes"] == ["The model gave no search queries.", "The searches ran and found nothing on this.",
                             "No search engine is set up — Settings → Search.", "Nothing was found.",
                             "Nothing was found."]
     assert got["counts"] == ["No reports", "1 report", "3 reports"]

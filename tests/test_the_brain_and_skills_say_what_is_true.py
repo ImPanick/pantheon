@@ -316,6 +316,11 @@ def _researcher(**kw):
 
     r._create_plan = _plan
     r._classify_category = _cat
+
+    async def _no_first_look(_query):
+        return []       # `B3080`: the look before the plan, with no engine in a test
+
+    r._search = _no_first_look
     return r
 
 

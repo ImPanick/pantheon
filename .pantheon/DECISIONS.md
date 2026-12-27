@@ -5195,3 +5195,25 @@ presses Done. That is how a plain question put to Apollo as a goal already ended
 That the work was the right work. One call that has nothing to do with the goal, followed by "done", still reads
 Done; so do open steps reworded into ticked ones. An admin's judge model (`agents_judge`) reads further, and is off as
 shipped. A refusal and a claimed change are recognized in English only.
+
+---
+
+## D-2026-12-26-04 — A search is held to its subject on this machine, and the conversation is not sent
+
+*Rows `B3080`, `B3081`. The owner, 2026-12-26: "a lot of the time i tell it to look up "server" stuff - I can see it sifting through fucking restaurant shit".*
+
+**Decided:** which meaning of a word was meant is decided after the engines answer, here, by comparing their results with the conversation. The conversation is never part of a request. The one thing that can be taken from it is a word standing next to the query's own ("rack server"), and only for a query of a word or two whose results were about something else. A private address, key or machine name does not leave in a query unless the person typed it in that message.
+
+### Why
+
+Sending the context would find better pages and would hand a conversation to whichever engine answers (`P16-10`). Adding OR terms was tried and made results worse (`query.enhance_query`).
+
+### What was weighed
+
+- **A list of meanings, or of blocked sites.** It fixes the word somebody complained about and no other.
+- **Asking the model to judge each result.** A call for every search on a local model, and a small one keeps the restaurant.
+- **Dropping harder.** At twice the threshold the fixed set gains a point and three real result lists lose half their good pages.
+
+### What stays
+
+Which outside engines are asked is still the operator's choice, and a search with none of them left is refused, not widened.
