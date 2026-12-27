@@ -37,8 +37,9 @@ import { createDebugPane } from './codeDebug.js';
 import { createAttemptsView } from './codeAttempts.js';   // `code-ide` P41: parallel attempts
 import { createPacksPane } from './codePacks.js';   // `code-ide` P34: language packs, new projects
 import { createPresence } from './codePresence.js';
-import { codePage } from './codePage.js';
+import { codePage, isCodeRoute } from './codePage.js';
 import * as LV from './codeLive.js';
+import { createCodeWorkspace } from './codeWorkspace.js';
 import * as LS from './codeLsp.js';
 import * as PD from './codePending.js';
 import * as FL from './codeFeel.js';
@@ -66,6 +67,11 @@ const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 's
 const PHONE = '(max-width: 768px)';
 
 const SVG = {
+  team: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 19a6.5 6.5 0 0113 0M16 5a3 3 0 010 6M17 13.5a5.5 5.5 0 014.5 5.5"/>',
+  monitor: '<rect x="2.5" y="4" width="19" height="13.5" rx="2"/><path d="M8 21h8m-4 0v-3.5"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
+  mobile: '<rect x="6" y="2.5" width="12" height="19" rx="2"/><path d="M11 18.5h2"/>',
+  chat: '<path d="M4 4h16v13H9l-5 4z"/>',
   // `code-ide` P34: the Languages tab, a package.
   packs: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
   code: '<path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/>',
@@ -331,6 +337,7 @@ function _build() {
   h.appendChild(file);
   const acts = _el('div', 'cde-header-acts');
   const sideBtn = _ibtn('menu', 'Show or hide the files', () => _toggleSide(), 'cde-side-toggle');
+  sideBtn.setAttribute('aria-expanded', 'true');
   // `code-ide` P25 (`B2439`): the project in the header is the switcher, the
   // same list Ctrl+Alt+O opens (recent projects, those in the workstation,
   // then Browse); it was the bare folder browser, so moving between two
@@ -561,6 +568,8 @@ function _toggleSide(force) {
   const hide = force === undefined ? !_win.main.classList.contains('cde-side-off') : !force;
   _win.main.classList.toggle('cde-side-off', hide);
   _win.main.classList.toggle('cde-side-shown', !hide);
+  _win.header.querySelector('.cde-side-toggle')?.setAttribute('aria-expanded', String(!hide));
+  _win.workspace?.sideChanged(!hide);
 }
 
 function _sidePane(which) {
@@ -940,9 +949,9 @@ function _emptyHost(g) {
   if (!_project && recent.length < 8) {
     const slot = _el('div', 'cde-welcome-found');
     box.appendChild(slot);
-    _api('/api/code/projects').then((got) => {
+    _readProjects().then((projects) => {
       const have = new Set(recent);
-      const more = ((got && got.projects) || []).map((p) => p.path).filter((p) => p && !have.has(p)).slice(0, 8 - recent.length);
+      const more = projects.map((p) => p.path).filter((p) => p && !have.has(p)).slice(0, 8 - recent.length);
       if (more.length && slot.isConnected) slot.replaceWith(_projectList('In your workstation', more));
     }).catch(() => { /* the button above still opens any folder */ });
   }
@@ -975,8 +984,7 @@ let _holders = null;   // the home and the projects folders, from the server
 async function _holdersNow() {
   if (_holders) return _holders;
   try {
-    const got = await _api('/api/code/projects');
-    _holders = [got.home, ...(got.roots || [])].filter(Boolean).map((p) => p.replace(/\/+$/, ''));
+    await _readProjects();
   } catch (_) {
     return [];
   }
@@ -1077,6 +1085,7 @@ function _edFor(doc, gi) {
       ...(_readsOnly() ? [_cm.state.EditorState.readOnly.of(true)] : []),
       // `code-ide` P13: the others in the file, and where this person is.
       LV.peersField(_cm).field,
+      LV.peersField(_cm).proposalField,
       _cm.view.EditorView.updateListener.of((u) => {
         if (u.selectionSet && doc.live) { const r = u.state.selection.main; doc.live.select(r.anchor, r.head); }
         // `code-ide` P32: a Design tab of this file follows its text and its cursor.
@@ -2010,6 +2019,17 @@ async function _goLive(doc) {
     // `B2443`: the server writes on its own only when autosave after typing is on.
     autosave: () => _settings.autosave === 'delay',
     onSaved: () => { if (doc.live === live) _paintDirty(doc); },
+    onActivity: (activity) => {
+      if (doc.live !== live) return;
+      const hint = activity?.proposals?.[0] || activity?.drafts?.[0] || null;
+      doc.activity = activity;
+      const key = JSON.stringify(hint);
+      if (key !== doc.hintKey) {
+        doc.hintKey = key;
+        _toEveryGroup(doc, { effects: LV.peersField(_cm).setProposal.of(hint) });
+      }
+      _win?.workspace?.schedule();
+    },
     onRemote: (changes, names) => {
       if (doc.live !== live) return;
       const T = _cm.state.Transaction;
@@ -2035,10 +2055,24 @@ async function _goLive(doc) {
     },
     onPeers: (peers) => {
       if (doc.live !== live) return;
+      // A caret motion must not rebuild every tab or take focus.
+      const roster = JSON.stringify(peers.map(p => [p.id, p.name, p.kind, p.color]));
+      const changed = doc.roster !== roster;
+      doc.roster = roster;
+      _win?.workspace?.schedule();
+      const previous = new Map((doc.peers || []).map(p => [p.id, p]));
+      // A second keystroke on the same line must restart the pulse, even
+      // when CodeMirror reuses the DOM node. A cursor move isn't typing.
+      for (const peer of peers) {
+        const last = previous.get(peer.id);
+        if (peer.typed >= 0 && peer.typed !== last?.typed && (last || peer.kind === 'agent')) {
+          peer.pulse = last?.pulse === 'a' ? 'b' : 'a';
+        } else if (peer.sel?.head === last?.sel?.head) peer.pulse = last?.pulse;
+      }
       doc.peers = peers;
       _toEveryGroup(doc, { effects: LV.peersField(_cm).setPeers.of(peers) });
       if (_follow) _follow.peersMoved(doc.path, peers);
-      for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
+      if (changed) for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
     },
     onReset: (text) => {
       if (doc.live !== live) return;
@@ -2052,7 +2086,9 @@ async function _goLive(doc) {
       if (doc.live !== live) return;
       doc.live = null;
       doc.peers = [];
-      _toEveryGroup(doc, { effects: LV.peersField(_cm).setPeers.of([]) });
+      doc.activity = doc.hintKey = doc.roster = null;
+      _toEveryGroup(doc, { effects: [LV.peersField(_cm).setPeers.of([]), LV.peersField(_cm).setProposal.of(null)] });
+      _win?.workspace?.schedule();
       const st = _textState(doc);
       if (st) doc.saved = st.doc;   // the server wrote what it had
       _paintDirty(doc);
@@ -2093,6 +2129,9 @@ async function _goLive(doc) {
   const disk = got.unsaved && typeof got.disk === 'string' ? got.disk : shared;
   doc.saved = _cm.state.Text.of(disk.split('\n'));
   _paintDirty(doc);
+  const cursor = _textState(doc)?.selection.main;
+  if (cursor && _activeDoc()?.doc === doc) live.select(cursor.anchor, cursor.head);
+  _win?.workspace?.schedule();
   if (got.restored) _saidRestored(doc, got.restored);
 }
 
@@ -2423,7 +2462,7 @@ async function _activate(path, type, opts = {}) {
   }
   _renderTree();
   await _open(path, _focus, { peek: !!opts.peek });
-  if (_phone()) _toggleSide(false);
+  if (_phone() || _win?.workspace?.narrow()) _toggleSide(false);
 }
 
 function _treeKey(e) {
@@ -4954,6 +4993,7 @@ function _reset() {
 
 function _syncBar() {
   if (!_win) return;
+  _win.workspace?.schedule();
   if (!_win.outline.hidden) _outlineTick();
   const g = _groups[_focus];
   const doc = g && _docs.get(g.active);
@@ -5031,14 +5071,15 @@ function _syncTitle() {
 function _regions() {
   if (!_win) return [];
   const out = [];
-  const shown = (el) => el && !el.hidden && el.getClientRects().length > 0;
+  const shown = (el) => el && !el.closest('[hidden], [inert]') && el.getClientRects().length > 0;
   if (!_win.main.classList.contains('cde-side-off')) {
     const pane = [..._win.side.children].find((c) => c.getAttribute('role') !== 'tablist' && shown(c)) || _win.side;
     if (shown(pane)) out.push(['Side bar', pane]);
   }
   for (const g of _groups) if (g.view && shown(g.view.dom)) out.push(['Editor', g.view.dom]);
   if (_term && shown(_term.node)) out.push(['Terminal', _term.node]);
-  if (_chat && shown(_chat.node)) out.push(['Agent', _chat.node]);
+  const conversation = _win.workspace?.region() || (_chat && ['Agent', _chat.node.querySelector('.cde-chat:not([hidden])')]);
+  if (conversation && shown(conversation[1])) out.push(conversation);
   const bar = _win.status && _win.status.closest('.cde-bar');
   if (shown(bar)) out.push(['Status bar', bar]);
   return out;
@@ -5047,12 +5088,19 @@ function _regions() {
 /** Focus the first sensible thing in a region: the editor's text, the
  *  terminal's input, the tree's current row, the agent's box, a button. */
 function _focusIn(el) {
-  const pick = el.querySelector('.cm-content')
-    || el.querySelector('.xterm-helper-textarea')
-    || el.querySelector('[role="treeitem"][tabindex="0"], .cde-row[tabindex="0"]')
-    || el.querySelector('textarea:not([disabled]), input:not([disabled]):not([type="hidden"])')
-    || el.querySelector('button:not([disabled]), [tabindex="0"], a[href], select');
-  if (pick) { pick.focus(); return true; }
+  // Other conversations stay mounted with their drafts. Do not stop on
+  // an invisible editor, a disabled viewer input, or a closed drawer.
+  for (const selector of ['.cm-content', '.xterm-helper-textarea', '#message', '.cde-chat-input',
+    '.cde-team-write textarea:not([disabled])',
+    '[role="treeitem"][tabindex="0"], .cde-row[tabindex="0"]',
+    'textarea:not([disabled]), input:not([disabled]):not([type="hidden"])',
+    'button:not([disabled]), [tabindex="0"], a[href], select']) {
+    for (const pick of el.querySelectorAll(selector)) {
+      if (!pick.getClientRects().length || pick.closest('[hidden], [inert]')) continue;
+      pick.focus();
+      if (document.activeElement === pick) return true;
+    }
+  }
   return false;
 }
 
@@ -5148,6 +5196,7 @@ function _teardown() {
   document.removeEventListener('selectionchange', _syncBarSoon);
   for (const g of _groups) if (g.view) g.view.destroy();
   _groups = [];
+  _win.workspace?.destroy();
   if (_term) { _term.destroy(); _term = null; }
   if (_chat) { _chat.destroy(); _chat = null; }
   if (_review) { _review.destroy(); _review = null; }
@@ -5325,6 +5374,7 @@ export async function openCode(opts = {}) {
     onShown: (on) => {
       if (!_win) return;
       _win.main.classList.toggle('cde-chat-on', on);
+      _win.workspace?.agentShown(on);
       _win.agentBtn.classList.toggle('is-on', on);
       _win.agentBtn.setAttribute('aria-pressed', String(on));
       try { localStorage.setItem(CHAT_LS, on ? '1' : '0'); } catch (_) { /* private mode */ }
@@ -5351,7 +5401,7 @@ export async function openCode(opts = {}) {
     project: () => _project,
     status: _status,
     dialog: _dialog,
-    onChange: (got) => { for (const g of _groups) _renderTabs(g); _pendingSoon(); if (_follow) _follow.presence(got); },
+    onChange: (got) => { _win?.workspace?.presence(got); for (const g of _groups) _renderTabs(g); _pendingSoon(); if (_follow) _follow.presence(got); },
   });
   _win.content.insertBefore(_presence.node, _win.main);
   // `code-ide` P19 (`B2433`): the offer to follow an agent to its project.
@@ -5359,6 +5409,13 @@ export async function openCode(opts = {}) {
   _win.switchBar.hidden = true;
   _win.switchBar.setAttribute('role', 'status');
   _win.content.insertBefore(_win.switchBar, _win.main);
+  _win.workspace = createCodeWorkspace({
+    win: _win, chat: _chat, cm: _cm, page: codePage(), el: _el, btn: _btn, ibtn: _ibtn, svg: _svg,
+    active: _activeDoc, viewer: _readsOnly, role: () => _sharedOf(_project)?.role,
+    split: _split, two: () => _groups.length > 1, dialog: _dialog, status: _status,
+    save: _save, share: _shareProject, base: _base, project: () => _project, open: path => _open(_relPath(path)),
+    quick: _quickOpen, keys: _keys, side: _toggleSide,
+  });
   document.body.appendChild(_win.modal);
   Modals.register(MODAL_ID, { restoreFn: () => _syncBar(), closeFn: _teardown });
   Modals.injectMinimizeButton(_win.modal, MODAL_ID);
@@ -5383,9 +5440,12 @@ export async function openCode(opts = {}) {
   else _pickProject();
   // Terminals from before a reload, or another tab, carry on where they were.
   if (_term) _term.attachAll();
-  let chatOn = !_phone();
+  // Opening a project from a conversation keeps that conversation beside
+  // it. An explicitly chosen project-agent lane still reopens as before.
+  let chatOn = !_phone() && !isCodeRoute(window.location.hash);
   try { const v = localStorage.getItem(CHAT_LS); if (v !== null) chatOn = v === '1'; } catch (_) { /* private mode */ }
-  if (_chat && chatOn) _chat.show();
+  if (_chat && chatOn && !_phone() && window.innerWidth >= 1024
+    && !document.documentElement.classList.contains('apollo-view')) _chat.show();
   _focusLoop(_win);
   return true;
 }
@@ -5491,6 +5551,10 @@ export function windowNode() { return _win ? _win.modal : null; }
 export function placed(where) {
   if (!_win) return;
   const paged = where === 'page';
+  _win.workspace?.placed();
+  // Returning via the Workstation button may keep the same active editor.
+  // There is no tab change to put its project and file back in the URL.
+  if (paged && window.location.hash === '#/code') _syncTitle();
   for (const b of _win.pageBtns) {
     const label = paged ? 'Put Code back beside the chat' : 'Open Code as its own page';
     b.title = label;
@@ -5763,12 +5827,20 @@ async function _reviewOne(r, s) {
   }
 }
 
+// The welcome lists, switcher and project roots open at the same time.
+// Their first request may also provision a new Workstation home. Share the
+// in-flight read only, so subsequent opens and permissions still refresh.
+let _loadingProjects = null;
+
 function _readProjects() {
-  return _api('/api/code/projects').then((got) => {
+  if (_loadingProjects) return _loadingProjects;
+  _loadingProjects = _api('/api/code/projects').then((got) => {
+    _holders = [got.home, ...(got.roots || [])].filter(Boolean).map((p) => p.replace(/\/+$/, ''));
     _knownProjects = got.projects || [];
     _sharedProjects = Array.isArray(got.shared) ? got.shared : [];   // `B2564`
     return _knownProjects;
-  });
+  }).finally(() => { _loadingProjects = null; });
+  return _loadingProjects;
 }
 
 async function _switchProject() {

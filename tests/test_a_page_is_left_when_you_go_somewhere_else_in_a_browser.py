@@ -10,7 +10,8 @@ Network, Boards and Code are full pages at an address of their own. Here each is
 opened in the real app, and from it every tile of the rail, every other page, a
 chat, a new chat and Apollo, as a person presses them:
 
-  * what was pressed is what is seen: on top, with the page gone;
+  * what was pressed is what is seen: on top, with the page gone. Only a chat
+    opened from Code on a desktop is seen beside it, and Code stays (`B3220`);
   * closing it, or Back, is the chat, and Back again is the page;
   * the page's own Close, Escape, its own tile and Back each take it down;
   * a reload and a link open it again, and Close still closes it;
@@ -54,6 +55,7 @@ _COMMON = _HEAD + r"""
 const [P, SIZE] = process.env.PAGE_SWEEP.split(' ');
 const TILES = JSON.parse(process.env.PAGE_TILES);
 const phone = SIZE === 'phone';
+const BESIDE = ['assistant', 'new-session', 'same chat', 'other chat'];
 let page; const ids = [];
 const wait = (ms) => page.waitForTimeout(ms);
 /** What stands where: how much of `sel` can be seen (of nine points), which
@@ -144,6 +146,14 @@ finish(async () => {
     try {
       await openPage();
       await press(t);
+      if (BESIDE.includes(t) && P === 'code' && !phone) {
+        // Code has the chat beside it (`B3220`): the chat answers there, and Code stays.
+        const both = async () => { const s = await see(sel); return { ...s, ok: s.seen > 0.6 && s.up === P && s.hash.startsWith('#/code') }; };
+        await wait(600);
+        got.shown = await settle(both);
+        got.stays = await onPage();
+        continue;
+      }
       got.shown = await settle(async () => { const s = await see(sel); return { ...s, ok: s.seen > 0.6 && s.up === (['network', 'boards', 'code'].includes(t) ? t : '') }; });
       if (SHOTS && ['documents', 'calendar', 'notes', 'new-session'].includes(t)) { await wait(700); await page.screenshot({ path: `${SHOTS}/${P}-${SIZE}-then-${t}.png` }); }
       if (!got.shown.ok) continue;

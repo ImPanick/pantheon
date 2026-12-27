@@ -32,6 +32,10 @@ const TILE = '#icon-rail .icon-rail-btn, #sidebar [id^="tool-"][id$="-btn"], #em
   + '#sidebar-new-chat-btn, #sidebar-brand-btn';
 /** Tiles that open nothing in the page's place: the sidebar, the search over it. */
 const STAYS = new Set(['ck-rail-sidebar', 'rail-search-btn', 'rail-delete-session']);
+/** What opens on the conversation's side while that stands beside Code. The first
+ *  two bring that side up themselves where there is room for one (`codeWorkspace.js`). */
+const BESIDE_RAIL = new Set(['rail-chats', 'rail-assistant']);
+const BESIDE = new Set(['tool-assistant-btn', 'sidebar-new-chat-btn', 'sidebar-brand-btn', 'rail-new-session']);
 const HAND_MS = 3000;
 
 const _has = new Map();     // key → { peel, half, settle }
@@ -154,6 +158,8 @@ function _pressed(e) {
   const row = !tile && t && t.closest('#sidebar .list-item[data-session-id]');
   if (!(tile || row) || (tile && STAYS.has(tile.id))) return;
   if (tile && tile.id.endsWith('-chev')) return;
+  if (tile && BESIDE_RAIL.has(tile.id) && p.key === 'code' && document.documentElement.dataset.codeLayout) return;
+  if ((row || BESIDE.has(tile.id)) && backStack.besideCode()) return;
   const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
   if (tile && p.tiles.includes(tile.id)) {
     stop();

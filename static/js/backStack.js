@@ -114,6 +114,17 @@ export function pathFor(wins) {
 /** Whether a `#hash` is a full page's: `#/network`, `#/boards/PLAN/PLAN-3`. */
 export function isPageHash(hash) { return /^#\/(code|network|boards)(\/|$)/.test(String(hash || '')); }
 
+/** Does the conversation stand beside Code (`B3220`)? What is done to it then, a
+ *  chat picked or a new one, belongs to that side: the page stays and keeps its
+ *  address. With one of the two on screen (`compact`, or the editor in `focus`)
+ *  it does only while the conversation is the one that shows; otherwise a chat
+ *  is another place, and the page makes way for it as any page does (`B3000`). */
+export function besideCode() {
+  if (typeof document === 'undefined' || !/^#\/code(\/|$)/.test(_hashNow())) return false;
+  const { codeLayout, codeConversation } = (document.documentElement && document.documentElement.dataset) || {};
+  return !!codeLayout && (!['compact', 'focus'].includes(codeLayout) || codeConversation === 'open');
+}
+
 // ── state ─────────────────────────────────────────────────────────────────
 const DOC = Math.random().toString(36).slice(2, 10);
 const _stack = [];              // [{ id, from, tab }], oldest first
@@ -753,7 +764,7 @@ export function _reset() {
 const backStack = {
   ROUTES, ROUTE_ALIASES, TRACKED, DRAWER, elementIdOf, windowForPath, pathFor, configure, setOpeners, openerOf,
   stack, top,
-  isPageHash, goPage, closePage, leavePage,
+  isPageHash, besideCode, goPage, closePage, leavePage,
   isTracked, isOpenNow, noteOpener, sync, onPopState, restoreFromHistory, openWindows, chatSwitched, ownsEntry,
   init, ready,
 };

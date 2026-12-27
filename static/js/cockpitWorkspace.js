@@ -79,6 +79,8 @@ function save() {
 let ws, grid, empty, tab, ghost, resizer;
 let wasOpen = [];
 let pendingFocus = '';   // a surface asked for from its tab, until its window lands
+let stationTarget = '';  // a temporary single pane requested from Code
+const stationTabs = ['code', 'vm', 'browser', 'phone'];
 const panes = {};
 
 /** Is this surface open at all (docked or floating), and not minimized? */
@@ -280,6 +282,10 @@ function render() {
   if (W.max && !docked.includes(W.max)) W.max = null;
   if (pendingFocus && docked.includes(pendingFocus)) { W.focus = pendingFocus; pendingFocus = ''; }
   if (!docked.includes(W.focus) && (W.layout === 'one' || !pendingFocus)) W.focus = docked[0] || W.focus;
+  if (stationTarget && !pendingFocus) {
+    if (W.focus === stationTarget && docked.includes(stationTarget)) W.max = stationTarget;
+    stationTarget = '';
+  }
   const shown = W.max ? [W.max] : (W.layout === 'one' ? docked.filter((k) => k === W.focus) : docked);
   ORDER.forEach((k) => {
     const p = panes[k];
@@ -295,6 +301,8 @@ function render() {
   });
   empty.hidden = shown.length > 0;
   const n = shown.length;
+  const station = n === 1 && docked.includes('code') && stationTabs.includes(shown[0]) ? shown[0] : '';
+  if (ws.dataset.codeStation !== station) ws.dataset.codeStation = station;
   let cols = '1fr', rows = '1fr';
   const lay = fitLayout(W.max ? 'one' : W.layout, n);
   fitted = lay; fittedN = n;
@@ -589,6 +597,17 @@ function bindResizer() {
   });
 }
 
+// Reuse the dock's normal tab and maximize controls. The temporary focus
+// is never persisted as a change to the person's rows/columns or floats.
+export function openWorkstationTab(key) {
+  if (!ws || !stationTabs.includes(key)) return false;
+  const target = ws.querySelector(`[data-surf="${key}"]`);
+  if (!target) return false;
+  stationTarget = W.floating.has(key) ? '' : key;
+  target.click();
+  return true;
+}
+
 export function toggleWorkspace(force) {
   W.off = typeof force === 'boolean' ? force : !W.off;
   save();
@@ -659,7 +678,10 @@ function build() {
     // A tab never closes its surface (the pane's × does): open brings it
     // forward — the floating window raised, the pane in view and lit.
     if (isOpen(k) && W.floating.has(k)) { raiseFloating(k); return; }
-    if (isOpen(k)) { W.focus = k; render(); flashPane(k); return; }
+    if (ws.dataset.codeStation && W.max && stationTabs.includes(k)) stationTarget = k;
+    if (W.max && W.max !== k) W.max = null;
+    W.off = false;
+    if (isOpen(k)) { pendingFocus = ''; W.focus = k; render(); flashPane(k); return; }
     W.focus = k; pendingFocus = k; W.off = false; openSurface(k);
     setTimeout(render, 60);
   }));
@@ -687,7 +709,7 @@ function build() {
     if (pane && pane.dataset.pane && W.focus !== pane.dataset.pane) { W.focus = pane.dataset.pane; render(); }
   }, true);
   window.addEventListener('resize', () => placeIndicator());
-  $$('.ck-layouts button', ws).forEach((b) => b.addEventListener('click', () => { W.layout = b.dataset.layout; W.max = null; save(); render(); }));
+  $$('.ck-layouts button', ws).forEach((b) => b.addEventListener('click', () => { W.layout = b.dataset.layout; W.max = null; stationTarget = ''; save(); render(); }));
   $('#ck-ws-tuck', ws).addEventListener('click', () => toggleWorkspace(true));
   tab.addEventListener('click', () => toggleWorkspace(false));
   document.addEventListener('pantheon:toggle-workspace', () => toggleWorkspace());

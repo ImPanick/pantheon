@@ -113,6 +113,27 @@ def test_a_page_with_something_unsaved_asks_before_back_takes_it(box):  # noqa: 
     assert o["gone"]["url"] == "/#chatA" and o["asked"] == 1
 
 
+def test_beside_code_is_only_while_the_conversation_shows():
+    """`B3220` stands the chat beside Code; `B3000` says nothing opens hidden behind
+    a page. So a chat stays beside Code only where a person sees it there."""
+    got = subprocess.run(["node", "--input-type=module", "-e", """
+        const root = { dataset: {} };
+        globalThis.document = { documentElement: root };
+        const { besideCode } = await import('./static/js/backStack.js');
+        const at = (hash, codeLayout, codeConversation) => {
+          globalThis.location = { hash };
+          root.dataset = { codeLayout, codeConversation };
+          return besideCode();
+        };
+        console.log(JSON.stringify([
+          at('#/code/p/a.py', 'split'), at('#/code', 'compact', 'open'), at('#/code', 'focus', 'open'),
+          at('#/code', 'compact'), at('#/code', 'focus'), at('#/code'), at('#/codex', 'split'), at('#chatA', 'dock'),
+          at('#/network', 'split')]));
+    """], cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == [True, True, True, False, False, False, False, False, False]
+
+
 def test_one_list_says_which_addresses_are_pages():
     got = subprocess.run(["node", "--input-type=module", "-e", """
         const { isPageHash } = await import('./static/js/backStack.js');
