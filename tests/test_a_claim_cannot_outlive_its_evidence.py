@@ -400,7 +400,8 @@ def test_the_limitations_state_what_the_claims_say(checker, claims):
     behind = int(re.match(r"(\d+)", by_id["behind-upstream"].after).group(1))
     assert f"{passing} passing" in _limitations(rendered)
     assert f"all {checkers} checkers" in _reproducing(rendered)
-    assert f"**{checker._WORDS[behind]} upstream commits" in _limitations(rendered)
+    said = checker._WORDS[behind] if behind < len(checker._WORDS) else str(behind)
+    assert f"**{said} upstream commits" in _limitations(rendered)
     for stale in ("8,819", "all 15 checkers", "Seven upstream commits are unmerged"):
         assert stale not in rendered, stale
 

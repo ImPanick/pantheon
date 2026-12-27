@@ -287,3 +287,75 @@ def test_widening_k_buys_the_lexical_engine_nothing():
 def test_a_skipped_engine_is_named_in_the_json_report():
     payload = json.loads(_run("--json"))
     assert set(payload["results"]) | set(payload["skipped"]) == set(retrieval_eval.ENGINES)
+
+
+# ── the comparison, against their code and with the model that ships (`B2990`) ─
+
+
+def test_the_embedding_engines_score_the_model_pantheon_ships(monkeypatch):
+    """`TextEmbedding()` with no name is fastembed's own default, another model. Every
+    semantic figure before `B2990` was that one's."""
+    import types
+
+    from src.embeddings import _DEFAULT_FASTEMBED_MODEL
+
+    asked = []
+
+    class _Model:
+        def __init__(self, name=None, **_):
+            asked.append(name)
+
+        def embed(self, texts):
+            return [[1.0, float(len(t))] for t in texts]
+
+    monkeypatch.setitem(sys.modules, "fastembed", types.SimpleNamespace(TextEmbedding=_Model))
+    corpus = _corpus()
+    for engine in ("semantic", "odysseus"):
+        retrieval_eval.ENGINES[engine](corpus, 5)
+    tools = json.loads((_REPO / ".pantheon/fixtures/tool_selection_probe.json").read_text(encoding="utf-8"))
+    retrieval_eval.TOOL_ENGINES["semantic"](tools, 5)
+    assert asked == [_DEFAULT_FASTEMBED_MODEL] * 3
+
+
+def test_odysseus_is_scored_by_running_its_own_scorer():
+    """0.319 was published as Odysseus's BM25. It belonged to the word-overlap scorer
+    this fork deleted; their BM25, run, gives twice that."""
+    corpus = _corpus()
+    out = retrieval_eval.score(corpus, retrieval_eval.ENGINES["odysseus-words"](corpus, 5), 5)
+    assert (round(out["recall@5"], 2), round(out["mrr"], 3)) == (0.63, 0.633)
+
+
+def test_their_scorer_uses_the_vectors_it_is_given():
+    """With its vector store up, Odysseus answers what words alone can't."""
+    sys.path.insert(0, str(_FIXTURE.parent))
+    try:
+        from odysseus_scorer import OdysseusScorer
+    finally:
+        sys.path.pop(0)
+
+    class _Vector:
+        healthy = True
+
+        def search(self, query, k):
+            return [{"memory_id": "m07", "score": 0.9}]
+
+    memories = _corpus()["memories"]
+    assert OdysseusScorer()._hybrid_retrieve("can I eat prawns", memories, 5) == []
+    assert [m["id"] for m in OdysseusScorer(_Vector())._hybrid_retrieve(
+        "can I eat prawns", memories, 5)] == ["m07"]
+
+
+def test_the_readmes_memory_table_says_what_the_ledger_says():
+    """The front page restates these figures, and nothing compared them (`B2990`)."""
+    sys.path.insert(0, str(_REPO / ".pantheon" / "ledger"))
+    try:
+        import claims
+    finally:
+        sys.path.pop(0)
+    by_id = {c.id: c for c in claims.CLAIMS}
+    rows = [line for line in (_REPO / "README.md").read_text(encoding="utf-8").splitlines()
+            if line.startswith(("| Odysseus, as it installs", "| Pantheon, as it installs"))]
+    said = {line.split(",")[0].strip("| "): [c.strip() for c in line.split("|")[2:4]] for line in rows}
+    for who, side in (("Odysseus", "before"), ("Pantheon", "after")):
+        assert said[who] == [getattr(by_id["retrieval-mrr"], side).split()[-1],
+                             getattr(by_id["retrieval-recall"], side).split()[-1]], who
