@@ -247,12 +247,23 @@ session: how it is gone into, kept, saved and left is Pantheon's own, per maker 
 allow-list as a console's. In a change, a line that erases, restarts, updates, runs a file, or touches accounts, keys, sign-in
 or the way in is refused before there is a card, and again before it is typed. Where a maker has a timer that puts a change
 back, it is running before the first line; where there is none, the card says so. What is left: a change inside the allowed lines can
-still be a bad one, and for up to three minutes the network is as it says; on a device without a timer, until someone reaches
-it. Kept copies of its
+still be a bad one, and for up to five minutes the network is as it says; on a device without a timer, until someone reaches
+it. The timer is ended only after the plan's checks passed (`B2923`), for the last steps of a plan and three devices at most; a
+step before those is kept as soon as Pantheon can sign in again, and only the plan's undo takes it back. Cisco IOS goes back
+by putting its whole configuration as it was: what somebody else typed there within those minutes goes with it if the timer
+ends by itself. Pantheon looks for that first, and then types only its own undo. A server's timer (`change`) still guards
+against being locked out and nothing more. Kept copies of its
 configuration (`B2916`) hold password hashes and keys: they are sealed at rest under the install's key, go whole only to an
 admin at a screen, with that in the audit, and reach a model only as lines that differ, secrets taken out by pattern. A maker's
 way of writing a secret that no pattern here knows would be shown. The login has whatever rights the device gives it. With an older key exchange, allowed on one device by a person, a
 recording may be read one day.
+
+**One plan for many machines, and jobs that outlast it (`B2920`–`B2922`, `B2930`, `B2931`).** A plan with “each” is held to every rule
+once for every machine, names on its card what each one is on the map, and is never typed on a console. A value one machine gave,
+such as the number of a rule, is used on that machine only. A long job runs under the same guard, hold and account as any change,
+and pressing *Stop* does not end it: the plan says so, and nothing is put back under it while it runs or while its machine can't
+say. What gear says of its neighbors is written by whatever is plugged in. It is offered to the person, twenty at a time, and never
+put on the map by itself. Commands in the history and in a saved record are shown without the passwords a pattern here knows.
 
 **Zones a person draws (`B2797`–`B2799`, `B2786`–`B2789`, `D-2026-12-25-22`).** A zone kept apart has lines for what may start connections
 into and out of it. Every step and way back of a plan is read against them, and with one drawn, a change to a filter, a

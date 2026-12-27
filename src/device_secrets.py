@@ -30,6 +30,10 @@ _CRYPT = re.compile(r"\$(?:\d{1,2}|sha\d{0,3}|y|2[aby])\$[^\s\"'<,;]+")
 _LOUD = re.compile(r"((?:PASS|SECRET|TOKEN|API_?KEY|CREDENTIAL|PRIVATE_?KEY)[A-Z0-9_]{0,60}(?:=|:[ \t]{0,8}))(?!=)[^\s\"',;]+")
 _SET = re.compile(r"((?:password|passwd|passphrase|secret|token|psk|(?:api|access|private|shared)[_-]?key)[\w-]{0,40}=)(?!=)([\"']?)[^\s\"',;&]+", re.I)
 _OPTION = re.compile(r"(?<!\S)(--?[\w-]{0,40}(?:password|passwd|secret|token|api-?key)[ \t]{1,8})(?!-)\S+", re.I)
+#: A name and a password in one word, where a program takes them that way.
+_TOGETHER = re.compile(r"(\bcurl\b[^\n|;&]{0,300}?\s(?:-u|--user|--proxy-user)[ =]?[\"']?[^\s:\"']{1,64}:|\bmysql\w{0,20}\b[^\n|;&]{0,300}?\s-p"
+                       r"|\bsshpass\s{1,4}-p\s{0,4}|://[^\s:/@\"']{1,64}:)(?!\s|//)[^\s\"'@]+")
+_MAYBE = re.compile(r"\b(?:curl|mysql|sshpass)|://[^\s/@]{1,200}@")
 _BEARER = re.compile(r"\b((?:Bearer|Basic)[ \t]{1,8})[A-Za-z0-9._~+/=-]{8,}")
 _QUOTED = re.compile(r"(\"([^\"\\\n]{1,80})\"\s{0,8}:\s{0,8}\")((?:[^\"\\]|\\.)+)(?=\"|\Z)", re.S)
 _TAGGED = re.compile(r"(<([\w:.-]{1,80})(?:\s[^<>]*)?>)([^<>]+)(?=</)")
@@ -45,6 +49,7 @@ def said(text: str) -> str:
     """What a program or a log said, without the values that name themselves."""
     text = _CRYPT.sub(HIDDEN, _KEY_BLOCK.sub(HIDDEN, text))
     text = _SET.sub(r"\1\2" + HIDDEN, _LOUD.sub(r"\1" + HIDDEN, text))
+    text = _TOGETHER.sub(r"\1" + HIDDEN, text) if _MAYBE.search(text) else text
     return _BEARER.sub(r"\1" + HIDDEN, _OPTION.sub(r"\1" + HIDDEN, text))
 
 
