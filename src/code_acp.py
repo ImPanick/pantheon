@@ -348,6 +348,7 @@ class Session:
         self._review_task: Optional[asyncio.Task] = None
         self._review_again = False
         self._moved = False                     # the last checkpoint found something changed
+        self._added: List[str] = []             # and these files are newly the person's to accept
         self._to_review = False                 # a message has begun since the last full review
         self.loop: Optional[asyncio.AbstractEventLoop] = None
 
@@ -746,19 +747,16 @@ class Session:
                 raise AcpError(403, f"You said no to writing {rel}.")
         from src.workstation_client import WorkstationError
         async with self._review_lock:
-            # What it wrote by itself just before is noted first: the mark
-            # below would take it in as if it had always been there.
-            await self._note_pending()
-            marked = await self._checkpoint("before")
+            # What it wrote by itself just before is noted with this mark, which
+            # would take it in as if it had always been there.
+            marked = await self._checkpoint("before", its=True)
             try:
                 await self.client.write(self.account, path, content)
             except WorkstationError as e:
                 raise AcpError(502, str(e))
             finally:
                 if marked:
-                    await self._note_pending(path)
-            if marked:
-                await self._checkpoint("after")
+                    await self._checkpoint("after", its=True, written=[path])
         await self._emit({"type": "wrote", "path": rel})
         return None
 
@@ -767,31 +765,32 @@ class Session:
     # it, named for the agent, and the file on the pending list with Accept and
     # Deny. Neither ever stops the write.
 
-    async def _checkpoint(self, when: str, only: Optional[List[str]] = None) -> bool:
+    def writes(self, written: Sequence[str] = ()):
+        from src.code_checkpoints import Writes
+        return Writes(f"acp:{self.agent.id}", f"acp-{self.id}", tuple(written))
+
+    async def wrote(self, added: Sequence[str]) -> None:
+        """The window reads these files again: they wait for the person now."""
+        for rel in added:
+            await self._emit({"type": "wrote", "path": rel})
+
+    async def _checkpoint(self, when: str, only: Optional[List[str]] = None, *,
+                          its: bool = False, written: Sequence[str] = ()) -> bool:
+        """Mark the project; `its`: what changed since the last mark is this
+        agent's, and waits for the person."""
         from src import code_checkpoints as C
         from src.agent_tools.workstation_tools import _home_path
         try:
             home = await _home_path(self.client, self.account)
             row = await C.checkpoint(self.client, self.account, home, self.root, when=when,
                                      session=f"acp-{self.id}", tool="write_file", agent=f"acp:{self.agent.id}",
-                                     noted=True, only=only)
-            self._moved = row is not None
-        except Exception as e:  # noqa: BLE001 — the write goes ahead; only its undo point is missing
+                                     noted=True, only=only, writes=self.writes(written) if its else None)
+            self._moved, self._added = row is not None, (row or {}).get("added") or []
+        except Exception as e:  # noqa: BLE001 — the write goes ahead; the next mark finds it
+            self._moved, self._added = False, []
             logger.info("outside agent's checkpoint %s skipped: %s", when, getattr(e, "message", type(e).__name__))
             return False
         return True
-
-    async def _note_pending(self, *paths: str) -> List[str]:
-        from src import code_pending
-        from src.agent_tools.workstation_tools import _home_path
-        try:
-            home = await _home_path(self.client, self.account)
-            return await code_pending.note_agent_writes(
-                self.client, self.account, home, self.root, agent=f"acp:{self.agent.id}",
-                session=f"acp-{self.id}", written=list(paths))
-        except Exception as e:  # noqa: BLE001 — the write stands; only its review is missing
-            logger.info("outside agent's write not noted: %s", type(e).__name__)
-            return []
 
     # `B2943`: the files it changed with its own tools, read from the project.
 
@@ -799,10 +798,9 @@ class Session:
         """Put what the agent changed since the last checkpoint on the pending
         list, and record it. Nothing changed, nothing happens."""
         async with self._review_lock:
-            added = await self._note_pending()
-            moved = await self._checkpoint("after") and self._moved
-        for rel in added:
-            await self._emit({"type": "wrote", "path": rel})
+            await self._checkpoint("after", its=True)
+            moved, added = self._moved, self._added
+        await self.wrote(added)
         if moved and not added:   # more of a file already on the list, or one gone
             await self._emit({"type": "changed"})
 
@@ -984,6 +982,12 @@ def _at_work(account: str, path: str) -> List[Session]:
     return [s for (a, _), s in list(_SESSIONS.items())
             if a == account and s._to_review and _live(s)
             and (p == s.root or p.startswith(s.root + "/"))]
+
+
+def at_work_in(account: str, project: str) -> Optional[Session]:
+    """The outside agent whose writes a mark of `project` would find, if any."""
+    root = posixpath.normpath(str(project or "/"))
+    return next((s for s in _at_work(account, root) if s.root == root), None)
 
 
 async def settle(account: str, path: str) -> None:

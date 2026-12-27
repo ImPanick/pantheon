@@ -494,6 +494,10 @@ Re-measured 2026-12-26, after the enterprise readiness rows (`B2740`, `B2741`, `
 
 **Direction as of 2026-12-26, after enterprise readiness: the open count is falling.**
 
+Re-measured 2026-12-27, after eight branches joined (`B2940` to `B3066`, each row filed and closed in its own branch): the ten distinct headlines read **40 filed, 40 closed**, open **266 → 266**, done 89.9 % → 90.0 %. The window no longer holds the wave that closed three rows open before it.
+
+**Direction as of 2026-12-27, after the joined branches: the open count is flat.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus

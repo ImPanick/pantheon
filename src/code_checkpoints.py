@@ -26,11 +26,13 @@ Code chat's own agent, or a person's.
 """
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import posixpath
 import re
 import shlex
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from src.workstation_client import WorkstationError
 
@@ -114,10 +116,31 @@ async def _ensure(client, account: str, home: str, project: str) -> str:
     return gdir
 
 
+class Writes(NamedTuple):
+    """Whose the changes are that a mark finds: they wait for Accept or Deny as
+    this agent's. `written`: full paths a tool of its named."""
+    agent: str
+    session: str = ""
+    written: Iterable[str] = ()
+
+
+_marks: Dict[Tuple[str, str], Tuple[Any, asyncio.Lock]] = {}
+
+
+def _one_at_a_time(account: str, project: str) -> asyncio.Lock:
+    """One mark of a project at a time. Two share the shadow repository's index:
+    the second found it locked, and noted nothing."""
+    key, loop = (account, project.rstrip("/")), asyncio.get_running_loop()
+    if _marks.get(key, (None,))[0] is not loop:
+        _marks[key] = (loop, asyncio.Lock())
+    return _marks[key][1]
+
+
 async def checkpoint(client, account: str, home: str, project: str, *, when: str,
                      session: str = "", message: Any = "", tool: str = "",
                      force: bool = False, agent: Any = "", noted: bool = False,
-                     only: Optional[List[str]] = None) -> Optional[Dict]:
+                     only: Optional[List[str]] = None,
+                     writes: Optional[Writes] = None) -> Optional[Dict]:
     """Record the project now. Returns the checkpoint, or None when nothing
     changed since the last one (no commit is made then) — unless `force`, for
     a mark that has to be in the history even when the files are the same (a
@@ -127,10 +150,17 @@ async def checkpoint(client, account: str, home: str, project: str, *, when: str
     in the project has written so far is noted as its own first, whoever makes
     the mark. Not for a tool's `after`, whose changes were noted just before it,
     nor where the caller has done it (`noted`). `only` records just those files
-    (paths in the project), for a save by the person while an agent works."""
+    (paths in the project), for a save by the person while an agent works.
+
+    With `writes`, what the mark finds changed goes on the pending list first, and
+    then exactly that is recorded: a file written between the two would otherwise
+    be recorded and never listed. Read as `added`, the files newly pending. A list
+    that can't be kept leaves the project unmarked, so the next look finds the
+    same changes. A mark that names no writer is as careful for an outside agent
+    at work in the project."""
     from src.agent_tools.git_tools import outside_only
+    from src import code_acp
     if not noted and when != "after":
-        from src import code_acp
         await code_acp.settle(account, project)
     gdir = await _ensure(client, account, home, project)
     g = _git(gdir, project)
@@ -145,6 +175,43 @@ async def checkpoint(client, account: str, home: str, project: str, *, when: str
     else:
         stage = "".join(f"{g} --literal-pathspecs add -A -- {shlex.quote(p)} >/dev/null 2>&1 || true; "
                         for p in only)
+    added: List[str] = []
+    async with _one_at_a_time(account, project):
+        # Asked here and not before the wait: one may have started meanwhile.
+        worker = (code_acp.at_work_in(account, project)
+                  if writes is None and only is None and when not in ("after", "person") else None)
+        if worker is not None:
+            writes = worker.writes()
+        if only is not None:   # nothing else that was looked at goes in with them
+            stage = f"{g} rev-parse -q --verify HEAD >/dev/null && {g} reset -q >/dev/null 2>&1; " + stage
+        elif writes is not None:
+            looked = await _run(client, account, outside_only(g, project) + stage + (
+                f"if {g} rev-parse -q --verify HEAD >/dev/null; "
+                f"then {g} diff --cached --no-renames --name-status -z HEAD; fi"), cwd=project, timeout_s=120.0)
+            if looked.get("exit_code") != 0:
+                raise CheckpointError("What changed could not be read: "
+                                      + (looked.get("stderr") or "").strip()[:300], 500)
+            from src import code_pending
+            try:
+                added = await code_pending.note_agent_writes(
+                    client, account, home, project, agent=writes.agent, session=writes.session,
+                    written=writes.written, changes=looked.get("stdout") or "")
+            except Exception as e:  # noqa: BLE001 — whatever kept it, nothing is recorded unlisted
+                raise CheckpointError(f"What an agent changed could not be listed for you ({type(e).__name__}), "
+                                      "so nothing was recorded.", 503)
+            stage = ""   # what was looked at, and nothing written since
+        row = await _commit(client, account, project, g, stage, body, force)
+    if worker is not None:
+        await worker.wrote(added)
+    if row is None:
+        return None
+    return {"id": row, "when": when, "session": _clean(session, 120), "message": _clean(message, 40),
+            "tool": _clean(tool, 60), "agent": _clean(agent, 120), "added": added}
+
+
+async def _commit(client, account: str, project: str, g: str, stage: str, body: str, force: bool) -> Optional[str]:
+    """Record what is staged (after `stage`); the commit, or None for no change."""
+    from src.agent_tools.git_tools import outside_only
     script = outside_only(g, project) + stage + (
         f"if {'false' if force else 'true'} && {g} rev-parse -q --verify HEAD >/dev/null "
         f"&& {g} diff --cached --quiet HEAD; "
@@ -160,8 +227,7 @@ async def checkpoint(client, account: str, home: str, project: str, *, when: str
     sha = out.splitlines()[-1].strip() if out else ""
     if not _SHA.match(sha):
         raise CheckpointError("A checkpoint was recorded but git did not name it.", 500)
-    return {"id": sha, "when": when, "session": _clean(session, 120), "message": _clean(message, 40),
-            "tool": _clean(tool, 60), "agent": _clean(agent, 120)}
+    return sha
 
 
 def _parse_log(text: str) -> List[Dict]:
@@ -451,7 +517,8 @@ async def restore(client, account: str, home: str, project: str, target: str, *,
                   f"for p in {quoted}; do "
                   f"if {g} cat-file -e {target}:\"$p\" 2>/dev/null; then {g} checkout {target} -- \"$p\" || exit 4; "
                   f"else rm -f -- \"$p\"; fi; done")
-    got = await _run(client, account, script, cwd=project, timeout_s=120.0)
+    async with _one_at_a_time(account, project):
+        got = await _run(client, account, script, cwd=project, timeout_s=120.0)
     if got.get("exit_code") != 0:
         raise CheckpointError("The project could not be put back to that checkpoint: "
                               + ((got.get("stderr") or "").strip()[:300] or "it is not in this "
@@ -464,5 +531,5 @@ async def restore(client, account: str, home: str, project: str, target: str, *,
     return out
 
 
-__all__ = ["CheckpointError", "CHECKPOINT_DIR", "WRITE_TOOLS", "LIST_MAX", "DIFF_MAX_CHARS",
+__all__ = ["CheckpointError", "Writes", "CHECKPOINT_DIR", "WRITE_TOOLS", "LIST_MAX", "DIFF_MAX_CHARS",
            "checkpoint", "list_checkpoints", "diff", "restore", "repo_id", "git_dir", "split_kept"]

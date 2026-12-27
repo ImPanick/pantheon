@@ -300,3 +300,52 @@ def test_what_it_writes_as_the_person_saves_is_still_its_own(code):   # noqa: F8
     _finish(root, a)
     got = _listed(code, root)
     assert "same_moment.py" in got and "mine.py" not in got
+
+
+@pytest.mark.parametrize("who", ["its review", "the person's mark", "its write through the client"])
+def test_a_file_written_while_the_project_is_marked_is_listed(code, who):   # noqa: F811
+    """What a mark finds is listed, then recorded. A file written between the two
+    was recorded and never listed: it stayed, with nothing to accept or deny."""
+    root = _project("ann", {"app.py": APP})
+    a = Agent(code, root)
+    _busy(root, a)
+    from src import code_acp, code_pending
+    s = next(iter(code_acp._SESSIONS.values()))
+    real, n = code_pending.note_agent_writes, []
+
+    async def and_meanwhile(*args, **kw):
+        got = await real(*args, **kw)
+        n.append(1)
+        (pathlib.Path(root) / f"meanwhile{len(n)}.py").write_text("x = 1\n")
+        return got
+    code_pending.note_agent_writes = and_meanwhile
+    try:
+        if who == "its review":
+            code.client.portal.call(s.review)
+        elif who == "the person's mark":
+            _post(code, "checkpoints", project=root, label="mine")
+        else:
+            code.client.portal.call(lambda: s._checkpoint("before", its=True))
+    finally:
+        code_pending.note_agent_writes = real
+    _finish(root, a)
+    assert n and set(_listed(code, root)) >= {"app.py"} | {f"meanwhile{k + 1}.py" for k in range(len(n))}
+
+
+def test_what_cannot_be_listed_is_not_recorded_and_is_listed_later(code):   # noqa: F811
+    root = _project("ann", {"app.py": APP})
+    a = Agent(code, root)
+    _busy(root, a)
+    from src import code_acp, code_pending
+    s = next(iter(code_acp._SESSIONS.values()))
+    real = code_pending.note_agent_writes
+
+    async def full(*_a, **_k):
+        raise OSError("disk full")
+    code_pending.note_agent_writes = full
+    try:
+        code.client.portal.call(s.review)
+    finally:
+        code_pending.note_agent_writes = real
+    _finish(root, a)
+    assert "app.py" in _listed(code, root)
