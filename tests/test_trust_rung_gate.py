@@ -22,6 +22,7 @@ from src.tool_capabilities import (
     DEFAULT_TRUST_RUNG,
     KNOWN_CAPABILITY_TOOLS,
     POST_EXTERNAL_BLOCKED_EFFECTS,
+    ToolEffect,
     ToolRunSecurityContext,
     TrustRung,
     call_reasons,
@@ -42,9 +43,18 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 def _gate_before_p7_03(context, tool_name, content=None):
     if context.approval_gate_bypassed:
         return True, None
-    if not context.external_untrusted_context_seen:
-        return True, None
     capabilities = capabilities_for_action(tool_name, content)
+    if not context.external_untrusted_context_seen:
+        # `B2952` is the one thing the default rung gained since: what deletes
+        # or overwrites asks here too, and nothing else does. The server's shell
+        # is registered so whatever it runs, and none of this sweep's commands do.
+        if (not capabilities.known or ToolEffect.DESTRUCTIVE not in capabilities.effects
+                or tool_name == "host_shell"):
+            return True, None
+        named = call_reasons(tool_name, content, frozenset({ToolEffect.DESTRUCTIVE}))
+        return False, ("What deletes or overwrites something waits for your yes. "
+                       f"Tool '{tool_name}' requires a separate user-authorized action "
+                       f"because it can cause destructive{named}.")
     blocked_effects = capabilities.effects & POST_EXTERNAL_BLOCKED_EFFECTS
     if capabilities.known and not blocked_effects:
         return True, None

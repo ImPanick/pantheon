@@ -103,6 +103,9 @@ def test_manage_session_fork_reaches_uuid(monkeypatch):
         def first(self):
             return object()
 
+        def all(self):
+            return []
+
     class FakeDB:
         def query(self, *a, **k):
             return FakeQ()

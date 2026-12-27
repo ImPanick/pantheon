@@ -68,7 +68,7 @@ def written(monkeypatch):
     seen = {}
 
     async def loop(self, endpoint_url, model, task, session_id, **kw):
-        seen[task.owner] = kw["override_user_message"]
+        seen[task.owner] = "\n".join(m["content"] for m in kw.get("context_msgs") or ())
         return "ok"
     monkeypatch.setattr(ts.TaskScheduler, "_run_agent_loop", loop)
 

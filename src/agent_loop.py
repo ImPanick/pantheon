@@ -9009,6 +9009,8 @@ async def stream_agent_loop(
         for _sid, _names in _mcp_block_map.items():
             _mcp_disabled_map.setdefault(_sid, set()).update(_names)
         disabled_tools.withhold(_mcp_block_q, because=WITHHELD_BY_POLICY)
+    if not _nobody_mode.current_policy().other_spaces:   # `B2954`: a chat's turn and a goal's run alike
+        disabled_tools.withhold(_nobody_mode.REACHES_OTHER_SPACES, because=WITHHELD_BY_POLICY)
     from src import route_locality as _route_locality
     _turn_guard = _route_locality.current_guard()
     if _turn_guard is not None and not _turn_guard.external_tools:   # `B2427`

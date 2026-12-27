@@ -2145,7 +2145,7 @@ async def run_post_response_tasks(
     # `B2412`: and not on a labeled chat, until the route guard holds the
     # pass to the chat's labels (`labels-2`).
     if (allow_background_extraction and _policy.keeps_history
-            and not _policy.seals_history and not compare_mode
+            and not _policy.seals_history and _policy.other_spaces and not compare_mode
             and uprefs.get("auto_tags", True) and tag_pass_due(_user_turns)):
         _extraction_jobs.append(("tags", auto_tag_session(
             sess, memory_manager, owner=owner, memory_vector=memory_vector,

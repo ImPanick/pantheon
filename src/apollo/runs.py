@@ -649,6 +649,21 @@ def _stated_rules(db, owner: Optional[str], task) -> List[str]:
     return out
 
 
+def goal_is_from_outside(db, task) -> bool:
+    """Whether this goal's own words came from outside Pantheon: an alert as its
+    source sent it, or a card made from a repository's issue (or a story under
+    one). Read off the goal, so one made before this was asked is answered too."""
+    from core.database import Card
+    from src.telemetry_alerts import GOAL_KIND
+    if task.kind == GOAL_KIND and task.started_by == "apollo":
+        return True
+    card = db.query(Card).filter(Card.goal_id == task.id).first()
+    if card is None:
+        return False
+    above = db.get(Card, card.parent_id) if card.parent_id else None
+    return any(c is not None and c.source == "issue" for c in (card, above))
+
+
 def apollo_plan_parts(db, hire, manifest) -> Optional[Dict[str, Any]]:
     """For a hire that belongs to an Apollo task: its system prompt and the
     brief as context. `None` for every other hire, which runs as before.
@@ -685,9 +700,12 @@ def apollo_plan_parts(db, hire, manifest) -> Optional[Dict[str, Any]]:
     if said:
         P.heard(db, task)        # this run reads it; one that was already going did not
     if link is None:
-        # The goal and the person's answer are both theirs: one block, as before.
+        # The goal and the person's answer are both theirs: one block, as
+        # before. A goal made of what someone outside wrote says which part is
+        # theirs inside, and starts with its approval gate armed.
         context = [own_context_message("the goal Apollo handed you",
-                                       f"{body}\n\n{said}" if said else body)]
+                                       f"{body}\n\n{said}" if said else body,
+                                       arm_tool_gate=goal_is_from_outside(db, task))]
     else:
         by = F._agent_name(hire.owner, link.from_agent)
         context = [untrusted_context_message(f"the brief {by} handed you", body)]

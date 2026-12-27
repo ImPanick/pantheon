@@ -83,11 +83,14 @@ PLAN_HOW = {
 def brief_for(card, board, context: str = "") -> str:
     """What the goal's lead is handed: the card, its acceptance, and the
     board's standing guidance. Written as the person's own record, never as
-    instructions from a page, since the person (or Apollo for them) wrote it."""
+    instructions from a page, since the person (or Apollo for them) wrote it —
+    except the text of a repository's issue, which is fenced as its author's."""
+    from src.boards.tool import outside_text
     ref = f"{board.key}-{card.number}"
     parts = [f"{card.title} ({card.kind}, priority {card.priority})."]
     if card.body:
-        parts.append(card.body.strip())
+        parts.append(outside_text(card.body.strip(), card.source_ref) if card.source == "issue"
+                     else card.body.strip())
     acc = S._json_list(card.acceptance)
     if acc:
         parts.append("Done when:\n" + "\n".join(f"- [{'x' if a.get('done') else ' '}] {a.get('text')}"

@@ -5099,3 +5099,29 @@ The lines that cut a person off from a switch are ordinary ones, and the order o
 NX-OS and anything that only talks like a Cisco have no timer. The card says so, and the change is typed back if a check fails. None of it has met a real switch.
 
 **Changed the same day (`B2923`):** the change was kept as soon as Pantheon could sign in again, before the plan's checks, so one that let it in and broke what it was for stayed if Pantheon then stopped. The timer now runs five minutes instead of three and is ended last, once every check has passed. That holds for a plan's last steps, on three devices at most: a device has one timer, and what other kinds of step take can't be told.
+
+---
+
+## D-2026-12-26-08 — What deletes or overwrites asks, whatever the chat has read
+
+*Rows `B2950` to `B2955`. The owner, 2026-12-26: "What this list ultimately gives up front is refinement."*
+
+**Decided:**
+
+1. `StopCondition.BEFORE_DELETING` is in the floor of every rung. The sentence beside the mode switch, *"a step that deletes or overwrites something still asks"*, is true of a chat that has read nothing from outside. Only what is known to delete is asked about: a command that can't be read asks for the reasons it did before.
+2. A card says "reversible" only of a command known to look or to have a plain opposite, or of a known program with its way back in the plan. Everything else is destructive.
+3. An edit to a synced event is made in the server's copy of it, and one the server's copy can't take is refused and tried again, never written over.
+4. An airgapped space's edge is asked for outside Apollo as well. A read that fails is answered "inside", which only withholds.
+5. A chat's copy of its provider key is sealed as every other secret is, by the post-quantum-safe AES-256-GCM of `src/secret_storage.py`.
+
+### What was weighed
+
+- **Asking only in Manual.** Auto's own warning says a deletion still asks, and it is the mode where nobody is looking.
+- **Letting a scheduled prompt delete as it did.** A model writes a schedule as easily as a person, so it would have been the way around the question. A workflow step and a hire allowed to delete are the two answers a person gives ahead of time.
+- **Asking again after *Allow for this chat*.** The person has answered for that chat. It would be a second question about the same thing.
+- **Dropping the chat's copy of the key and reading the endpoint's each time.** Smaller, but a chat can hold headers no endpoint has, and those would be lost.
+- **Keeping the notes, events and documents made from an airgapped chat inside the space.** A person who asks for a note is told where it goes. It is theirs to put there, and spaces have no files of their own yet.
+
+### What stays
+
+Clearing scratch files asks in Manual too, unless the chat is told to allow it. A backup made before `B2955` holds the chats' rows as they were then. A package upgrade and a disk that grows are not called destructive, as `B2924` has it: they remove nothing, though neither has an opposite.

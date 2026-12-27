@@ -7,6 +7,7 @@ The admin manage_* tools (endpoints, mcp, webhooks, tokens, settings) live in
 ``src.agent_tools.admin_tools`` after the upstream registry migration (#3629);
 ``src.tool_implementations`` re-exports both sets for backward compatibility.
 """
+import asyncio
 import json
 import logging
 import os
@@ -1020,10 +1021,11 @@ def _no_next_run(task) -> str:
     return f"Task '{name}' has no next run: its time '{task.scheduled_time}' is not HH:MM"
 
 
-async def do_manage_tasks(content: str, owner: Optional[str] = None) -> Dict:
+async def do_manage_tasks(content: str, owner: Optional[str] = None, session_id: Optional[str] = None) -> Dict:
     """Handle manage_tasks tool calls: CRUD on scheduled tasks."""
     import uuid as _uuid
     from core.database import SessionLocal, ScheduledTask, CrewMember
+    from src.nobody_mode import current_policy
     # `B1813`. The scheduler's one formula for a task's next run: its cron
     # expression, its date and its zone (`P8-32`) with the rest, as the Tasks
     # window's routes and the engine read them. Worked out here from the
@@ -1150,6 +1152,8 @@ async def do_manage_tasks(content: str, owner: Optional[str] = None) -> Dict:
                 status="active",
                 output_target=args.get("output_target", "session"),
                 crew_member_id=crew_id,
+                # `B2954`: one set up inside an airgap answers in that chat, so it runs inside too.
+                session_id=session_id if not current_policy().other_spaces else None,
             )
             # `B1873`. A crew member with a zone runs the task on that clock
             # (`_resolve_task_timezone`), so the first fire is computed on it
@@ -1752,6 +1756,16 @@ _APP_API_BLOCKLIST_METHOD_PATH = (
 )
 
 
+def _airgapped_chats(owner: Optional[str]) -> list:
+    from core.database import SessionLocal
+    from src.apollo.spaces import sealed_chats
+    db = SessionLocal()
+    try:
+        return sealed_chats(db, owner)
+    finally:
+        db.close()
+
+
 async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
     """Generic loopback to allowed internal Pantheon API endpoints. Lets the
     agent reach the full UI-button surface (cookbook, email, notes,
@@ -1913,6 +1927,13 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
 
     body = args.get("body")
     query = args.get("query") or None
+    # `B2954`. The routes answer a person, who may open any chat of theirs. A
+    # turn outside an airgapped space may not, by name or in a list.
+    sealed = await asyncio.to_thread(_airgapped_chats, owner)
+    outside = {"error": "That reaches a chat in one of the person's airgapped spaces, which shares nothing with "
+                        "this one. They can open it themselves.", "exit_code": 1}
+    if any(sid in f"{path} {json.dumps([body, query], default=str)}" for sid in sealed):
+        return outside
     # Pass owner so the backend impersonates the user — without this,
     # POSTs (notes, calendar, todos, ...) get owner="internal-tool"
     # and the user that asked for them can't see the result.
@@ -1928,6 +1949,8 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
                 headers=headers,
             )
         # Try to parse JSON; fall back to raw text.
+        if any(sid in resp.text for sid in sealed):
+            return outside
         try:
             payload = resp.json()
             preview = json.dumps(payload, indent=2, default=str)
