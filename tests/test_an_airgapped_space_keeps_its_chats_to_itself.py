@@ -205,7 +205,7 @@ def test_no_other_chat_finds_lists_or_reads_it(db, sealed, monkeypatch):
     row = {r.id: r for r in db.query(database.Session)}
     page = [SimpleNamespace(id=i, name=row[i].name, owner=ADA, model="m") for i in ("plain", sealed.chat)]
     manager = SimpleNamespace(list_page=lambda *a, **k: (page, False),
-                              get_session=lambda sid: next((p for p in page if p.id == sid), None))
+                              get_session=lambda sid, **_kwargs: next((p for p in page if p.id == sid), None))
     monkeypatch.setattr(session_tools, "get_session_manager", lambda: manager)
     listed = asyncio.run(session_tools.list_sessions("", owner=ADA))["results"]
     assert "plain" in listed and sealed.chat not in listed

@@ -216,7 +216,10 @@ async def send_to_session(content: str, session_id: Optional[str] = None, owner:
     target_sid = lines[0].strip()
     message = lines[1].strip()
 
-    sess = _session_manager.get_session(target_sid)
+    try:
+        sess = _session_manager.get_session(target_sid, owner=owner)
+    except KeyError:
+        return {"error": f"Session '{target_sid}' not found"}
     if not sess:
         return {"error": f"Session '{target_sid}' not found"}
 

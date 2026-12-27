@@ -28,6 +28,7 @@ from src.upload_handler import reserve_message_upload_references
 from .models import set_session_manager_instance, get_session_manager_instance
 
 logger = logging.getLogger(__name__)
+_UNSCOPED = object()
 
 
 def _message_timestamp_iso(value: Optional[datetime]) -> Optional[str]:
@@ -452,7 +453,7 @@ class SessionManager:
     # Session CRUD
     # ------------------------------------------------------------------
 
-    def get_session(self, session_id: str, *, row=None) -> Session:
+    def get_session(self, session_id: str, *, row=None, owner=_UNSCOPED) -> Session:
         """Get a session by ID, loading complete DB history when needed.
 
         Sessions seeded by ``load_sessions`` start with empty history, and a
@@ -468,7 +469,24 @@ class SessionManager:
         ``row`` (`B1201`) is the chat's ``sessions`` row when the caller has
         just read it — ``_verify_session_owner`` returns it — and the refresh
         uses it instead of reading it again.
+
+        With ``owner``, verify the persisted account before hydration or a
+        last-accessed write. A refused tool call must not touch another chat.
         """
+        if owner is not _UNSCOPED:
+            from src.owner_ids import owns
+            if row is None or getattr(row, "id", None) != session_id:
+                db = SessionLocal()
+                try:
+                    row = db.query(DbSession).filter(DbSession.id == session_id).first()
+                finally:
+                    db.close()
+            candidate = row if row is not None else self.sessions.get(session_id)
+            allowed = (owns(candidate, owner) if owner else
+                       candidate is not None and not getattr(candidate, "owner", None)
+                       and not getattr(candidate, "owner_id", None))
+            if not allowed:
+                raise KeyError(f"Session {session_id} not found")
         if session_id not in self.sessions:
             self._load_session_from_db(session_id)
 

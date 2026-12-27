@@ -325,10 +325,10 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2699 tracked tasks, 2430 done.** Over the last ten waves, done went **89.9% → 90.0%** and open
-went **266 → 269**: 68 rows filed against 65 closed, a file-to-close ratio of **1.046**.
+**2701 tracked tasks, 2431 done.** Over the last ten waves, done went **89.9% → 90.0%** and open
+went **266 → 270**: 74 rows filed against 70 closed, a file-to-close ratio of **1.057**.
 The speech-policy and audio-retention changes have focused fixture coverage; their final integrated CI is pending.
-Of the last 40 rows filed (`B3044`–`B3302`), **none** is on the ship line
+Of the last 40 rows filed (`B3046`–`B3303`), **none** is on the ship line
 ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so

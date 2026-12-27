@@ -54,7 +54,7 @@ def once(lab, web, monkeypatch):  # noqa: F811
     web.app.include_router(setup_access_ask_routes())
     web.app.state.auth_manager.verify_password = lambda user, password: password == PASSWORD
     folder, who = lab["dir"] / "etc", lab["who"]
-    for name in ("once", "sudoers.d", "principals", "lib"):
+    for name in ("once", "sudoers.d", "principals", "lib", "cron.d"):
         (folder / name).mkdir(parents=True)
     end = folder / "pantheon-once-end"
     gate, jobs = lab["dir"] / "pantheon-change", lab["dir"] / "home-once"
@@ -67,6 +67,7 @@ def once(lab, web, monkeypatch):  # noqa: F811
         .replace(')"\n', ')" "$@"\n').replace("#!/bin/sh\nHOME=", f'#!/bin/sh\n[ "$1" = --once ] && export HOME={jobs} || export HOME=')
         .replace(" exec ", "\nexec ", 1))
     for name, body in (("visudo", "exit 0"), ("chown", "exit 0"),
+                       ("busctl", "exit 1"), ("systemctl", "exit 0"),
                        # `sudo -n` runs it while the account has its rights; `-S` is the setup's, which reads a password first.
                        ("sudo", '[ "$1" = -k ] && exit 0; [ "$1 $2" = "-S -p" ] && { IFS= read -r pw; shift 3; exec env "$@"; }; '
                                 f'[ -e {folder / "sudoers.d" / lab["me"]} ] || [ -e {lab["dir"] / "root-for-good"} ] || {{ echo "sudo: a password is required" >&2; exit 1; }}; '
@@ -81,6 +82,8 @@ def once(lab, web, monkeypatch):  # noqa: F811
         for was, now in (("/etc/pantheon/once", folder / "once"), ("/etc/sudoers.d", folder / "sudoers.d"),
                          ("/usr/local/lib/pantheon", folder / "lib"), ("/etc/ssh/pantheon/principals", folder / "principals"),
                          (S.ONCE_END, end), (f"/var/lib/{lab['me']}", jobs), ("/etc/pantheon/hold", lab["dir"] / "hold"),
+                         ("/etc/cron.d", folder / "cron.d"),
+                         ("/run/systemd/system", folder / "no-systemd"),
                          ("install -d -m 0755 /etc/pantheon ", "install -d -m 0755 "), (f"mv {gate}.new {gate}", "true")):
             text = text.replace(str(was), str(now))
         # One account stands in for four, so its one file of principals holds a line for each.

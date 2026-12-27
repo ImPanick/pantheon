@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2204 | 79 | 0 | **1955** |
-| **Total** | | **2699** | **96** | **3** | **2430** |
+| Backlog | Bugs and hardening found in flight | 2206 | 79 | 0 | **1956** |
+| **Total** | | **2701** | **96** | **3** | **2431** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -242,8 +242,7 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ### Dev consolidation and speech privacy (2026-12-27)
 
-**2699 tracked, 2430 done.** Twenty-seven branch heads joined with their history; compatibility holds retained. `B3301`, `B3302` implemented and checked with fixtures; the final combined CI is pending. `934495b3` → this integration.
-
+**2701 tracked, 2431 done.** Twenty-eight branch heads joined with their history; compatibility holds retained. `B3301`, `B3302`, `B3303` implemented and checked with fixtures; the final combined CI is pending. `934495b3` → this integration.
 
 ### One set of branch rules for every agent (2026-12-27)
 
@@ -25557,3 +25556,5 @@ this is the same thing happening to the row that corrected the store.
 
 - [·] **B3302** **Unread speech tickets must expire after the advertised minute without needing another stream.** Check age on access, retire idle tickets with cancellable timers, and stop/cancel on eviction or consumption. `Verify:` `tests/test_speech_obeys_its_chats_privacy.py`. Implemented; focused checks passed; final integrated CI pending. — agent:`codex`
 - [x] **B3240** **The repository told agents to open pull requests against `main`, "the only branch", and Codex found no instructions at the root.** `AGENTS.md` and `CLAUDE.md` are new; `CONTRIBUTING.md`, the pull request template, the bug form and `.pantheon/AGENTS.md` agree with them (`D-2026-12-27-30`). `Verify:` `grep -rnE "only branch" CONTRIBUTING.md .github/pull_request_template.md .github/ISSUE_TEMPLATE` finds only the notes on what was corrected.
+
+- [·] **B3303** **A refused cross-chat tool call must not move another person’s chat up its recency list.** `send_to_session` loaded and touched its target before checking the owner. The session manager now accepts an owner scope and checks the persisted account before hydration or a timestamp write; the tool uses it. `Verify:` `tests/test_session_tools_registry.py`, `tests/test_everyone_reaches_only_their_own.py`. Final integrated CI pending. — agent:`codex`

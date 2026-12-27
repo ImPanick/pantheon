@@ -1087,3 +1087,5 @@ matters here:
 | `B3301` | tracked | security | Speech is bound to its source chat and checked against the existing label policy; focused route and browser fixtures pass. Full integrated CI remains pending before promotion. |
 
 | `B3302` | tracked | security | Idle speech is retired after its TTL, including without a later request; cancellation and access expiry have focused fixture coverage. Full integrated CI remains pending before promotion. |
+
+| `B3303` | tracked | security | Owner-scoped session retrieval checks the persisted account before hydration or a last-accessed write, so a refused tool call cannot alter another chat’s recency. Final integrated CI pending. |
