@@ -19,7 +19,7 @@ import subprocess
 import threading
 import time
 
-IMAGE = "python:3.14.10-slim@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b"
+IMAGE = "python:3.14.11-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76"
 TARGET = "pantheon-radio.invalid:7443"
 PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + bytes.fromhex("000000040000000000")
 RELAY = '''import socket,sys,threading
