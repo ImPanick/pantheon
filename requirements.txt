@@ -40,7 +40,13 @@
 # beside the pin. They are the reason the pin may not move past a boundary, and
 # deleting them would lose that reason.
 
-fastapi==0.168.5
+# `B3200`, 2026-12-27: held at 0.168.4. 0.168.5 (2026-12-25) builds a plain
+# API route's context on its first match instead of through
+# `_build_effective_context`, so `build_routes` (`B1581`) no longer builds it at
+# start-up and the first request to each route pays for it again;
+# `tests/test_the_first_request_after_boot_builds_no_routes.py` fails on 0.168.5
+# and passes on 0.168.4. Move with a change to the start-up build that covers it.
+fastapi==0.168.4
 # `B2191`. Imported directly (`app.py`, `core/middleware.py`, `src/`,
 # `routes/`: middleware, responses, the static mounts, the test client) and
 # until now pinned only through FastAPI, which floats it: FastAPI 0.165
