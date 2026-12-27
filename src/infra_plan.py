@@ -1081,9 +1081,9 @@ def _root_problem(host: Dict[str, Any], act: Dict[str, Any]) -> Optional[str]:
     may = [_same(line) for line in S.elevate_of(host)]
     for _, line in _SUDO.findall(command):
         if _same(line) not in may:
-            from src.access_asks import _who_can
-            return (f"“{line.strip()[:200]}” would run as root on “{name}”, which its owner has not allowed. {_who_can(host)} can: on the "
-                    f"Network page, open “{name}”, press “Set up again”, open “What it may run as root”, tick “Any command, in a plan I "
+            from src.access_asks import _who_can, plain
+            return (f"`{plain(line, 80)}` would run as root on “{plain(name)}”, which its owner has not allowed. {_who_can(host)} can: on the "
+                    f"Network page, open “{plain(name)}”, press “Set up again”, open “What it may run as root”, tick “Any command, in a plan I "
                     "approve”, and press “This is my machine. Let Apollo in”.")
     return None
 
@@ -1108,6 +1108,7 @@ class _Run:
         self.admin = False
         self.place: Any = None
         self.saved: Dict[str, str] = {}
+        self.busy: Dict[str, str] = {}      # a long job nobody heard the end of -> the host it is on
         self.secret: List[str] = []           # saved values to keep out of sight
         self.jars: Dict[str, Dict[str, str]] = {}
         self.names: set = set()               # every name a step of the plan saves
@@ -1343,12 +1344,14 @@ class _Run:
         job = f"{'back' if act.get('back') else 'job'}:{act['n']}" if act.get("n") and not timer_undo and H.takes_long(command) else ""
         if job:         # written down first, so whoever stops here can still ask how it ended
             self.saved[job] = secrets.token_hex(16)
+            self.busy[job] = act["machine"]["host"]
             await asyncio.to_thread(_keep, self.plan_id, saved=_plain(self))
         result = await (H.change_guarded(host, command, timer_undo, root=root, planned=planned,
                                          **({"then": act["lands"]} if act.get("lands") else {})) if timer_undo else
                         H.change(host, command, root=root, planned=planned, **({"job": self.saved[job]} if job else {})))
         if job and not result.get("unknown"):
             self.saved.pop(job)
+            self.busy.pop(job, None)
         await asyncio.to_thread(_audit, host, self.owner, self.agent, act.get("n", 0), command, result,
                                 plan=self.plan_id, **({"tier": "once" if host.get("lent") else "root"} if root else {}))
         code = result.get("exit_code")
@@ -1564,8 +1567,7 @@ async def carry_out(plan: Dict[str, Any], *, owner: Optional[str], seen: Any, se
     finally:
         V.lent.reset(held)
         if access:
-            on = any(k.startswith(("job:", "back:")) for k in run.saved)
-            await asyncio.shield(spawn_tracked(Q.over(access, goes_on=on)))
+            await asyncio.shield(spawn_tracked(Q.over(access, goes_on=run.busy.values())))
 
 
 def _as_lent(acts: List[Dict[str, Any]], access: Any) -> None:

@@ -88,34 +88,30 @@ NOT_LENT = "This is not one of the commands a person let run as root here for th
 _FILLED = r"[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,199}"
 
 
-def lent(command: str, folder: Optional[Path] = None) -> bool:
-    """Whether a person let `command` run as root here, for a plan that is still on."""
-    try:
-        files = sorted((folder or ONCE_DIR).glob("*.json"))
-    except OSError:
+def lent(command: str, plan: str, folder: Optional[Path] = None) -> bool:
+    """Whether a person let `command` run as root here for `plan`, and that is still on. What
+    another plan was lent at the same time is no part of it."""
+    if not _GUARD_ID.match(plan):
         return False
-    for path in files:
-        try:
-            ask = json.loads(path.read_text())
-            if time.time() >= float(ask["until"]):
-                continue
-            if any(re.fullmatch(_FILLED.join(re.escape(str(p)) for p in parts), command) for parts in ask["commands"]):
-                return True
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-    return False
+    try:
+        ask = json.loads(((folder or ONCE_DIR) / f"{plan}.json").read_text())
+        return time.time() < float(ask["until"]) and any(
+            re.fullmatch(_FILLED.join(re.escape(str(p)) for p in parts), command) for parts in ask["commands"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def run_once(line: str, *, folder: Optional[Path] = None) -> Dict[str, object]:
-    """`run` for the account that may be root: each command in `line` is held to what was
-    lent before anything starts, its way back too. What a timer or a long job does later was
-    held to it here."""
-    line = str(line or "").strip()
+    """`run` for the account that may be root: `@plan <id> <line>`. Each command in the line is
+    held to what that plan was lent before anything starts, its way back too. What a timer or a
+    long job does later was held to it here."""
+    said, plan, line = (str(line or "").strip().split(" ", 2) + ["", "", ""])[:3]
+    if said != "@plan" or not _GUARD_ID.match(plan):
+        return _refused(NOT_LENT)
+    line = line.strip()
     verb, _, rest = line.partition(" ")
     if verb == "@over":
-        if not _GUARD_ID.match(rest.strip()):
-            return _refused("That is not a plan's name.")
-        code, out, err = finish([*ONCE_END, rest.strip()], 30, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+        code, out, err = finish([*ONCE_END, plan], 30, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
         return {"allowed": True, "exit_code": code, "output": _truncate(out), "stderr": _truncate(err)}
     if verb in ("@guarded", "@long"):
         try:
@@ -127,7 +123,7 @@ def run_once(line: str, *, folder: Optional[Path] = None) -> Dict[str, object]:
         asked = []
     else:
         asked = [line]
-    if not all(lent(c, folder) for c in asked):
+    if not all(lent(c, plan, folder) for c in asked):
         return _refused(NOT_LENT)
     return run(line, detach=line.startswith("@"))
 

@@ -38,6 +38,7 @@ import re
 import secrets
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -51,10 +52,24 @@ MINUTES_MOST = 720
 #: A yes to more access that no run has used by then is taken back. A scheduled run that
 #: waited for it may stand in line first.
 UNUSED_SECONDS = 900.0
+#: How often it is asked whether the card it was for ended without a yes.
+LOOK_SECONDS = 2.0
+#: What `ssh` and `sudo` say when nobody got as far as the setup.
+_NEVER_STARTED = ("permission denied", "too many authentication", "incorrect password", "a password is required",
+                  "sorry, try again", "not in the sudoers", "connection refused", "no route to host", "could not resolve")
 #: How long what a machine's gate can do is taken as known.
 GATE_KNOWN_SECONDS = 900.0
 #: What nobody signs in to over SSH.
 _NOT_A_MACHINE = frozenset(("internet", "site", "cloud", "service", "database", "phone", "printer", "camera", "power"))
+
+
+def plain(name: Any, most: int = 70) -> str:
+    """A name or a line as it may stand inside Pantheon's own sentence: no quote mark that would
+    end the one around it, nothing that turns text around, no markup and no link. A thing on the
+    map is called what somebody, or a device, called it."""
+    text = "".join(" " if unicodedata.category(c)[0] in "CZ" else c for c in str(name or "") if c not in "“”„‟«»\"`<>[]")
+    text = " ".join(text.replace("://", ": //").split())
+    return text if len(text) <= most else text[:most - 1].rstrip() + "…"
 
 
 class NotTheirs(ValueError):
@@ -105,10 +120,11 @@ class Access:
     opened: Dict[str, str] = field(default_factory=dict)    # map entry -> the host made for it
     logins: frozenset = frozenset()
     used: bool = False
+    refused: bool = False       # its card ended without a yes
 
     def on(self, host: Dict[str, Any]) -> Dict[str, Any]:
         """`host` as a step that may be root signs in to it."""
-        return {**host, "lent": True} if (self.lent.get(host["name"]) or {}).get("id") == host["id"] else host
+        return {**host, "lent": self.plan} if (self.lent.get(host["name"]) or {}).get("id") == host["id"] else host
 
     def root(self, name: Any) -> bool:
         return name in self.hosts
@@ -133,7 +149,7 @@ def _may_set_up(host: Dict[str, Any], user: Optional[str], *, admin: bool) -> bo
 
 def _who_can(host: Dict[str, Any]) -> str:
     if host.get("owner"):
-        return f"Its owner, {host['owner']}, or an admin"
+        return f"Its owner, {plain(host['owner'])}, or an admin"
     return "The owner or a manager of its group, or an admin" if host.get("group_id") else "An admin"
 
 
@@ -178,13 +194,14 @@ def _login_of(entry: Optional[Dict[str, Any]]) -> Optional[Dict[str, str]]:
 
 def _root(host: Dict[str, Any], on: str, entry: Optional[Dict[str, Any]], acts: List[Dict[str, Any]], names: Iterable[str]) -> Dict[str, Any]:
     commands = list(dict.fromkeys(a["do"] for a in acts))
-    minutes = minutes_for(commands)
-    n = len(commands)
+    minutes, on = minutes_for(commands), plain(on)
+    n, filled = len(commands), any(len(_parts(c, names)) > 1 for c in commands)
     return {"kind": "root", "on": on, "host": host["name"], "host_id": host["id"], "login": _login_of(entry), "minutes": minutes,
             "commands": [_parts(c, names) for c in commands],
             "wants": f"To act as root on “{on}”, which allows it for none of this yet.",
             "allows": (f"Yes lets it run {'the 1 command' if n == 1 else f'the {n} commands'} marked “as root” here, exactly as written, for this alone. "
-                       f"“{on}” takes that back when it ends, and after {_span(minutes)} whatever happens."),
+                       + ("Where a “…” stands in one, a single word from an earlier step's answer goes in. " if filled else "") +
+                                              f"“{on}” takes that back when it ends, and after {_span(minutes)} whatever happens."),
             "always": f"From now on, let any plan I approve run any command as root on “{on}”."}
 
 
@@ -220,7 +237,8 @@ def for_plan(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]], names: I
     from src import hosts as H
     from src.agent_tools.hosts_tools import _admin
     from src.infra_plan import _ROOT, _acts, _root_problem
-    acts = _acts(steps, checks)
+    acts, names = _acts(steps, checks), list(names)
+    _programs_are_written(acts, names)
     machines: Dict[str, List[Dict[str, Any]]] = {}
     for a in acts:
         if a.get("machine"):
@@ -229,15 +247,17 @@ def for_plan(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]], names: I
     asks: List[Dict[str, Any]] = []
     for mine in machines.values():
         machine = mine[0]["machine"]
+        on = plain(machine["name"])
+        on = on if on and all(a["on"] != on for a in asks) else f"{on} ({machine.get('at') or machine.get('address') or len(asks) + 1})"
         as_root = [a for a in mine if _ROOT.search(a["do"])]
         if machine.get("opening"):
             _one_account(steps, machine, lent=True)
-            ask = _root({"name": None, "id": None}, machine["name"], machine, as_root, names) if as_root else {
-                "on": machine["name"], "login": _login_of(machine), "commands": [], "minutes": 0, "allows": "", "host_id": None}
+            ask = _root({"name": None, "id": None}, on, machine, as_root, names) if as_root else {
+                "on": on, "login": _login_of(machine), "commands": [], "minutes": 0, "allows": "", "host_id": None}
             asks.append({**ask, "kind": "way_in", "id": machine["id"], "at": machine["address"], "always": "",
-                         "wants": f"A way into “{machine['name']}”. Nobody let Apollo in there yet.",
+                         "wants": f"A way into “{on}” at {machine['address']}. Nobody let Apollo in there yet.",
                          "allows": "Yes makes two accounts for Pantheon there: one that only looks, and one that runs a command you said yes to. "
-                                   "They stay until you remove the machine in Settings → Host access." + (f" {ask['allows']}" if as_root else "")})
+                                   "Pantheon can use them until you remove the machine in Settings → Host access." + (f" {ask['allows']}" if as_root else "")})
             continue
         try:
             host = H.pick(machine["host"], owner, admin=admin)
@@ -249,13 +269,14 @@ def for_plan(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]], names: I
             if shut or host.get("backend") != "ssh" or not _may_set_up(host, owner, admin=admin):
                 raise NotTheirs(shut or lacks)
             _one_account(steps, machine, lent=True)
-            asks.append(_root(host, machine["name"], machine, as_root, names))
+            asks.append(_root(host, on, machine, as_root, names))
         elif gate_is_old(host) and _needs_new_gate(steps, mine):
-            if host.get("backend") != "ssh" or not _may_set_up(host, owner, admin=admin):
-                raise NotTheirs(OLD_GATE.format(name=machine["name"], who=_who_can(host)))
-            asks.append({"kind": "gate", "on": machine["name"], "host": host["name"], "host_id": host["id"], "login": _login_of(machine),
+            shut = _shut(host, [a["do"] for a in mine], owner, planned="step")
+            if shut or host.get("backend") != "ssh" or not _may_set_up(host, owner, admin=admin):
+                raise NotTheirs(shut or OLD_GATE.format(name=on, who=_who_can(host)))
+            asks.append({"kind": "gate", "on": on, "host": host["name"], "host_id": host["id"], "login": _login_of(machine),
                          "commands": [], "minutes": 0, "always": "",
-                         "wants": f"To bring its own setup on “{machine['name']}” up to date. The one there can't hold a timer or finish a long job.",
+                         "wants": f"To bring its own setup on “{on}” up to date. The one there can't hold a timer or finish a long job.",
                          "allows": "Yes replaces Pantheon's own program there with the one this Pantheon has. Apollo may do nothing more than before."})
     asks += _logins(acts, owner, agent)
     if any(a["kind"] == "login" or a.get("login") for a in asks) or any(a.get("login") for a in acts):
@@ -265,6 +286,21 @@ def for_plan(steps: List[Dict[str, Any]], checks: List[Dict[str, Any]], names: I
 
 OLD_GATE = ("“{name}” was set up by an older Pantheon, which can't hold a timer or finish a long job there. {who} opens “{name}” on the "
             "Network page and presses “Set up again”.")
+
+
+def _programs_are_written(acts: List[Dict[str, Any]], names: List[str]) -> None:
+    """What an earlier step's answer fills in is a word of a command and never the command: a
+    device would else pick what runs on a machine, after the yes."""
+    from src.infra_plan import PlanRefused
+    from src.shell_reading import commands_run
+    if not names:
+        return
+    gap = "zzfilledzz"
+    for a in acts:
+        line = gap.join(_parts(str(a.get("do") or ""), names)) if a.get("machine") else ""
+        if gap in line and any(gap in (run.split() or [""])[0] for run in commands_run(line)[0]):
+            raise PlanRefused(f"`{plain(a['do'], 80)}` lets an earlier step's answer pick which program runs. Write the program itself, "
+                              "and fill in only what it is given.")
 
 
 def _one_account(steps: List[Dict[str, Any]], machine: Dict[str, Any], *, lent: bool) -> None:
@@ -295,7 +331,7 @@ def _logins(acts: List[Dict[str, Any]], owner: Optional[str], agent: Optional[st
     try:
         held = [r for r in V._rows(db, V.account(owner)) if r.id in wanted and not V.may_use(r, agent)]
         return [{"kind": "login", "on": r.label, "item": r.id, "agent": agent, "commands": [], "minutes": 0, "always": "", "login": None,
-                 "wants": f"To sign in with “{r.label}”, which you gave to other agents and not to this one.",
+                 "wants": f"To sign in with “{plain(r.label)}”, which you gave to other agents and not to this one.",
                  "allows": "Yes lets it do that for this plan alone. It never sees the password."} for r in held]
     finally:
         db.close()
@@ -400,6 +436,7 @@ def look_first(steps: List[Dict[str, Any]], owner: Optional[str]) -> None:
         admin = _admin(owner)
         names = {s["machine"]["host"] for s in steps if s.get("machine") and s["machine"].get("host") and _needs_new_gate(steps, [s])}
         hosts = [H.pick(n, owner, admin=admin) for n in list(names)[:8]]
+        hosts = [h for h in hosts if not _shut(h, ["true"], owner)]      # nothing signs in where nothing may
 
         async def all_() -> None:
             await asyncio.gather(*(look_at_gate(h) for h in hosts), return_exceptions=True)
@@ -433,7 +470,7 @@ async def give(key: str, asks: List[Dict[str, Any]], *, owner: str, by: str, adm
     the card: `item` (a login in their vault) or `username` and `secret`, used once and not kept;
     `always`; and for a new machine `key` and `port`."""
     with _lock:
-        if key in _given and not _given[key].used:      # pressed again: it is given
+        if key in _given and not _given[key].used and not _given[key].refused:      # pressed again: it is given
             return _given[key]
     access = Access(key=key, owner=owner, by=by, logins=frozenset(a["item"] for a in asks if a["kind"] == "login"))
     if any(a["kind"] == "login" for a in asks) and by.casefold() != owner.casefold():
@@ -466,6 +503,9 @@ async def _on_a_machine(access: Access, ask: Dict[str, Any], *, by: str, admin: 
         entry = await asyncio.to_thread(_entry, by, ask["id"], admin)
         if entry is None or entry.get("address") != ask["at"] or entry.get("host"):
             raise AccessRefused(f"“{ask['on']}” is not what it was when you saw this. Ask for the plan again.", 409)
+        # Asked again now: a right, or a network's mark, may have changed since the card.
+        if not await asyncio.to_thread(openable, entry, {}, by):
+            raise AccessRefused(f"This account can't let Apollo into “{ask['on']}” as things stand. Ask for the plan again to see why.", 403)
         if not said.get("key"):
             raise AccessRefused(f"Look at the key “{ask['on']}” shows first, and say it is your machine.")
         try:
@@ -474,6 +514,9 @@ async def _on_a_machine(access: Access, ask: Dict[str, Any], *, by: str, admin: 
             raise AccessRefused(e.sentence) from None
         host = await asyncio.to_thread(H.load_by_name, done["host"])
         access.opened[ask["id"]] = done["host"]
+        shut = host is None or await asyncio.to_thread(_shut, host, ["{x}".join(c) for c in ask["commands"]], access.owner, planned="step")
+        if shut:
+            raise AccessRefused(shut if isinstance(shut, str) else f"“{ask['on']}” is not here any more.", 403)
     else:
         host = await asyncio.to_thread(H.load, ask["host_id"])
         if host is None or host["name"] != ask["host"] or host.get("backend") != "ssh":
@@ -490,20 +533,27 @@ async def _on_a_machine(access: Access, ask: Dict[str, Any], *, by: str, admin: 
         return
     try:
         script = await asyncio.to_thread(S.gate_script, host, access.plan, ask["commands"], ask["minutes"])
+        if ask["commands"]:
+            # Written down before the machine is touched: a setup that breaks off half way is
+            # taken back (`over`) like one that ended well, and both can be read afterwards.
+            access.hosts[host["name"]], access.lent[host["name"]] = host["id"], host
+            await asyncio.to_thread(H._audit, "host_root_once", by, host, detail={
+                "commands": ["{…}".join(c) for c in ask["commands"]], "minutes": ask["minutes"], "plan": access.plan, "approved_by": by})
         got = await W._sign_in(host, login, script)
     except (S.SSHError, OSError) as e:
         raise AccessRefused(str(e) if isinstance(e, S.SSHError) else "SSH could not start here.") from None
     if got["code"] != 0:
+        low = str(got["said"]).lower()
+        if host["name"] in access.lent and any(s in low for s in _NEVER_STARTED):
+            access.lent.pop(host["name"])
+            await asyncio.to_thread(H._audit, "host_root_once_over", by, host, detail={"plan": access.plan, "how": "nothing was let in: the sign-in was refused"})
         raise AccessRefused(W._why(ask["on"], login["username"], got["code"], got["said"], host))
     with _lock:
         _gates.pop(host["id"], None)
     if ask["commands"]:
-        access.hosts[host["name"]], access.lent[host["name"]] = host["id"], host
         problem = await H.guard_problem(access.on(host), root=True)
         if problem:
             raise AccessRefused(f"“{ask['on']}” was set up for it and does not let Pantheon in yet: {problem}")
-        await asyncio.to_thread(H._audit, "host_root_once", by, host, detail={
-            "commands": ["{…}".join(c) for c in ask["commands"]], "minutes": ask["minutes"], "plan": access.plan, "approved_by": by})
     else:
         problem = await H.guard_problem(host)
         if problem:
@@ -573,27 +623,40 @@ def take(key: Any, owner: Optional[str]) -> Optional[Access]:
     """The access given with the card `key`, for the one run it starts."""
     with _lock:
         got = _given.get(str(key or ""))
-        if got is None or got.used or got.owner.casefold() != str(owner or "").strip().casefold():
+        if got is None or got.used or got.refused or got.owner.casefold() != str(owner or "").strip().casefold():
             return None
         got.used = True
         return got
 
 
-async def over(access: Optional[Access], *, goes_on: bool = False) -> None:
-    """The plan ended: what was lent is taken back there now. `goes_on`: a long job of it
-    still runs there by itself, so the machine takes it back when its time is over. Never raises."""
+def ended_without_a_yes(key: Any) -> None:
+    """The card `key` was refused, ran out or was replaced: what was given with it goes back
+    (`_unless_used`), and no run can take it from now on. From any thread."""
+    with _lock:
+        got = _given.get(str(key or ""))
+        if got is not None and not got.used:
+            got.refused = True
+
+
+async def over(access: Optional[Access], *, goes_on: Iterable[str] = ()) -> None:
+    """The plan ended: what was lent is taken back there now. `goes_on`: the machines where a
+    long job of it still runs by itself; they take it back when its time is over. Never raises."""
     if access is None:
         return
     from src import hosts as H
+    still = frozenset(goes_on)
     with _lock:
-        _given.pop(access.key, None)
+        if _given.get(access.key) is access:
+            _given.pop(access.key)
     for name, host in list(access.lent.items()):
         access.lent.pop(name, None)
         access.hosts.pop(name, None)
-        if goes_on:
+        if name in still:
+            await asyncio.to_thread(H._audit, "host_root_once_over", access.by, host, detail={
+                "plan": access.plan, "how": "a long job of it still runs there, so it ends by itself when its time is over"})
             continue
         try:
-            got = await H._sent({**host, "lent": True}, f"@over {access.plan}", root=True)
+            got = await H._sent({**host, "lent": access.plan}, f"@over {access.plan}", root=True)
             ended = got.get("exit_code") == 0
         except Exception:  # noqa: BLE001 — the machine's own clock ends it all the same
             logger.warning("what was lent on a host was not taken back now", exc_info=True)
@@ -603,13 +666,18 @@ async def over(access: Optional[Access], *, goes_on: bool = False) -> None:
 
 
 async def _unless_used(key: str) -> None:
-    await asyncio.sleep(UNUSED_SECONDS)
-    with _lock:
-        got = _given.get(key)
-        idle = got is not None and not got.used
-    if idle:
-        await over(got)
+    until = time.monotonic() + UNUSED_SECONDS
+    while True:
+        with _lock:
+            got = _given.get(key)
+            idle = got is not None and not got.used
+            now = idle and (got.refused or time.monotonic() >= until)
+        if not idle:
+            return
+        if now:
+            return await over(got)
+        await asyncio.sleep(min(LOOK_SECONDS, UNUSED_SECONDS))
 
 
-__all__ = ["ANSWER_IT_THERE", "Access", "AccessRefused", "NotTheirs", "SHOWN_BELOW", "WhoCan", "answer_line", "asks_in", "for_fix", "for_plan", "give", "look_first", "missing",
+__all__ = ["ANSWER_IT_THERE", "Access", "AccessRefused", "NotTheirs", "ended_without_a_yes", "plain", "SHOWN_BELOW", "WhoCan", "answer_line", "asks_in", "for_fix", "for_plan", "give", "look_first", "missing",
            "openable", "over", "take"]

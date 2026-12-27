@@ -412,7 +412,7 @@ class ToolPolicy:
 
     def without(self, names) -> "ToolPolicy":
         """This policy with ``names`` off its plain denylist, where it had no reason of its
-        own for them: what the person just gave, or is asked for as it is used (`B3044`)."""
+        own for them: what the person just gave (`B3044`)."""
         free = {n for n in names if n in self.disabled_tools and self.reasons.get(n, DISABLED_FOR_REQUEST) in GENERIC_REFUSALS}
         return replace(self, disabled_tools=self.disabled_tools - free) if free else self
 
@@ -770,22 +770,31 @@ class TurnToolAccess(set):
     def askable(self, tool_name) -> bool:
         """Whether only a switch of the person's own keeps ``tool_name`` off, so that using it
         asks them. Any other reason beside it, and it is refused as before."""
-        why = self.reasons_for(tool_name)
-        return why == {WITHHELD_BY_SWITCH} or (not why and not self._spellings(tool_name).isdisjoint(self._offered))
+        return self.reasons_for(tool_name) == {WITHHELD_BY_SWITCH}
 
     def offer(self, tool_name) -> bool:
-        """Put an askable name on the list a model reads. Nothing is given: its use asks."""
+        """Put an askable name on the list the model of this run reads (`listed`). It stays
+        withheld for everything else that reads this set, a child run most of all: only the
+        loop's own call to it asks the person."""
         if not self.askable(tool_name):
             return False
-        for name in self._spellings(tool_name) & set(self):
-            super().discard(name)
-            self._why.pop(name, None)
-            self._offered.add(name)
+        self._offered |= self._spellings(tool_name) & set(self)
         return True
 
+    def listed(self) -> "TurnToolAccess":
+        """What to leave out of the list a model reads: this set, less what is on offer."""
+        if not self._offered:
+            return self
+        twin = TurnToolAccess()
+        for name, why in self._why.items():
+            if not (name in self._offered and why == {WITHHELD_BY_SWITCH}):
+                for because in why:
+                    twin.withhold((name,), because=because)
+        return twin
+
     def switched_off(self) -> frozenset:
-        """Every name only a switch keeps off, on offer or not."""
-        return frozenset({n for n, why in self._why.items() if why == {WITHHELD_BY_SWITCH}} | self._offered)
+        """Every name only a switch keeps off."""
+        return frozenset(n for n, why in self._why.items() if why == {WITHHELD_BY_SWITCH})
 
     def give(self, names) -> set:
         """The person said yes: the switch no longer holds ``names`` in this run."""

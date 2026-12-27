@@ -201,11 +201,64 @@ def test_the_names_beside_a_switch_keep_their_words():
     denied, policy = _off(({"bash"}, WITHHELD_BY_PRIVILEGE))
     assert not denied.askable("bash") and denied.askable("python") and not denied.offer("bash") and denied.blocks("bash")
     assert "admin" in _find_tools_refusal("bash", denied)
-    assert denied.offer("python") and not denied.blocks("python") and denied.askable("python"), "on offer, and still asked"
+    assert denied.offer("python") and denied.askable("python"), "on offer, and still asked"
+    assert denied.blocks("python") and not denied.listed().blocks("python") and denied.listed().blocks("bash"), "in the model's list, and withheld from every other reader"
+    assert denied.switched_off() >= {"python", "host_shell"} and "bash" not in denied.switched_off()
     assert denied.lift({"host_shell"}) == set(), "no clamp gives it"
     assert denied.copy().askable("python")
     assert denied.give({"host_shell", "bash"}) == {"host_shell"} and denied.blocks("bash") and not denied.askable("host_shell")
     assert policy.reason_for("host_shell") in GENERIC_REFUSALS and not policy.without({"host_shell"}).blocks("host_shell")
+
+
+CHILD = '```subtask\n{"action": "start", "agent": "general", "description": "d", "prompt": "fix it"}\n```'
+
+
+@pytest.mark.parametrize("rounds, message", [
+    ([CHILD, "Done."], "fix the shell script in this project"),
+    (['```find_tools\n{"names": ["bash"]}\n```', CHILD, "Done."], "fix this project"),
+])
+def test_a_run_the_model_starts_is_not_handed_what_nobody_said_yes_to(monkeypatch, tmp_path, rounds, message):
+    """A tool on offer asks at the loop's own call. A child run asks nobody, so it gets none of it."""
+    from src import code_children
+    kits = []
+
+    async def child(content, **kw):
+        kits.append(set(code_children.chat_kit(kw["disabled_tools"])))
+        return {"output": "ok", "exit_code": 0}
+    monkeypatch.setattr(code_children, "run_subtask", child)
+    _run(monkeypatch, tmp_path, rounds, message=message, off=_off(message=message))
+    assert len(kits) == 1 and not SHELL & kits[0], kits
+
+
+def test_a_project_agents_own_no_outlives_a_switch(monkeypatch, tmp_path):
+    import dataclasses
+    from src.code_agents import _summoned_class
+    kind = _summoned_class()
+    must = {f.name: None for f in dataclasses.fields(kind) if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING}
+    agent = kind(**{**must, "name": "Reader", "denied": frozenset({"bash"})})
+    denied, policy = _off()
+    events, ran = _run(monkeypatch, tmp_path, [_bash(tmp_path / "one"), "Done."], off=(denied, agent.policy(policy)))
+    assert not _cards(events) and not ran
+    assert "Reader (this project's agent) does not use bash." in json.dumps([e for e in events if e.get("type") == "tool_blocked"], ensure_ascii=False)
+
+
+def test_a_yes_lasts_for_the_answer_and_every_card_in_it(monkeypatch, tmp_path):
+    """The gate asks about the second command, and a yes to that finds Shell still on."""
+    events, _ = _run(monkeypatch, tmp_path, [_bash(tmp_path / "one"), "Done."])
+    events, _ = _run(monkeypatch, tmp_path, [_bash(tmp_path / "two"), "Done."], grant=_yes(_cards(events)[0]))
+    second, = _cards(events)
+    grant = _yes(second)
+    assert grant.pending.switch_given >= SHELL
+    events, ran = _run(monkeypatch, tmp_path, ["Done."], grant=grant)
+    assert (tmp_path / "two").exists() and [r[2] for r in ran] == [0], events
+
+
+def test_the_card_still_says_what_the_gate_would(monkeypatch, tmp_path):
+    """Words from outside were read before it asked: the switch's own words don't hide that."""
+    events, _ = _run(monkeypatch, tmp_path, ["```bash\nrm -rf /srv/quarry\n```", "Done."], external_untrusted_context_seen=True)
+    card, = _cards(events)
+    assert card["asks_for"] == "switch" and "Your Shell switch stays as you set it" in card["description"]
+    assert "outside data" in card["description"], card["description"]
 
 
 DRIVE = r'''

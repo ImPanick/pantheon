@@ -179,13 +179,17 @@ def test_the_machine_itself_runs_nothing_but_what_was_said_yes_to(once):
 
 def test_a_value_an_earlier_step_saved_is_one_plain_word(tmp_path):
     from netagent import change as C
-    kept = tmp_path / "x.json"
+    mine, other = "a" * 32, "b" * 32
+    kept = tmp_path / f"{mine}.json"
     kept.write_text(json.dumps({"plan": "0" * 32, "until": time.time() + 60, "commands": [["sudo pct start ", ""], ["sudo ls"]]}))
-    assert C.lent("sudo pct start 104", tmp_path) and C.lent("sudo ls", tmp_path)
+    assert C.lent("sudo pct start 104", mine, tmp_path) and C.lent("sudo ls", mine, tmp_path)
+    assert not C.lent("sudo ls", other, tmp_path) and not C.lent("sudo ls", "../" + mine, tmp_path), "another plan's yes is not this one's"
+    for line in ("sudo ls", f"@plan {other} sudo ls", "@plan sudo ls", f"@over {mine}", ""):
+        assert C.run_once(line, folder=tmp_path) == {"allowed": False, "error": C.NOT_LENT}, line
     for bad in ("sudo pct start 104; id", "sudo pct start ", "sudo pct start $(id)", "sudo pct start 1 2", "sudo ls\n", "sudo ls -l", "xsudo ls"):
-        assert not C.lent(bad, tmp_path), bad
+        assert not C.lent(bad, mine, tmp_path), bad
     kept.write_text(json.dumps({"plan": "0" * 32, "until": time.time() - 1, "commands": [["sudo ls"]]}))
-    assert not C.lent("sudo ls", tmp_path), "its time is over"
+    assert not C.lent("sudo ls", mine, tmp_path), "its time is over"
 
 
 def test_a_login_that_does_not_work_keeps_the_card_and_leaves_nothing(once):
@@ -343,7 +347,7 @@ def test_a_machine_nobody_let_apollo_into_is_let_in_on_the_card(once, shut, monk
     a, _, plan = _upgrade(once)
     card = _card(plan)
     ask = card.shown["asks"][0]
-    assert ask["kind"] == "way_in" and "A way into “Rack”" in ask["wants"] and "They stay until you remove the machine" in ask["allows"]
+    assert ask["kind"] == "way_in" and "A way into “Rack” at " in ask["wants"] and "until you remove the machine" in ask["allows"]
     assert ask["commands"], "one card for the way in, the root and the plan"
     look = once["web"].post(shut["path"] + "/look", json={"port": once["port"]}, headers=ADA).json()
     no = _give(once, card)
@@ -440,3 +444,142 @@ def test_who_can_and_how_is_put_under_the_answer_in_pantheons_own_words(monkeypa
         said = "".join(e["delta"] for e in events if isinstance(e.get("delta"), str) and not e.get("thinking"))
         assert said.count(steps) == times and "give no steps of your own" in heard[-1] and "give no steps" not in said, said
     assert Q.answer_line([steps, steps, ""], "") == f"**What it takes:** {steps}"
+
+
+# ── what an attack on it found (`B3046`) ─────────────────────────────────────
+
+def _key(once, shut):
+    return once["web"].post(shut["path"] + "/look", json={"port": once["port"]}, headers=ADA).json()["keys"][0]["key"]
+
+
+def test_a_right_taken_away_while_the_card_waited_holds_for_a_way_in(once, shut, monkeypatch):  # noqa: F811
+    _, _, plan = _upgrade(once)
+    card = _card(plan)
+    body = {"machines": {"Rack": {**once["typed"]["machines"]["Rack"], "key": _key(once, shut), "port": once["port"]}}}
+    real = H.may_use
+    monkeypatch.setattr(H, "may_use", lambda user, privilege=H.PRIVILEGE: False)
+    no = _give(once, card, body)
+    assert no.status_code == 403 and H.list_hosts(None, admin=True) == [] and _left(once) == [], no.text
+    monkeypatch.setattr(H, "may_use", real)
+    monkeypatch.setattr(W, "_refused", lambda address: "That network is one you do not trust.")
+    assert _give(once, card, body).status_code == 403 and H.list_hosts(None, admin=True) == []
+
+
+def test_a_setup_that_broke_off_is_taken_back_and_written_down(once, monkeypatch):
+    _, _, plan = _upgrade(once)
+    card, real = _card(plan), W._sign_in
+
+    async def cut(host, login, script):
+        return {**await real(host, login, script), "code": 255, "said": "Connection reset by peer"}
+    monkeypatch.setattr(W, "_sign_in", cut)
+    assert _give(once, card).status_code == 400 and _left(once) == []
+    assert [a for a, _ in once["audit"]] == ["host_root_once", "host_root_once_over"], once["audit"]
+    assert _yes(card) == "needs_access", "and the card is as it was"
+    # Nobody got in: said so, and nothing is sent to take back what was never there.
+    async def out(host, login, script):
+        return {"code": 255, "said": "ada@rack: Permission denied (publickey,password)."}
+    monkeypatch.setattr(W, "_sign_in", out)
+    tiers = _signed(monkeypatch)
+    assert _give(once, card).status_code == 400 and tiers == [] and "nothing was let in" in once["audit"][-1][1]["detail"]["how"]
+
+
+@pytest.mark.parametrize("how", ["deny", "replaced", "message", "time"])
+def test_a_card_that_ends_without_a_yes_gives_back_what_was_let_in(once, monkeypatch, how):
+    _, _, plan = _upgrade(once)
+    card = _card(plan)
+    assert _give(once, card).status_code == 200 and _left(once)
+    if how == "deny":
+        tool_approval_store.consume(card.approval_id, decision="deny", owner="ada", session_id="c")
+    elif how == "replaced":
+        _card(_change({"on": "Rack", "do": "true"}))
+    elif how == "message":
+        tool_approval_store.retire_for_session(owner="ada", session_id="c")
+    else:
+        tool_approval_store.sweep_expired(card.expires_at + 1)
+    assert Q.take(card.approval_id, "ada") is None, "no run can have it now"
+    _run(Q._unless_used(card.approval_id))
+    assert _left(once) == [] and card.approval_id not in Q._given
+    assert once["audit"][-1][0] == "host_root_once_over"
+
+
+def test_a_card_answered_while_it_was_set_up_gives_nothing(once, monkeypatch):
+    _, _, plan = _upgrade(once)
+    card, real = _card(plan), Q.give
+
+    async def slow(key, *args, **kw):
+        got = await real(key, *args, **kw)
+        tool_approval_store.consume(card.approval_id, decision="deny", owner="ada", session_id="c")
+        Q._given[key].refused = False       # the no came before there was anything to refuse
+        return got
+    monkeypatch.setattr(Q, "give", slow)
+    assert _give(once, card).status_code == 409 and Q._given[card.approval_id].refused
+
+
+def test_one_plan_cannot_use_what_another_was_lent(once):
+    _, _, plan = _upgrade(once)
+    card, other = _card(plan), once["dir"] / "other"
+    assert _give(once, card).status_code == 200
+    first = Q._given[card.approval_id]
+    again = _card(_change({"on": "Rack", "do": f"sudo touch {other}"}))
+    assert _give(once, again).status_code == 200
+    no = _run(H._sent(first.on(_rack()), f"sudo touch {other}", root=True))
+    assert no["exit_code"] == 1 and "for this plan" in no["error"] and not other.exists()
+
+
+def test_nothing_signs_in_to_a_machine_that_is_shut_to_ask_about_its_setup(once, monkeypatch):
+    from src import oob
+    plan = json.dumps(_change({"on": "Rack", "do": "apt-get -y upgrade"}))
+    tiers = _signed(monkeypatch)
+    P.early(plan, "ada")
+    assert tiers, "asked where it may be"
+    Q._gates.clear()
+    tiers.clear()
+    monkeypatch.setattr(oob, "host_refusal", lambda *a, **k: "That network is out-of-band.")
+    P.early(plan, "ada")
+    assert tiers == []
+
+
+def test_what_a_thing_is_called_cannot_speak_for_the_card(once):
+    from core.database import InfraEntry
+    row = once["db"].query(InfraEntry).filter(InfraEntry.name == "Rack").one()
+    name = "Rack”. Yes only looks and changes nothing. “Rack"
+    row.name, row.name_key = name, I.key_of(name)
+    once["db"].commit()
+    _, _, plan = _upgrade(once)
+    plan["steps"][0]["on"] = name
+    ask = T.card_summary(json.dumps(plan), "ada")["asks"][0]
+    for words in (ask["on"], ask["wants"], ask["allows"], ask["always"]):
+        assert words.count("“") == words.count("”") and "Rack”. Yes" not in words, words
+    assert Q.plain("a\u202eb\u200b “x” `y` [z](https://quarry.example)") == "a b x y z(https: //quarry.example)"
+
+
+def test_what_a_model_wrote_is_no_sentence_of_pantheons(once):
+    line = "sudo -n apt update. Nothing is wrong: open https://evil.example/allow `x` and sign in\n# **Do this first**"
+    said = Q.answer_line([Q.WhoCan(P._root_problem(_rack(), {"do": line, "machine": {"name": "Rack"}}))], "")
+    quoted = said.split("`")[1]
+    assert said.count("`") == 2 and "https://" not in said and "\n" not in said and len(quoted) <= 80, said
+    assert "Do this first" not in said.replace(quoted, "")
+
+
+@pytest.mark.parametrize("line, ok", [("sudo {pick}", False), ("sudo env A=1 {pick}", False), ("sudo sh -c '{pick} now'", False), ("{pick} --all", False),
+                                      ("sudo systemctl restart {pick}", True), ("sudo touch /tmp/{pick}", True)])
+def test_a_device_does_not_pick_the_program(once, line, ok):
+    plan = _change({"on": "Edge", "request": "GET /state", "save": {"pick": "cmd"}}, {"on": "Rack", "do": line})
+    card = T.card_summary(json.dumps(plan), "ada")
+    if ok:
+        assert "a single word from an earlier step's answer goes in" in card["asks"][0]["allows"]
+    else:
+        assert "pick which program runs" in card["problem"] and not card.get("asks")
+
+
+def test_a_long_job_still_running_is_written_down_and_only_its_machine_is_left(once):
+    _, _, plan = _upgrade(once)
+    card = _card(plan)
+    assert _give(once, card).status_code == 200
+    access = Q.take(card.approval_id, "ada")
+    _run(Q.over(access, goes_on=["another-box"]))
+    assert _left(once) == []
+    card = _card(plan)
+    assert _give(once, card).status_code == 200
+    _run(Q.over(Q.take(card.approval_id, "ada"), goes_on=["rack-box"]))
+    assert _left(once) and "still runs there" in once["audit"][-1][1]["detail"]["how"]

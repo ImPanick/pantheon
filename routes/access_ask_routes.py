@@ -71,6 +71,9 @@ def setup_access_ask_routes() -> APIRouter:
                     return _refused(WRONG_PASSWORD, 403)
                 await asyncio.to_thread(_unlock, user)
             await Q.give(key, asks, owner=owner, by=user, admin=admin, body=body, origin=public_origin(request))
+            if not key.startswith("back:") and await asyncio.to_thread(_asked, key, user, admin) is None:
+                Q.ended_without_a_yes(key)      # answered, replaced or run out while it was being set up
+                return _refused(GONE, 409)
         except Q.AccessRefused as r:
             return _refused(r.sentence, r.status)
         finally:
@@ -83,11 +86,13 @@ def setup_access_ask_routes() -> APIRouter:
 def _unlock(user: str) -> None:
     from core.database import SessionLocal
     from src import vault as V
+    from src.events import record_access_audit
     db = SessionLocal()
     try:
         V.unlock(db, user)
     finally:
         db.close()
+    record_access_audit("vault_unlocked", actor=user, subject=user, detail={"how": "on a card that asked for it"})
 
 
 __all__ = ["setup_access_ask_routes"]

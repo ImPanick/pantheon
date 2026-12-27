@@ -754,8 +754,10 @@ async def run(host: Dict[str, Any], tier: str, line: str, *, timeout: float = RU
     call. Never raises: an `error` says why in words."""
     if tier == "root" and not any_root(host):
         return {"error": f"“{host.get('name')}” does not let a plan run any command as root.", "refused": True, "exit_code": 1}
-    if tier == "once" and (host.get("backend") != "ssh" or not host.get("lent")):
-        return {"error": f"Nobody let a plan act as root on “{host.get('name')}”.", "refused": True, "exit_code": 1}
+    if tier == "once":
+        if host.get("backend") != "ssh" or not host.get("lent"):
+            return {"error": f"Nobody let a plan act as root on “{host.get('name')}”.", "refused": True, "exit_code": 1}
+        line = f"@plan {host['lent']} {line}"       # the machine holds it to what this plan was lent
     try:
         kex = await asyncio.to_thread(offered_kex)
         known = _known_hosts_line(host)

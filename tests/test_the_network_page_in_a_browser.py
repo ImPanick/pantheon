@@ -604,9 +604,7 @@ finish(async () => {
     if (backs === 1) return r.fulfill({ status: 409, json: { detail: 'This needs more access than Apollo has now. Say yes to it here, and it goes on.', key: 'back:p1', asks: [{ ...ASK, always: '' }] } });
     plans = [{ ...plans[0], state: 'put_back', can_put_back: false }];
     return r.fulfill({ json: { ...whole(), done: 'What was done was put back.' } }); });
-  await ready(page, '#/network');
-  await page.waitForSelector('.net-plan, .infra-suggestion');
-  if (!(await page.isVisible('.net-plan button:has-text("Put it back")'))) await page.click('button:has-text("Show")');
+  await page.waitForSelector('.net-plan button:has-text("Put it back")');      // it was watched to its end
   await page.click('.net-plan button:has-text("Put it back")');
   await page.waitForSelector('.net-plan .access-ask');
   await shot('ask-put-back');
