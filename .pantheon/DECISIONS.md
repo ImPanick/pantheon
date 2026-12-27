@@ -3898,6 +3898,8 @@ branch and is not intended for production. Direct delivery to `dev` is authorize
 so the owner can pull it and create a local Docker instance for acceptance testing.
 This authorizes no update to `main` or deployment to the live Arcane instance.
 
+*Superseded 2026-12-27 by `D-2026-12-27-30`: a change reaches `dev` by pull request only.*
+
 ## D-2026-11-08-02 - Android isolation, explicit preview and selected file transfer
 
 The owner rejected the browser-with-a-device-overlay experience and required
@@ -5238,3 +5240,15 @@ Of `bing,mojeek,presearch`, SearXNG still has Bing. Two engines that do not shar
 ### What stays
 
 `P16-10`: a search goes to the engines named and to no others, and one they all refuse says so and is not widened.
+
+## D-2026-12-27-30 — Every agent works in its own branches, and `dev` takes pull requests only
+
+The owner, 2026-12-27: *"This will be one unified cohesive project. Going forward all agents will work within their respective branches."* Offered three rules (a prefix for each agent, `dev` by pull request only, one merge at a time after a green run), he answered: *"Open the PR. Give me the ID and i'll let codex know that's the new rules and binding docs going forward."*
+
+**Decided.** The rules are in the root `AGENTS.md`, which Codex reads by itself; `CLAUDE.md` is one line that hands Claude Code the same file. `CONTRIBUTING.md`, the pull request template and `.pantheon/AGENTS.md` point there and don't repeat them.
+
+**What it replaces.** Direct delivery to `dev`, allowed on 2026-11-08 in `D-2026-11-08-01`.
+
+**What it costs.** A one-line fix needs a pull request and a run too, and finished work waits its turn.
+
+**What holds it.** Nothing on GitHub: branch protection is on `main` only (`D-2026-11-24-04`), so a push to `dev` still goes through.

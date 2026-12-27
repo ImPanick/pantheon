@@ -245,6 +245,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 **2699 tracked, 2430 done.** Twenty-seven branch heads joined with their history; compatibility holds retained. `B3301`, `B3302` implemented and checked with fixtures; the final combined CI is pending. `934495b3` → this integration.
 
 
+### One set of branch rules for every agent (2026-12-27)
+
+**2635 tracked, 2369 done.** `B3240`. The root `AGENTS.md` says which branches an agent works in and how a change reaches `dev`; `CONTRIBUTING.md`, the pull request template and the bug form no longer call `main` the only branch.
+
 ### Workstation, Code and shared editing (2026-12-27)
 
 **2688 tracked, 2422 done.** Code stays beside the conversation. Shared editing shows who is working and holds overlapping agent changes for review (B3220–B3222).
@@ -25552,3 +25556,4 @@ this is the same thing happening to the row that corrected the store.
 - [·] **B3301** **Speech must follow its originating chat’s labels and locality.** The owner, 2026-12-27: “fix the privacy gaps”. Bind queued read-aloud, voice calls and /tts to the source chat; resolve read access and labels on the server; gate ElevenLabs, configured endpoints and Chatterbox before text or cache access; keep labeled audio off disk; require a device-local browser voice where the provider cannot be verified; retain explicit person-only Settings previews. `Verify:` `tests/test_speech_obeys_its_chats_privacy.py`, `tests/test_speech_keeps_its_origin_js.py`. Implemented; focused checks passed; final integrated CI pending. — agent:`codex`
 
 - [·] **B3302** **Unread speech tickets must expire after the advertised minute without needing another stream.** Check age on access, retire idle tickets with cancellable timers, and stop/cancel on eviction or consumption. `Verify:` `tests/test_speech_obeys_its_chats_privacy.py`. Implemented; focused checks passed; final integrated CI pending. — agent:`codex`
+- [x] **B3240** **The repository told agents to open pull requests against `main`, "the only branch", and Codex found no instructions at the root.** `AGENTS.md` and `CLAUDE.md` are new; `CONTRIBUTING.md`, the pull request template, the bug form and `.pantheon/AGENTS.md` agree with them (`D-2026-12-27-30`). `Verify:` `grep -rnE "only branch" CONTRIBUTING.md .github/pull_request_template.md .github/ISSUE_TEMPLATE` finds only the notes on what was corrected.

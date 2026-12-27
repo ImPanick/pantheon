@@ -2,6 +2,9 @@
 
 Read this before touching anything. It is short on purpose.
 
+**Which branch to work in, and how a change reaches `dev`, is in the root
+[`AGENTS.md`](../AGENTS.md)** and only there (`Law 7`).
+
 Pantheon is a fork of **Odysseus** (`pewdiepie-archdaemon/odysseus`, AGPL-3.0).
 The whole programme is **elevation, not rewrite**. The engines already work. What was
 missing was the surface, the lighting, and the room you stand in to build things.

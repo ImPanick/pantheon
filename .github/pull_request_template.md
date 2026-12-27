@@ -4,13 +4,10 @@
 
 ## Target branch
 
-- [ ] This PR targets **`main`**. It is the only branch here, so this is also the default base — you should not have to change anything.
+- [ ] This PR targets **`dev`**. GitHub offers `main` as the base, so change it. Only a release goes into `main`, and the owner decides that.
 
-<!-- Until 2026-09-16 this box said the opposite: "This PR targets `dev`, not `main`", with
-     instructions to edit the base. `dev` is upstream Odysseus's branch and has never existed in
-     this repository — `git branch -a` has only ever shown one — so every contributor who followed
-     it went looking for a base that is not there. CONTRIBUTING.md corrected the same mistake on
-     2026-08-30; this template and the bug report form were missed in that sweep. -->
+<!-- Corrected 2026-12-27 (`B3240`): this box said `main` was the only branch, which was true until
+     `dev` was created here. The rules for coding agents are in AGENTS.md. -->
 
 
 ## Linked Issue
@@ -32,7 +29,7 @@ Fixes #
 ## Checklist
 
 - [ ] I searched [open issues](https://github.com/ImPanick/pantheon/issues) and [open PRs](https://github.com/ImPanick/pantheon/pulls) — this is not a duplicate.
-- [ ] This PR targets `main` (the only branch, and the default base)
+- [ ] This PR targets `dev`, not `main`
 - [ ] My changes are limited to the scope described above — no unrelated refactors or whitespace changes mixed in.
 - [ ] I actually ran the app (`docker compose up` or `uvicorn app:app`) and verified the change works end-to-end. Type-checks and unit tests are not enough.
 - [ ] I did not run the app/runtime validation and stated that gap in **How to Test**. Leave this unchecked when the app-run box above is checked.

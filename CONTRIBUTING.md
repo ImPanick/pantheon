@@ -4,16 +4,16 @@ Thanks for helping. The project is moving quickly, so the best contributions are
 
 ## Branch model
 
-**`main` is the only branch.** Open your PR against it; cloning gives you it.
+**Open your PR against `dev`.** Work lands there first. `main` is the release branch: it is what
+GitHub offers as the base, and it changes only when the owner decides it.
 
-Upstream Odysseus's `dev` branch is reachable on the `upstream` remote if you need to compare
-against it, but nothing here lands there.
+Coding agents follow the branch rules in [`AGENTS.md`](AGENTS.md).
 
-*Corrected 2026-08-30. This section described upstream's two-branch model — "open your PR
-against `dev`, not `main`", "end-users cloning will land on `dev` by default" — which survived
-the fork rename and was never true of this repository. `git branch -a` has only ever shown one.
-`README.md` said the opposite and was right; three documents said this and were wrong, at the
-three places a newcomer meets the project first: cloning, contributing, and hardening CI.*
+Upstream Odysseus has a `dev` branch of its own, on the `upstream` remote if you need to compare
+against it. It is not this one.
+
+*Corrected 2026-12-27 (`B3240`). Since 2026-08-30 this section said `main` was the only branch.
+That was true until `dev` was created here.*
 
 ## Before You Start
 
@@ -184,6 +184,8 @@ Good pull requests usually include:
 Please keep PRs small. Large PRs that mix unrelated cleanup, formatting, refactors, and behavior changes are much harder to review.
 
 > **Auto-generated PRs.** If you are running an LLM agent (Devin, Cursor, OpenHands, Claude Code, etc.) against this repo: please open an issue describing the problem first instead of opening a PR directly. Bulk agent-generated PRs that don't match the project's visual style or contribution format will be closed without review, even when the underlying fix is correct.
+>
+> Agents the owner runs are exempt from the issue-first rule: they open their pull requests directly, under the rules in [`AGENTS.md`](AGENTS.md).
 
 ## Style and visual changes
 
