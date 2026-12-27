@@ -1,0 +1,84 @@
+name: scratch
+on:
+  push:
+    branches: [claude/ask-models-scratch]
+permissions:
+  contents: read
+jobs:
+  plan:
+    if: ${{ !contains(github.event.head_commit.message, 'only the pictures') }}
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+      - id: m
+        run: python .github/scratch/matrix.py | tail -1 >> "$GITHUB_OUTPUT"
+  score:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.name }} ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+      - run: pip install -q -r requirements.txt -r requirements-dev.txt
+      - run: |
+          mkdir -p /tmp/m && python .github/scratch/model.py "${{ matrix.image }}" /tmp/m/m.gguf && ls -la /tmp/m
+          docker run -d --name ll --user 0 --network host -v /tmp/m:/m --entrypoint /app/llama-server docker/model-runner:latest -m /m/m.gguf --jinja -c 32768 -np 1 -t 4 -b 1024 -ub 1024 --no-warmup --reasoning-budget 0 --port 9001 --host 127.0.0.1
+          for i in $(seq 120); do curl -s -m 2 http://127.0.0.1:9001/health | grep -q ok && break; sleep 2; done
+      - run: python scripts/ops_suite.py --url http://127.0.0.1:9001/v1 --model "${{ matrix.name }}" --out record.jsonl ${{ matrix.jobs }}
+      - if: always()
+        run: echo RECORD-START; gzip -c record.jsonl | base64 -w 200; echo RECORD-END
+  pictures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "20"
+      - run: pip install -q -r requirements.txt -r requirements-dev.txt
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: python -m pytest -q -rs -s tests/test_the_network_page_in_a_browser.py -k "asks_for_the_access or drawn_before"
+        env:
+          PANTHEON_REQUIRE_BROWSER: "1"
+          PANTHEON_SHOTS: ${{ runner.temp }}/shots
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 3
+      - if: always()
+        run: |
+          python - <<'E'
+          import base64, glob, io, os
+          from PIL import Image
+          for f in sorted(glob.glob(os.environ["S"] + "/ask-*.png")):
+              out = io.BytesIO(); Image.open(f).convert("RGB").quantize(200).save(out, "PNG", optimize=True)
+              t = base64.b64encode(out.getvalue()).decode()
+              print("SHOT", os.path.basename(f)); [print(t[i:i + 200]) for i in range(0, len(t), 200)]; print("TOHS")
+          E
+        env:
+          S: ${{ runner.temp }}/shots
