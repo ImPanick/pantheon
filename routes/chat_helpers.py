@@ -2253,7 +2253,7 @@ async def run_post_response_tasks(
             _extraction_jobs.append(("skill", _skill_job()))
 
     if _extraction_jobs:
-        _spawn_bg(_run_extraction_jobs_sequentially(session_id, _extraction_jobs))
+        _spawn_bg(_run_extraction_jobs_sequentially(session_id, _extraction_jobs), owner=owner)
 
     # Token accumulation — off the loop, and finished before this returns (`B1618`).
     if last_metrics:
@@ -2277,4 +2277,4 @@ async def run_post_response_tasks(
 
     # Auto-name
     if needs_auto_name(sess.name):
-        _spawn_bg(auto_name_session(session_manager, sess))
+        _spawn_bg(auto_name_session(session_manager, sess), owner=getattr(sess, "owner", None))

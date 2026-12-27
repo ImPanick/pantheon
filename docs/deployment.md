@@ -554,10 +554,11 @@ the VMs need the first, the container workstation the second, and both the third
 
 - **`deploy/swarm/pantheon-stack.yml`**, the stack: `pantheon` (one copy unless you
   [ask for more](#more-than-one-copy-on-swarm)) behind `router`, then `chromadb`, `searxng` and
-  `ntfy`, pinned to the node labelled `pantheon.data=true`, on an attachable overlay network named
-  `pantheon`. Images are the release's, as Compose pulls them.
+  `ntfy`, pinned to the node labelled `pantheon.data=true`, on an overlay network named `pantheon`.
+  The app is also on a second, attachable one named `pantheon-machines`, where nothing else of the
+  stack's is. Images are the release's, as Compose pulls them.
 - **`docker/swarm-vm-node.yml`**, a Compose overlay for the KVM node: the workstations and VM
-  services from `docker-compose.yml`, joined to that network under the names the app already dials
+  services from `docker-compose.yml`, joined to `pantheon-machines` under the names the app already dials
   (`workstation`, `workstation-vm`, `android-vm`). Compose runs them, so the device rule, the shared
   namespace and `/dev/shm` work exactly as on one host.
 
@@ -594,8 +595,12 @@ Things that differ from Compose on one host:
 - **No `host.docker.internal`.** Point `LLM_HOSTS` at your model server's real address.
 - **Chroma, SearXNG and ntfy publish no port.** The app reaches them on the overlay. Publish one
   yourself if you need it from outside.
-- If Compose on a worker node says the `pantheon` network can't be found, attach one container to
-  it first so the node learns it: `docker run --rm --network pantheon busybox true`.
+- **Updating a stack from before `pantheon-machines`:** deploy the stack first, which makes the
+  network, then run `docker compose up -d` on the KVM node. Until you do, the machines stay on
+  `pantheon` and keep working there, beside Chroma.
+- If Compose on a worker node says the `pantheon-machines` network can't be found, attach one
+  container to it first so the node learns it:
+  `docker run --rm --network pantheon-machines busybox true`.
 
 ### More than one copy on Swarm
 

@@ -224,7 +224,10 @@ def set_state(task, state: str, *, question: Any = None, next_step: Any = ...,
     if outcome is not ...:
         task.outcome = _line(outcome, LINE_MAX, "An outcome")
     task.state = state
-    task.done_at = utcnow_naive() if state == "done" else None
+    if state == "done":
+        # Kept when the task is opened again: what counts as work on it then
+        # is what ran since (`runs.goal_steps`).
+        task.done_at = utcnow_naive()
     task.updated_at = utcnow_naive()
     return task
 
@@ -407,7 +410,7 @@ def _to_dict(task, *, budget_cap, iso) -> Dict[str, Any]:
         "budget_limit": B.limit_for(task, cap=budget_cap),
         "started_by": task.started_by,
         "created_at": iso(task.created_at), "updated_at": iso(task.updated_at),
-        "done_at": iso(task.done_at),
+        "done_at": iso(task.done_at) if task.state == "done" else None,
         # The model the person picked for the goal (`runs.goal_model`); None
         # on a goal that runs on Apollo's model.
         "model": getattr(task, "model", None), "endpoint_url": getattr(task, "endpoint_url", None),

@@ -260,7 +260,7 @@ def test_a_greeting_still_takes_the_cheap_direct_path(monkeypatch, greeting):
     sent = _drive(monkeypatch, message=greeting, prompt_type="agent")
     assert sent[0]["has_tools_key"] is False, sent[0]["tools"]
     assert sent[0]["prompt"].strip() == greeting.strip()
-    assert sent[0]["max_tokens"] == 128
+    assert sent[0]["max_tokens"] >= 1024, "nobody asked for a short reply"
 
 
 def test_a_greeting_takes_the_same_path_in_both_modes(monkeypatch):

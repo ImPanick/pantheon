@@ -530,8 +530,8 @@ def makes_live(entry: Dict[str, Any], req: Optional[Dict[str, Any]]) -> bool:
 
 def failed_inside(body: str) -> Optional[str]:
     """Some makers answer HTTP 200 and say inside that it failed. What one says, for
-    an answer to a change, or None. Only what they document as that: `success` false,
-    an `error`, a `result` or `errorCode` that is not nought."""
+    an answer to a change, or None. Only what they document as that: `success` or `ok`
+    false, an `error` or `errors`, a `result` or `errorCode` that is not nought."""
     try:
         got = json.loads(body)
     except (ValueError, RecursionError):
@@ -541,8 +541,9 @@ def failed_inside(body: str) -> Optional[str]:
         if not isinstance(one, dict):
             continue
         code = one.get("errorCode", one.get("result") if "text" in one or isinstance(got, list) else None)
-        if one.get("success") is False or one.get("error") not in (None, "", False, [], {}) and not isinstance(one.get("error"), bool) \
-                or str(one.get("status")).lower() in ("error", "invalid-token", "failed", "failure") or one.get("result") == "failed" \
+        if one.get("success") is False or one.get("ok") is False or one.get("error") not in (None, "", False, [], {}) \
+                or one.get("errors") and isinstance(one["errors"], (list, dict, str)) \
+                or str(one.get("status")).lower() in ("error", "invalid-token", "fail", "failed", "failure") or one.get("result") == "failed" \
                 or isinstance(code, int) and not isinstance(code, bool) and code != 0:
             return json.dumps({k: v for k, v in one.items() if k not in ("jsonrpc", "id")}, ensure_ascii=False)[:300]
     return None

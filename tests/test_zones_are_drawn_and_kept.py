@@ -72,7 +72,7 @@ def _may(a, b):
 
 def _card(*steps):
     return T.card_summary(json.dumps({"action": "change", "title": "x", "steps": [
-        {"on": on, "do": do, "undo": "true"} for on, do in steps]}), "ada")
+        {"on": on, "do": do, "undo": "logger undone"} for on, do in steps]}), "ada")
 
 
 # ── drawing ──────────────────────────────────────────────────────────────────
@@ -236,7 +236,7 @@ def test_a_zone_apollo_is_not_let_into_is_closed_to_it(drawn):
 def test_a_step_across_an_edge_is_no_plan(drawn, on, do):
     card = _card((on, do))
     assert "no line" in card["problem"] and "draw" in card["problem"], card
-    got = _run(T.run_infra(json.dumps({"action": "change", "title": "x", "steps": [{"on": on, "do": do, "undo": "true"}]}),
+    got = _run(T.run_infra(json.dumps({"action": "change", "title": "x", "steps": [{"on": on, "do": do, "undo": "logger undone"}]}),
                            owner="ada", session_id="c", agent_id=None, shown=card))
     assert got["exit_code"] == 1 and "no line" in str(got)
     # Nor by the doors that show no plan: a fix, a playbook, Autopilot.
@@ -465,7 +465,7 @@ def test_drift_shows(drawn):
 
 
 MOVE = {"action": "change", "title": "Put the desk in the front", "drawing": [SHOW], "by_hand": ["Set port 7 of the switch to VLAN 20"],
-        "steps": [{"on": "Edge", "do": "iptables -A FORWARD -s 10.2.0.0/24 -d 10.1.0.0/24 -j DROP", "undo": "true"},
+        "steps": [{"on": "Edge", "do": "iptables -A FORWARD -s 10.2.0.0/24 -d 10.1.0.0/24 -j DROP", "undo": "logger undone"},
                   {"on": "Desk", "do": "ip addr add 10.2.0.77/24 dev eth0", "undo": "ip addr add 10.1.0.5/24 dev eth0",
                    "moves": {"address": "10.2.0.77"}}], "check": ["Desk"]}
 
@@ -534,7 +534,7 @@ def test_a_plan_for_the_drawing_moves_checks_and_goes_back(drawn, monkeypatch):
     assert _stand(db)[SHOW] == "not_yet" and Z.standing(db, "ada", _diff(db), admin=True)[SHOW]["by_hand"]      # until they did it
     ran.clear()
     _run(P.put_back("ada", got["infra_plan"]))
-    assert ran == [("10.2.0.77", "sudo -n " + MOVE["steps"][1]["undo"], "10.1.0.5"), ("10.1.0.1", "true")] and at["desk"] == "10.1.0.5"
+    assert ran == [("10.2.0.77", "sudo -n " + MOVE["steps"][1]["undo"], "10.1.0.5"), ("10.1.0.1", "logger undone")] and at["desk"] == "10.1.0.5"
     db.expire_all()
     assert next(e for e in I.entries(db, "ada", admin=True) if e["name"] == "Desk")["at"] == "10.1.0.5"
 

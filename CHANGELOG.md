@@ -111,6 +111,11 @@ the next one is cut.
 
 ### Added
 
+- **One command scores your local model on Pantheon's own jobs** (2026-12-27, `B3108`).
+  `scripts/score-local-model.ps1` asks the model in LM Studio to do 30 operations jobs on an invented
+  data center, to read a network, and as many of the shipped agents' own cases as the hours you give it
+  allow, and leaves one file with every score and every miss. Your running Pantheon isn't touched.
+
 - **Every admin change is on record, and the record can leave the machine** (2026-12-25, `B2745`,
   `B2746`, `B2747`). Settings → Audit trail shows sign-ins, admin and settings changes, shares and
   labeled chats, each row chained to the one before so an edited or missing one shows. Send it to
@@ -441,6 +446,18 @@ the next one is cut.
   button all close it. `/toggle mode [agent|chat]` is the same control, typed.
 
 ### Changed — read this before upgrading
+
+- **Run the setup script again on each machine Apollo may change over SSH or Tailscale** (2026-12-27,
+  `B3101`). It leaves a small service there that puts a change back when the machine itself restarted
+  before Pantheon could confirm it. Until then such a change stays after a restart.
+- **People's machines are on a network of their own** (2026-12-27, `B3112`), apart from the
+  stores. `docker compose up -d --build` moves them. A model server you attached by hand to the
+  default network is still reached by Pantheon, and no longer by its name from inside a workstation. On
+  Swarm, deploy the stack first and then the machine with KVM
+  ([deployment](docs/deployment.md)).
+- **An Apollo goal is Done only when its run bears it out** (2026-12-27, `B3103`). A lead that ticked its
+  plan with nothing run, whose last command failed, or that ended on a question is sent back once and
+  then asks you. A goal whose whole result is words, like a draft, now ends by asking you too.
 
 - **A scheduled `pantheon-backup snapshot` needs a passphrase now** (2026-12-25, `B2451`). Without one
   it writes nothing and exits with an error, so give your cron job `--passphrase-file` (or
@@ -855,6 +872,18 @@ the next one is cut.
   arming that a non-empty memory store did on its own.
 
 ### Fixed
+
+- **A server with many accounts could stop answering** (2026-12-27, `B3106`). When many people's
+  built-in tasks came due together, each held a database connection for as long as it worked, and every
+  page waited for one.
+- **Allow did nothing for a lead that had written its plan before asking** (2026-12-27, `B3104`). The
+  command you allowed was refused, and the goal went on without it.
+- **Deep Research could link to a page it never opened** (2026-12-27, `B3105`), and took out good links
+  with brackets or accents in them.
+- **What an account ran and remembered ends when it is closed** (2026-12-27, `B3107`), and somebody new
+  with the same name gets a machine, a phone and folders of their own.
+- **"Hello" in Agent mode no longer carries the browser's tools** (2026-12-27, `B3109`), which was most of
+  what a local model read before its first word.
 
 - **Going to another board as a card closed could leave you on the old one.** The card's
   drawer says it closed a moment after it does, and the page then wrote the old board's

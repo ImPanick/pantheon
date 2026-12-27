@@ -7,10 +7,11 @@ import os
 import time
 import uuid
 import re
+from collections import OrderedDict
 from typing import List, Dict, Optional, Tuple
 from datetime import datetime
 
-from core.shared_store import ReadList, holding, holds, merged_records
+from core.shared_store import ReadList, file_stamp, holding, holds, merged_records
 from src import memory_edges, memory_retrieval, memory_style
 # `P13-02`'s edge vocabulary is imported for ONE name — `status_of`, which
 # `P13-05` put beside `live()` because `live()` is the predicate it feeds — and
@@ -46,6 +47,42 @@ def _as_read(entries: List[Dict], raw: str) -> ReadList:
     out = ReadList(entries)
     out.as_read = raw
     return out
+
+
+class _Kept:
+    """The store as its file last held it, kept between reads.
+
+    Everyone's memories are one file, and one message read all of it six times
+    and wrote all of it twice: with every person who joined, everybody's
+    messages got slower. The parse is kept until the file is another one
+    (`file_stamp`), and so is each record's own text, so a read hands out one
+    person's records and a write spells out only the records that changed.
+    `entries` is never changed and never handed out: `copy` is what is."""
+
+    __slots__ = ("stamp", "entries", "_texts")
+
+    def __init__(self, stamp, entries: List[Dict], texts: Optional[List[Optional[str]]] = None):
+        self.stamp, self.entries = stamp, entries
+        self._texts = texts if texts is not None else [None] * len(entries)
+
+    def text(self, i: int) -> str:
+        """Record *i* as a write spells it."""
+        found = self._texts[i]
+        if found is None:
+            found = self._texts[i] = _record_text(self.entries[i])
+        return found
+
+    def copy(self, i: int) -> Dict:
+        return json.loads(self.text(i))
+
+
+def _record_text(entry: Dict) -> str:
+    return json.dumps(entry, ensure_ascii=False, indent=2).replace("\n", "\n  ")
+
+
+#: By path. An install has one store, and Apollo's spaces one each.
+_KEPT: "OrderedDict[str, _Kept]" = OrderedDict()
+_KEPT_MOST = 32
 
 
 def tokenize(text: str) -> List[str]:
@@ -573,12 +610,63 @@ class MemoryManager:
         """
         return self._read_entries()
 
+    def _kept(self) -> _Kept:
+        """The store as it stands, parsed at most once for each time its file
+        was written. Raises :class:`MemoryStoreUnreadable`."""
+        path = os.path.abspath(self.memory_file)
+        try:
+            with open(path, "rb"):   # one that can't be read isn't answered from before
+                stamp = file_stamp(path)
+        except FileNotFoundError:
+            stamp = None
+        except OSError as e:
+            raise MemoryStoreUnreadable(f"cannot read {self.memory_file}: {e}") from e
+        kept = _KEPT.get(path)
+        if kept is not None and stamp is not None and kept.stamp == stamp:
+            return kept
+        kept = _Kept(stamp, list(self._read_entries()))
+        if stamp is not None and file_stamp(path) == stamp:   # else it was written meanwhile
+            self._keep(kept)
+        return kept
+
+    def _keep(self, kept: _Kept) -> None:
+        path = os.path.abspath(self.memory_file)
+        _KEPT[path] = kept
+        while len(_KEPT) > _KEPT_MOST:
+            try:
+                _KEPT.popitem(last=False)
+            except KeyError:
+                break   # another thread took it
+
+    def _put(self, kept: _Kept, changed: Dict[int, Dict], added: Tuple[Dict, ...] = ()) -> None:
+        """Write the store with the records at `changed` replaced and `added`
+        at its end. The caller holds the store (`_held`) from `_kept` to here,
+        and lets go of the records it hands over."""
+        entries = [*kept.entries, *added]
+        texts = [None if i in changed else kept.text(i) for i in range(len(kept.entries))] + [None] * len(added)
+        for i, record in changed.items():
+            entries[i] = record
+        kept = _Kept(None, entries, texts)
+        self._write([kept.text(i) for i in range(len(entries))], kept)
+
+    def _write(self, texts: List[str], kept: _Kept) -> None:
+        """Write the records' texts, joined as `json.dumps(entries, indent=2)`
+        lays them out, and keep `kept` as what the file now holds."""
+        from core.atomic_io import atomic_write_text
+        atomic_write_text(self.memory_file, "[\n  " + ",\n  ".join(texts) + "\n]" if texts else "[]")
+        kept.stamp = file_stamp(self.memory_file)
+        self._keep(kept)
+
     def load(self, owner: str = None) -> List[Dict]:
         """Load memory entries, optionally filtered by owner."""
-        entries = self.load_all()
         if owner is None:
-            return entries
-        return [e for e in entries if e.get("owner") == owner]
+            return self.load_all()
+        try:
+            kept = self._kept()
+        except MemoryStoreUnreadable as e:
+            logger.error("Error loading memory.json: %s", e)
+            return []
+        return [kept.copy(i) for i, e in enumerate(kept.entries) if e.get("owner") == owner]
 
     def claim_ownerless(self, owner: str):
         """Assign all ownerless memory entries to the given owner."""
@@ -725,7 +813,6 @@ class MemoryManager:
             if "category" not in entry:
                 entry["category"] = "fact"
         
-        from core.atomic_io import atomic_write_text
         as_read = getattr(entries, "as_read", None)
         with holding(self.memory_file):
             if as_read is not None:
@@ -734,8 +821,29 @@ class MemoryManager:
                     if isinstance(as_read, str):
                         as_read = self._validate_entries(json.loads(as_read))
                     entries = merged_records(as_read, entries, now)
-            atomic_write_text(self.memory_file, json.dumps(entries, ensure_ascii=False, indent=2))
+            self._write(*self._spelled(entries))
         return entries
+
+    def _spelled(self, entries: List[Dict]) -> Tuple[List[str], _Kept]:
+        """The text of each record, and the records as a read will give them.
+        One that is as it was keeps its text; the others are read back from
+        theirs, because `entries` stay the caller's to change."""
+        was = _KEPT.get(os.path.abspath(self.memory_file))
+        places = {e.get("id"): i for i, e in enumerate(was.entries)} if was else {}
+        texts: List[str] = []
+        records: List[Dict] = []
+        again: List[Optional[str]] = []
+        for entry in entries:
+            i = places.get(entry.get("id"))
+            if i is not None and was.entries[i] == entry:
+                texts.append(was.text(i))
+                records.append(was.entries[i])
+                again.append(texts[-1])
+            else:
+                texts.append(_record_text(entry))
+                records += self._validate_entries([json.loads(texts[-1])])
+                again.append(None)   # a read fills in what it left out
+        return texts, _Kept(None, records, again)
     
     def add_entry(self, text: str, source: str = "user", category: str = "fact",
                   owner: str = None, confidence=None, provenance: Dict = None,
@@ -849,20 +957,18 @@ class MemoryManager:
             return
         id_set = set(ids)
         try:
-            entries = self.load_all_for_update()
+            kept = self._kept()
         except MemoryStoreUnreadable as e:
             # Best-effort counter; never worth rewriting the store blind.
             logger.error("Skipping uses bump, memory store unreadable: %s", e)
             return
-        changed = False
+        changed: Dict[int, Dict] = {}
         now = int(time.time())
-        for e in entries:
+        for i, e in enumerate(kept.entries):
             if e.get("id") in id_set:
-                e["uses"] = int(e.get("uses", 0) or 0) + 1
-                e["last_used"] = now
-                changed = True
+                changed[i] = {**e, "uses": int(e.get("uses", 0) or 0) + 1, "last_used": now}
         if changed:
-            self.save(entries)
+            self._put(kept, changed)
 
     @_held
     def archive(self, ids: List[str], reason: str = None) -> List[Dict]:
@@ -976,11 +1082,20 @@ class MemoryManager:
         single-user installs write no owner at all. A profile that vanished the
         day auth was switched on would be the same defect from the other side.
         """
-        for entry in self.load_all():
-            if memory_style.kind_of(entry) != memory_style.KIND_STYLE:
-                continue
-            if owner is None or entry.get("owner") in (owner, None):
-                return entry
+        try:
+            kept = self._kept()
+        except MemoryStoreUnreadable as e:
+            logger.error("Error loading memory.json: %s", e)
+            return None
+        i = self._style_place(kept, owner)
+        return None if i is None else kept.copy(i)
+
+    @staticmethod
+    def _style_place(kept: _Kept, owner: Optional[str]) -> Optional[int]:
+        for i, entry in enumerate(kept.entries):
+            if (owner is None or entry.get("owner") in (owner, None)) and \
+                    memory_style.kind_of(entry) == memory_style.KIND_STYLE:
+                return i
         return None
 
     @_held
@@ -1017,18 +1132,13 @@ class MemoryManager:
         if not observation.get("messages"):
             return None
         try:
-            entries = self.load_all_for_update()
+            kept = self._kept()
         except MemoryStoreUnreadable as e:
             logger.error("Skipping style observation, memory store unreadable: %s", e)
             return None
 
-        record = None
-        for entry in entries:
-            if memory_style.kind_of(entry) != memory_style.KIND_STYLE:
-                continue
-            if owner is None or entry.get("owner") in (owner, None):
-                record = entry
-                break
+        place = self._style_place(kept, owner)
+        record = None if place is None else kept.copy(place)
 
         if record is None:
             # `add_entry` refuses empty text, and it is right to: a memory with
@@ -1059,7 +1169,6 @@ class MemoryManager:
             }
             if owner:
                 record["owner"] = owner
-            entries.append(record)
 
         totals = memory_style.fold(record.get("style"), observation)
         record["style"] = totals
@@ -1077,7 +1186,9 @@ class MemoryManager:
             rendered = memory_style.profile_text(memory_style.traits(totals))
             if rendered != record.get("text"):
                 record["text"] = rendered
-        self.save(entries)
+        # Read back as the file's readers will, so the caller's copy is its own.
+        stored = self._validate_entries([json.loads(_record_text(record))])[0]
+        self._put(kept, {} if place is None else {place: stored}, (stored,) if place is None else ())
         return record
 
     def find_duplicates(self, text: str, entries: List[Dict] = None) -> List[Dict]:

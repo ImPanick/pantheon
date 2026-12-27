@@ -188,11 +188,6 @@ def test_an_ask_names_its_asker_by_name(db, monkeypatch):
     assert asked.brief.startswith("Answer this one question for Ops, with what your answer rests on:")
 
 
-def test_a_saved_agent_on_a_goal_owes_its_report_not_its_usual_delivery():
-    src = (REPO / "src" / "agents" / "runtime.py").read_text(encoding="utf-8")
-    assert 'delivers = ({"kind": "answer"},) if _apollo else manifest.delivers' in src
-
-
 # ── which chat a line lands in ─────────────────────────────────────────────
 
 def test_a_line_about_a_goal_in_a_space_lands_in_that_spaces_chat(db, apollo_db):

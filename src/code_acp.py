@@ -182,11 +182,13 @@ def security_for(owner: Optional[str], root: str, agent_name: str, *,
     from src.agent_loop import (apply_role_floor, resolve_trust_rung,
                                 _resolve_allow_rule_lookup, _resolve_rule_stop_lookup)
     from src.approval_mode import workstation_lift_for
+    from src.owner_ids import RunsFor
     from src.tool_capabilities import (TAINT_KIND_CONTEXT, ToolRunSecurityContext,
                                        rung_consults_allow_rules)
     rung = apply_role_floor(resolve_trust_rung(), owner)
     lift = workstation_lift_for(owner, delegated_credential=by_token)
     ctx = ToolRunSecurityContext(
+        runs_for=RunsFor(owner),
         external_untrusted_context_seen=True,
         delegated_credential=by_token,
         rung=rung,

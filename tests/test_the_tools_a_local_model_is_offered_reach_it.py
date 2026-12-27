@@ -404,7 +404,12 @@ def test_a_down_server_is_named_even_when_it_is_the_only_one():
 
 def test_the_prompt_block_names_the_channel_this_turn_accepts():
     mgr = _mcp_manager()
-    assert "native function calling" in mgr.get_tool_descriptions_for_prompt({}, channel="native")
+    # A native turn's schemas say the rest, so its block is only what a schema
+    # cannot carry: here, the server's own instructions.
+    assert mgr.get_tool_descriptions_for_prompt({}, channel="native") == ""
+    mgr._connections["osrs"]["instructions"] = "Name the raid in full."
+    native = mgr.get_tool_descriptions_for_prompt({}, channel="native")
+    assert "native function calling" in native and "Name the raid in full." in native
     fenced = mgr.get_tool_descriptions_for_prompt({}, channel="fenced")
     assert "fenced code block" in fenced and "native function calling" not in fenced
     both = mgr.get_tool_descriptions_for_prompt({}, channel="both")

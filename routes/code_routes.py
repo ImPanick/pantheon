@@ -313,6 +313,10 @@ _SNIFF = 8000
 #: the next.
 _VETTED_S = 30.0
 _vetted: Dict[Tuple[str, str], Tuple[float, str]] = {}
+#: When each workstation was last asked who edits which shared project, by a
+#: route that names none, and how often one is.
+_shares_asked: Dict[str, float] = {}
+_SHARES_S = 5.0
 
 #: One save of a file at a time: whether it is still as it was opened is asked
 #: of the workstation, and so is the write, and two saves in between each other
@@ -619,13 +623,22 @@ TERM_TITLE_MAX = 80
 
 async def _station(request: Request):
     """The caller's workstation and account, for routes that name no project."""
-    from src.workstation_access import workstation_for
+    from src.workstation_access import sync_shares, workstation_for
     owner = require_user(request)
     auth = getattr(getattr(request.app, "state", None), "auth_manager", None)
     try:
-        return workstation_for(owner, auth_manager=auth)
+        client, account = workstation_for(owner, auth_manager=auth)
     except WorkstationError as e:
         raise _http(e)
+    # A terminal open in a shared project ends when the project is taken back.
+    now = time.monotonic()
+    if now - _shares_asked.get(client.base, -_SHARES_S) >= _SHARES_S:
+        _shares_asked[client.base] = now
+        try:
+            await sync_shares(client)
+        except WorkstationError as e:
+            logger.debug("shared projects not checked, the call itself says why: %s", e.message)
+    return client, account
 
 
 def _proc_id(body: Dict[str, Any]) -> str:

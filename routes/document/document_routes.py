@@ -2394,7 +2394,7 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                                                  "signed.pdf")
             dest = COMPOSE_UPLOADS_DIR / token
             shutil.copyfile(out_path, str(dest))
-            _remember_compose_name(token, filename)
+            _remember_compose_name(token, filename, user)
             # Unlink the intermediate temp PDFs now that they've been
             # copied into COMPOSE_UPLOADS_DIR.
             for _p in _to_unlink:

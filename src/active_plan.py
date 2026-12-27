@@ -41,10 +41,16 @@ def bind_active_plan(holder) -> None:
     _active_plan.set(holder)
 
 
-_STEP = re.compile(r"^\s*[-*+]\s*\[( |x|X)\]", re.M)
+#: The box a step of a checklist opens with, whatever stands in it. A model
+#: writes `[~]` or `[-]` for a step it is on, skipped or gave up, and `[]` for
+#: one it hasn't begun; read as no step at all, such a step left the plan and
+#: the plan read finished.
+STEP_BOX = r"^\s*(?:[-*+]|\d+[.)])\s*\[([^\]\n]?)\](?!\()"
+TICKS = frozenset("xX✓✔✅☑")
+_STEP = re.compile(STEP_BOX, re.M)
 
 
 def plan_step_counts(plan) -> tuple:
     """`(steps, done)` in a markdown checklist."""
     marks = _STEP.findall(str(plan or ""))
-    return len(marks), sum(1 for mark in marks if mark in "xX")
+    return len(marks), sum(1 for mark in marks if mark in TICKS)

@@ -1856,9 +1856,9 @@ async def _vetted(owner: Optional[str], raw: Optional[str]) -> Tuple[Optional[st
     text = (raw or "").strip()
     if not text:
         return None, None
-    from src.workstation_access import workstation_for
+    from src.workstation_access import sync_shares, workstation_for
     client, account = workstation_for(owner)
-    daemon = await client.health()
+    daemon = await sync_shares(client)
     named, _said = station_folder(owner, account, text, daemon)
     if not named:
         return None, None

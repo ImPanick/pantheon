@@ -33,7 +33,7 @@ from src.research_utils import strip_thinking, is_low_quality
 from src.goal_based_extractor import EXTRACTOR_SYSTEM
 from src.prompt_security import untrusted_context_message
 from src.research_evidence import (
-    EvidenceLedger, bind_citations, canonical_url, domain_of, guard_links,
+    EvidenceLedger, bind_citations, canonical_url, domain_of, guard_links, md_label, md_url,
     locate_quote, references_section, select_passages,
 )
 from src import research_writer
@@ -460,7 +460,10 @@ class DeepResearcher:
         self._cancelled = False
         self._start_time: float = 0
         self.queries_used: Set[str] = set()
+        # Every page picked to be read, so none is picked twice; and the ones
+        # that were: fetched, and read by the model. A report links to these.
         self.urls_fetched: Set[str] = set()
+        self.urls_read: Set[str] = set()
         self.analyzed_urls: List[Dict[str, str]] = []
         self.round_count: int = 0
         # Track which search providers actually returned results during the
@@ -593,6 +596,7 @@ class DeepResearcher:
             "needs_academic": bool(getattr(self, "needs_academic", False)),
             "queries_used": sorted(getattr(self, "queries_used", None) or [])[:400],
             "urls_fetched": sorted(getattr(self, "urls_fetched", None) or [])[:800],
+            "urls_read": sorted(getattr(self, "urls_read", None) or [])[:800],
             "evidence": list(ledger.entries) if ledger is not None else [],
             "rounds": self.round_count,
             "steering": list(getattr(self, "steering", None) or []),
@@ -647,9 +651,16 @@ class DeepResearcher:
         self._start_time = time.time()
         self._question = question
         findings: List[Dict] = list(prior_findings) if prior_findings else []
-        report = prior_report or ""
         if prior_evidence:
             self.ledger = EvidenceLedger(prior_evidence)
+        # What the earlier run read counts as read here. A stopped run's state
+        # names that apart from what it had only picked (`state`); a finished
+        # one hands over the pages its findings came from.
+        resumed = getattr(self, "resume_state", None)
+        read_before = (resumed.get("urls_read") if resumed else prior_urls) or ()
+        self.urls_read.update(str(u) for u in read_before if u)
+        self.urls_read.update(f["url"] for f in findings if isinstance(f, dict) and f.get("url"))
+        report = self._guard(prior_report or "")
 
         if not getattr(self, "_shared_meter", False):   # `DR-8`: a heavy run's runs share its meter
             await self._start_meter()
@@ -754,7 +765,7 @@ class DeepResearcher:
                 self._emit(phase="analyzing", round=round_num,
                            total_sources=len(self.urls_fetched),
                            total_findings=len(findings))
-                report = await self._synthesize(question, round_findings, report)
+                report = self._guard(await self._synthesize(question, round_findings, report))
             self.evolving_report = report
             self._save_checkpoint()   # `DR-7`
 
@@ -865,7 +876,9 @@ class DeepResearcher:
                 max_tokens=per_section, timeout=180)
             if self.verify_report and not self._time_exceeded_by(1.5):
                 self._emit(phase="verifying", message=f"Checking section {n} against its sources")
+                cited = len(research_writer.cited_sentences(text))
                 text, checked, held = await research_writer.verify_section(llm, text, ledger, timeout=180)
+                self.verification["cited"] = self.verification.get("cited", 0) + cited
                 self.verification["checked"] += checked
                 self.verification["held"] += held
             if text.strip():
@@ -893,9 +906,7 @@ class DeepResearcher:
         if refs:
             parts.append(refs)
         report = "\n\n".join(parts)
-        allowed = {e["url"] for e in ledger.entries} | set(self.urls_fetched)
-        report, cut = guard_links(report, allowed)
-        self.links_cut += len(cut)
+        report = self._guard(report)
         # What a cut link or a dropped id leaves behind: "a line ." -> "a line."
         report = re.sub(r"[ \t]+([.,;:])", r"\1", report)
         return report
@@ -1336,6 +1347,7 @@ class DeepResearcher:
         """Run i's claims, pages and searches into this run."""
         added = self.ledger.merge(child.ledger.entries, run=i + 1)
         self.urls_fetched |= child.urls_fetched
+        self.urls_read |= child.urls_read
         self._seen_pages |= child._seen_pages
         self.queries_used |= child.queries_used
         have = {u.get("url") for u in self.analyzed_urls}
@@ -1705,14 +1717,24 @@ class DeepResearcher:
                 parsed["title"] = title or page.get("title", "")
                 parsed["og_image"] = page.get("og_image", "")
                 parsed["credibility"] = research_retrieval.credibility(url, parsed["title"])
+                # What a page says of another is not a page this run read: a
+                # link a page (or the model) put here goes no further.
+                for key in ("summary", "evidence", "rational"):
+                    if isinstance(parsed.get(key), str):
+                        parsed[key] = guard_links(parsed[key], [url])[0]
                 added = self._ledger_claims(parsed, full_content, len(sqs))
                 # Skip findings where the LLM says the page is useless
                 if is_low_quality(parsed.get("summary", "")) and not added:
                     logger.info(f"Skipping low-quality extraction from {url}")
                     return None
                 parsed["claims"] = added
+                self._read_page(url)
                 return parsed
             # If JSON parsing fails, treat entire response as evidence
+            response = guard_links(response, [url])[0]
+            if not response.strip():
+                return None          # the model said nothing of it
+            self._read_page(url)
             return {
                 "url": url,
                 "title": title or page.get("title", ""),
@@ -1724,6 +1746,14 @@ class DeepResearcher:
         except Exception as e:
             logger.warning(f"LLM extraction failed for {url}: {e}")
             return None
+
+    def _read_page(self, url: str) -> None:
+        """A page was fetched and the model read it: a report may link to it.
+        One that didn't load, came back empty, or held nothing on the subject
+        was only picked (`urls_fetched`)."""
+        if not isinstance(getattr(self, "urls_read", None), set):
+            self.urls_read = set()
+        self.urls_read.add(url)
 
     def _ledger_claims(self, parsed: Dict, page_text: str, n_sqs: int) -> List[str]:
         """`DR-1`. Put the extractor's claims in the ledger. A claim is kept
@@ -1738,7 +1768,7 @@ class DeepResearcher:
         for c in claims[:12]:
             if not isinstance(c, dict):
                 continue
-            claim = str(c.get("claim") or "").strip()
+            claim = guard_links(str(c.get("claim") or ""), [parsed["url"]])[0].strip()
             quote = locate_quote(str(c.get("quote") or ""), page_text)
             if not claim or not quote:
                 continue
@@ -1888,14 +1918,16 @@ class DeepResearcher:
             return self._guard(result)
         except Exception as e:
             logger.error(f"Final report generation failed: {e}")
-            return report  # return the evolving report as-is
+            return self._guard(report)  # return the evolving report as-is
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
-    def _guard(self, text: str) -> str:
-        """`DR-1`. Unlink any source the run never read."""
-        allowed = set(getattr(self, "urls_fetched", None) or ())
+    def _guard(self, text: str, read=()) -> str:
+        """`DR-1`. Unlink any source the run never read. Every report a run
+        hands on goes through here: the written one, the notes it is written
+        from (what a run cut short is left with), and the bare findings."""
+        allowed = set(getattr(self, "urls_read", None) or ()) | {u for u in read if u}
         ledger = getattr(self, "ledger", None)
         if ledger is not None:
             allowed |= {e["url"] for e in ledger.entries}
@@ -2019,7 +2051,7 @@ class DeepResearcher:
             evidence = f.get("evidence", "")
             # Use summary if available, fall back to truncated evidence
             content = summary if summary else (evidence[:1000] if evidence else "(no content)")
-            parts.append(f"**Finding {i}** — [{title}]({url})\n{content}")
+            parts.append(f"**Finding {i}** — [{md_label(title)}]({md_url(url)})\n{content}")
         return "\n\n".join(parts)
 
     def _fallback_report(self, question: str, findings: List[Dict]) -> str:
@@ -2030,11 +2062,12 @@ class DeepResearcher:
         material that was gathered instead of "No information could be gathered"
         (#1551).
         """
-        return (
+        return self._guard(
             f"# {question}\n\n"
             "_Automatic synthesis did not complete, so this report lists the "
             f"{len(findings)} finding(s) gathered during research._\n\n"
-            f"{self._format_findings(findings)}"
+            f"{self._format_findings(findings)}",
+            read=[f.get("url") for f in findings],     # each is a page it read
         )
 
     def get_stats(self) -> Dict:
@@ -2044,7 +2077,7 @@ class DeepResearcher:
             "Duration": f"{elapsed:.1f}s",
             "Rounds": self.round_count,
             "Queries": len(self.queries_used),
-            "URLs": len(self.urls_fetched),
+            "URLs": len(getattr(self, "urls_read", None) or ()),
             "Model": self.llm_model,
         }
         if self.providers_used:
@@ -2057,6 +2090,10 @@ class DeepResearcher:
         ver = getattr(self, "verification", None) or {}
         if ver.get("checked"):
             stats["Supported"] = f"{round(100 * ver['held'] / ver['checked'])}%"
+            if ver["checked"] < ver.get("cited", 0):
+                stats["Supported"] += f" of the {ver['checked']} checked, of {ver['cited']}"
+        elif ver.get("cited"):
+            stats["Supported"] = "not checked"       # the checking model gave no verdict
         if getattr(self, "library_docs", 0):
             stats["Library"] = self.library_docs
         if getattr(self, "sites", None):

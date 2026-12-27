@@ -23,9 +23,9 @@ def test_what_is_written_once_is_held_to_the_rules_once_for_each():
     assert [(c["on"], c["do"], c["lot"]) for c in got["check"]] == [(n, "systemctl is-active nginx", i) for i, n in enumerate("ABC")]
     assert P.parse({**ROUND, "check": []})["check"] == [{"on": n, "lot": i} for i, n in enumerate("ABC")], "each is at least seen to be up"
     assert P.parse({**ROUND, "each": ["A", "A", " B "]})["each"] == ["A", "B"]
-    page = P.parse({**ROUND, "check": ["Shop", {"on": "each", "do": "true"}]})
+    page = P.parse({**ROUND, "check": ["Shop", {"on": "each", "do": "test -e /a"}]})
     assert [(c["on"], c["lot"]) for c in page["check"]] == [("Shop", 0), ("A", 0), ("Shop", 1), ("B", 1), ("Shop", 2), ("C", 2)], "a check of something else is after every one"
-    assert [c["on"] for c in P.parse({**ROUND, "each": ["A"], "check": [{"do": "true"}, "Shop"]})["check"]] == ["A", "Shop"]
+    assert [c["on"] for c in P.parse({**ROUND, "each": ["A"], "check": [{"do": "test -e /a"}, "Shop"]})["check"]] == ["A", "Shop"]
     twenty = P.parse({**ROUND, "each": [f"m{n}" for n in range(20)]})
     assert len(twenty["steps"]) == 20
 

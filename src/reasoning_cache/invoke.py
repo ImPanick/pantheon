@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional, Set
 
+from src.owner_ids import RunsFor
 from src.reasoning_cache import roles
 from src.reasoning_cache.sandbox import RunResult, run_entry
 
@@ -86,12 +87,14 @@ class ReadOnlyTools:
         self.disabled_tools = set(disabled_tools or ())
         self.untrusted_seen = bool(untrusted_seen)
         self._context = None
+        self._runs_for = RunsFor(owner)
 
     def _security_context(self):
         if self._context is None:
             from src.agent_loop import apply_role_floor, resolve_trust_rung
             from src.tool_capabilities import ToolRunSecurityContext
             self._context = ToolRunSecurityContext(
+                runs_for=self._runs_for,
                 external_untrusted_context_seen=self.untrusted_seen,
                 rung=apply_role_floor(resolve_trust_rung(), self.owner))
         return self._context

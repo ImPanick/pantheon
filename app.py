@@ -5,6 +5,7 @@ import os
 import sys
 import asyncio
 import collections
+import contextlib
 import hashlib
 import time
 from src.background_tasks import spawn_tracked
@@ -303,14 +304,23 @@ def _exempt_from_request_ceiling(path: str) -> bool:
             or any(p.match(path) for p in _TIMEOUT_EXEMPT_PATTERNS))
 
 
+# These three run on every request and on every word of a streamed reply.
+# Starlette's `BaseHTTPMiddleware` runs what is inside it in a task of its own
+# and hands each piece of the answer across, which was most of what a small
+# request cost the server. So the two that only watch are plain ASGI, and the
+# ceiling keeps that class for the requests it watches over, whose handler has
+# to be let finish after the 504, and stands aside for the ones it does not.
 class _RequestTimeoutMiddleware(_BaseHTTPMiddleware):
-    async def dispatch(self, request, call_next):
+    async def __call__(self, scope, receive, send):
         # `B1958`. The route path, as `AuthMiddleware` reads it: under
         # `--root-path`, `request.url.path` carries the prefix and no exemption
         # above ever matched.
-        path = get_application_route_path(request.scope) or ""
-        if _exempt_from_request_ceiling(path):
-            return await call_next(request)
+        if scope["type"] != "http" or _exempt_from_request_ceiling(get_application_route_path(scope) or ""):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+    async def dispatch(self, request, call_next):
         try:
             return await _asyncio.wait_for(call_next(request), timeout=REQUEST_HARD_TIMEOUT)
         except _asyncio.TimeoutError:
@@ -320,34 +330,53 @@ class _RequestTimeoutMiddleware(_BaseHTTPMiddleware):
             )
 
 
-class _InteractiveActivityMiddleware(_BaseHTTPMiddleware):
-    async def dispatch(self, request, call_next):
+class _InteractiveActivityMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
         from src.interactive_gate import should_track_interactive_request, track_interactive_request
 
         # `B1958`: the route path, so the page's own polls stay passive under
         # `--root-path` instead of each stopping background work.
-        path = get_application_route_path(request.scope) or ""
-        if not should_track_interactive_request(path, request.method):
-            return await call_next(request)
+        method = scope.get("method", "")
+        path = (get_application_route_path(scope) or "") if scope["type"] == "http" else ""
+        if scope["type"] != "http" or not should_track_interactive_request(path, method):
+            await self.app(scope, receive, send)
+            return
         async def _stop_background():
             try:
-                await task_scheduler.stop_background_tasks_for_foreground(reason=f"foreground request {request.method} {path}")
+                await task_scheduler.stop_background_tasks_for_foreground(reason=f"foreground request {method} {path}")
             except Exception:
                 logging.getLogger("app.foreground_gate").debug("foreground task stop failed", exc_info=True)
         spawn_tracked(_stop_background())
-        async with track_interactive_request(path, request.method):
-            return await call_next(request)
+        # Counted until its answer starts: a reply that streams is counted by
+        # its run (`_has_active_chat_stream`), not by whoever is reading it.
+        async with contextlib.AsyncExitStack() as counted:
+            await counted.enter_async_context(track_interactive_request(path, method))
+
+            async def _send(message):
+                if message["type"] == "http.response.start":
+                    await counted.aclose()
+                await send(message)
+            await self.app(scope, receive, _send)
 
 
-class _SlowRequestLogMiddleware(_BaseHTTPMiddleware):
-    async def dispatch(self, request, call_next):
-        start = time.perf_counter()
-        status = 500
-        try:
-            response = await call_next(request)
-            status = getattr(response, "status_code", 0) or 0
-            return response
-        finally:
+class _SlowRequestLogMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        start, answered = time.perf_counter(), False
+
+        def _answered(status):
+            nonlocal answered
+            if answered:
+                return
+            answered = True
             elapsed = time.perf_counter() - start
             try:
                 threshold = float(os.getenv("PANTHEON_SLOW_REQUEST_LOG_SECONDS", "0.75") or "0.75")
@@ -356,11 +385,20 @@ class _SlowRequestLogMiddleware(_BaseHTTPMiddleware):
             if elapsed >= threshold:
                 logging.getLogger("app.slow_request").warning(
                     "slow_request method=%s path=%s status=%s elapsed=%.3fs",
-                    request.method,
-                    request.url.path,
+                    scope["method"],
+                    scope["path"],
                     status,
                     elapsed,
                 )
+
+        async def _send(message):
+            if message["type"] == "http.response.start":
+                _answered(message["status"])
+            await send(message)
+        try:
+            await self.app(scope, receive, _send)
+        finally:
+            _answered(500)
 
 
 app.add_middleware(_RequestTimeoutMiddleware)
@@ -1378,6 +1416,8 @@ from src.task_scheduler import TaskScheduler
 task_scheduler = TaskScheduler(session_manager)
 from src.event_bus import set_task_scheduler
 set_task_scheduler(task_scheduler)
+from src import account_work
+account_work.listen(app.state)
 from routes.task.task_routes import setup_task_routes
 app.include_router(setup_task_routes(task_scheduler))
 # `P22-05`…`P22-08`. A workflow's document, versions, switch, runs and step test.
@@ -1972,10 +2012,19 @@ async def runtime_info() -> Dict[str, object]:
 #: picture opened to all its pixels, keeps a smaller limit of its own.
 WORKER_THREADS = 64
 
+#: How long a worker thread that computes may keep the interpreter to itself
+#: while the event loop waits for it. Python's own answer is five milliseconds,
+#: and the loop lets go each time it touches a socket: with threads busy it
+#: waited that long again for every request, every query's hand-back and every
+#: word of every reply. Measured with `scripts/load_suite.py` at 100 people,
+#: this alone more than halved how late each of them was, on the same work.
+THREAD_TURN = 0.0005
+
 
 @asynccontextmanager
 async def _lifespan(app):
     """Modern lifespan context manager replacing deprecated @app.on_event."""
+    sys.setswitchinterval(THREAD_TURN)
     # The loop keeps this for `asyncio.to_thread`, and waits for its threads
     # and lets them go when the loop itself closes, after the shutdown below.
     asyncio.get_running_loop().set_default_executor(

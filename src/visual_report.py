@@ -23,6 +23,7 @@ from typing import Dict, List, Optional, Tuple
 from bs4 import BeautifulSoup
 
 from src.report_math import MATH_DISPLAY_CLASS, MATH_PENDING_CLASS, ReportMathExtension   # `B1996`
+from src.research_evidence import link_bare
 from src.research_utils import strip_thinking
 from urllib.parse import urlparse
 
@@ -55,16 +56,10 @@ _REPORT_ALLOWED_ATTRS.setdefault("img", set()).update({"src", "alt", "title"})
 def _autolink_urls(md_text: str) -> str:
     """Convert bare URLs to markdown links before processing.
 
-    Skips URLs already inside markdown link syntax [text](url).
+    Skips URLs already inside markdown link syntax [text](url), a reference
+    definition, an HTML attribute or code.
     """
-    if not isinstance(md_text, str):
-        return md_text
-    # Match bare URLs not already inside ](...)
-    return re.sub(
-        r'(?<!\]\()(?<!\()(https?://[^\s\)<>]+)',
-        r'[\1](\1)',
-        md_text,
-    )
+    return link_bare(md_text) if isinstance(md_text, str) else md_text
 
 
 def _md_to_html(md_text: str) -> str:

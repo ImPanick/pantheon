@@ -127,7 +127,8 @@ def _do(db, owner: str, args: Dict[str, Any], space_id: Optional[str] = None) ->
             from src.apollo import APOLLO_NAME, runs
             found = runs.marked_done(db, owner, args.get("id"), fields, by=APOLLO_NAME)
             t = found["task"]
-            return (_out(f"“{t.title}” is {tasks.STATE_WORDS[t.state]}.", task=tasks.to_dict(t)),
+            return (_out(f"“{t.title}” is {tasks.STATE_WORDS[t.state]}. {t.outcome or ''}".strip(),
+                         task=tasks.to_dict(t)),
                     {"stop": found["stop"], "start": found["start"]})
         t = tasks.update(db, owner, args.get("id"), fields)
         return _out(f"“{t.title}” is {tasks.STATE_WORDS[t.state]}.", task=tasks.to_dict(t)), None

@@ -11,7 +11,8 @@ file. What is not real is what would reach outside:
     model with no tool calling does, in a fence (```` ```bash ````), so the
     suite reads as a transcript. An agent with nothing left to say reports.
   * **the workstation.** A shell command, a file write or a click is recorded
-    (`ran`) and answered from `outputs` (the first key the command contains).
+    (`ran`) and answered from `outputs` (the first key the command contains),
+    or fails with what `fails` says for it.
 
 `computer_use` is the person's switch (`approval_mode.workstation_lift_for`);
 `workstation_on` is whether their tools route to their own workstation.
@@ -86,6 +87,7 @@ class GoalWorld:
         self.heard: List[Dict[str, Any]] = []        # every model call: who, the messages
         self.ran: List[tuple] = []                   # (tool, content) the workstation was sent
         self.outputs: Dict[str, str] = {}
+        self.fails: Dict[str, str] = {}              # as `outputs`, for a call that fails: what it says
         self.posted: List[tuple] = []                # Apollo's lines: (owner, line, meta)
         self.computer_use = True
         self.workstation_on = True
@@ -240,6 +242,9 @@ def goal_world(monkeypatch, tmp_path):
         if block.tool_type in REAL_TOOLS:
             return await real(block, **kwargs)
         w.ran.append((block.tool_type, block.content))
+        wrong = next((out for key, out in w.fails.items() if key in str(block.content)), None)
+        if wrong is not None:
+            return f"{block.tool_type}: failed", {"output": wrong, "exit_code": 1}
         said = next((out for key, out in w.outputs.items() if key in str(block.content)), "ok")
         return f"{block.tool_type}: ran", {"output": said, "exit_code": 0}
 

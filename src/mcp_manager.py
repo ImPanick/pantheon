@@ -2194,7 +2194,7 @@ class McpManager:
     def get_tool_descriptions_for_prompt(
         self,
         disabled_map: Optional[Dict[str, set]] = None,
-        channel: str = "native",
+        channel: str = "both",
         only: Optional[Iterable[str]] = None,
     ) -> str:
         """Generate text describing MCP tools for the agent system prompt. Cached.
@@ -2213,6 +2213,14 @@ class McpManager:
         got this block, naming every MCP tool, and `tools_sent=0`: the prompt
         named the tools and then named the one channel the request had shut.
         `fenced` and `both` say what the turn can actually do.
+
+        A `native` turn is not told twice. Its request already carries every
+        offered tool as a schema: the name, the arguments, and a description
+        that opens with the server and the account it is signed in to. So the
+        block says only what a schema cannot, the server's own instructions
+        and which servers are down, and is empty where there is neither. The
+        other two channels keep a line for each tool, because there the text
+        may be all the model reads.
         """
         cache_key = (
             frozenset((k, frozenset(v)) for k, v in (disabled_map or {}).items()),
@@ -2276,6 +2284,10 @@ class McpManager:
                 by_server[sn] = []
             by_server[sn].append(t)
 
+        if channel == "native":
+            by_server = {
+                name: served for name, served in by_server.items()
+                if self._connections.get(served[0]["server_id"], {}).get("instructions")}
         if not by_server and not down:
             return ""
 
@@ -2296,7 +2308,7 @@ class McpManager:
                 if len(one_line) > _MCP_PROMPT_INSTRUCTIONS_MAX:
                     one_line = one_line[:_MCP_PROMPT_INSTRUCTIONS_MAX - 1].rstrip() + "…"
                 lines.append(f"  (server instructions: {one_line})")
-            for t in server_tools:
+            for t in (() if channel == "native" else server_tools):
                 # Truncate long descriptions
                 desc = t['description'][:120] + '...' if len(t['description']) > 120 else t['description']
                 # Include the tool's declared inputs so the model calls it with

@@ -48,6 +48,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from src import console_words as CW
 from src import consoles as C
 from src import infra as I
+from src.infra_request import holds
 
 logger = logging.getLogger(__name__)
 
@@ -364,7 +365,7 @@ async def saw(c: C.Console, line: str, expect: str, *, owner: str, who: str, age
             said = await s.look(line)
     except C.ConsoleRefused as e:
         return {"ok": False, "said": e.sentence}
-    if expect.lower() not in said.lower():
+    if not holds(said, expect):
         return {"ok": False, "said": f"It does not say “{expect}”: {said[:600]}"}
     return {"ok": True, "said": said[:600]}
 

@@ -49,6 +49,7 @@ they press Add (`accept`). `src/infra_words.py` is what decides which it is.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import logging
@@ -810,6 +811,14 @@ def _host_address(host: Dict[str, Any]) -> str:
         return ""
 
 
+def _way_of(host: Dict[str, Any]) -> List[str]:
+    """`[address, digest]` of how a host is reached: another port, key, account or
+    machine under the same name is another way."""
+    options = host.get("options") or {}
+    way = [host.get("id"), host.get("backend"), *(options.get(k) for k in ("port", "host_key", "login", "change_login", "serial"))]
+    return [_host_address(host), hashlib.sha256(json.dumps(way).encode()).hexdigest()[:24]]
+
+
 def host_at(hosts: Iterable[Dict[str, Any]], address: str) -> Optional[Dict[str, Any]]:
     """The host (from `hosts.list_hosts`) that is the machine at `address`: by
     the address it is reached at, or a telemetry name it answers to."""
@@ -943,6 +952,8 @@ def entries(db, owner: Optional[str], *, admin: bool = False, agent: Optional[st
         e["login"], e["login_missing"] = _login_for(e, r, items, usable, net, net_logins), False
         if r.login and r.login not in {i.id for i in items}:
             e["login_missing"] = True
+        if login_ids:       # for the code that seals a plan: which host, and what is proven of it there
+            e["host_way"] = _way_of(host) if host else None
         if for_agent:
             if e["login"] and not login_ids:
                 e["login"].pop("id", None)

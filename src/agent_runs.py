@@ -21,7 +21,7 @@ import logging
 import uuid
 import weakref
 from contextlib import contextmanager
-from typing import AsyncGenerator, ContextManager, Dict, Iterator, Optional
+from typing import AsyncGenerator, ContextManager, Dict, Iterable, Iterator, List, Optional
 
 from src.route_locality import DisclosureRequired, RouteRefused
 
@@ -371,6 +371,18 @@ async def subscribe(
         # buffer doesn't linger indefinitely.
         if not run.subscribers and run.status != "running":
             _schedule_evict(session_id, run)
+
+
+def stop_all(session_ids: Iterable[str]) -> List["asyncio.Task"]:
+    """Cancel whatever runs in these chats: their account is ending, so there
+    is no newer run to spare. Answers the tasks, for the caller to wait on."""
+    ending = []
+    for session_id in session_ids:
+        run = _RUNS.get(session_id)
+        if run is not None and run.task and not run.task.done():
+            run.task.cancel()
+            ending.append(run.task)
+    return ending
 
 
 def stop(session_id: str, expected_run_id: Optional[str] = None) -> bool:

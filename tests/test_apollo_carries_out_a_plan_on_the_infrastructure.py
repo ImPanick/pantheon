@@ -421,7 +421,7 @@ def test_a_step_that_fails_undoes_the_ones_before_it_and_not_itself(lab):
 def test_a_command_uses_what_a_request_saved_and_never_more_than_an_id(lab):
     f = lab["dir"] / "seen"
     rule = {"on": "Edge", "request": "POST /api/firewall/rules", "headers": {"X-CSRF": "{csrf}"},
-            "body": {"name": "a; touch /tmp/pwned"}, "undo": "GET /api/basic"}
+            "body": {"name": "a; touch /tmp/pwned"}, "undo": "DELETE /api/firewall/rules/none"}
     ask = {"action": "change", "title": "x", "steps": [
         SIGN_IN, {**rule, "save": {"rule": "data.id"}},
         {"on": "Rack", "do": f"echo '{{rule}} {{print}}' > {f}"}]}

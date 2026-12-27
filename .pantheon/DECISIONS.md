@@ -5099,3 +5099,26 @@ The lines that cut a person off from a switch are ordinary ones, and the order o
 NX-OS and anything that only talks like a Cisco have no timer. The card says so, and the change is typed back if a check fails. None of it has met a real switch.
 
 **Changed the same day (`B2923`):** the change was kept as soon as Pantheon could sign in again, before the plan's checks, so one that let it in and broke what it was for stayed if Pantheon then stopped. The timer now runs five minutes instead of three and is ended last, once every check has passed. That holds for a plan's last steps, on three devices at most: a device has one timer, and what other kinds of step take can't be told.
+
+---
+
+## D-2026-12-27-01 — A goal is Done when its run bears it out, and Pantheon says no more than that
+
+*Row `B3103`. The gap analysis said an Apollo goal's result is checked. It was checked for two things: open plan
+steps, and a lead that used nothing at all. A weak model gets past both by ticking its whole plan.*
+
+**Decided:** what can be read in a run's own record is read, by code and never by a second model: whether anything
+ran, whether the last thing it tried failed, whether it only looked and said it made a change, and whether its last
+words are a question, nothing, or that it isn't done. A lead that fails one of these goes back to the goal once, and then
+the person is asked in words that say what the run shows.
+
+### What it costs
+
+A goal whose whole product is words ("draft an intro") has no run to show, so its lead goes round once more and the person
+presses Done. That is how a plain question put to Apollo as a goal already ended.
+
+### What it does not show
+
+That the work was the right work. One call that has nothing to do with the goal, followed by "done", still reads
+Done; so do open steps reworded into ticked ones. An admin's judge model (`agents_judge`) reads further, and is off as
+shipped. A refusal and a claimed change are recognized in English only.

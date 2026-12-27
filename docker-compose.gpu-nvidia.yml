@@ -46,6 +46,9 @@ services:
       - workstation-debian-pairing:/workstation-debian-pairing:ro
       - workstation-fedora-pairing:/workstation-fedora-pairing:ro
       - workstation-rocky-pairing:/workstation-rocky-pairing:ro
+    # On both networks, and the only one that is: the machines people work in
+    # reach it and not the stores beside it (`networks`, at the end).
+    networks: [default, machines]
     # Pantheon's own browser (`src/local_browser.py`) is a headless Firefox,
     # whose content processes share memory through /dev/shm; Docker's 64 MB
     # default crashes tabs. A tmpfs limit, not memory set aside.
@@ -478,7 +481,7 @@ services:
     command: ["--bind", "0.0.0.0", "--port", "7041"]
     hostname: workstation
     networks:
-      default:
+      machines:
         aliases: [workstation]
     environment:
       - PANTHEON_WORKSTATION_PAIRING_GID=${PGID:-1000}
@@ -677,6 +680,7 @@ services:
       context: ./workstation
       dockerfile: vm.Dockerfile
     hostname: workstation-vm
+    networks: [machines]
     environment:
       - PANTHEON_WORKSTATION_PAIRING_GID=${PGID:-1000}
       - PANTHEON_WORKSTATION_VM_IMAGE=${PANTHEON_WORKSTATION_VM_IMAGE:-on_first_use}
@@ -736,6 +740,7 @@ services:
       context: ./workstation
       dockerfile: android-vm.Dockerfile
     hostname: android-vm
+    networks: [machines]
     environment:
       - PANTHEON_ANDROID_PAIRING_GID=${PGID:-1000}
       - PANTHEON_ANDROID_VM_MAX_RUNNING=${PANTHEON_ANDROID_VM_MAX_RUNNING:-auto}
@@ -783,6 +788,12 @@ services:
               count: 1
               capabilities: [gpu]
     restart: unless-stopped
+
+networks:
+  # The machines people and their agents run commands in. The stores, the search
+  # engine and the rest beside the app stay on the default network, where no
+  # machine is.
+  machines:
 
 volumes:
   searxng-data:

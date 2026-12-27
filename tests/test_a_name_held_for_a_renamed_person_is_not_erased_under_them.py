@@ -33,7 +33,7 @@ PROBE = textwrap.dedent('''
     mine.write_text("mine")
     wc.enabled = lambda: True
     reset = []
-    account_data._reset_workstation_home = lambda name: reset.append(name) or True
+    account_data._reset_workstation_home = lambda name, picked=None: reset.append(name) or True
     assert ada.put("/api/auth/users/frank/rename", json={"username": "francis"}).status_code == 200
     RESULT["listed"] = ada.get("/api/auth/held-names").json()["held"]["frank"]["account"]
     r = ada.post("/api/auth/held-names/frank/erase")
