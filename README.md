@@ -322,7 +322,7 @@ lands and test it on my own machines. The repository is the evidence:
 
 **2635 tracked tasks, 2368 done.** Over the last ten waves, done went **89.5% → 89.9%** and open
 went **269 → 267**: 78 rows filed against 80 closed, a file-to-close ratio of **0.975**.
-The Code idle and Apollo probe repair is under investigation; no new task is marked complete.
+The Code idle and Apollo probes have local browser coverage; other Code timing checks and full CI remain pending.
 Of the last 40 rows filed (`B2815`–`B3306`), **none** is on the ship line
 ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 

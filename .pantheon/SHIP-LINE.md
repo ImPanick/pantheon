@@ -1036,7 +1036,7 @@ weakest one in this document: it means nobody adjudicated them individually.
 | `B2412` | tracked | security | the rule read *security* in a labeled chat's sealed tags: new work in the same phase as `B2413`; before it no chat carried a label, so no tag a stranger relies on was plaintext by mistake |
 | `B2413` | tracked | security | the rule read *security* in a new label's isolation: a labeled chat kept out of search, the vector index, memory, skills, webhooks and the cross-chat tools. Before this phase no chat carried a label, so nothing a stranger already relies on was open; it is new work, claimed until the owner has tested it |
 | `B2452` | tracked | security | the rule read *security* in where `data/auth.json` and `data/sessions.json` keep second-factor secrets and session tokens. Reading either file takes access to the data folder, which already holds `data/.app_key` and the database, so nothing a stranger relies on opens that was closed before; it is hardening the compliance map (`COMPLIANCE.md` G7) asks for, filed 2026-12-09 and not built until the owner picks it |
-| `B3306` | tracked | performance | Code idle rendering and a skipped Apollo measurement need a focused repair and repeated browser evidence; existing features remain and the 60-frame cap stays. |
+| `B3306` | tracked | performance | The Code layout and mandatory idle probes have repeated local browser coverage; existing features and the 60-frame cap remain. Broader timing checks and exact-head CI are pending. |
 
 ---
 

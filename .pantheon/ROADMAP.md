@@ -242,7 +242,7 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ### Code idle and Apollo probe (2026-12-27)
 
-**2635 tracked, 2368 done.** `B3306` claimed: reproduce the Code idle regression and restore a mandatory Apollo idle probe; the 60-frame cap stays. Investigation only.
+**2635 tracked, 2368 done.** `B3306` implemented locally: Code placement keeps the conversation visible and all opened surfaces require real idle samples, independently of hover targets. Browser verification: 28 passed, three other Code timing failures; full CI pending.
 
 ### Workstation, Code and shared editing (2026-12-27)
 
@@ -25430,4 +25430,4 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B3221** **Live labels obscure code and remote selections are hard to follow.** Keep names off source text, show team activity and revision state. Verify: type and undo from independent clients, check viewers, reduced motion and narrow layouts. - owner 2026-12-27, agent:codex-workstation
 - [x] **B3222** **A stale agent write can run into a teammate’s edit on the same line.** Hold overlaps for review. Verify: interleave a person and agent, change the target during review, check permissions and preserve other edits. - owner 2026-12-27, agent:codex-workstation
 
-- [·] **B3306** **Code redraws while idle and the browser idle check no longer measures Apollo after `287c8717`.** Trace and remove idle work without losing collaboration or animation features; require the real Apollo probe to run and keep the 60-frame cap. `Verify:` repeated real-browser Code/Apollo traces, `tests/test_the_shell_keeps_up_in_a_browser.py`, adversarial comparison and tracker checks. Atomic layout and mandatory probes implemented; repeated-browser verification pending. — owner 2026-12-27, agent:`codex`
+- [·] **B3306** **Code opening replays welcome animations and its idle probe can sample opening work or skip Apollo after `287c8717`.** Keep the conversation visible through layout changes, await the real opened surface, and measure idle frames even without hover targets. The 60-frame cap and all features remain. `Verify:` repeated real-browser Code/Apollo traces, `tests/test_the_shell_keeps_up_in_a_browser.py`, adversarial comparison and tracker checks. At `4daccc78`: Code 0/0/0 and standalone Apollo 40/40/40; no-hover samples 16/40. Unchanged-source control reproduced one hidden conversation frame; fixed transitions hide none. Full menu checks passed. Broader Code drag/cursor/10 MB timing failures remain (28 passed, three failed); full exact-head CI and review still pending. — owner 2026-12-27, agent:`codex`
