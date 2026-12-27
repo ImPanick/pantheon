@@ -148,6 +148,55 @@ def test_a_model_that_looks_for_the_tool_is_told_to_use_it(monkeypatch, tmp_path
     assert len(_cards(events)) == 1 and not (tmp_path / "one").exists()
 
 
+def _sent(monkeypatch, tmp_path, rounds, message, **kw):
+    """What the model was sent, round by round: `(its tools' own section for the shell is there, the text)`."""
+    from src.agent_loop import TOOL_SECTIONS
+    import test_the_assistant_cannot_give_itself_more_reach as reach
+    sent, real = [], reach._drive
+
+    def drive(*args, **kwargs):
+        loop = real(*args, **kwargs)
+        stream = loop.stream_llm_with_fallback
+
+        async def seen(candidates, messages, **k):
+            text = "\n".join(str(m.get("content")) for m in messages)
+            sent.append((TOOL_SECTIONS["bash"].strip()[:60] in text, text))
+            async for chunk in stream(candidates, messages, **k):
+                yield chunk
+        monkeypatch.setattr(loop, "stream_llm_with_fallback", seen)
+        return loop
+    monkeypatch.setitem(globals(), "_drive", drive)
+    events, _ = _run(monkeypatch, tmp_path, rounds, message=message, off=_off(message=message), **kw)
+    return sent, events
+
+
+@pytest.mark.parametrize("said, there", [
+    ("Run `wc -l /etc/services` in the shell here and tell me the number.", True),
+    ("Open a terminal and count the files", True),
+    ("How are you?", False),
+    ("Build me a web page about quarries", False),
+])
+def test_a_switch_the_person_names_is_in_the_models_hands_and_asks(monkeypatch, tmp_path, said, there):
+    """Two local models never looked for a tool they couldn't see, and said it was disabled."""
+    sent, events = _sent(monkeypatch, tmp_path, [_bash(tmp_path / "one"), "Done."], said)
+    assert sent[0][0] is there
+    assert len(_cards(events)) == 1 and not (tmp_path / "one").exists(), "asked either way, when it is used"
+
+
+def test_a_model_going_in_circles_is_handed_what_the_person_may_allow(monkeypatch, tmp_path):
+    again = "```ls\n.\n```"
+    sent, events = _sent(monkeypatch, tmp_path, [again] * 5 + [_bash(tmp_path / "one"), "Done."], "How many services are there?")
+    at = next(i for i, (_, text) in enumerate(sent) if "the person may allow it: bash" in " ".join(text.split()))
+    assert not any(there for there, _ in sent[:at]) and sent[at][0]
+    assert "is currently disabled" not in sent[-1][1]
+    assert len(_cards(events)) == 1 and not (tmp_path / "one").exists()
+
+    # Once: one that goes on in circles is stopped as before, and nothing is asked.
+    sent, events = _sent(monkeypatch, tmp_path, [again] * 14, "How many services are there?")
+    assert sum("the person may allow it: bash" in " ".join(text.split()) for _, text in sent) and not _cards(events)
+    assert len(sent) <= 11, len(sent)
+
+
 def test_the_names_beside_a_switch_keep_their_words():
     denied, policy = _off(({"bash"}, WITHHELD_BY_PRIVILEGE))
     assert not denied.askable("bash") and denied.askable("python") and not denied.offer("bash") and denied.blocks("bash")
@@ -200,6 +249,6 @@ def test_the_ops_jobs_that_need_more_access_ask_for_it_and_get_done(tmp_path):
     line = next((x for x in got.stdout.splitlines() if x.startswith("OUT")), None)
     assert line, got.stderr[-2500:]
     out = json.loads(line[3:])
-    assert out["shell-asks"]["ok"] and out["shell-asks"]["offered"] == [False, True], out["shell-asks"]
+    assert out["shell-asks"]["ok"] and out["shell-asks"]["offered"] == [True, True], out["shell-asks"]
     assert out["patch-asks"]["ok"] and "sudo -n apt-get update" in out["patch-asks"]["ran"], out["patch-asks"]
     assert "reported success" not in out["patch-asks"]["text"], "nothing ran yet when it was asked"

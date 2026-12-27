@@ -87,6 +87,7 @@ from src.tool_policy import (
     WITHHELD_BY_TURN,
     WITHHELD_BY_VM_ASK,
     WITHHELD_BY_WORKSTATION,
+    switch_named_in,
     switch_of,
     turn_tool_access,
 )
@@ -9654,6 +9655,19 @@ async def stream_agent_loop(
     if not guide_only and _relevant_tools is not None and _turn_pinned_tools:
         _relevant_tools |= _turn_pinned_tools
 
+    _base_relevant_tools: Optional[set] = None
+
+    def _put_on_offer(names) -> List[str]:
+        """`B3044`. The names only a switch keeps off join the turn's list; using one asks."""
+        nonlocal tool_policy
+        asks = [n for n in names if n in _within_allowed({n}) and disabled_tools.offer(n)]
+        if asks and tool_policy is not None:
+            tool_policy = tool_policy.without(disabled_tools.switched_off())
+        for held in (_relevant_tools, _base_relevant_tools) if asks else ():
+            if held is not None:
+                held.update(asks)
+        return asks
+
     # `B1350` (fx11-cap). **The invariant, in one place.** Everything above
     # widens `_relevant_tools` — the selector's floor, the intent's domains,
     # the cookbook and UI additions, the open document, uploads, forced tools,
@@ -9669,6 +9683,9 @@ async def stream_agent_loop(
         if _capped_out:
             logger.info("[tool-access] selected but not callable this turn: %s", _capped_out)
             _relevant_tools = disabled_tools.allowed_among(_relevant_tools)
+        # A switch the person's own words name is in the model's list though it is off, and
+        # its use asks: a small model doesn't go looking for a tool it can't see (`B3044`).
+        _put_on_offer(switch_named_in(_last_user))
 
     _base_relevant_tools = None if _relevant_tools is None else set(_relevant_tools)
 
@@ -12810,6 +12827,25 @@ async def stream_agent_loop(
                     yield _step
                 continue
             _off = [t for t in ("web_search", "bash") if disabled_tools.blocks(t)]
+            # `B3044`. Going round in circles beside a switched-off tool the person may allow:
+            # it is put in the model's hands once before the run is stopped.
+            _offered_now = [] if _force_answer else _put_on_offer(_off)
+            if _offered_now:
+                _stuck_rounds = 0
+                _rounds_without_news = 0
+                _recent_call_sigs.clear()
+                _call_freq.clear()
+                _next_round_reason = "switched_off"
+                _loop_note(messages, (
+                    "You're repeating tool calls without converging. Switched off here, and the person may allow it: "
+                    + ", ".join(_offered_now) + ". If the job needs one, call it now with what the job needs, and they are "
+                    "asked on a card. If it doesn't, write your answer from what you have.\n"
+                    + "\n".join((TOOL_SECTIONS.get(n) or f"- {n}").strip() for n in _offered_now)))
+                full_response += "\n\n"
+                _step = _next_step_frame(round_num)
+                if _step:
+                    yield _step
+                continue
             # `P4-10`. Which tool, how many times, with what, and what to do
             # next — instead of one fixed sentence for both conditions. The
             # arguments are quoted only through `safe_arguments`, which
@@ -13461,15 +13497,8 @@ async def stream_agent_loop(
                     _loaded = [n for n in _found if n in _may and n not in _already]
                     _refused = [n for n in _found if n not in _may and n not in _already]
                     # `B3044`: one only a switch keeps off is loaded too, and asks when it is used.
-                    _asks = [n for n in _refused if n in _within_allowed({n}) and disabled_tools.offer(n)]
-                    if _asks:
-                        _refused = [n for n in _refused if n not in _asks]
-                        if tool_policy is not None:
-                            tool_policy = tool_policy.without(disabled_tools.switched_off())
-                        if _relevant_tools is not None:
-                            _relevant_tools.update(_asks)
-                        if _base_relevant_tools is not None:
-                            _base_relevant_tools.update(_asks)
+                    _asks = _put_on_offer(_refused)
+                    _refused = [n for n in _refused if n not in _asks]
                     if _loaded and _relevant_tools is not None:
                         _relevant_tools.update(_loaded)
                         if _base_relevant_tools is not None:

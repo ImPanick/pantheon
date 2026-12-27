@@ -514,8 +514,10 @@ def stand_in(world: World, patch: Callable[[Any, str, Any], None]) -> None:
             return {"exit_code": 0, "output": "", "stderr": ""}
         if payload.startswith("@ended "):
             return {"long": "unknown", "exit_code": 1}
+        # What a step carries beside its command: the way back it arms, or that it takes long.
         armed = json.loads(payload.split(" ", 1)[1]) if payload.startswith("@guarded ") else None
-        command = armed["do"] if armed else payload
+        long = json.loads(payload.split(" ", 1)[1]) if payload.startswith("@long ") else None
+        command = (armed or long or {"do": payload})["do"]
         verdict = guard.check(command)
         if not verdict.allowed:
             return {"allowed": False, "error": verdict.reason, "rule": verdict.rule, "exit_code": 1}

@@ -568,6 +568,7 @@ finish(async () => {
   });
   const answers = [];
   await page.route('**/api/chat_stream', (r) => { answers.push((r.request().postData() || '').match(/name="tool_approval_decision"\s+(\w+)/)?.[1]);
+    plans = plans.map((p) => ({ ...p, state: 'running' }));      // what the server says once it is answered
     r.fulfill({ contentType: 'text/event-stream', body: 'data: {"delta": "It is up to date."}\n\ndata: [DONE]\n\n' }); });
   const shot = async (name, of = null) => { if (SHOTS) await (of || page).screenshot({ path: `${SHOTS}/${name}.png` }); };
 

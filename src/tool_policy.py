@@ -942,6 +942,15 @@ def switch_of(tool_name) -> tuple:
     return "", frozenset(TurnToolAccess._spellings(tool_name))
 
 
+_SWITCH_WORDS = (("bash", re.compile(r"\b(?:shell|terminal|bash|command[- ]line)\b", re.I)),
+                 ("web_search", re.compile(r"\bweb search\b|\b(?:search|look|check|find)\b[^.?!\n]{0,40}\b(?:web|internet|online|google)\b", re.I)))
+
+
+def switch_named_in(said) -> tuple:
+    """The tool behind each switch of the composer that a person's own words name (`B3044`)."""
+    return tuple(tool for tool, words in _SWITCH_WORDS if words.search(str(said or "")))
+
+
 def turn_tool_access(disabled_tools, *, because=WITHHELD_UNATTRIBUTED) -> TurnToolAccess:
     """This turn's access, from whatever the caller handed in.
 
