@@ -326,16 +326,25 @@ QUIET_BODY = "Open Pantheon to read it."
 
 
 def labeled_subject(db, subject: Any) -> bool:
-    """`B3300`. Whether a notification's subject is a chat, a chat's snapshot
-    or an Apollo goal that carries a sensitivity label. Push goes out through
+    """`B3300`. Whether a notification's subject is a chat, a chat's snapshot,
+    what a chat changed on the network, or an Apollo goal that carries a
+    sensitivity label. Push goes out through
     the browser's push service sealed with P-256 (RFC 8291), which has no
     post-quantum option, and mail crosses servers nobody here chose, so a
     labeled thing's words go by neither (the owner, 2026-12-22: "Knock them
     out", on pushes and mails without their text)."""
+    from core.database import ApolloTask, ChatSnapshot, HostLongJob, InfraPlan, Session
     kind, _, ref = str(subject or "").partition(":")
+    if kind and not ref:
+        # A plan on the network, or a job of one on its machine, is named by its id alone:
+        # it says what the chat that asked for it said.
+        for made in (InfraPlan, HostLongJob):
+            row = db.query(made.session_id).filter(made.id == kind).first()
+            if row:
+                kind, ref = "chat", row[0] or ""
+                break
     if not ref:
         return False
-    from core.database import ApolloTask, ChatSnapshot, Session
     if kind == "snapshot":
         snap = db.query(ChatSnapshot.session_id).filter(ChatSnapshot.id == ref).first()
         kind, ref = "chat", (snap[0] if snap else "")

@@ -2089,6 +2089,24 @@ def _waited_words(seconds: float) -> str:
     return f"{seconds // 3600} h {(seconds % 3600) // 60} min"
 
 
+def _let_go_of_the_database(db, *rows) -> None:
+    """`B3106`. Give the connection back and keep what was read of `rows`.
+
+    A run asks the database for a moment at each end and works in between for
+    as long as it likes, and it held its connection all that while. Everyone's
+    housekeeping is on the same clock: with more runs than the pool has
+    connections, the next checkout waited on the event loop, and every page
+    with it. What is loaded stays as it was read, as it did before; the next
+    question takes a connection again."""
+    for row in rows:
+        getattr(row, "id", None)        # expired by the last commit: read whole, now
+    keep, db.expire_on_commit = db.expire_on_commit, False
+    try:
+        db.commit()
+    finally:
+        db.expire_on_commit = keep
+
+
 def _apollo_space_of_run(task_id: str | None) -> tuple:
     """`B2954`. `(space, whether it is inside an airgap)` for a scheduled task that
     is a run of an Apollo goal, or that writes into a chat of a space.
@@ -2113,24 +2131,6 @@ def _apollo_space_of_run(task_id: str | None) -> tuple:
         return None, True
     finally:
         db.close()
-
-
-def _let_go_of_the_database(db, *rows) -> None:
-    """`B3106`. Give the connection back and keep what was read of `rows`.
-
-    A run asks the database for a moment at each end and works in between for
-    as long as it likes, and it held its connection all that while. Everyone's
-    housekeeping is on the same clock: with more runs than the pool has
-    connections, the next checkout waited on the event loop, and every page
-    with it. What is loaded stays as it was read, as it did before; the next
-    question takes a connection again."""
-    for row in rows:
-        getattr(row, "id", None)        # expired by the last commit: read whole, now
-    keep, db.expire_on_commit = db.expire_on_commit, False
-    try:
-        db.commit()
-    finally:
-        db.expire_on_commit = keep
 
 
 class TaskScheduler:

@@ -216,6 +216,7 @@ def served(tmp_path_factory):
         (project / "huge.py").write_text(
             "".join(line % n for n in range(TEN_MB // len(line % 0) + 1))[:TEN_MB])
         (project / "medium.py").write_text(_medium_source())
+        (project / "together.py").write_text("station = 'OSL'\nlocal_time = True\n")
         # `code-ide` P32: a page for the Design tab, with a stylesheet of its own.
         (project / "css").mkdir()
         (project / "css" / "site.css").write_text("h1 { color: rebeccapurple; }\n")
@@ -291,7 +292,14 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String((e && e.stack) || e)));
-  const out = { errors };
+  const out = { errors, initialLists: 0 };
+  let provisioned = false;
+  page.on('request', r => {
+    if (!provisioned && r.url() === BASE + '/api/code/projects') out.initialLists++;
+  });
+  page.on('response', r => {
+    if (r.url() === BASE + '/api/code/projects' && r.ok()) provisioned = true;
+  });
   const creds = { username: USER, password: PASSWORD };
   await page.request.post(BASE + '/api/auth/setup', { data: creds });
   await page.request.post(BASE + '/api/auth/login', { data: { ...creds, remember: true } });
@@ -1028,6 +1036,77 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     if (missed(out.huge)) await profiled('hugeProfile', () => timeKeys('# the same keys again, profiled '));
     out.hugeTyped = await editorWith('# typed at the top of 10 MB', 5000);
   }
+  // Two independent clients of one real document. The account is the same
+  // here. The route tests also exercise different people and role changes.
+  try {
+    // A previously restored live tab can be visible before the requested
+    // file. Only type into the actual file under test.
+    const editor = '.cde-host .cm-content:visible';
+    const sharedEditor = p => p.locator(editor).filter({ hasText: "station = 'OSL'" }).first();
+    const join = async p => {
+      await p.goto(route('together.py'), { waitUntil: 'load', timeout: 60000 });
+      await sharedEditor(p).waitFor({ timeout: 90000 });
+      await p.locator('.cde-live-strip:visible').waitFor({ timeout: 90000 });
+    };
+    await join(page);
+    const agent = page.locator('[data-conversation="agent"]');
+    await agent.click();
+    const rect = (selector) => page.locator(selector).first().boundingBox();
+    const rail = await rect('#icon-rail'), chat = await rect('.cde-project-agent'), work = await rect('#code-page');
+    out.stationSplit = !!(rail && chat && work && rail.x + rail.width <= chat.x + 1
+      && chat.x + chat.width <= work.x + 1 && work.width > chat.width);
+    await page.locator('.cde-chat-input:visible').first().fill('draft for the agent');
+    await page.keyboard.press('F6');
+    out.agentToBar = await page.locator('.cde-bar :focus').count() === 1;
+    await page.keyboard.press('Shift+F6');
+    out.barToAgent = await page.locator('.cde-chat-input:focus').count() === 1;
+    await page.locator('[data-conversation="chat"]').click();
+    await page.locator('.chat-top-bar:visible').waitFor();
+    await page.locator('#message:visible').focus();
+    await page.keyboard.press('F6');
+    out.chatToBar = await page.locator('.cde-bar :focus').count() === 1;
+    await page.keyboard.press('Shift+F6');
+    out.barToChat = await page.locator('#message:focus').count() === 1;
+    await agent.click();
+    out.stationDraft = await page.locator('.cde-chat-input:visible').first().inputValue();
+    const second = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      storageState: { cookies: await context.cookies(), origins: [] },
+    });
+    const other = await second.newPage();
+    other.on('pageerror', e => errors.push(String(e.stack || e)));
+    await join(other);
+    await sharedEditor(other).focus();
+    await other.keyboard.press('Control+Home');
+    await other.keyboard.press('End');
+    await other.keyboard.insertText('  # from the other view');
+    await page.locator('.cm-line', { hasText: '# from the other view' }).first().waitFor();
+    await page.locator('.cde-peer-name:visible').first().waitFor();
+    await sharedEditor(page).focus();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText('# my edit');
+    await other.locator('.cm-line', { hasText: '# my edit' }).first().waitFor();
+    await page.locator('.cde-undo-mine').click();
+    await other.locator('.cm-line', { hasText: '# my edit' }).first().waitFor({ state: 'hidden' });
+    out.otherKept = await other.locator('.cm-line', { hasText: '# from the other view' }).first().isVisible();
+    await page.locator('[data-conversation="team"]').click();
+    await other.locator('[data-conversation="team"]').click();
+    await page.locator('.cde-team-write textarea').fill('Keep <b>literal</b> in this file');
+    await page.locator('.cde-team-write textarea').press('Enter');
+    await other.locator('.cde-team-log p', { hasText: '<b>literal</b>' }).waitFor();
+    out.teamText = await other.locator('.cde-team-log p b').count() === 0;
+    await second.close();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.cde-team-compact:visible').click();
+    await page.locator('.cde-discussion-back:visible').click();
+    await page.locator('.cde-side-toggle:visible').click();
+    await page.locator('.cde-side:visible').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.cde-side').waitFor({ state: 'hidden' });
+    out.compactReturn = await page.locator(editor).first().isVisible() && page.url().endsWith('/together.py');
+  } catch (e) {
+    out.stationFailure = String(e.stack || e);
+  }
   await browser.close();
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -1052,6 +1131,23 @@ def test_the_page_opens_a_file_from_its_address_with_no_script_error(run):
     assert run["opened"] is True
     mine = [e for e in run["errors"] if "/static/js/code" in e]
     assert mine == [], mine
+
+
+def test_first_project_lists_do_not_provision_the_workstation_twice(run):
+    assert run.get("initialLists") == 1
+
+
+def test_workstation_retains_both_conversations_and_the_editor(run):
+    assert run.get("stationSplit"), run.get("stationFailure")
+    assert run.get("stationDraft") == "draft for the agent", run.get("stationFailure")
+    assert run.get("chatToBar") and run.get("barToChat"), run.get("stationFailure")
+    assert run.get("agentToBar") and run.get("barToAgent"), run.get("stationFailure")
+    assert run.get("compactReturn"), run.get("stationFailure")
+
+
+def test_file_discussion_and_independent_undo_reach_the_other_view(run):
+    assert run.get("otherKept"), run.get("stationFailure")
+    assert run.get("teamText"), run.get("stationFailure")
 
 
 def test_a_keystroke_lands_within_a_frame(run):

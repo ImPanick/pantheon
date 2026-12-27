@@ -147,6 +147,37 @@ def _case(box, script, start="/", chat=None):
 
 # ── B1239 · the phone drawer ───────────────────────────────────────────────
 
+def test_picking_a_chat_beside_code_keeps_the_project_address(box):
+    o = _case(box, """
+        window.document = document;
+        document.documentElement ??= {};
+        document.documentElement.dataset ??= {};
+        document.documentElement.dataset.codeLayout = 'split';
+        await selectSession('chatA');
+        await selectSession('chatB');
+        await step(); await settle();
+        out(here());
+    """, start="/#/code/orbit/src/passes.ts")
+    assert o == {"url": "/#/code/orbit/src/passes.ts", "n": 1, "chat": "chatB"}
+
+
+@pytest.mark.parametrize("layout", ["compact", "focus"])
+def test_picking_a_chat_over_code_that_hides_it_makes_way_for_it(box, layout):
+    """On a screen with room for one of the two, a chat picked from the side opened
+    behind Code: the page makes way, as any page does (`B3000`)."""
+    o = _case(box, """
+        window.document = document;
+        document.documentElement ??= {};
+        document.documentElement.dataset ??= {};
+        document.documentElement.dataset.codeLayout = '%s';
+        globalThis.byHand = () => true;   // a press in the sidebar (`pages.js`)
+        await selectSession('chatB');
+        await step(); await settle();
+        out(here());
+    """ % layout, start="/#/code/orbit/src/passes.ts")
+    assert o["url"] == "/#chatB"
+
+
 def test_two_chats_picked_in_the_phone_drawer_are_two_entries_and_back_walks_them(box):
     """`P23-00`'s third sentence at 390×844: ☰ → A → ☰ → B; Back is A; Back is
     the welcome screen they started on; one more Back is the browser's."""

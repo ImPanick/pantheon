@@ -111,6 +111,10 @@ the next one is cut.
 
 ### Added
 
+- **Code stays open beside chat and Apollo in Workstation** (2026-12-27, `B3220`–`B3222`).
+  Switch conversations without losing your file. In a shared project, you can see teammates
+  type and undo your own edits. If Apollo proposes a change to a line someone has edited,
+  review it against the current text before applying it.
 - **One command scores your local model on Pantheon's own jobs** (2026-12-27, `B3108`).
   `scripts/score-local-model.ps1` asks the model in LM Studio to do 30 operations jobs on an invented
   data center, to read a network, and as many of the shipped agents' own cases as the hours you give it
@@ -447,13 +451,6 @@ the next one is cut.
 
 ### Changed — read this before upgrading
 
-- **A step that deletes or overwrites something asks first, in every chat** (2026-12-26, `B2952`). In
-  Manual and in Auto, whether or not the chat has read anything from outside. *Allow for this chat*
-  answers it for the rest of a chat, and a hired agent you allowed to delete doesn't ask. **A scheduled
-  prompt that deletes now waits for your yes at each run**, which it did only after reading something from
-  outside. For one that shouldn't, make the deletion a step of a workflow, or hire an agent allowed to delete.
-- **Chats' provider keys are sealed at the first start** (2026-12-26, `B2955`). Nothing to do. Going back
-  to an older version after that means picking the model again in each chat.
 - **Run the setup script again on each machine Apollo may change over SSH or Tailscale** (2026-12-27,
   `B3101`). It leaves a small service there that puts a change back when the machine itself restarted
   before Pantheon could confirm it. Until then such a change stays after a restart.
@@ -465,6 +462,13 @@ the next one is cut.
 - **An Apollo goal is Done only when its run bears it out** (2026-12-27, `B3103`). A lead that ticked its
   plan with nothing run, whose last command failed, or that ended on a question is sent back once and
   then asks you. A goal whose whole result is words, like a draft, now ends by asking you too.
+- **A step that deletes or overwrites something asks first, in every chat** (2026-12-26, `B2952`). In
+  Manual and in Auto, whether or not the chat has read anything from outside. *Allow for this chat*
+  answers it for the rest of a chat, and a hired agent you allowed to delete doesn't ask. **A scheduled
+  prompt that deletes now waits for your yes at each run**, which it did only after reading something from
+  outside. For one that shouldn't, make the deletion a step of a workflow, or hire an agent allowed to delete.
+- **Chats' provider keys are sealed at the first start** (2026-12-26, `B2955`). Nothing to do. Going back
+  to an older version after that means picking the model again in each chat.
 
 - **A scheduled `pantheon-backup snapshot` needs a passphrase now** (2026-12-25, `B2451`). Without one
   it writes nothing and exits with an error, so give your cron job `--passphrase-file` (or
@@ -880,6 +884,30 @@ the next one is cut.
 
 ### Fixed
 
+- **A labeled chat's words stay off push and mail** (2026-12-27, `B2643`). A notification about one, what it
+  changed on your network, or a goal with a label says only that something waits. Your inbox in Pantheon
+  keeps the words.
+- **Search finds what you asked about, and says so when it can't** (2026-12-26, `B3080`, `B3081`).
+  The bundled SearXNG was seven months old: most of its engines had stopped answering, and one read
+  only the first word of a search. It is current now. Pages about something else are left out before a
+  model reads them, and the conversation settles a word with more than one meaning without being sent. A
+  page whose title does not say is opened before it is left out.
+  Deep Research looks up the names in your question as you wrote them before it plans, and when search
+  is down it stops in the first moments with the engine's own reason. Settings → Search → Engines shows
+  who sees your searches and what each one last said. Only the engines you name are asked; the pin used
+  to let Google, Brave, DuckDuckGo, Startpage and Wikipedia in as well. A stock install asks Google and
+  DuckDuckGo, in place of Bing, Mojeek and Presearch; a list you set yourself is kept.
+- **A server with many accounts could stop answering** (2026-12-27, `B3106`). When many people's
+  built-in tasks came due together, each held a database connection for as long as it worked, and every
+  page waited for one.
+- **Allow did nothing for a lead that had written its plan before asking** (2026-12-27, `B3104`). The
+  command you allowed was refused, and the goal went on without it.
+- **Deep Research could link to a page it never opened** (2026-12-27, `B3105`), and took out good links
+  with brackets or accents in them.
+- **What an account ran and remembered ends when it is closed** (2026-12-27, `B3107`), and somebody new
+  with the same name gets a machine, a phone and folders of their own.
+- **"Hello" in Agent mode no longer carries the browser's tools** (2026-12-27, `B3109`), which was most of
+  what a local model read before its first word.
 - **Editing a synced event keeps its guests, organizer and alarms** (2026-12-26, `B2953`). Only what you
   changed is changed on the calendar server. A repeating event opened from one of its later days no
   longer starts there once saved.
@@ -903,29 +931,6 @@ the next one is cut.
   [What holds an outside agent to your rules](docs/acp.md#outside-agents-in-the-code-window).
 - **A restart in the middle of a reply keeps what was written** (2026-12-26, `B2944`). A short reply
   finishes first.
-- **A server with many accounts could stop answering** (2026-12-27, `B3106`). When many people's
-  built-in tasks came due together, each held a database connection for as long as it worked, and every
-  page waited for one.
-- **Allow did nothing for a lead that had written its plan before asking** (2026-12-27, `B3104`). The
-  command you allowed was refused, and the goal went on without it.
-- **Deep Research could link to a page it never opened** (2026-12-27, `B3105`), and took out good links
-  with brackets or accents in them.
-- **What an account ran and remembered ends when it is closed** (2026-12-27, `B3107`), and somebody new
-  with the same name gets a machine, a phone and folders of their own.
-- **"Hello" in Agent mode no longer carries the browser's tools** (2026-12-27, `B3109`), which was most of
-  what a local model read before its first word.
-
-- **Search finds what you asked about, and says so when it can't** (2026-12-26, `B3080`, `B3081`).
-  The bundled SearXNG was seven months old: most of its engines had stopped answering, and one read
-  only the first word of a search. It is current now. Pages about something else are left out before a
-  model reads them, and the conversation settles a word with more than one meaning without being sent. A
-  page whose title does not say is opened before it is left out.
-  Deep Research looks up the names in your question as you wrote them before it plans, and when search
-  is down it stops in the first moments with the engine's own reason. Settings → Search → Engines shows
-  who sees your searches and what each one last said. Only the engines you name are asked; the pin used
-  to let Google, Brave, DuckDuckGo, Startpage and Wikipedia in as well. A stock install asks Google and
-  DuckDuckGo, in place of Bing, Mojeek and Presearch; a list you set yourself is kept.
-
 - **Going to another board as a card closed could leave you on the old one.** The card's
   drawer says it closed a moment after it does, and the page then wrote the old board's
   address over the new one.
@@ -940,7 +945,6 @@ the next one is cut.
   It used to keep working on the others until they restarted.
 - **`docker compose restart` keeps the workstation reachable** (2026-12-25, `B2757`). It used to be cut
   off until the next `down` and `up`.
-
 - **Android image choice survives an unavailable runtime and an open browser preview**
   (2026-11-09, `B2104`). Selecting the Google Play developer image saves the preference
   before a VM can boot; polling and reopening the page keep it. Android execution still

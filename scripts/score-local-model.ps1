@@ -27,7 +27,7 @@ $root = Split-Path -Parent $PSScriptRoot
 function Stop-With($text) { Write-Host ""; Write-Host $text -ForegroundColor Red; exit 1 }
 
 try { $served = (Invoke-RestMethod -Uri "http://127.0.0.1:$Port/v1/models" -TimeoutSec 15).data.id }
-catch { Stop-With "Nothing answers on port $Port. In LM Studio, open Developer and start the server, then run this again." }
+catch { Stop-With "Nothing answers on port $Port. In LM Studio, open Developer and start the server, then run this again. ($($_.Exception.Message))" }
 if (-not $Model) { Stop-With ("Say which model with -Model. LM Studio has:`n  " + ($served -join "`n  ")) }
 if ($served -notcontains $Model) { Stop-With ("LM Studio has no model called $Model. It has:`n  " + ($served -join "`n  ")) }
 
@@ -37,9 +37,11 @@ if (-not $Image) {
 }
 if (-not $Image) { Stop-With "Docker isn't running, or there is no Pantheon image yet. Start Docker Desktop, run: docker compose build pantheon" }
 
+$ErrorActionPreference = "Continue"    # Windows PowerShell 5.1 ends on a word git says to stderr
 $commit = (git -C $root rev-parse HEAD 2>$null)
 if (-not $commit) { $commit = "unknown" }
-if (git -C $root status --porcelain --untracked-files=no 2>$null) { $commit = "$commit with changes" }
+elseif (git -C $root status --porcelain --untracked-files=no 2>$null) { $commit = "$commit with changes" }
+$ErrorActionPreference = "Stop"
 $gpu = ""; $cpu = ""
 if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
     $gpu = (Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }) -join ", "

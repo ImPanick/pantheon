@@ -296,9 +296,6 @@ def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
 EMPTY_ANSWERS = (empty_replies.EMPTY, "(no output)",
                  "I gathered some search results but couldn't pull a clean answer together. Want me "
                  "to try a more specific question, or summarize what I did find?")
-#: And the loop's sentence for a model that only called tools that don't exist.
-_NO_SUCH_TOOL = re.compile(r"The model (kept asking for a tool that does not exist \([^)]*\), so nothing ran)"
-                           r" and it gave no answer\.")
 _STREAM_ERROR = re.compile(r"\*\[Stream error: (.*?)\]\*", re.S)
 _CUT_OFF = re.compile(r"\*\[Stream error: (?:(?!\]\*).)*\]\*\s*$", re.S)
 
@@ -314,8 +311,6 @@ def model_gave_nothing(answer: Any, model: Any = None) -> Optional[str]:
     rest = _STREAM_ERROR.sub("", text)
     for notice in EMPTY_ANSWERS:
         rest = rest.replace(notice, "")
-    no_tool = _NO_SUCH_TOOL.search(rest)
-    rest = _NO_SUCH_TOOL.sub("", rest)
     rest, why = empty_replies.without_notices(rest)
     who = model_words(model)
     # The cause follows only for a caller that knows the run (`model` given,
@@ -328,8 +323,6 @@ def model_gave_nothing(answer: Any, model: Any = None) -> Optional[str]:
     if errors:
         err = _first_line(errors[-1], 140).rstrip(".")
         return f"{who} stopped with an error: {err}. {cause(err)}".strip()
-    if no_tool:
-        return f"{who} {_short(no_tool.group(1), 240)}."
     return f"{who} {why or 'answered nothing'}. {cause('')}".strip()
 
 
@@ -613,7 +606,7 @@ def apollo_brief(task, manifest, *, owner: Optional[str], plans: bool = False,
         "When you are done, your last message is your answer, and it ends with these sections:",
         "",
         REPORT_HEADING,
-        f"- the outcome first, in one line (open it with `{V.NOT_DONE_MARK}` when any part isn't "
+        f"- the outcome first, in one line (`{V.NOT_DONE_MARK}` first when any part isn't "
         "met), then what you did and left behind, a line each",
     ]
     if manifest.memory != "none":

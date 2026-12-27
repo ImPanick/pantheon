@@ -129,7 +129,7 @@ def after_a_turn(monkeypatch, sid):
             ran.append(name)
             job.close()
     monkeypatch.setattr(chat_helpers, "_run_extraction_jobs_sequentially", note)
-    monkeypatch.setattr(chat_helpers, "_spawn_bg", lambda job: asyncio.get_running_loop().create_task(job))
+    monkeypatch.setattr(chat_helpers, "_spawn_bg", lambda job, **_: asyncio.get_running_loop().create_task(job))
     monkeypatch.setattr(chat_helpers, "needs_auto_name", lambda name: False)
     sess = SimpleNamespace(id=sid, owner=ADA, label_set="", name="chat", headers={}, model="m",
                            history=[SimpleNamespace(role="user")] * 4, endpoint_url="http://127.0.0.1:1/v1")

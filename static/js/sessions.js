@@ -2578,7 +2578,7 @@ export function chatSwitchIsAnEntry(prevSessionId, id, { fromHistory = false, re
  *  left the app; a person's switch is a new entry now (`chatSwitchIsAnEntry`),
  *  written by the back stack (`backStack.chatSwitched`). */
 function _writeChatUrl(id, prevSessionId, { fromHistory = false, replace = false } = {}) {
-  if (window.location.hash === '#' + id) return;
+  if (window.location.hash === '#' + id || backStack.besideCode()) return;
   // `code-ide` P12: a chat Pantheon restores behind a page leaves the page's
   // address alone; a chat the person picks is a new entry, and the page steps
   // aside for it (`pantheon:address`, `backStack.js`).
@@ -2625,7 +2625,7 @@ export async function selectSession(id, { keepSidebar = false, showLoading = tru
       // Update URL hash without triggering hashchange handler.
       //
       _writeChatUrl(id, prevSessionId, { fromHistory, replace });
-    } else if (backStack.isPageHash(window.location.hash) && !fromHistory && !replace && byHand()) {
+    } else if (backStack.isPageHash(window.location.hash) && !backStack.besideCode() && !fromHistory && !replace && byHand()) {
       backStack.leavePage();   // `B3000`: it has no address of its own, and a page is not over it
     }
     // Restore character preset for persistent chats
@@ -3019,7 +3019,7 @@ export function createDirectChat(url, modelId, endpointId, opts = {}) {
   try { document.dispatchEvent(new CustomEvent('pantheon:session-cleared')); } catch (_) { /* a listener's throw is its own */ }
   try { window.__pantheonLastSelectedSessionId = ''; } catch (_) {}
   Storage.remove('lastSessionId');
-  if (backStack.isPageHash(window.location.hash) && byHand()) backStack.leavePage();
+  if (backStack.isPageHash(window.location.hash) && !backStack.besideCode() && byHand()) backStack.leavePage();
   _writeNoChatUrl();
   document.querySelectorAll('.list-item.active-session, .session-item.active').forEach(el => {
     el.classList.remove('active-session', 'active');

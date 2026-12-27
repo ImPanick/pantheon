@@ -487,3 +487,42 @@ def test_a_machine_that_is_off_is_not_asked_to_clear_up_at_every_look(tmp_path):
         out["asked"] = sum(ln.startswith("@done") for ln in lines)
     ''')
     assert out["asked"] == 1
+
+
+def test_a_plan_whose_job_goes_on_is_not_called_cut_off(tmp_path):
+    """Plans cut off by a crash are told and closed (`B3102`), and this one is not over: not
+    while its job runs, and not in the moment between its end and who takes the plan up."""
+    out = _walk(tmp_path, r'''
+    async def main():
+        P._QUIET = timedelta(seconds=-1)
+        task = begin([step("one", "; sleep 1.5; echo upgraded"), step("two")])
+        await until(lambda: job()["state"] == "running")
+        await pantheon_ends(task)
+        out["cut"] = [await P.say_cut(lambda row: "ada")]
+        await asyncio.sleep(2)
+        out["cut"].append(await P.say_cut(lambda row: "ada"))
+        out["told"] = list(told)
+        P._QUIET = timedelta(minutes=3)
+        async with pantheon_is_back():
+            await until(lambda: newest()["state"] == "done")
+        out["ran"] = ran()
+    ''')
+    assert out == {"cut": [0, 0], "told": [], "ran": ["one", "two"]}
+
+
+def test_a_plan_taken_up_again_does_not_go_on_beside_another_on_its_machine(tmp_path):
+    out = _walk(tmp_path, r'''
+    async def main():
+        task = begin([step("one", "; sleep 1"), step("two")])
+        await until(lambda: job()["state"] == "running")
+        plan_id = newest()["id"]
+        await pantheon_ends(task)
+        other = begin([step("other", "; sleep 5")])
+        await until(lambda: "other" in ran())
+        async with pantheon_is_back():
+            await until(lambda: told)
+        out.update(told=told, ran=ran())
+        await other
+    ''')
+    assert out["ran"] == ["one", "other"]
+    assert "stopped partway" in out["told"][0][0] and "Another plan is changing “Front box” now" in out["told"][0][1]

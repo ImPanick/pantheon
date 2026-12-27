@@ -165,7 +165,10 @@ async def _go_on(run: P._Run, plan: Dict[str, Any], job: Dict[str, Any], n: int,
             if r.get("step") and r["step"] != n and r["state"] == "done":
                 run.past[r["step"]] = r
         run.past[n] = got
-        done = await P._carried(run, plan["plan"], steps, checks, plan["id"], zones, results)
+        with P._alone(steps, title) as busy:
+            if busy:
+                return await hold(busy)
+            done = await P._carried(run, plan["plan"], steps, checks, plan["id"], zones, results)
     except asyncio.CancelledError:
         raise
     except Exception as e:  # noqa: BLE001 — said on the plan, whatever this was

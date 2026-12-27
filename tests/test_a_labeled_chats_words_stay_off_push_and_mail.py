@@ -14,6 +14,7 @@ post-quantum option, and a mail crosses servers nobody here chose. So:
   and a chat that cannot be read counts as labeled.
 """
 import asyncio
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -47,6 +48,10 @@ def world(monkeypatch, tmp_path):
     s.add(cdb.ChatSnapshot(id="snap-1", session_id="s-health", owner_id="x", title="Results"))
     s.add(cdb.ApolloTask(id="g-health", owner="olivia", title="Biopsy follow-up",
                          label_set="health"))
+    for name, chat in (("health", "s-health"), ("plain", "s-plain")):
+        s.add(cdb.InfraPlan(id=f"plan-{name}", account="bob", session_id=chat, title="Move the lab's server", plan="{}"))
+        s.add(cdb.HostLongJob(id=f"job-{name}", host_id="h", host_name="lab", command="reboot", session_id=chat,
+                              began_at=datetime.now(), spoken_at=datetime.now()))
     s.commit()
     s.close()
     yield SimpleNamespace(db=SessionLocal, id=manager.account_id, pushed=pushed, mailed=mailed)
@@ -65,6 +70,7 @@ def _send(world, subject, title="olivia shared the chat Results with you", body=
 @pytest.mark.parametrize("subject,quiet", [
     ("chat:s-health", True), ("snapshot:snap-1", True), ("goal:g-health", True),
     ("chat:s-plain", False), ("board:b1", False), ("", False), ("chat:gone", True),
+    ("plan-health", True), ("plan-plain", False), ("job-health", True), ("job-plain", False),
     ("snapshot:gone", True), ("goal:gone", True),
 ])
 def test_which_subjects_are_labeled(world, subject, quiet):
@@ -131,3 +137,21 @@ def test_the_approval_push_asks_the_database_and_stays_quiet_when_it_cannot(worl
 
     monkeypatch.setattr(cdb, "SessionLocal", broken)
     assert web_push._chat_is_labeled("s-plain") is True, "unknown reads as labeled"
+
+
+def test_a_plan_waiting_in_a_labeled_chat_keeps_its_title_home(world):
+    """A plan's card says what it gets the person, and that is the chat's own words too."""
+    from src import web_push
+    plan = {"kind": "infra_plan", "title": "Move the lab's server", "steps": [{}]}
+    card = SimpleNamespace(**{**vars(_card()), "tool_name": "infra", "shown": plan})
+    assert "lab's server" in web_push.approval_message(card)["title"]
+    quiet = web_push.approval_message(card, labeled=True)
+    assert "lab's server" not in str(quiet) and quiet["body"].endswith("in a labeled chat")
+
+
+def test_what_apollo_mapped_from_a_labeled_chat_is_not_named(world):
+    from src import infra_learn, notifications
+    infra_learn._tell("bob", ["Lab results server"], "s-health")
+    row = notifications.inbox(world.id("bob"))["items"][0]
+    asyncio.run(notifications._deliver_row(row["id"]))
+    assert "Lab results server" in row["title"] and "Lab" not in str(world.pushed[-1][1])

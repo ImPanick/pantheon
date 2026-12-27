@@ -201,6 +201,7 @@ class _Station:
         self.workspace = workspace or None
         # `B2324`: the files this call wrote, for the project's formatter.
         self.written: List[str] = []
+        self.live_turn = None
         # `B1646`: in a hire's run, `$PANTHEON_PROJECTS` naming the folder it
         # works in (`run_env`); empty leaves the daemon's own.
         self.run_env: Dict[str, str] = {}
@@ -844,6 +845,7 @@ async def _write_file(content: str, st: _Station) -> Dict:
         from src import code_claims
         base = code_claims.read_base(st.chat, existing)
         if base is not None and base != old:
+            await _preview_write(st, existing, body, base)
             mine = body
             body = await asyncio.to_thread(code_claims.merge_onto, base, old, mine)
             if body != mine:
@@ -854,6 +856,8 @@ async def _write_file(content: str, st: _Station) -> Dict:
         # `B1672`: an append the daemon makes itself (`"append"`, in its
         # protocol from the start), keeping every byte the file had; `B1783`'s
         # add to a 0-byte file rides on it too, and is answered as a write.
+        if existing is not None:
+            await _preview_write(st, existing, old + body if keep else body)
         written = await st.client.write(st.account, existing or st.at(raw_path), body,
                                         append=keep)
         st.written.append(existing or st.at(raw_path))
@@ -1130,8 +1134,17 @@ async def _edit_file(content: str, st: _Station) -> Dict:
     # The same transformation the host runs (`Law 14`), then one write.
     updated, status = fs._replace_exact(original, old, new, replace_all)
     written: Dict[str, Any] = {}
+    from src import code_claims
+    base = code_claims.read_base(st.chat, path)
     if status == "ok":
         try:
+            # The old token can still match after a teammate changes a
+            # different part of the same line. Review the *original* intent.
+            if base is not None and base != original:
+                intended, prior = fs._replace_exact(base, old, new, replace_all)
+                if prior == "ok":
+                    await _preview_write(st, path, intended, base)
+            await _preview_write(st, path, updated)
             written = await st.client.write(st.account, path, updated) or {}
             st.written.append(path)
         except WorkstationError as e:
@@ -1139,8 +1152,7 @@ async def _edit_file(content: str, st: _Station) -> Dict:
     result = fs._edit_result(path, original, updated, status, old)
     if status != "ok":
         return result
-    from src import code_claims
-    if code_claims.read_base(st.chat, path) is not None:
+    if base is not None:
         code_claims.note_read(st.chat, path, updated)   # `B2591`: it knows its own edit
     # `B2501`: the host's readback, through the workstation's own reader.
     from src import file_readback
@@ -1190,6 +1202,7 @@ class _WorkstationFiles:
             return f.read()
 
     def write_text(self, path: str, text: str) -> None:
+        self.st.call(lambda: _preview_write(self.st, path, text))
         self.st.call(lambda: self.st.client.write(self.st.account, path, text))
         self.st.written.append(path)
 
@@ -1493,11 +1506,19 @@ async def _note_focus(st: "_Station", owner: Optional[str], agent: Optional[str]
         logger.info("agent's project not noted: %s", type(e).__name__)
 
 
+async def _preview_write(st: _Station, path: str, text: str, base: Optional[str] = None) -> None:
+    preview = getattr(getattr(st, "live_turn", None), "preview", None)
+    if preview:
+        await preview(path, text, base)
+
+
 async def _live_turn(account: str, owner: Optional[str], agent: Optional[str]):
     """The live documents' hold around one tool (`src/code_live.py`)."""
     from src import code_live
     name = "Code chat"
-    if code_live.docs_of(account) or code_live.elsewhere():   # `B2569`: kept on another copy
+    # Shared documents use a project room, so docs_of(account) alone would
+    # label even an identified goal lead as the generic code chat.
+    if agent or code_live.docs_of(account) or code_live.elsewhere():
         try:
             from src.code_children import name_of
             name = await asyncio.to_thread(name_of, owner, agent)   # `B1223`
@@ -1578,6 +1599,7 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
     # before the checkpoint (P14, `B2334`), so what the person typed is in it
     # and never shows as the agent's change.
     turn = await _live_turn(st.account, owner, agent)
+    st.live_turn = turn
     marked = await _checkpoint_around(st, tool, session_id, "before", agent)   # `B2323`
     if bg_cmd is not None:
         # What it changes lands after this turn; the next write's checkpoint
@@ -1625,6 +1647,9 @@ async def run_in_workstation(tool: str, content: Any, *, owner: Optional[str],
             # typing that went on meanwhile isn't counted as the agent's.
             noted = await _note_pending(st, tool, session_id, agent)
         await turn.finish(st.written)
+    if getattr(turn, "conflicts", None):
+        result = {"error": "A teammate changed the same line. The shared file is protected. "
+                           "Review the proposal in Code before trying another edit.", "exit_code": 1}
     if marked:
         # And the person's typing, written out by the line above. With an outside
         # agent at work here, only these files: what it has written since is not

@@ -28,6 +28,7 @@ import collections
 import concurrent.futures
 import datetime
 import hashlib
+import importlib
 import inspect
 import json
 import os
@@ -55,10 +56,11 @@ import uvicorn                                                        # noqa: E4
 from pydantic import BaseModel                                        # noqa: E402
 from sqlalchemy import insert, select                                 # noqa: E402
 
-import app as app_module                                              # noqa: E402
 import core.database as database                                      # noqa: E402
 from core.auth import DEFAULT_PRIVILEGES                              # noqa: E402
 from routes.auth_routes import SESSION_COOKIE                         # noqa: E402
+
+app_module = importlib.import_module("app")     # this is a program of its own: nothing is left behind in a test's process
 
 AUTH = app_module.auth_manager
 TABLES = {t.name: t for t in database.Base.metadata.sorted_tables}
@@ -128,7 +130,10 @@ VALUES = {"task_runs.status": "success", "apollo_tasks.state": "needs_you", "apo
           "tool_allow_rules.match_kind": "tool", "tool_allow_rules.project": "", "apollo_grants.scope": "documents",
           "apollo_trust.state": "granted", "notifications.link": "/notes", "design_systems.scope": "person",
           "task_run_nodes.status": "success", "editor_drafts.payload": '{"{word}": 1}', "memories.category": "fact",
-          "gallery_images.filename": "{word}pic.png"}
+          "gallery_images.filename": "{word}pic.png",
+          # Done with, so the app's own rounds leave them as they are: nobody else changed them.
+          "notifications.delivered_at": datetime.datetime(2026, 12, 20, 9, 0), "host_long_jobs.state": "ended",
+          "host_long_jobs.settled": True, "host_long_jobs.cleared": True}
 #: Free text worth filling although the column may be empty or has a default.
 TEXT = re.compile(r"^(title|name|summary|description|content|body|prompt|text|address|location|caption|imap_user|"
                   r"smtp_user|from_address|current_content|notes?|label|tags|answer|request|applies_when|"
@@ -296,7 +301,7 @@ PATHS = [
     ("", "rule_id", "tool_allow_rules"), ("", "grant_id", "apollo_grants"), ("", "space_id", "apollo_spaces"),
     ("", "line_id", "knows"), ("", "trust_id", "apollo_trust"), ("", "pid", "apollo_agent_proposals"),
     ("/api/infrastructure", "plan_id", "infra_plans"), ("", "plan_id", "document_plans"),
-    ("/api/infrastructure", "change_id", "infra_changes"), ("", "project_id", "codeproject"),
+    ("/api/hosts", "job_id", "host_long_jobs"), ("/api/infrastructure", "change_id", "infra_changes"), ("", "project_id", "codeproject"),
     ("", "request_id", "code_review_requests"), ("", "version_id", "note_versions|document_versions"),
     ("/api/email", "token", "compose"), ("/api/mcp/scaffold", "name", ["{word}-server"]),
     ("", "key", ["{word}_pref"]), ("", "ep_id", "model_endpoints"), ("", "token_id", "api_tokens"),
@@ -534,7 +539,7 @@ def shown(answers: list, who: str, said_before: str = "") -> list:
     found = []
     for call, (status, text) in answers:
         sent = _sent([call]) + said_before
-        said = [x for x in words.findall(text.lower()) if re.split(r"['’”/`]| \(|[. ]*$|\. | is ", x)[0].strip() not in sent]
+        said = [x for x in words.findall(text.lower()) if re.split(r"['’”/`]| \(|[. ]*$|\. | is | on this ", x)[0].strip() not in sent]
         said += [i for i in ids if i in text and i.lower() not in sent]
         if said:
             found.append(f"{call.method} {call.path} [{status}] {said[0]!r}")

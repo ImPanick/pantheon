@@ -173,11 +173,13 @@ def _first_file_naming() -> dict:
     `B2457`: outside `deploy/` too. The Swarm stack and the Helm chart carry
     Compose's environment, held to it by `.pantheon/check-deploy.py`, so an
     operator meets a variable in the Compose file they copy, and `deploy/`
-    sorting first would move every variable the stack names."""
+    sorting first would move every variable the stack names. And outside the
+    script that starts a Pantheon of its own to measure it (`B3109`): it sets
+    variables, and reads none."""
     first: dict = {}
     word = re.compile(r"(?<![A-Z0-9_])PANTHEON_[A-Z0-9_]+")
     for rel, text in sorted(_tracked_texts()):
-        if rel.startswith(("docs/", "deploy/")) or rel.endswith(".md"):
+        if rel.startswith(("docs/", "deploy/", "scripts/first_message_cost.py")) or rel.endswith(".md"):
             continue
         for name in set(word.findall(text)):
             first.setdefault(name, rel)

@@ -487,10 +487,12 @@ def approval_message(pending: Any, *, labeled: bool = False) -> Dict[str, Any]:
         n = len(summary["steps"])
         title = f"Error detected on {summary['host']}"[:120]
         body = f"{summary['found']} · {n} command{'s' if n != 1 else ''} to approve"[:240]
+    if labeled:
+        title, body = "Pantheon is asking before it acts", f"{words}, in a labeled chat"
     return {
         "type": "tool_approval",
-        "title": "Pantheon is asking before it acts" if labeled else title,
-        "body": f"{words}, in a labeled chat" if labeled else body,
+        "title": title,
+        "body": body,
         "tool": tool,
         "approval_id": approval_id,
         "session_id": str(getattr(pending, "session_id", "") or ""),
@@ -540,8 +542,8 @@ async def _push_approval(pending: Any) -> None:
     import asyncio
     try:
         ttl = max(30, int(float(getattr(pending, "expires_at", 0) or 0) - time.time()))
-        labeled = await asyncio.to_thread(_chat_is_labeled, str(getattr(pending, "session_id", "") or ""))
         owner = getattr(pending, "owner", "")
+        labeled = await asyncio.to_thread(_chat_is_labeled, str(getattr(pending, "session_id", "") or ""))
         message = approval_message(pending, labeled=labeled)
         if has_devices(owner):
             await send_to_owner(owner, message, ttl=ttl, urgency="high")

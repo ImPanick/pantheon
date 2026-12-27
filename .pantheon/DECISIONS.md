@@ -5173,7 +5173,9 @@ The plan was approved first and refused afterwards, and a model then described t
 
 About twenty more refusals could be asked on the spot and still only say who can and where: a login linked to nothing, a certificate seen for the first time, a folder outside the project, a tool an admin switched off for everybody among them. `pantheon-once` stays on a machine as an empty account.
 
-## D-2026-12-27-01 — A goal is Done when its run bears it out, and Pantheon says no more than that
+---
+
+## D-2026-12-27-20 — A goal is Done when its run bears it out, and Pantheon says no more than that
 
 *Row `B3103`. The gap analysis said an Apollo goal's result is checked. It was checked for two things: open plan
 steps, and a lead that used nothing at all. A weak model gets past both by ticking its whole plan.*

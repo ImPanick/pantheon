@@ -359,8 +359,8 @@ def test_each_place_a_run_is_paid_for_charges_the_group_and_its_next_run_asks_fi
     assert "group_budget.may_spend(db, root, endpoint_url)" in prepare
     src = inspect.getsource(runs)
     import re
-    assert len(re.findall(r"^\s+_charge\(db, task, ", src, re.M)) == 3, \
-        "the unheard answer, the report and each stretch of a run"
+    assert len(re.findall(r"^\s+_charge\(db, task, ", src, re.M)) == 4, \
+        "the unheard answer, the run of a goal closed meanwhile, the report and each stretch of a run"
     assert len(re.findall(r"B\.charge\(", src)) == 2, "only `_charge` charges a goal"
     assert "group_budget.room" in inspect.getsource(__import__("src.boards.pulse", fromlist=["room"]).room)
 

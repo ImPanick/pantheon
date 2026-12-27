@@ -113,9 +113,6 @@ _ONLY_LOOKS = re.compile(r"^\s*(sudo\s+(-n\s+)?)?(cat|ls|grep|head|tail|ss|ping|
                          r"systemctl\s+(status|is-active|is-enabled|show|cat))\b[^;&|`$<>]*$", re.I)
 
 
-#: A request that isn't a DELETE and removes all the same (`POST …/destroy`).
-_REMOVES = re.compile(r"(?:^|[/_.-])(?:delete|del|destroy|remove|purge|wipe|erase|truncate|rollback|format|factory-?reset)(?=$|[/_.-])", re.I)
-
 #: What else a command does that to, by its program or by what it writes. Only for a
 #: command: in what a web request sends, such a word says less.
 _COMMAND_WORDS = re.compile(
@@ -137,6 +134,8 @@ _ASKS = re.compile(
     r"|swanctl\s+(-[lLS]|--list-[\w-]+|--stats)|ipsec\s+(status|statusall|version)|wpa_cli(\s+-i\s*\S+)?\s+status"
     r"|service\s+\S+\s+status|journalctl\b(?!.*--(vacuum|rotate|flush|sync|relinquish)).*"
     r"|(pgrep|pidof|which|wc|lsmod|ps|command\s+-v)\b.*)$", re.I | re.S)
+#: A request that isn't a DELETE and removes all the same (`POST …/destroy`).
+_REMOVES = re.compile(r"(?:^|[/_.-])(?:delete|del|destroy|remove|purge|wipe|erase|truncate|rollback|format|factory-?reset)(?=$|[/_.-])", re.I)
 
 
 class PlanRefused(ValueError):
@@ -826,15 +825,15 @@ def _moved(seen: Any, acts: List[Dict[str, Any]], access: Any = None) -> Optiona
     person gave on that very card, so root there and a way in made for it are not news."""
     if not isinstance(seen, list) or len(seen) != len(acts):
         return "This plan was not shown on a card, so it does not run."
-    for (new, digest, root, *way), a in zip(seen, acts):
+    for (new, digest, root, *way), a in zip(seen, acts):     # `way`: kept with plans since it was sealed too
         if a.get("root") and not root and not (access and access.root(a["machine"]["host"])):
             return (f"“{a['machine']['name']}” lets a plan run any command as root now, and did not when you saw this "
                     "plan. Ask for the plan again and look at it.")
-        if way and way[0] != _way(a) and not (access and (a.get("machine") or {}).get("id") in access.opened):
+        if access and (a.get("machine") or {}).get("id") in access.opened:
+            a = {**a, "machine": {**a["machine"], "host": None, "host_way": None}}
+        if way and way[0] != _way(a):
             return (f"The way in to “{a['machine']['name']}” is not what it was when you saw this plan: its address, its port, its "
                     "account or its key is another now. Ask for the plan again and look at it.")
-        if access and (a.get("machine") or {}).get("id") in access.opened:
-            a = {**a, "machine": {**a["machine"], "host": None}}
         if _target(a, new) != digest:
             return (f"“{a['entry']['name']}” is not what it was when you saw this plan: its address, its login or the "
                     "machine under it is another now. Ask for the plan again and look at it.")
@@ -1217,18 +1216,18 @@ def _live(row: Any) -> bool:
 def _public(row: Any, jobs: Any = ()) -> Dict[str, Any]:
     """`jobs`: those of its steps that still run on their machines (`B3061`)."""
     results = json.loads(row.results or "[]")
-    live = _live(row)
+    live, said = _live(row), row.said or ""
+    if row.state in ("running", "undoing") and not live and not jobs:      # as `_count_cut` will write it down
+        _cut(results, json.loads(row.plan)["steps"], _awaited(json.loads(row.saved or "{}")))
+        said = said or CUT_OFF
     # One nobody waits for here, whose job goes on there, is not over: it is taken up again.
     state = "running" if live or jobs and row.state in ("running", "undoing") else "stopped" if row.state in ("running", "undoing") else row.state
     for job in jobs:
         for r in results:
             if r.get("step") == job["step"]:
                 r["live"] = job
-    if row.state in ("running", "undoing") and not live and not jobs:
-        _cut(results, json.loads(row.plan)["steps"])
-        row.said = row.said or CUT_OFF
     return {"id": row.id, "title": row.title, "state": state, "session_id": row.session_id,
-            "card": json.loads(row.card or "{}"), "results": results, "said": row.said or "",
+            "card": json.loads(row.card or "{}"), "results": results, "said": said,
             "can_put_back": state in ("done", "stopped", "failed") and any((_to_undo(r) or r.get("job")) and r.get("undo") for r in results),
             "at": row.created_at.isoformat() + "Z" if row.created_at else None}
 
@@ -1561,13 +1560,14 @@ class _Run:
         result = await (H.change_guarded(host, command, timer_undo, root=root, planned=planned,
                                          **({"then": act["lands"]} if act.get("lands") else {})) if timer_undo else
                         H.change(host, command, root=root, planned=planned, job=job))
-        return await self.answered(act, host, command, result, name, timer_undo=timer_undo)
+        return await self.answered(act, host, command, result, name, timer=bool(timer_undo))
 
-    async def answered(self, act: Dict[str, Any], host: Dict[str, Any], command: str, result: Dict[str, Any], name: str = "", *, timer_undo: str = "") -> Dict[str, Any]:
+    async def answered(self, act: Dict[str, Any], host: Dict[str, Any], command: str, result: Dict[str, Any], name: str = "",
+                       timer: bool = False) -> Dict[str, Any]:
         """What a machine answered, audited and as a step says it. A job that may still run
         there (`open`) keeps its `name`, so its end can be asked for."""
-        from src.agent_tools.hosts_tools import _audit
         from src import hosts as H
+        from src.agent_tools.hosts_tools import _audit
         if name in self.saved and not result.get("open"):
             self.over.append(self.saved.pop(name))
         await asyncio.to_thread(_audit, host, self.owner, self.agent, act.get("n", 0), command, result,
@@ -1576,14 +1576,13 @@ class _Run:
         ok = not result.get("error") and code == 0
         out = D.said("\n".join(t for t in ((result.get("output") or "").rstrip(), (result.get("stderr") or "").rstrip()) if t))
         said = (str(result.get("error")) if result.get("error") else f"exit {code}") if not ok else ""
-        return {"ok": ok, "said": _short("\n".join(t for t in (said, out) if t) or "done"),
+        return {"ok": ok, "said": _short("\n".join(t for t in (said, out) if t) or "done"), "job": bool(result.get("open")), "ran": bool(result.get("ran")),
                 # With a timer, what the host neither kept, put back nor refused is not known
                 # here, also when it says that its way back failed.
-                "job": bool(result.get("open")), "ran": bool(result.get("ran")),
                 "put_back": bool(result.get("put_back")), "unknown": bool(result.get("unknown") or result.get("timed_out") or (
-                    timer_undo and not result.get("put_back") and H._lost(result))),
+                    timer and not result.get("put_back") and H._lost(result))),
                 # One of several commands failed: the ones before it did what they do.
-                "half": bool(not ok and not result.get("error") and _several(command)),
+                "half": bool(code and str(result.get("error") or f"exit {code}").startswith(f"exit {code}") and _several(command)),
                 **({"whole": out} if act.get("expect") else {})}
 
     async def written(self) -> None:
@@ -1936,6 +1935,9 @@ def _stopped_here(run: _Run, steps, results: List[Dict[str, Any]]) -> str:
         else:
             run.saved.pop(f"job:{row['step']}", None)       # a machine that keeps no jobs can't be asked for its end
             row.update(state="unknown", said="It was stopped here, so what it did is not known.")
+    for row in results:
+        if row.get("back") == "running" and (f"back:{row['step']}" not in run.saved or run.old_gate.get(f"back:{row['step']}", {}).get("old_gate")):
+            row["back"] = "unknown"
     return said
 
 
@@ -2416,7 +2418,7 @@ async def _put_back(owner: Optional[str], plan_id: str, cut_off: bool, access: A
         await run.written()
         if plan_id in _let_go:
             await asyncio.to_thread(let_go, plan_id)        # written just now by this one
-        as_read = (as_read[0], (await asyncio.to_thread(_db, lambda db: _row(db).updated_at)))
+        as_read = await asyncio.to_thread(_db, lambda db: (lambda row: (row.state, row.updated_at))(_row(db)))
     rows = _open_rows(steps, results, saved) if cut_off else results
     need = [steps[r["step"] - 1] for r in rows if _to_undo(r) and steps[r["step"] - 1].get("undo")]
     for s in need:
@@ -2564,10 +2566,15 @@ async def give_back_left() -> int:
 def _count_cut(db, row: Any) -> None:
     """A plan that was cut off: what became of the step it was on. On a console it may
     have typed something, so it is one to take back, by a press or by `recover`;
-    anywhere else it may have been done, and that is said."""
+    anywhere else it may have been done, and that is said. One whose job goes on there, or
+    has an end nobody wrote down yet, is not over: it is taken up again (`B3062`)."""
+    from src import host_jobs as J
     if row is None or row.state not in ("running", "undoing") or _live(row):
         return
-    results, steps = json.loads(row.results or "[]"), json.loads(row.plan)["steps"]
+    results, plan = json.loads(row.results or "[]"), json.loads(row.plan)
+    if not on_consoles(plan) and J.waits(db, row.id):
+        return
+    steps = plan["steps"]
     _cut(results, steps)
     for got in results:
         if got.get("step") and got.get("state") == "running":
@@ -2579,10 +2586,18 @@ def _count_cut(db, row: Any) -> None:
 CUT_OFF = "Pantheon was stopped partway. What had been done by then stays until it is put back."
 
 
-def _cut(results: List[Dict[str, Any]], steps: List[Dict[str, Any]]) -> None:
+def _awaited(saved: Dict[str, str]) -> set:
+    """The steps whose job may not have been asked for its end yet."""
+    return {int(k.partition(":")[2]) for k in saved if k.startswith(("job:", "back:"))}
+
+
+def _cut(results: List[Dict[str, Any]], steps: List[Dict[str, Any]], awaited: Any = ()) -> None:
     """The rows of a plan nobody carries out any more, as what is known of them: nothing
-    runs now. What is typed is left to who takes it back by how the device was."""
+    runs now, but for the `awaited`. What is typed is left to who takes it back by how the
+    device was."""
     for row in results:
+        if row.get("step") in awaited:
+            continue
         step = steps[row["step"] - 1] if row.get("step") else {}
         if row.get("state") == "running" and not step.get("type"):
             timer = step.get("do") and (step.get("undo") or {}).get("do") and _risky(step)
@@ -2598,11 +2613,13 @@ async def say_cut(owner_of: Callable[[Any], Optional[str]]) -> int:
     not put back by themselves, so the person is told, once: half a change to a network
     should not be found out by looking."""
     from core.database import InfraPlan
+    from src import host_jobs as J
 
     def left(db):
         out = []
         for row in db.query(InfraPlan).filter(InfraPlan.state.in_(("running", "undoing"))).all():
-            if row.id not in _running and row.updated_at < _now() - _QUIET and not on_consoles(json.loads(row.plan)):
+            if (row.id not in _running and row.updated_at < _now() - _QUIET and not on_consoles(json.loads(row.plan))
+                    and not J.waits(db, row.id)):
                 _count_cut(db, row)
                 out.append((row.id, owner_of(row), f"“{row.title}”: {row.said}"))
         return out
@@ -2637,8 +2654,8 @@ async def recover_loop() -> None:
     while True:
         try:
             await recover(owner_of)
-            await give_back_left()
             await say_cut(owner_of)
+            await give_back_left()
         except Exception:  # noqa: BLE001 — looked at again in a moment
             logger.warning("cut-off console plans were not looked at", exc_info=True)
         await sleep_jittered(60)

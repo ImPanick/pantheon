@@ -512,6 +512,12 @@ def of_plans(db: Any, plan_ids: List[str]) -> Dict[str, List[Dict[str, Any]]]:
     return out
 
 
+def waits(db: Any, plan_id: str) -> bool:
+    """Whether a job of this plan runs, or has an end that is not on the plan yet."""
+    from core.database import HostLongJob
+    return db.query(HostLongJob.id).filter(HostLongJob.plan_id == plan_id, HostLongJob.settled.is_(False)).first() is not None
+
+
 # ── the ones nobody waits for any more ───────────────────────────────────────
 
 def _left(db: Any) -> List[Dict[str, Any]]:

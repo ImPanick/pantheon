@@ -73,6 +73,16 @@ export function createLive(deps) {
   let stopped = false;
   let pulling = false;
   let peersSig = '';
+  let activity = null;
+  let color = 0;
+  let cursorTimer = 0;
+  let connected = true;
+
+  function tell(got) {
+    if (got.activity) activity = got.activity;
+    connected = true;
+    if (deps.onActivity) deps.onActivity(activity);
+  }
   let fails = 0;
   let unsavedNow = false;     // `B2443`: the server's text differs from the file on disk
   let shown = deps.shown !== false;   // `B2539`: on screen, so it waits on the server
@@ -117,6 +127,8 @@ export function createLive(deps) {
     early = null;
     _heard(got);
     if (deps.onPeers) deps.onPeers(got.peers || []);
+    color = got.color || 0;
+    tell(got);
     _pullLoop();
     return got;
   }
@@ -132,7 +144,14 @@ export function createLive(deps) {
   }
 
   function select(anchor, head) {
+    if (sel && sel.anchor === anchor && sel.head === head) return;
     sel = { anchor, head };
+    // A cursor move is an edit-free update. A waiting pull may otherwise
+    // hide it for 20 seconds. Coalesce navigation and don't abort for typing.
+    if (shown && !cursorTimer) cursorTimer = setTimeout(() => {
+      cursorTimer = 0;
+      if (waiting && !pending() && !stopped) waiting.abort();
+    }, 110);
   }
 
   function _schedulePush() {
@@ -179,18 +198,24 @@ export function createLive(deps) {
 
   function _apply(got) {
     if (got.reset) {
+      sel = null;
       _shadow(String(got.text), got.version);
       if (deps.onReset) deps.onReset(String(got.text));
     } else if (got.updates && got.updates.length) {
       const updates = got.updates.map((u) => ({ changes: S.ChangeSet.fromJSON(u.changes), clientID: u.clientID }));
       const tr = C.receiveUpdates(shadow, updates);
       shadow = tr.state;
+      if (sel && !tr.changes.empty) {
+        const map = pos => tr.changes.mapPos(Math.max(0, Math.min(pos, tr.changes.length)), -1);
+        sel = { anchor: map(sel.anchor), head: map(sel.head) };
+      }
       if (!tr.changes.empty && deps.onRemote) {
         const names = [...new Set(got.updates.filter((u) => u.clientID !== clientID).map((u) => u.who))];
         deps.onRemote(tr.changes, names);
       }
     }
     _heard(got);
+    tell(got);
     if (got.peers && got.peers_sig !== peersSig) {
       peersSig = got.peers_sig || '';
       if (deps.onPeers) deps.onPeers(got.peers);
@@ -224,6 +249,10 @@ export function createLive(deps) {
       } catch (e) {
         if (e && e.name === 'AbortError') continue;   // put off screen: it asks again, briefly
         if (_fatal(e)) break;
+        if (connected) {
+          connected = false;
+          if (deps.onActivity) deps.onActivity(activity);
+        }
         fails += 1;
         await wait(Math.min(15000, 500 * 2 ** Math.min(fails, 5)));
       } finally {
@@ -272,8 +301,21 @@ export function createLive(deps) {
     return pending() || unsavedNow;
   }
 
+  async function review(action, { proposal, version, message } = {}) {
+    if (!shadow || stopped || !connected) throw new Error('Reconnect to the live file first.');
+    if (action !== 'message' && action !== 'inspect' && pending()) {
+      throw new Error('Wait for your edits to sync before reviewing.');
+    }
+    const got = await api('/api/code/live/review', {
+      method: 'POST', body: body({ action, proposal, version, message }),
+    });
+    if (action !== 'inspect' && !stopped) await _pullOnce(0);
+    return got;
+  }
+
   function stop() {
     stopped = true;
+    clearTimeout(cursorTimer);
     clearTimeout(pushTimer);
     if (waiting) waiting.abort();
     if (wake) wake();
@@ -292,6 +334,10 @@ export function createLive(deps) {
 
   return {
     clientID,
+    review,
+    color: () => color,
+    connected: () => connected && !stopped,
+    version: () => shadow ? C.getSyncedVersion(shadow) : null,
     start,
     local,
     select,
@@ -329,17 +375,70 @@ export function peersField(cm) {
       const span = document.createElement('span');
       span.className = `cde-peer-caret cde-peer-c${this.color} cde-peer-${this.kind}`;
       span.setAttribute('aria-hidden', 'true');
-      const label = document.createElement('span');
-      label.className = 'cde-peer-name';
-      label.textContent = this.name;
-      span.appendChild(label);
+      span.title = this.name;
       return span;
     }
     ignoreEvent() { return true; }
   }
 
+  // Labels go *after* the source, never covering the previous line.
+  class Names extends WidgetType {
+    constructor(people) { super(); this.people = people; }
+    eq(other) { return JSON.stringify(this.people) === JSON.stringify(other.people); }
+    toDOM() {
+      const row = document.createElement('span');
+      row.className = 'cde-peer-labels';
+      row.title = this.people.map(p => p.name).join(', ');
+      row.setAttribute('aria-hidden', 'true');
+      for (const p of this.people.slice(0, 2)) {
+        const label = document.createElement('span');
+        label.className = `cde-peer-name cde-peer-c${p.color} cde-peer-${p.kind}`;
+        label.textContent = p.name;
+        row.appendChild(label);
+      }
+      if (this.people.length > 2) row.append('+' + (this.people.length - 2));
+      return row;
+    }
+    ignoreEvent() { return true; }
+  }
+
+  class ProposedLine extends WidgetType {
+    constructor(item) { super(); this.item = item; }
+    eq(other) { return JSON.stringify(this.item) === JSON.stringify(other.item); }
+    toDOM() {
+      const row = document.createElement('div');
+      row.className = 'cde-proposed-line';
+      const code = document.createElement('code');
+      code.textContent = this.item.preview || 'Line removed';
+      const name = document.createElement('span');
+      name.textContent = `${this.item.name} · ${this.item.id ? 'proposal' : 'writing'}`;
+      row.append(code, name);
+      return row;
+    }
+    ignoreEvent() { return true; }
+  }
+
+  const setProposal = StateEffect.define();
+  const proposalField = StateField.define({
+    create: () => Decoration.none,
+    update(deco, tr) {
+      for (const e of tr.effects) if (e.is(setProposal)) {
+        if (!e.value) return Decoration.none;
+        const doc = tr.state.doc;
+        const end = doc.line(Math.max(1, Math.min(doc.lines, e.value.line))).to;
+        // Keep the newline on the editable side of the block widget.
+        const next = end < doc.length;
+        return Decoration.set([Decoration.widget({
+          widget: new ProposedLine(e.value), block: next, side: next ? -1 : 5,
+        }).range(next ? end + 1 : end)]);
+      }
+      return tr.docChanged ? deco.map(tr.changes) : deco;
+    },
+    provide: f => EditorView.decorations.from(f),
+  });
+
   function build(doc, peers) {
-    const out = [];
+    const out = [], lines = new Map();
     const len = doc.length;
     for (const p of peers || []) {
       if (!p || !p.sel) continue;
@@ -352,6 +451,16 @@ export function peersField(cm) {
           .range(Math.min(a, h), Math.max(a, h)));
       }
       out.push(Decoration.widget({ widget: new Caret(String(p.name || ''), color, kind), side: 1 }).range(h));
+      const ln = doc.lineAt(h);
+      if (!lines.has(ln.number)) lines.set(ln.number, []);
+      lines.get(ln.number).push({ name: String(p.name || ''), kind, color, typed: p.typed, pulse: p.pulse });
+    }
+    for (const [number, group] of lines) {
+      const ln = doc.line(number);
+      const last = group.reduce((a, b) => a.typed < b.typed ? b : a);
+      out.push(Decoration.line({ class: `cde-peer-line cde-peer-c${last.color} cde-peer-${last.kind}`,
+        attributes: { 'data-revision': String(last.typed ?? ''), 'data-pulse': last.pulse || '' } }).range(ln.from));
+      out.push(Decoration.widget({ widget: new Names(group), side: 2 }).range(ln.to));
     }
     return RangeSet.of(out, true);
   }
@@ -364,7 +473,7 @@ export function peersField(cm) {
     },
     provide: (f) => EditorView.decorations.from(f),
   });
-  _peers = { cm, field, setPeers };
+  _peers = { cm, field, setPeers, proposalField, setProposal };
   return _peers;
 }
 
