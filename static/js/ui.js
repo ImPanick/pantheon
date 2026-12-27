@@ -1717,6 +1717,10 @@ if (!window._odyEscExpandGuard) {
   const _isVisible = (m) => !m.classList.contains('hidden') && getComputedStyle(m).display !== 'none';
   const _promote = (m) => {
     if (!m?.classList?.contains('modal') || !_isVisible(m)) return;
+    // A window with one opened from it over it is marked as that opens
+    // (`backStack.js`, `back-opener`). The mark is a class change too, and it
+    // raised the opener over the window just opened from it (`B3023`).
+    if (m.classList.contains('back-opener')) return;
     // Re-entry guard: setting style.zIndex itself fires the observer that
     // calls us back. Skip if this element is already pinned to the top
     // (matches the current counter) so we don't spin into an infinite loop.
@@ -1733,11 +1737,14 @@ if (!window._odyEscExpandGuard) {
     _zCounter = Math.max(_zCounter, z);
     if (z !== cur) m.style.setProperty('z-index', String(z), 'important');
   };
-  new MutationObserver((muts) => {
+  new MutationObserver((muts, watch) => {
     for (const m of muts) {
       if (m.type === 'childList') m.addedNodes.forEach(n => n.nodeType === 1 && _promote(n));
       else if (m.type === 'attributes' && m.target?.classList?.contains('modal')) _promote(m.target);
     }
+    // What is waiting now is only the z just written above. Answered, two
+    // windows that changed in one step raised each other for ever (`B3023`).
+    watch?.takeRecords?.();
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
   document.querySelectorAll('.modal').forEach(_promote);
 

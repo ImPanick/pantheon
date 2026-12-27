@@ -274,7 +274,11 @@ function _syncInert() {
   for (const id of want) {
     const el = _el(id);
     if (!el || !el.classList) continue;
-    el.classList.add(DIM_CLASS);
+    // Written once, never again while it stands: adding a class that is there
+    // already is still a change to whoever watches the class, and this module
+    // does (`init`), so it answered itself for ever and the tab froze the
+    // moment one window opened another (`B3023`).
+    if (!el.classList.contains(DIM_CLASS)) el.classList.add(DIM_CLASS);
     _dimmed.add(id);
   }
   for (const id of [..._inerted]) {
