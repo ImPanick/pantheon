@@ -874,7 +874,7 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
     misses = failed(checks or [])
     starts: List[str] = []
     report, words = V.last_words(answer, last)
-    outcome = _first_line(report) or _first_line(words)
+    outcome = _first_line(V.answer_in(report or words, task.title)) or _first_line(words)
     if misses:
         why = _first_line(misses[0].get("detail"), 480)
         T.set_state(task, "needs_you",
@@ -1008,7 +1008,8 @@ def keep_going(db, task, open_steps: List[str], of: int, *,
         return None
     got.kept_going = tries + 1
     got.kept_going_idle = idle
-    got.kept_going_done = done
+    # Sent back over its report, it ticked nothing: that is no plan to begin counting from again.
+    got.kept_going_done = max(done, int(got.kept_going_done or 0)) if why else done
     step = (V.SENT_BACK[why][0] if why
             else _short(open_steps[0]) if open_steps else "Write a plan and start on it")
     T.set_state(task, "working", next_step=f"{CARRYING_ON} {step}")
