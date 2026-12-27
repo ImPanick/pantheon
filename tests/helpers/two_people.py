@@ -28,6 +28,7 @@ import collections
 import concurrent.futures
 import datetime
 import hashlib
+import importlib
 import inspect
 import json
 import os
@@ -55,10 +56,11 @@ import uvicorn                                                        # noqa: E4
 from pydantic import BaseModel                                        # noqa: E402
 from sqlalchemy import insert, select                                 # noqa: E402
 
-import app as app_module                                              # noqa: E402
 import core.database as database                                      # noqa: E402
 from core.auth import DEFAULT_PRIVILEGES                              # noqa: E402
 from routes.auth_routes import SESSION_COOKIE                         # noqa: E402
+
+app_module = importlib.import_module("app")     # this is a program of its own: nothing is left behind in a test's process
 
 AUTH = app_module.auth_manager
 TABLES = {t.name: t for t in database.Base.metadata.sorted_tables}
