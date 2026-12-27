@@ -1674,6 +1674,44 @@ class HostJob(Base):
     finished_at = Column(DateTime, nullable=True)
 
 
+class HostLongJob(Base):
+    """`B3060`. An approved command that runs on a host as a job of its own
+    (`src/host_jobs.py`): written before it is sent, so a Pantheon that is
+    restarted finds it again and it never runs twice. `spoken_at` is how
+    lately something here waited for it; `settled` says its end is written
+    where it belongs. What it said is kept without the secrets that name
+    themselves. New table: `create_all` is its migration."""
+    __tablename__ = "host_long_jobs"
+
+    id = Column(String, primary_key=True)                  # the name the host knows it by
+    host_id = Column(String, nullable=False, index=True)
+    host_name = Column(String, nullable=False, default="")
+    command = Column(Text, nullable=False)
+    root = Column(Boolean, nullable=False, default=False)
+    lent = Column(String, nullable=False, default="")      # what it runs as root on, where a person lent one plan that (`B3040`)
+    account = Column(String, nullable=False, default="", index=True)
+    session_id = Column(String, nullable=True)
+    agent_id = Column(String, nullable=False, default="")
+    plan_id = Column(String, nullable=True, index=True)    # infra_plans.id, when it is a plan's step
+    step = Column(Integer, nullable=False, default=0)
+    back = Column(Boolean, nullable=False, default=False)  # the way back of that step
+    undo = Column(Text, nullable=False, default="")        # what the plan does when it is stopped
+    state = Column(String, nullable=False, default="sent", index=True)   # sent, running, ended, lost, never
+    said = Column(Text, nullable=False, default="")        # the end of what it said
+    asks = Column(Text, nullable=False, default="")        # a question it seems to stand at
+    result = Column(Text, nullable=False, default="{}")    # JSON, once it is over
+    stopped_by = Column(String, nullable=False, default="")
+    stopping = Column(Boolean, nullable=False, default=False)
+    cant_stop = Column(Boolean, nullable=False, default=False)
+    settled = Column(Boolean, nullable=False, default=False, index=True)
+    cleared = Column(Boolean, nullable=False, default=False)    # what the host kept of it is gone
+    began_at = Column(DateTime, nullable=False)
+    spoken_at = Column(DateTime, nullable=False)
+    quiet_since = Column(DateTime, nullable=True)
+    silent_since = Column(DateTime, nullable=True)
+    ended_at = Column(DateTime, nullable=True)
+
+
 class HostRunnerLink(Base):
     """`B2666`. When a host's runner was last connected, and what it said of
     itself: kept apart from `managed_hosts` so a heartbeat never writes over

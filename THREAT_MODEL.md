@@ -202,6 +202,23 @@ time the plan runs or is put back, nothing runs. A letter that can't be seen on 
   hides it finds no rights. A card shown before it was turned on does not count for it, and once it is off no step
   starts from that account, before the host is set up again. Giving the host to someone else turns it off. The hold file and the guard are asked first as always.
 
+- *An ask for more access* (`B3040`–`B3046`, `D-2026-12-27-10`) stands on the card of the thing it is for. What is asked and
+  every word of it are worked out from the sealed call, the map and the host's own record (`src/access_asks.py`), so
+  nothing a model wrote or read can add to it, and names from the map are stripped of what could end a quotation or make a link.
+  Only a person signed in, by their own request, who could change that very thing in Settings can give it: not a token, not
+  a tool on the loopback. That right, the network's mark and the zones are asked again at the yes. Root for one plan is an
+  account of its own (`pantheon-once`), made by a login used once and kept nowhere: the host's `sshd` lets it run the change gate
+  alone and until a time, `sudo` ends at the same time, and the gate runs only that plan's commands, whole, with one plain word
+  where an earlier step fills one in, never as the program. The hold file and the guard are asked first. It is taken back when the
+  plan ends, when the card is refused, replaced or runs out, and after 15 minutes unused. From the moment a
+  plan is over the machine starts nothing more on it, and takes it back once the last job of the plan has ended there, so
+  stopping a plan never cuts a command or a way back off from the rights it runs with. A Stop on that job ends it, through that
+  account. A plan that goes on after Pantheon was restarted goes on with it: what is kept for that is names, and the machine still
+  holds it to the same commands. A machine that can't be reached starts nothing on it after a day. The empty account stays on the machine. Each yes and its end are rows in the access audit.
+- *A switched-off tool* asks only where the person's own switch is the one reason it is off. An account's rights, an admin's
+  setting, a label, Nobody mode, plan mode, an agent's or a step's own list still refuse, and so does a run nobody watches. It
+  stays withheld from every run the model starts itself.
+
 *What is left.* On a host with *any command as root* the card is the only thing between what a model wrote and root there.
 A person who presses Go without reading it has no other limit, a plan can remove the hold file or the gate itself, and
 anyone who can sign as Pantheon's certificate authority can be root on that host and not only run its list. Over
@@ -260,10 +277,17 @@ recording may be read one day.
 
 **One plan for many machines, and jobs that outlast it (`B2920`–`B2922`, `B2930`, `B2931`).** A plan with “each” is held to every rule
 once for every machine, names on its card what each one is on the map, and is never typed on a console. A value one machine gave,
-such as the number of a rule, is used on that machine only. A long job runs under the same guard, hold and account as any change,
-and pressing *Stop* does not end it: the plan says so, and nothing is put back under it while it runs or while its machine can't
-say. What gear says of its neighbors is written by whatever is plugged in. It is offered to the person, twenty at a time, and never
+such as the number of a rule, is used on that machine only. What gear says of its neighbors is written by whatever is plugged in. It is offered to the person, twenty at a time, and never
 put on the map by itself. Commands in the history and in a saved record are shown without the passwords a pattern here knows.
+
+**A command that runs to its own end (`B3060`–`B3066`, `D-2026-12-27-01`).** Every approved command is a job of its machine, held by a
+small process of the account it runs as. It has no more rights for that: the guard, the hold file, the account and its list are asked
+before it starts, exactly as for any change. A name is taken once, so a line that was held up on its way starts nothing later. The
+account can ask after, stop and clear only its own jobs. While a hold is on, asking and stopping still work, and starting does not.
+A person who may change the machine can stop a job; an agent can't. Until Pantheon has read it, what a job said stands on that
+machine in a folder only its account can open, at most about 11,000 characters, and is then cleared. In Pantheon it is kept without the passwords a
+pattern here knows: with its plan, and on its own for two weeks. After a restart a plan goes on by itself only where everything is as it was on the approved card,
+and only within an hour. A job that nobody follows is not ended by anybody but the machine, a person there, or a *Stop*.
 
 **Zones a person draws (`B2797`–`B2799`, `B2786`–`B2789`, `D-2026-12-25-22`).** A zone kept apart has lines for what may start connections
 into and out of it. Every step and way back of a plan is read against them, and with one drawn, a change to a filter, a

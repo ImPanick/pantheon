@@ -34,6 +34,7 @@ import * as M from './apolloPaneModel.js';
 import { renderText } from './apolloText.js';
 import { isPlan, planCard } from './infraPlan.js';   // `B2727`
 import { passbackNode } from './agentStops.js';      // `B3011`
+import { accessAsk, givenFirst } from './accessAsk.js';   // `B3040`
 
 const POLL_MS = 8000;
 const FLOAT_PREFIX = 'apollo-chat-';
@@ -180,14 +181,21 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
 
   function _drawAsk(approval) {
     held = approval || null;
+    // The same card stays as it is: this runs every few seconds, and someone may be typing in it.
+    if (approval && !asked(held) && asking.dataset.card === String(approval.id) && asking.firstChild) return;
     asking.textContent = '';
     if (asked(held) || !approval) return;
+    asking.dataset.card = String(approval.id);
     const box = _el('div', 'apo-need');
     box.appendChild(_el('p', 'apo-q', approval.question));
     if (isPlan(approval.summary)) box.appendChild(planCard({ card: approval.summary }));
+    const more = accessAsk(approval.id, approval.summary);
+    if (more) box.appendChild(more.el);
     const acts = _el('div', 'apo-acts');
     for (const o of approval.options) {
-      acts.appendChild(_btn(o.decision === 'deny' ? '' : 'apo-primary', o.label, () => _answer(approval, o)));
+      acts.appendChild(_btn(o.decision === 'deny' ? '' : 'apo-primary', o.label, async () => {
+        if (!more || await givenFirst(more, o.decision)) _answer(approval, o);
+      }));
     }
     box.appendChild(acts);
     asking.appendChild(box);

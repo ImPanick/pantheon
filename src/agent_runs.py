@@ -422,6 +422,11 @@ async def _wind_down(grace_s: float) -> int:
         logger.info("[agent-run] stopping: %d repl%s in progress", len(going), "y" if len(going) == 1 else "ies")
         await asyncio.wait(going, timeout=grace_s)
     cut = _going()   # a run that was queued behind another counts too
+    if cut:
+        # A plan that waits in one of them for a job on a host is cut off by
+        # this and by nobody's Stop: said first, or it would end the job (`B3062`).
+        from src import host_jobs
+        host_jobs.leave()
     for task in cut:
         task.cancel()
     if cut:

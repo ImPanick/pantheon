@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Dict, Iterable, Mapping, Optional, Set, Tuple
 
@@ -410,6 +410,12 @@ class ToolPolicy:
                 return self.reason_for(name)
         return None
 
+    def without(self, names) -> "ToolPolicy":
+        """This policy with ``names`` off its plain denylist, where it had no reason of its
+        own for them: what the person just gave (`B3044`)."""
+        free = {n for n in names if n in self.disabled_tools and self.reasons.get(n, DISABLED_FOR_REQUEST) in GENERIC_REFUSALS}
+        return replace(self, disabled_tools=self.disabled_tools - free) if free else self
+
     def confirms(self) -> bool:
         """Whether this turn asks for an approval card on every action."""
         return bool(self.require_tool_confirmation)
@@ -658,6 +664,15 @@ WITHHELD_BY_TURN = "turn"
 #: would do it unwatched are off (`src.vm_request.DOING_TOOLS`). Not liftable by
 #: a clamp; `TurnToolAccess.end` takes it off when the person ends the ask.
 WITHHELD_BY_VM_ASK = "vm_asked"
+#: `B3044`. Off by a switch of the person's own on this chat (Shell, Web search), or left
+#: out of this message by the route: theirs to give, so a call to it asks them and is not
+#: refused (`TurnToolAccess.askable`). Never liftable by a clamp, and never this reason
+#: where an admin, an account's rights, a label or Nobody mode took the name away too.
+WITHHELD_BY_SWITCH = "switch"
+#: The other half of that: no switch is off, the route guessed the message didn't need it.
+WITHHELD_BY_LEFT_OUT = "left_out"
+#: What a person's yes lifts, and only where nothing else holds the name.
+ASKABLE_REASONS = frozenset({WITHHELD_BY_SWITCH, WITHHELD_BY_LEFT_OUT})
 #: A name added through the plain `set` API with no reason given. Liftable,
 #: because every `.update()` that predates this type behaved that way and
 #: `Law 1` says a working path survives.
@@ -666,7 +681,7 @@ WITHHELD_UNATTRIBUTED = "unattributed"
 WITHHELD_REASONS = frozenset({
     WITHHELD_BY_CALLER, WITHHELD_BY_POLICY, WITHHELD_BY_PRIVILEGE,
     WITHHELD_BY_FEATURE, WITHHELD_BY_WORKSTATION, WITHHELD_BY_PLAN_MODE,
-    WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_TURN, WITHHELD_BY_VM_ASK, WITHHELD_UNATTRIBUTED,
+    WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_TURN, WITHHELD_BY_VM_ASK, WITHHELD_BY_SWITCH, WITHHELD_BY_LEFT_OUT, WITHHELD_UNATTRIBUTED,
 })
 
 #: The reasons a later clamp may lift. Everything outside this set is a
@@ -712,6 +727,7 @@ class TurnToolAccess(set):
     def __init__(self, names=(), *, because=WITHHELD_UNATTRIBUTED):
         super().__init__()
         self._why: dict = {}
+        self._offered: set = set()      # switched off and on offer: its use asks (`B3044`)
         self.withhold(names, because=because)
 
     # ── the predicate, in one place ────────────────────────────────────────
@@ -753,6 +769,52 @@ class TurnToolAccess(set):
         for spelling in self._spellings(tool_name):
             out |= self._why.get(spelling, set())
         return frozenset(out)
+
+    # ── what the person can give here (`B3044`) ────────────────────────────
+    def askable(self, tool_name) -> bool:
+        """Whether only a switch of the person's own keeps ``tool_name`` off, so that using it
+        asks them. Any other reason beside it, and it is refused as before."""
+        why = self.reasons_for(tool_name)
+        return bool(why) and why <= ASKABLE_REASONS
+
+    def offer(self, tool_name) -> bool:
+        """Put an askable name on the list the model of this run reads (`listed`). It stays
+        withheld for everything else that reads this set, a child run most of all: only the
+        loop's own call to it asks the person."""
+        if not self.askable(tool_name):
+            return False
+        self._offered |= self._spellings(tool_name) & set(self)
+        return True
+
+    def listed(self) -> "TurnToolAccess":
+        """What to leave out of the list a model reads: this set, less what is on offer."""
+        if not self._offered:
+            return self
+        twin = TurnToolAccess()
+        for name, why in self._why.items():
+            if not (name in self._offered and why <= ASKABLE_REASONS):
+                for because in why:
+                    twin.withhold((name,), because=because)
+        return twin
+
+    def switched_off(self) -> frozenset:
+        """Every name only a switch keeps off."""
+        return frozenset(n for n, why in self._why.items() if why and why <= ASKABLE_REASONS)
+
+    def give(self, names) -> set:
+        """The person said yes: the switch no longer holds ``names`` in this run."""
+        names = set(names)
+        self._offered -= names
+        given = set()
+        for name in names:
+            why = self._why.get(name)
+            if why and why & ASKABLE_REASONS:
+                why -= ASKABLE_REASONS
+                if not why:
+                    super().discard(name)
+                    self._why.pop(name, None)
+                    given.add(name)
+        return given
 
     def withholds_for(self, because) -> bool:
         """Whether this turn withholds anything for ``because``. `B2673`: plan
@@ -876,7 +938,31 @@ class TurnToolAccess(set):
         for name, why in self._why.items():
             for because in why:
                 twin.withhold((name,), because=because)
+        twin._offered = set(self._offered)
         return twin
+
+
+#: `B3044`. The names one switch of the composer governs together, and what it is called.
+SHELL_SWITCH = frozenset({"bash", "host_shell", "computer", "shell_with_login", "python", "debug"})
+
+
+def switch_of(tool_name) -> tuple:
+    """`(what the person reads, every name a yes gives)` for a switched-off tool: the whole
+    switch, because half of it on is a second thing to be asked about a step later."""
+    if tool_name in SHELL_SWITCH:
+        return "Shell", SHELL_SWITCH
+    if tool_name in WEB_TOOL_NAMES:
+        return "Web search", frozenset(WEB_TOOL_NAMES)
+    return "", frozenset(TurnToolAccess._spellings(tool_name))
+
+
+_SWITCH_WORDS = (("bash", re.compile(r"\b(?:shell|terminal|bash|command[- ]line)\b", re.I)),
+                 ("web_search", re.compile(r"\bweb search\b|\b(?:search|look|check|find)\b[^.?!\n]{0,40}\b(?:the web|internet|online|google(?! (?:calendar|docs?|drive|sheets?|slides|mail|meet)))\b", re.I)))
+
+
+def switch_named_in(said) -> tuple:
+    """The tool behind each switch of the composer that a person's own words name (`B3044`)."""
+    return tuple(tool for tool, words in _SWITCH_WORDS if words.search(str(said or "")))
 
 
 def turn_tool_access(disabled_tools, *, because=WITHHELD_UNATTRIBUTED) -> TurnToolAccess:
@@ -952,6 +1038,15 @@ class RouteWithholds:
             names = (names,)
         for name in (names or ()):
             self._why.pop(name, None)
+        return self
+
+    def nobody_to_ask(self) -> "RouteWithholds":
+        """`B3044`. A turn that has nobody in front of it who may give a switched-off tool: a
+        token's, a guest's in someone's chat, a comparison. There a switch refuses."""
+        for why in self._why.values():
+            if why & ASKABLE_REASONS:
+                why -= ASKABLE_REASONS
+                why.add(WITHHELD_BY_POLICY)
         return self
 
     # ── the readers ───────────────────────────────────────────────────────

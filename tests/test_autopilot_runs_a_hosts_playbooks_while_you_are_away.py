@@ -80,7 +80,7 @@ def world(tmp_path, monkeypatch):
     ran = []
     answers = {"change": {"exit_code": 0, "output": "ok"}, "check": {"exit_code": 0, "output": "active"}}
 
-    async def change(h, command):
+    async def change(h, command, **kw):
         ran.append(("change", h["name"], command))
         return dict(answers["change"])
 

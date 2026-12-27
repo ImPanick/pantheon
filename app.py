@@ -1531,6 +1531,8 @@ app.include_router(setup_host_routes())
 # infrastructure).
 from routes.infra_routes import setup_infra_routes
 app.include_router(setup_infra_routes())
+from routes.access_ask_routes import setup_access_ask_routes   # `B3040`
+app.include_router(setup_access_ask_routes())
 # `B2597`: the doors telemetry is pushed through, to the bundled Prometheus.
 from routes.telemetry_ingest_routes import setup_telemetry_ingest_routes
 app.include_router(setup_telemetry_ingest_routes())
@@ -2413,6 +2415,10 @@ async def _startup_event():
     # runs it: two typing on one console would be neither's session.
     from src.infra_plan import recover_loop as _console_recover_loop
     _as_leader(_console_recover_loop)
+    # `B3062`. A job on a host that a restart left without anybody waiting for it is found
+    # again, and its plan goes on. One copy runs it.
+    from src.host_jobs import follow_loop as _host_jobs_follow_loop
+    _as_leader(_host_jobs_follow_loop)
     # `B2788`. Zones the person checked once are tried again, and they are told
     # when one stops being kept the way they drew it.
     from src.zones import watch_loop as _zone_watch_loop
@@ -2547,6 +2553,9 @@ async def _startup_event():
 
 async def _shutdown_event():
     logger.info("Application shutting down...")
+    # `B3062`. A plan that waits for a job on a host is cut off by this, not stopped.
+    from src import host_jobs as _host_jobs
+    _host_jobs.leave()
     # `B2944`: the replies still being written, before anything they lean on
     # (the scheduler, the tools' servers) is taken away.
     try:

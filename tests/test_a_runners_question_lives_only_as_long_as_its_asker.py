@@ -175,3 +175,16 @@ def test_a_change_left_by_a_pantheon_that_stopped_is_not_run_later(host):
             {"created_at": R._naive_now() - dt.timedelta(seconds=R.CHANGE_SECONDS + 5)})
         db.commit()
     assert R._claim(host["id"]) is None
+
+
+def test_a_question_about_a_job_leaves_nothing_behind(host):
+    """`B3060`. A job of ten hours is asked after thousands of times, each answer with all it said."""
+    async def go():
+        async with _listening() as port:
+            runner = await Runner.dial(port, host)
+            asked = asyncio.create_task(R.run_change(host, "@ended " + "a" * 32))
+            job = (await runner.hear())["job"]
+            runner.say({"job": job["id"], "result": {"allowed": True, "exit_code": 0, "output": "token=abc", "long": "running"}})
+            assert (await asyncio.wait_for(asked, 10))["long"] == "running"
+            assert _jobs() == []
+    asyncio.run(go())

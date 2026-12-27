@@ -177,7 +177,7 @@ def test_an_approved_play_runs_its_commands_and_its_check(world, monkeypatch):
     _host()
     ran, audit = [], []
 
-    async def change(host, command):
+    async def change(host, command, **kw):
         ran.append(("change", command))
         return {"exit_code": 0, "output": "ok"}
 

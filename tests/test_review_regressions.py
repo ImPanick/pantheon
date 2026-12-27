@@ -799,7 +799,7 @@ async def test_disabled_qualified_email_tool_blocks_bare_alias(monkeypatch):
         )
         assert desc == f"{bare}: BLOCKED"
         assert result["exit_code"] == 1
-        assert "disabled by user" in result["error"]
+        assert "is switched off here" in result["error"]
 
 
 @pytest.mark.asyncio

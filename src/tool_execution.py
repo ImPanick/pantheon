@@ -1459,10 +1459,11 @@ async def execute_tool_block(
         # that one case, and it lives beside the gate too.
         if (
             not isinstance(security_context, ToolRunSecurityContext)
-            or not security_context.asks_for(
-                getattr(block, "tool_type", None),
-                getattr(block, "content", None),
-            )
+            or not (exact_approval.pending.switched_off      # `B3044`: asked for a switch, not by the gate
+                    or security_context.asks_for(
+                        getattr(block, "tool_type", None),
+                        getattr(block, "content", None),
+                    ))
         ):
             return _refused(
                 block,
@@ -1675,7 +1676,8 @@ async def execute_tool_block(
                 if approval_claimed
                 else None
             ),
-            approved_card=exact_approval.pending.shown if approval_claimed else None,
+            # `B3040`: and by which card, for the access the person gave with it.
+            approved_card={**(exact_approval.pending.shown or {}), "access_key": exact_approval.pending.approval_id} if approval_claimed else None,
             station_workspace=station_workspace,
             workstation_only=workstation_only,
         )
@@ -1848,7 +1850,7 @@ async def _execute_tool_block_impl(
     # Reject tools that the user has disabled for this request
     if disabled_tools and not policy_names.isdisjoint(disabled_tools):
         desc = f"{tool}: BLOCKED"
-        result = {"error": f"Tool '{tool}' is disabled by user.", "exit_code": 1}
+        result = {"error": f"“{tool}” is switched off here, so nothing was run.", "exit_code": 1}
         logger.info(f"Tool blocked by user: {tool}")
         return desc, result
 
@@ -2027,8 +2029,10 @@ async def _execute_tool_block_impl(
             result = {"error": "host: plan mode only reads. Put the fix in the plan; "
                                "it runs once the plan is approved.", "exit_code": 1}
         else:
-            result = await run_host(content, owner=owner,
-                                    agent_id=getattr(tool_policy, "agent_id", None))
+            from src.host_jobs import heard_by      # `B3063`: its card shows a job as it runs
+            with heard_by(progress_cb):
+                result = await run_host(content, owner=owner,
+                                        agent_id=getattr(tool_policy, "agent_id", None), shown=approved_card)
     elif tool == "infra":
         # `B2722`. By name, with the owner, the chat and the workspace: whose
         # map, whose words, and where a check runs.
@@ -2039,10 +2043,12 @@ async def _execute_tool_block_impl(
             result = {"error": "infra: plan mode only reads. Put the change in the plan; "
                                "it runs once the plan is approved.", "exit_code": 1}
         else:
-            result = await run_infra(content, owner=owner, session_id=session_id,
-                                     agent_id=getattr(tool_policy, "agent_id", None),
-                                     station_workspace=station_workspace,
-                                     shown=approved_card)
+            from src.host_jobs import heard_by      # `B3063`
+            with heard_by(progress_cb):
+                result = await run_infra(content, owner=owner, session_id=session_id,
+                                         agent_id=getattr(tool_policy, "agent_id", None),
+                                         station_workspace=station_workspace,
+                                         shown=approved_card)
     elif tool == "telemetry":
         # `B2595`. By name, with the owner: whether they may read telemetry.
         from src.agent_tools.telemetry_tools import command_line as _tel_line, run_telemetry

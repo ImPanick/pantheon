@@ -539,11 +539,13 @@ def test_the_three_populations_hold_at_their_counts():
     # after a door's verb, a page's *when to use it* line, a way's hint in *More
     # ways*, an agent's line in the Tasks form. All `color:`, all a rung toward
     # `--fg`.
-    assert len(uses) == 986, f"expected 986 uses of --fg-muted, found {len(uses)}"
+    # 986 -> 987, 978 -> 979 bare: what a plan asks for (`B3040`): the line that
+    # says what a yes allows, a `color:` rung mixed toward `--fg`. Text.
+    assert len(uses) == 987, f"expected 987 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 978, (
-        f"expected 978 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 979, (
+        f"expected 979 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -637,8 +639,9 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # 946 -> 948: a host fix's tag and check (above).
     # My infrastructure (above): 948 -> 954 in `color:`, 1 -> 3 in `fill:`, and
     # the unchecked mark's fill, ring and two strokes.
+    # 955 -> 956: what a yes to a plan allows (above).
     assert tally == {
-        "color": 959, "border-color": 4, "background": 5, "--ctx-stroke": 3,
+        "color": 960, "border-color": 4, "background": 5, "--ctx-stroke": 3,
         "fill": 3, "border": 1, "stroke": 3,
     }, tally
 

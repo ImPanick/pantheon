@@ -5125,3 +5125,50 @@ NX-OS and anything that only talks like a Cisco have no timer. The card says so,
 ### What stays
 
 Clearing scratch files asks in Manual too, unless the chat is told to allow it. A backup made before `B2955` holds the chats' rows as they were then. A package upgrade and a disk that grows are not called destructive, as `B2924` has it: they remove nothing, though neither has an opposite.
+
+---
+
+## D-2026-12-27-01 — A command a person approved belongs to its machine, whatever it is and however long it takes
+
+*Rows `B3060`–`B3066`. The owner, 2026-12-26, asked whether long jobs should run to the end, with live progress: "Yes, fix the cut-off".*
+
+**Decided:** the change gate starts every approved command as a process of its own (`netagent/change.py`, `@long`) and Pantheon asks how it stands (`src/host_jobs.py`). There is no time limit on the job and no list of commands that take long. A connection, a chat and a Pantheon can all end without ending it. Its end is what the machine says it is; where the machine can't know, that is what is said. A plan cut off by a restart goes on by itself, from the end of the step it was on (`src/infra_resume.py`).
+
+### Why
+
+A command was ended after five minutes on the machine and half a minute later here. An upgrade cut off there leaves packages unpacked and not configured, and the plan called that a failure and began to undo it. `B2920` let jobs with a known name go on for two hours. Anything else, a backup script or an image pulled by another tool, was still cut off, and after a restart nobody read how it had ended.
+
+### What was weighed
+
+- **A longer limit.** Any number is too short for some disk and too long for a command that hangs.
+- **`systemd-run`, `tmux` or `at`.** Not on every machine, and each needs a right of its own. The gate is there already, and needs only what it had.
+- **Only for commands known to take long.** The list was wrong the first time somebody wrapped one in a script.
+- **Leaving the rest of the plan to the person after every restart.** Then an update of Pantheon at night leaves work half done that a person had said yes to. After more than an hour away it is left to them, since a yes is for now.
+- **Answering a question it stands at.** What answers is a guess with root's rights. It is named, and the person decides.
+
+### What stays
+
+A machine set up earlier has the old gate until its setup script is run again, and is told apart by what it answers. A job whose watching process was killed on the machine is followed to its end, but how it ended is not known. On Windows a stop ends the job at once, without the half minute.
+
+---
+
+## D-2026-12-27-10 — Access a person can give is asked for on the card of the thing it is for
+
+*Rows `B3040`–`B3046`. The owner, 2026-12-26: "When Apollo needs elevated permissions or privilege.. It should ask for it. Not be outright denied."; 2026-12-25, on zones and out-of-band: "these are protected and rule based boundaries. They shouldnt be auto-piloted."*
+
+**Decided:** where the person in front of Apollo could lift what stops it, it asks there and then, once, on the card that also holds the plan. Pantheon words the ask from the sealed call. A yes covers that plan and ends with it; *from now on* is a box of its own, off. Someone who can't lift it is told who can, by Pantheon and not by the model. What protects other people, or a boundary somebody drew, stays a refusal and never becomes a button.
+
+### Why
+
+The plan was approved first and refused afterwards, and a model then described the way out in words of its own, two steps of six wrong. A right is best judged beside the exact thing it is for: a settings page asks for all of root to run two commands.
+
+### What was weighed
+
+- **A second card for the access.** Two questions for one job teach a person to press yes twice.
+- **Tick *any command as root* and carry on.** One press for good, asked at the moment a person least wants to read. It is there, as a separate box.
+- **A list of extra sudo lines for the change account.** Every later fix, playbook and Autopilot run would inherit them.
+- **Ask for everything that refuses.** An admin's setting, an account's rights, an airgap and a hold file are there against exactly this moment.
+
+### What stays
+
+About twenty more refusals could be asked on the spot and still only say who can and where: a login linked to nothing, a certificate seen for the first time, a folder outside the project, a tool an admin switched off for everybody among them. `pantheon-once` stays on a machine as an empty account.

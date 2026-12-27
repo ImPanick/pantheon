@@ -56,7 +56,7 @@ JS = ROOT / "static" / "js"
 # The modules the room, the panels and the canvas reach with `../`.
 UP = (
     "tasks/workflowDiagram.js", "runStatus.js", "editor/snap.js", "escMenuStack.js",
-    "approvalBox.js", "skillGateNote.js", "settings/mcpFields.js", "toolWindowZOrder.js",
+    "approvalBox.js", "accessAsk.js", "infraStore.js", "skillGateNote.js", "settings/mcpFields.js", "toolWindowZOrder.js",
     "shareDialog.js", "peoplePicker.js",
 )
 

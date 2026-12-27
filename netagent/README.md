@@ -123,6 +123,7 @@ python3 -m netagent.runner --enroll pantheon-runner.txt   # once; then delete th
 python3 -m netagent.runner                                # keep it running
 python3 -m netagent.runner --hold                         # connected, refusing every question
 python3 -m netagent.runner --allow-change                 # also run fixes a person approved
+# as a systemd service, write KillMode=process: a job of a plan then outlives a restart of the runner
 ```
 
 With `--allow-change` it also runs the fixes a person approved in Pantheon,

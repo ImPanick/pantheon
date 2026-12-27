@@ -689,7 +689,7 @@ def test_a_host_that_ends_what_an_account_left_behind_keeps_no_timer(timer, monk
 
 def test_a_change_that_was_kept_is_not_called_put_back(monkeypatch):
     """The word that it was kept got lost on the way; the host still knows."""
-    async def change(host, line, root=False, planned=False):
+    async def change(host, line, root=False, planned=False, job=None):
         if line.startswith("@guarded"):
             return {"allowed": True, "exit_code": 0, "output": "ok", "guard": json.loads(line[9:])["id"]}
         if line.endswith("0" * 32):
@@ -711,7 +711,7 @@ def test_trying_to_get_back_in_does_not_get_pantheon_refused(monkeypatch):
     async def sleep(seconds):
         now[0] += seconds
 
-    async def change(host, line, root=False, planned=False):
+    async def change(host, line, root=False, planned=False, job=None):
         now[0] += 0.5
         if line.startswith("@guarded"):
             return {"allowed": True, "exit_code": 0, "guard": json.loads(line[9:])["id"]}
