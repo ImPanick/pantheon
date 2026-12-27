@@ -606,7 +606,7 @@ def apollo_brief(task, manifest, *, owner: Optional[str], plans: bool = False,
         "When you are done, your last message is your answer, and it ends with these sections:",
         "",
         REPORT_HEADING,
-        f"- the outcome first, in one line (open it with `{V.NOT_DONE_MARK}` when any part isn't "
+        f"- the outcome first, in one line (`{V.NOT_DONE_MARK}` first when any part isn't "
         "met), then what you did and left behind, a line each",
     ]
     if manifest.memory != "none":
