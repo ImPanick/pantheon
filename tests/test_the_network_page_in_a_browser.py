@@ -645,7 +645,7 @@ def test_a_plan_asks_for_the_access_it_lacks_where_it_is_answered(world, tmp_pat
     """`B3040`. The ask is the server's own, made as a card makes it."""
     from src.access_asks import _root
     line = "sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get -y full-upgrade"
-    ask = _root({"name": "quarry", "id": "h" * 32}, "Quarry machine", {"login": {"id": "v1", "label": "Quarry login"}}, [{"do": line}], ())
+    ask = _root({"name": "quarry", "id": "h" * 32}, "Quarry machine", {"login": {"id": "v1", "label": "Quarry login"}}, [{"do": line}], (), 60)
     out = _drive(world, tmp_path, _ASK.replace("__ASK__", json.dumps(ask)))
     for words in (ask["wants"], ask["allows"], ask["always"], "Apollo never sees the login"):
         assert words in out["says"], words

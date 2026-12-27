@@ -1387,7 +1387,7 @@ function _waitingRow(q) {
   const more = accessAsk(card.approval_id, card.summary, 'agents');     // `B3040`
   if (more) row.appendChild(more.el);
   const bar = _el('div', 'agents-actions');
-  const answer = async (decision) => (await givenFirst(more, decision)) && _act(() => Api.answer(q.task_id, q.run_id, card.approval_id, decision),
+  const answer = async (decision) => (!more || await givenFirst(more, decision)) && _act(() => Api.answer(q.task_id, q.run_id, card.approval_id, decision),
     { sentence: (d) => (d && d.sentence) || (decision === 'deny' ? 'Denied.' : 'Allowed once.') });
   bar.appendChild(_button('agents-primary', 'Allow once', () => answer('approve_task')));
   bar.appendChild(_button('agents-btn', 'Deny', () => answer('deny')));

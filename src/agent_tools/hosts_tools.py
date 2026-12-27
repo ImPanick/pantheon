@@ -579,7 +579,7 @@ async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optiona
     refused = False
     for n, command in enumerate(args["steps"], 1):
         root = bool(access and access.root(host["name"]) and re.search(r"\bsudo\b", command))
-        result = await H.change(access.on(host) if root else host, command, root=root)
+        result = await (H.change(access.on(host), command, root=True) if root else H.change(host, command))
         await asyncio.to_thread(_audit, host, owner, agent_id, n, command, result,
                                 args.get("playbook_id"), held, **({"tier": "once"} if root else {}))
         # What a command prints may hold a password, as a log may (`hosts._shaped`).

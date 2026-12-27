@@ -189,7 +189,7 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
     const acts = _el('div', 'apo-acts');
     for (const o of approval.options) {
       acts.appendChild(_btn(o.decision === 'deny' ? '' : 'apo-primary', o.label, async () => {
-        if (await givenFirst(more, o.decision)) _answer(approval, o);
+        if (!more || await givenFirst(more, o.decision)) _answer(approval, o);
       }));
     }
     box.appendChild(acts);

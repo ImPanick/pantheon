@@ -86,7 +86,7 @@ export function approvalBox(approval, {
   const decide = async (decision) => {
     actions.querySelectorAll('button').forEach((btn) => { btn.disabled = true; });
     try {
-      if (!await givenFirst(more, decision)) {
+      if (more && !await givenFirst(more, decision)) {
         actions.querySelectorAll('button').forEach((btn) => { btn.disabled = false; });
         return;
       }
