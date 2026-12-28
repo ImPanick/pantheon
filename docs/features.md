@@ -59,6 +59,12 @@ How each one is controlled, and by whom, is in the [capabilities reference](capa
   for your yes. Each word says what it means where you meet it
 
 ## Code
+
+The Design tab keeps the shared file's live status and revision controls while
+the palette or properties has focus.
+
+![Design beside its shared source with live status, Undo mine and Save](screenshots/design-shared-context-desktop.png)
+
 - The Code window: a CodeMirror 6 editor on a project in your workstation, with its terminal,
   language servers, Git, Run and Debug, and Testing
 - The agent beside it, in Plan or Build, with a checkpoint before each message so any message can be

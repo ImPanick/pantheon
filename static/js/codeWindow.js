@@ -3230,6 +3230,17 @@ function _activeDoc() {
   return doc && doc.kind === 'text' ? { doc, view: g.view } : null;
 }
 
+/** Design edits the visible source file too: keep its shared-file controls
+ *  when focus moves from the source into the palette or properties. */
+function _workspaceDoc() {
+  const active = _activeDoc();
+  if (active) return active;
+  const design = _docs.get(_groups[_focus]?.active);
+  if (design?.kind !== 'design') return null;
+  const doc = _docs.get(design.of), view = _sourceView(design.of);
+  return doc?.kind === 'text' && view ? { doc, view } : null;
+}
+
 /** Ask the server about the place at the cursor, or say why it cannot. */
 async function _lspAsk(view, action, doc, at, extra = {}) {
   if (!_lspFor(doc.path)) {
@@ -5411,7 +5422,7 @@ export async function openCode(opts = {}) {
   _win.content.insertBefore(_win.switchBar, _win.main);
   _win.workspace = createCodeWorkspace({
     win: _win, chat: _chat, cm: _cm, page: codePage(), el: _el, btn: _btn, ibtn: _ibtn, svg: _svg,
-    active: _activeDoc, viewer: _readsOnly, role: () => _sharedOf(_project)?.role,
+    active: _workspaceDoc, viewer: _readsOnly, role: () => _sharedOf(_project)?.role,
     split: _split, two: () => _groups.length > 1, dialog: _dialog, status: _status,
     save: _save, share: _shareProject, base: _base, project: () => _project, open: path => _open(_relPath(path)),
     quick: _quickOpen, keys: _keys, side: _toggleSide,

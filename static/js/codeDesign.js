@@ -457,8 +457,16 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
       row.appendChild(dl);
       input.setAttribute('list', id);
     }
-    input.addEventListener('change', () => onSet(input.value));
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !opts.multiline) { e.preventDefault(); onSet(input.value); } });
+    // Enter commits without blurring. Do not commit that same value again
+    // on blur: it would put a no-op above the real edit in undo history.
+    let committed = input.value;
+    const apply = () => {
+      const next = input.value;
+      if (next === committed) return;
+      if (onSet(next) !== false) committed = next;
+    };
+    input.addEventListener('change', apply);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !opts.multiline) { e.preventDefault(); apply(); } });
     row.appendChild(input);
     return row;
   }
@@ -544,8 +552,9 @@ export function designView({ cm, path, project, source, api, ask, files, ui, ann
           const s2 = state();
           const g2 = selected();
           const ch = s2 && g2 ? X.setGridDefs(s2, D.elements(cm, s2), g2, which, v, dia) : null;
-          if (ch) change(ch, `${which}s set`);
-          else say('Sizes are Auto, a number of pixels, or a share like * or 2*, separated by commas.');
+          if (ch) return change(ch, `${which}s set`);
+          say('Sizes are Auto, a number of pixels, or a share like * or 2*, separated by commas.');
+          return false;
         }, { placeholder: 'Auto, *, 2*, 100' }));
       }
     }

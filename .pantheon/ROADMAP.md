@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2139 | 78 | 0 | **1893** |
-| **Total** | | **2634** | **95** | **3** | **2368** |
+| Backlog | Bugs and hardening found in flight | 2140 | 78 | 0 | **1893** |
+| **Total** | | **2635** | **95** | **3** | **2368** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -242,7 +242,7 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ### Workstation, Code and shared editing (2026-12-27)
 
-**2634 tracked, 2368 done.** Code stays beside the conversation. Shared editing shows who is working and holds overlapping agent changes for review (B3220–B3222).
+**2635 tracked, 2368 done.** `B3309` is claimed: keep the shared source context while the Design palette takes focus. Code stays beside the conversation. Shared editing shows who is working and holds overlapping agent changes for review (B3220–B3222).
 
 ### Two faults of the switch work, found by an outside look and closed (2026-12-26)
 
@@ -25425,3 +25425,5 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B3220** **Workstation and Code compete with chat for space.** Dock Code to the right of navigation and conversation. Verify: open from Workstation and a project link, switch surfaces, resize and recover the editor and terminal. - owner 2026-12-27, agent:codex-workstation
 - [x] **B3221** **Live labels obscure code and remote selections are hard to follow.** Keep names off source text, show team activity and revision state. Verify: type and undo from independent clients, check viewers, reduced motion and narrow layouts. - owner 2026-12-27, agent:codex-workstation
 - [x] **B3222** **A stale agent write can run into a teammate’s edit on the same line.** Hold overlaps for review. Verify: interleave a person and agent, change the target during review, check permissions and preserve other edits. - owner 2026-12-27, agent:codex-workstation
+
+- [·] **B3309** **Focusing the Design palette loses the shared source file and moves the drop target.** Resolve only a Design tab’s visible text source for workspace collaboration; preserve global editor/LSP focus and missing-source guards. PR #354 and dev have identical Design source/tests. A fresh #354 browser fixture reproduced its CI drag miss: canvas top moved 285→252 px as the two 33 px shared-file bars disappeared; all hit-test replies arrived before release. Unchanged dev also hides both bars in the scoped drive. Keep palette drag, properties, shared revisions, Save and Undo. `Verify:` primary Design driver with live/revision controls before/after palette focus, repeated isolated app/workstation/browser fixtures, source counterfactual, adversarial review and tracker/ledger checks. Three fresh fixed fixtures passed with both 33 px bars retained and the canvas at y285 through focus; card insertion, drawn card, source selection, stylesheet and class edit all pass. The same primary driver rejects unchanged dev’s missing bars. Adversarial review found no application defect in the fix; make source-live readiness explicit before Design, then repeat against immutable final source. Direct Save addressed page.html; GUI Undo exposed a duplicate unchanged property commit on Enter then blur. Direct editor undo removed the real class edit, while the button first removed the no-op. Deduplicated accepted field commits; rejected XAML grid definitions return false so identical rejected input remains retryable. Three fresh complete fixtures pass including real GUI Undo (hero removed), Save to page.html, stable bars/geometry and every original Design assertion. The final frozen fixture also passes after the XAML validation return correction; 172 targeted docs, ledger, routing, offline and web/XAML model checks pass. Screenshot linked in docs/features.md; exact-head full CI and required review remain pending. Exact-head CI and required review remain pending. — owner 2026-12-27, agent:`codex`
