@@ -802,11 +802,16 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
         if (mode === 'shipped') { r.running = await running(); r.lands = await land(s, pts); if (s.open) r.idle_open = await idleDraw(); }
         if (READY_REFRESH && s.name === 'code') {
           // Retained cells must still operate their existing controls.
+          // A preceding streaming test may already have configured a model.
+          const noModel = await page.locator('.ck-pf[data-cell="model"] .v').textContent() === 'No model yet';
+          const opened = noModel ? '#settings-modal .modal-content' : '#model-picker-menu';
           await page.locator('.ck-pf[data-cell="model"]').click();
-          await page.waitForSelector('#settings-modal .modal-content', { state: 'visible', timeout: 10000 });
+          await page.waitForSelector(opened, { state: 'visible', timeout: 10000 });
           oc.ready_control.action_worked = true;
-          await page.keyboard.press('Escape');
-          await page.waitForSelector('#settings-modal', { state: 'hidden', timeout: 10000 });
+          oc.ready_control.action = noModel ? 'settings' : 'model-picker';
+          if (noModel) await page.locator('#settings-modal .modal-header > .close-btn').click();
+          else await page.keyboard.press('Escape');
+          await page.waitForSelector(opened, { state: 'hidden', timeout: 10000 });
         }
         const close_ms = await close(s);
         out[mode][s.name] = { ...oc, close_ms, ...r };
