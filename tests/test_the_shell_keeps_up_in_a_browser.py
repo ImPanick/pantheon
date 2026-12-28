@@ -489,7 +489,8 @@ def test_the_shell_reports_what_it_costs(served, tmp_path):
 _HOVER_SCRIPT = r"""
 const { chromium } = require('playwright');
 const [BASE, USER, PASSWORD] = process.argv.slice(2);
-const IDLE_ONLY = ['idle', 'idle-no-hover'].includes(process.argv[5]);
+const IDLE_ONLY = ['idle', 'idle-no-hover', 'idle-ready-refresh'].includes(process.argv[5]);
+const READY_REFRESH = process.argv[5] === 'idle-ready-refresh';
 const NO_HOVER_TARGETS = process.argv[5] === 'idle-no-hover';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SURFACES = [
@@ -523,6 +524,12 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
+  await page.addInitScript(() => {
+    window.__readyEntrances = 0;
+    document.addEventListener('animationstart', e => {
+      if (e.animationName === 'ck-in' && e.target.matches('.ck-pf')) window.__readyEntrances++;
+    });
+  });
   const cdp = await context.newCDPSession(page);
   await cdp.send('Performance.enable');
   const errors = [];
@@ -713,6 +720,34 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
     return { on: first.on, first_frame: first.colour, settled: settled.colour, landed: first.colour === settled.colour };
   };
   const idleDraw = async () => {
+    // Count actual preflight-node replacements during the same three-second
+    // frame sample. Value updates may repaint; they must not replay entry.
+    await page.evaluate(refresh => {
+      const grid = document.querySelector('.ck-preflight');
+      const before = grid ? [...grid.querySelectorAll('.ck-pf')] : [];
+      let removed = 0, starts = 0, refreshes = 0;
+      const observer = new MutationObserver(records => {
+        for (const r of records) for (const n of r.removedNodes) {
+          if (n.nodeType === 1 && n.matches('.ck-pf')) removed++;
+        }
+      });
+      if (grid) observer.observe(grid, { childList: true, subtree: true });
+      const entry = e => { if (e.animationName === 'ck-in' && e.target.matches('.ck-pf')) starts++; };
+      document.addEventListener('animationstart', entry);
+      // The model warmup writes the same title too. Deliberately exercise
+      // that input independently of when a background response happens.
+      const timer = refresh && document.documentElement.classList.contains('code-paged') ? setInterval(() => {
+        const label = document.getElementById('model-picker-label');
+        if (label) { label.title = label.title; refreshes++; }
+      }, 250) : null;
+      window.__finishReadySample = () => {
+        if (timer != null) clearInterval(timer);
+        observer.disconnect(); document.removeEventListener('animationstart', entry);
+        const after = grid ? [...grid.querySelectorAll('.ck-pf')] : [];
+        return { cells: before.length, removed, animation_starts: starts, refreshes,
+          same_nodes: before.length === after.length && before.every((b, i) => b === after[i]) };
+      };
+    }, READY_REFRESH);
     const start = performance.now();
     await browser.startTracing(page, { categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'viz'] });
     await sleep(3000);
@@ -722,8 +757,9 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
       if (['Paint', 'RasterTask', 'Display::DrawAndSwap', 'CompositeLayers'].includes(e.name) && e.dur) draw += e.dur;
       if (e.name === 'Display::DrawAndSwap') frames++;
     }
+    const ready_cells = await page.evaluate(() => window.__finishReadySample());
     return { draw_ms_in_3s: Math.round(draw / 1000), frames_drawn_in_3s: frames,
-      measured_ms: Math.round(performance.now() - start) };
+      measured_ms: Math.round(performance.now() - start), ready_cells };
   };
   const out = { gpu, errors, idle_home: { running: await running(), ...(await idleDraw()) } };
   let sheet = null;
@@ -737,6 +773,19 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
       if (mode !== 'shipped' && mode !== 'effects_off' && !HEAVY.has(s.name)) continue;
       try {
         const oc = await openClose(s);
+        if (READY_REFRESH && s.name === 'code') {
+          await page.evaluate(() => {
+            window.__readyButtonsBefore = [...document.querySelectorAll('.ck-pf')];
+            document.getElementById('workspace-indicator-name').textContent = 'Fixture workspace';
+            document.getElementById('workspace-indicator-btn').style.display = '';
+          });
+          await page.waitForFunction(() => document.querySelector('.ck-pf[data-cell="workspace"] .v')?.textContent === 'Fixture workspace');
+          oc.ready_control = await page.evaluate(() => ({
+            entrances: window.__readyEntrances,
+            value_updated: document.querySelector('.ck-pf[data-cell="workspace"] .v').textContent,
+            same_nodes: window.__readyButtonsBefore.every((b, i) => b === document.querySelectorAll('.ck-pf')[i]),
+          }));
+        }
         let pts = await targets(s);
         // The chat list may be put away: open it the way a person would.
         for (const r of (pts.length ? [] : (s.reveal || []))) {
@@ -751,6 +800,14 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
         // An empty list can skip the sweep, never the frame measurement.
         const r = pts.length ? await sweep(pts) : { points: 0, hover_skipped: 'nothing to point at' };
         if (mode === 'shipped') { r.running = await running(); r.lands = await land(s, pts); if (s.open) r.idle_open = await idleDraw(); }
+        if (READY_REFRESH && s.name === 'code') {
+          // Retained cells must still operate their existing controls.
+          await page.locator('.ck-pf[data-cell="model"]').click();
+          await page.waitForSelector('#settings-modal .modal-content', { state: 'visible', timeout: 10000 });
+          oc.ready_control.action_worked = true;
+          await page.keyboard.press('Escape');
+          await page.waitForSelector('#settings-modal', { state: 'hidden', timeout: 10000 });
+        }
         const close_ms = await close(s);
         out[mode][s.name] = { ...oc, close_ms, ...r };
       } catch (e) {
@@ -801,11 +858,11 @@ def _cpu_and_memory(pid: int, seconds: float) -> dict:
         return {}
 
 
-def _hover_report(served, tmp_path, *, idle_only=False, without_hover=False):
+def _hover_report(served, tmp_path, *, idle_only=False, without_hover=False, ready_refresh=False):
     script = tmp_path / "hover_perf.js"
     script.write_text(_HOVER_SCRIPT, encoding="utf-8")
     env = dict(os.environ, NODE_PATH=str(ROOT / "node_modules"))
-    mode = "idle-no-hover" if without_hover else "idle" if idle_only else "all"
+    mode = "idle-ready-refresh" if ready_refresh else "idle-no-hover" if without_hover else "idle" if idle_only else "all"
     done = subprocess.run([NODE, str(script), served.url, USER, PASSWORD, mode],
                           cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=900)
     line = next((ln for ln in done.stdout.splitlines() if ln.startswith("HOVER_PERF ")), None)
@@ -875,6 +932,22 @@ def test_code_and_apollo_are_measured_without_hover_targets(served, tmp_path):
         assert shipped[name]["points"] == 0 and shipped[name].get("hover_skipped")
     assert shipped["apollo"].get("standalone") is True
     print("IDLE_WITHOUT_HOVER " + json.dumps({"frames": frames, "apollo_standalone": True}))
+
+
+def test_ready_cells_update_without_remounting_or_replaying_entry(served, tmp_path):
+    report = _hover_report(served, tmp_path, ready_refresh=True)
+    shipped = report.get("shipped", {})
+    frames = _open_idle_frames(shipped, ("code", "apollo"))
+    control = shipped["code"].get("ready_control") or {}
+    assert control.get("entrances", 0) >= 6, "the real entry animations must still run"
+    assert control.get("value_updated") == "Fixture workspace", control
+    assert control.get("same_nodes") is True and control.get("action_worked") is True, control
+    sample = shipped["code"]["idle_open"].get("ready_cells") or {}
+    assert sample.get("cells") == 6 and sample.get("refreshes", 0) >= 4, sample
+    assert sample.get("removed") == 0 and sample.get("same_nodes") is True, sample
+    assert sample.get("animation_starts") == 0, sample
+    assert shipped["apollo"].get("standalone") is True
+    print("READY_REFRESH " + json.dumps({"frames": frames, "control": control, "sample": sample}))
 
 
 def test_menus_and_hover_report_what_they_cost(served, tmp_path):
