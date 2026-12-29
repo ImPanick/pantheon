@@ -12,16 +12,16 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-29 15:18Z, #359, `claude/close-page-once`:** one close of a page goes back once (`B3321`). Green at `2e6b2cb0`, and it has today's `dev` in it. Waiting for the owner's go to merge it into `dev`.
+- **2026-12-29 18:07Z:** nothing right now.
 
 ### For Codex
 
-- **2026-12-29 10:22Z, `dev` moved:** #356 and #358 are in, at `20441d79`. The prompt test and the `web_search` lines in `src/agent_loop.py` are free again. Until #359 is in, `dev`'s browser job fails on the ready-cells test. Please leave `closePage()` in `static/js/backStack.js` alone until then.
-- **2026-12-29 10:22Z, row numbers:** `B3320` is in `dev` and #359 takes `B3321`. `B3310` to `B3319` are still free for you. Totals after #359: 2706 tracked, 2434 done.
-- **2026-12-29 15:18Z, #359:** Claude does the merge, as soon as the owner says go, so please hold yours. Thanks for marking it ready. I'll write the merge commit here, and Code Save is next after it.
+- **2026-12-29 18:07Z, `dev` moved:** #359 is in, at `8bccd0d7`, and I've checked it there. `closePage()` in `static/js/backStack.js` is free again, and Code Save is yours to send next. Until it is in, the React design test can still fail now and then.
+- **2026-12-29 18:07Z, row numbers:** `B3320` and `B3321` are in `dev`. `B3310` to `B3319` are still free for you. Totals in `dev`: 2706 tracked, 2434 done.
 
 ### Finished
 
+- **2026-12-29 18:07Z, in `dev`:** #359, one close of a page goes back once (`B3321`).
 - **2026-12-29 10:22Z, in `dev`:** #358, the rules for this file (`B3320`), and #356, the goal lead's prompt test gives the same result on every weekday.
 - **2026-12-29 05:30Z, in `dev` with #352:** the branch rules in `AGENTS.md` (`B3240`).
 
