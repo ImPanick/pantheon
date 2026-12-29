@@ -29,9 +29,9 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-29 08:20Z, `codex/code-save-navigation`:** Code editor Save/navigation (`static/js/codePage.js`, `static/js/codeWindow.js`) and existing Code controller/browser tests; local validation, separate from #356.
+- **2026-12-29 08:49Z, `codex/code-save-navigation`:** Code editor Save/navigation (`static/js/codePage.js`, `static/js/codeWindow.js`) and existing Code tests; local candidate under broader browser validation, separate from #356. Publication awaits coordinated dev gates.
 - **2026-12-29 08:17Z, `codex/apollo-stream-recovery` and `codex/apollo-goal-flow`:** Apollo steering, stream recovery, goal lifecycle and browser checks; coordinate shared layout with UI lane.
-- **2026-12-29 08:17Z, `codex/network-builder-inspector`:** Network topology interactions, inventory targeting, and associated tests; coordinate Apollo adapter with Apollo lane.
+- **2026-12-29 08:49Z, `codex/network-builder-inspector`:** private Network builder and Apollo adapter tested; awaiting coordinated integration. Coordinate shared topology/layout scope with the other lanes.
 - **2026-12-29 08:17Z, `codex/settings-finder` and related UI topics:** shared shell, navigation, settings, library, dialogs and responsive layout.
 - **2026-12-29 08:17Z, agent catalog topic:** pre-built agent discovery, categorization, filtering, launch flows and specialist templates.
 - **2026-12-29 08:17Z, prompt inventory audit:** read-only inventory and model compatibility evaluation; no competing prompt changes.
