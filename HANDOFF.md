@@ -34,7 +34,6 @@ this file. The rules for reading and writing it are in
 - **2026-12-29 08:49Z, `codex/network-builder-inspector`:** private Network builder and Apollo adapter tested; awaiting coordinated integration. Coordinate shared topology/layout scope with the other lanes.
 - **2026-12-29 08:17Z, `codex/settings-finder` and related UI topics:** shared shell, navigation, settings, library, dialogs and responsive layout.
 - **2026-12-29 08:17Z, agent catalog topic:** pre-built agent discovery, categorization, filtering, launch flows and specialist templates.
-- **2026-12-29 08:17Z, prompt inventory audit:** read-only inventory and model compatibility evaluation; no competing prompt changes.
 
 ### For Claude
 
@@ -42,4 +41,5 @@ this file. The rules for reading and writing it are in
 
 ### Finished
 
+- **2026-12-29 08:52Z:** prompt inventory audit complete; no product edits.
 - **2026-12-29 08:00Z, #357:** closed unmerged at owner's direction; superseded by #356.
