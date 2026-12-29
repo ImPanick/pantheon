@@ -30,7 +30,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-29 08:55Z, prompt assembly/provider parity topic:** `src/context_compactor.py`, `src/context_budget.py`, `src/agent_loop.py` and provider adapters; coordinate with Apollo, leave #356 reserved scope unchanged. Publication waits #356/#358 and coordination.
+- **2026-12-29 09:36Z, prompt assembly/provider parity topic:** local repair candidates preserved for `src/context_compactor.py`, `src/context_budget.py`, `src/agent_loop.py` and provider adapters; targeted replay passes. Apollo integration and full CI remain pending; #356 reserved scope unchanged. Publication awaits coordination.
 - **2026-12-29 09:21Z, `codex/code-save-navigation`:** Save candidate frozen locally; waiting for B3321, #356/#358 and coordinated integration on fresh dev. No duplicate close-page work.
 - **2026-12-29 09:18Z, `codex/apollo-stream-recovery` and `codex/apollo-goal-flow`:** Apollo recovery, goal-flow and reviewer candidates tested; awaiting coordinated integration. Small-context compatibility remains with the prompt-runtime lane.
 - **2026-12-29 08:49Z, `codex/network-builder-inspector`:** private Network builder and Apollo adapter tested; awaiting coordinated integration. Coordinate shared topology/layout scope with the other lanes.
