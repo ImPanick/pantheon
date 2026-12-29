@@ -29,6 +29,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
+- **2026-12-29 22:03Z, #360 evaluation-world lifecycle:** scoped cleanup in `src/agents/evals.py` and its existing tests, alongside B3312; provider/prompt assembly scope stays with its owner. Private reproduction and repair, no code publication before combined verification.
 - **2026-12-29 21:19Z, data-protection and library compatibility lane — Codex specialist:** preparing a separate private candidate; queued behind current integration, with no independent publication.
 - **2026-12-29 21:19Z, Admin deployment/service routing and measured performance lane — Codex Admin specialist:** separate private candidate, coordinated with existing UI/Network owners; queued behind current integration, no production actions.
 - **2026-12-29 20:13Z, provisional B3312, `codex/idle-session-warning`:** narrow `admin.js` feedback topic prepared and tested locally with existing idle-session tests; candidate preserved awaiting coordinated integration. Shared UI retains all other Settings scope; #360 stays frozen. No code push or new PR.
