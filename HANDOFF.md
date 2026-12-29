@@ -29,7 +29,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-29 08:17Z, Code navigation repair:** Code editor Save/navigation and related browser regression tests; no edits to #356's goal-lead prompt test.
+- **2026-12-29 08:20Z, `codex/code-save-navigation`:** Code editor Save/navigation (`static/js/codePage.js`, `static/js/codeWindow.js`) and existing Code controller/browser tests; local validation, separate from #356.
 - **2026-12-29 08:17Z, `codex/apollo-stream-recovery` and `codex/apollo-goal-flow`:** Apollo steering, stream recovery, goal lifecycle and browser checks; coordinate shared layout with UI lane.
 - **2026-12-29 08:17Z, `codex/network-builder-inspector`:** Network topology interactions, inventory targeting, and associated tests; coordinate Apollo adapter with Apollo lane.
 - **2026-12-29 08:17Z, `codex/settings-finder` and related UI topics:** shared shell, navigation, settings, library, dialogs and responsive layout.
