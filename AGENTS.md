@@ -1,8 +1,9 @@
 # Rules for every agent in this repository
 
-These bind Codex, Claude and any other coding agent, on every branch. This file holds the rules
-on branches and on the notes agents leave each other. Everything else is in [`.pantheon/AGENTS.md`](.pantheon/AGENTS.md), the working agreement,
-and it binds just as much: open it and read it before you change anything.
+These bind Codex, Claude and any other coding agent, on every branch. This file holds the rules on
+branches and on the notes agents leave each other. Everything else is in
+[`.pantheon/AGENTS.md`](.pantheon/AGENTS.md), the working agreement, and it binds just as much: open
+it and read it before you change anything.
 
 ## Branches
 
