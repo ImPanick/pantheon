@@ -31,7 +31,7 @@ this file. The rules for reading and writing it are in
 
 - **2026-12-29 10:35Z, prompt assembly/provider parity topic:** v2 repair candidates replayed and preserved locally for `src/context_compactor.py`, `src/context_budget.py`, `src/agent_loop.py` and provider adapters. Apollo integration and coordinated CI remain pending; publication awaits coordination.
 - **2026-12-29 18:37Z, B3310, #360, `codex/code-save-after-close`:** Code Save PR targets dev; `35c847d4` frozen for full CI and required review. The 34-step fast gate and two fresh controlled browser fixtures pass; B3321 and the 60-frame cap retained.
-- **2026-12-29 09:18Z, `codex/apollo-stream-recovery` and `codex/apollo-goal-flow`:** Apollo recovery, goal-flow and reviewer candidates tested; awaiting coordinated integration. Small-context compatibility remains with the prompt-runtime lane.
+- **2026-12-29 19:16Z, B3311 reserved, existing Apollo lane:** urgent recovery/Network-adapter v2 candidate prepared and tested with #360; awaiting coordinated integration after its gates. Goal-flow and reviewer candidates remain preserved; small-context stays in prompt-runtime.
 - **2026-12-29 08:49Z, `codex/network-builder-inspector`:** private Network builder and Apollo adapter tested; awaiting coordinated integration. Coordinate shared topology/layout scope with the other lanes.
 - **2026-12-29 10:35Z, `codex/settings-finder` and related UI topics:** expansion candidate preserved locally; targeted browser, keyboard and motion revalidation passed on dev `20441d79`. Awaiting coordinated integration.
 - **2026-12-29 08:59Z, agent catalog topic:** agent catalog discovery and reviewers tested; awaiting coordinated integration.
