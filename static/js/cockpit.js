@@ -378,12 +378,31 @@ function renderReady({ animate = false } = {}) {
   if (!host) return;
   const st = readySentence();
   const cells = readyCells();
-  $('.ck-ready-state', host).innerHTML = `<span class="ck-led ${st.led}"></span><span>${st.html}</span>`;
+  const sentence = $('.ck-ready-state', host);
+  const sentenceHtml = `<span class="ck-led ${st.led}"></span><span>${st.html}</span>`;
+  if (sentence.innerHTML !== sentenceHtml) sentence.innerHTML = sentenceHtml;
   const grid = $('.ck-preflight', host);
-  grid.innerHTML = cells.map((c, i) => `<button type="button" class="ck-pf" role="listitem" data-cell="${c.key}" data-i="${i}">`
-    + `<span class="k"><span class="ck-led ${c.led}"></span>${READY[c.key].k}</span>`
-    + `<span class="v${c.mono ? ' mono' : ''}">${esc(c.v)}</span><span class="s">${esc(c.s)}</span></button>`).join('');
-  $$('.ck-pf', grid).forEach((b) => b.addEventListener('click', () => { const c = cells[Number(b.dataset.i)]; if (c && c.go) c.go(); }));
+  // Model warmup and tool/context observers can report unchanged values.
+  // Retain each cell: replacing it replays ck-in under ck-run-in and also
+  // discards keyboard focus. Only entering the welcome screen animates it.
+  cells.forEach((c, i) => {
+    let b = $(`.ck-pf[data-cell="${c.key}"]`, grid);
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button'; b.className = 'ck-pf'; b.setAttribute('role', 'listitem');
+      b.dataset.cell = c.key;
+      b.innerHTML = `<span class="k"><span class="ck-led"></span>${READY[c.key].k}</span><span class="v"></span><span class="s"></span>`;
+      b.addEventListener('click', () => readyCells().find((cell) => cell.key === b.dataset.cell)?.go?.());
+    }
+    const led = $('.ck-led', b), value = $('.v', b), detail = $('.s', b);
+    const ledClass = `ck-led ${c.led}`, valueClass = `v${c.mono ? ' mono' : ''}`;
+    if (led.className !== ledClass) led.className = ledClass;
+    if (value.className !== valueClass) value.className = valueClass;
+    if (value.textContent !== c.v) value.textContent = c.v;
+    if (detail.textContent !== c.s) detail.textContent = c.s;
+    if (b.dataset.i !== String(i)) b.dataset.i = String(i);
+    if (grid.children[i] !== b) grid.insertBefore(b, grid.children[i] || null);
+  });
   renderLeftOpen();
   if (animate) {
     const inner = $('.ck-ready-in', host);

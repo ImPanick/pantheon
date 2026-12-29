@@ -75,6 +75,15 @@ the palette or properties has focus.
 - Try the app: the project's dev server opens in the workstation's browser for the agent to check,
   and an Android build installs on your phone for the agent to tap through
 
+The conversation and shared-file discussion stay beside the editor on a wide screen.
+This example project shows two views working in the same file:
+
+![Code editor beside the conversation and shared-file discussion](screenshots/code-idle-desktop.png)
+
+On a phone, use the chat control to switch between the file and the conversation:
+
+![The same shared file in Code on a phone](screenshots/code-idle-mobile.png)
+
 ## Voice
 - Voice chat like a call, dictation that says *Listening . . .* and *Transcribing . . .*, and a
   per-person *Conversation* switch that reads every reply aloud — Kokoro, Chatterbox or Piper, Whisper

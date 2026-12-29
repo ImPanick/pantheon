@@ -42,6 +42,7 @@ package or its Chromium is missing.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import signal
@@ -488,17 +489,22 @@ def test_the_shell_reports_what_it_costs(served, tmp_path):
 _HOVER_SCRIPT = r"""
 const { chromium } = require('playwright');
 const [BASE, USER, PASSWORD] = process.argv.slice(2);
+const IDLE_ONLY = ['idle', 'idle-no-hover', 'idle-ready-refresh'].includes(process.argv[5]);
+const READY_REFRESH = process.argv[5] === 'idle-ready-refresh';
+const NO_HOVER_TARGETS = process.argv[5] === 'idle-no-hover';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SURFACES = [
   { name: 'rail', items: '#icon-rail [id^="rail-"]:not(#rail-resize-handle)' },
   { name: 'sidebar', reveal: ['.hamburger-btn', '#rail-chats', '#sidebar-toggle'], items: '#sidebar .session-item' },
-  { name: 'composer_menu', open: '#overflow-plus-btn', items: '#overflow-menu .overflow-menu-item', close: 'Escape' },
-  { name: 'model_picker', open: '#model-picker-btn', items: '#model-picker-menu button, #model-picker-list > *', close: 'Escape' },
-  { name: 'settings', open: '#rail-settings', within: '#settings-modal', items: '.settings-sidebar button, .settings-sidebar [role="tab"], .settings-sidebar a', close: 'Escape' },
-  { name: 'agents', open: '#rail-agents', within: 'top', close: 'Escape' },
-  { name: 'boards', open: '#rail-boards', within: 'top', close: 'Escape' },
-  { name: 'code', open: '#rail-code', within: 'top', close: 'Escape' },
-  { name: 'apollo', open: '#rail-assistant', within: 'top', close: 'Escape' },
+  { name: 'composer_menu', open: '#overflow-plus-btn', ready: '#overflow-menu', items: '#overflow-menu .overflow-menu-item', close: 'Escape' },
+  { name: 'model_picker', open: '#model-picker-btn', ready: '#model-picker-menu', items: '#model-picker-menu button, #model-picker-list > *', close: 'Escape' },
+  { name: 'settings', open: '#rail-settings', ready: '#settings-modal .modal-content', within: '#settings-modal', items: '.settings-sidebar button, .settings-sidebar [role="tab"], .settings-sidebar a', close: 'Escape' },
+  { name: 'agents', open: '#rail-agents', ready: '#agents-modal .agents-content', within: 'top', close: 'Escape' },
+  { name: 'boards', open: '#rail-boards', ready: '.bd-view:visible', within: '.bd-view', pageClass: 'boards-paged', close: 'Escape' },
+  { name: 'code', open: '#rail-code', within: '#code-page',
+    ready: 'html.code-paged[data-code-layout] #code-page:not([hidden]) .cde-content', pageClass: 'code-paged', close: 'Escape' },
+  { name: 'apollo', open: '#rail-assistant', within: '#chat-container',
+    ready: 'html.apollo-view #apollo-deck', close: 'Escape' },
 ];
 const ALL = '*, *::before, *::after';
 const MODES = {
@@ -518,6 +524,12 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
+  await page.addInitScript(() => {
+    window.__readyEntrances = 0;
+    document.addEventListener('animationstart', e => {
+      if (e.animationName === 'ck-in' && e.target.matches('.ck-pf')) window.__readyEntrances++;
+    });
+  });
   const cdp = await context.newCDPSession(page);
   await cdp.send('Performance.enable');
   const errors = [];
@@ -540,16 +552,17 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
   };
   // The hover targets: the surface's own list, or, for a page or window,
   // what a person points at in whatever opened on top.
-  const targets = async (s) => page.evaluate(({ items, within }) => {
+  const targets = async (s) => NO_HOVER_TARGETS ? [] : page.evaluate(({ items, within }) => {
     const shown = (el) => { const r = el.getBoundingClientRect();
       return r.width > 4 && r.height > 4 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth
         && getComputedStyle(el).visibility !== 'hidden'; };
     let root = document;
     if (within === 'top') {
-      const wins = [...document.querySelectorAll('.modal:not(.hidden):not(.modal-minimized) .modal-content, #code-page, [id*="boards"], #apollo-pane-modal .modal-content')]
+      const wins = [...document.querySelectorAll('.modal:not(.hidden):not(.modal-minimized) .modal-content, #code-page, #boards-page, #apollo-pane-modal .modal-content')]
         .filter(shown);
       root = wins.pop() || document.querySelector('main') || document;
-    } else if (within) root = document.querySelector(within) || document;
+    } else if (within) root = [...document.querySelectorAll(within)].find(shown);
+    if (!root) return [];
     const sel = items || 'button, a, [role="menuitem"], [role="tab"], [role="button"], .list-item, li';
     const seen = new Set();
     const out = [];
@@ -603,12 +616,41 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
   };
   const openClose = async (s) => {
     if (!s.open) return {};
+    if (!s.ready) throw new Error('Opened surface has no readiness marker: ' + s.name);
+    if (s.name === 'apollo' && !await page.evaluate(() =>
+      !document.documentElement.classList.contains('code-paged')
+      && !document.documentElement.hasAttribute('data-code-layout')
+      && !document.getElementById('code-ide-modal'))) {
+      throw new Error('Apollo probe requires Code to be closed first');
+    }
+    if (s.name === 'code') await page.evaluate(() => {
+      // A wide Code page keeps the native conversation mounted and visible,
+      // including while the page/dock layout is being committed.
+      const chat = document.getElementById('chat-container');
+      window.__codeVisibility = { frames: 0, hidden: 0 };
+      const tick = () => {
+        window.__codeVisibility.frames++;
+        if (!chat || !chat.getClientRects().length || getComputedStyle(chat).display === 'none') window.__codeVisibility.hidden++;
+        window.__codeVisibilityFrame = requestAnimationFrame(tick);
+      };
+      window.__codeVisibilityFrame = requestAnimationFrame(tick);
+    });
     const shownAfter = async (fn) => { const t = Date.now(); await fn();
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       return Date.now() - t; };
-    const open_ms = await shownAfter(async () => { await page.click(s.open, { timeout: 5000 }); await sleep(0); });
+    const open_ms = await shownAfter(async () => {
+      await page.click(s.open, { timeout: 5000 });
+      await page.waitForSelector(s.ready, { state: 'visible', timeout: 60000 });
+    });
     await sleep(900);
-    return { open_ms };
+    const conversation = s.name === 'code' ? await page.evaluate(() => {
+      cancelAnimationFrame(window.__codeVisibilityFrame);
+      return window.__codeVisibility;
+    }) : null;
+    return { open_ms, surface_ready: await page.locator(s.ready).isVisible(), conversation,
+      standalone: s.name === 'apollo' ? await page.evaluate(() =>
+        !document.documentElement.hasAttribute('data-code-layout')
+        && !document.getElementById('code-ide-modal')) : undefined };
   };
   const close = async (s) => {
     if (!s.close) return 0;
@@ -617,8 +659,22 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const ms = Date.now() - t;
     await sleep(400);
+    // Code's target container is independent of how its window is closed.
+    // Escape may only dismiss its project picker. Close through its own
+    // control and wait for teardown before measuring standalone Apollo.
+    if (s.name === 'code') {
+      const button = page.locator('#code-ide-modal .cde-header > .close-btn');
+      if (await button.isVisible()) await button.click();
+      await page.waitForSelector('#code-ide-modal', { state: 'detached', timeout: 10000 });
+      await page.waitForFunction(() => !document.documentElement.classList.contains('code-paged')
+        && !document.documentElement.hasAttribute('data-code-layout'), null, { timeout: 10000 });
+    }
     // Pages (Code, Boards) stay open on Escape: back to the chat for the next.
-    if (s.within === 'top') { await page.evaluate(() => { if (location.hash.startsWith('#/')) location.hash = ''; }); await sleep(600); }
+    if (s.pageClass) {
+      await page.evaluate(() => { if (location.hash.startsWith('#/')) location.hash = ''; });
+      await page.waitForFunction(cls => !document.documentElement.classList.contains(cls), s.pageClass, { timeout: 10000 });
+      await sleep(600);
+    }
     return ms;
   };
   // What keeps animating with nobody touching the page: each running
@@ -664,6 +720,35 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
     return { on: first.on, first_frame: first.colour, settled: settled.colour, landed: first.colour === settled.colour };
   };
   const idleDraw = async () => {
+    // Count actual preflight-node replacements during the same three-second
+    // frame sample. Value updates may repaint; they must not replay entry.
+    await page.evaluate(refresh => {
+      const grid = document.querySelector('.ck-preflight');
+      const before = grid ? [...grid.querySelectorAll('.ck-pf')] : [];
+      let removed = 0, starts = 0, refreshes = 0;
+      const observer = new MutationObserver(records => {
+        for (const r of records) for (const n of r.removedNodes) {
+          if (n.nodeType === 1 && n.matches('.ck-pf')) removed++;
+        }
+      });
+      if (grid) observer.observe(grid, { childList: true, subtree: true });
+      const entry = e => { if (e.animationName === 'ck-in' && e.target.matches('.ck-pf')) starts++; };
+      document.addEventListener('animationstart', entry);
+      // The model warmup writes the same title too. Deliberately exercise
+      // that input independently of when a background response happens.
+      const timer = refresh && document.documentElement.classList.contains('code-paged') ? setInterval(() => {
+        const label = document.getElementById('model-picker-label');
+        if (label) { label.title = label.title; refreshes++; }
+      }, 250) : null;
+      window.__finishReadySample = () => {
+        if (timer != null) clearInterval(timer);
+        observer.disconnect(); document.removeEventListener('animationstart', entry);
+        const after = grid ? [...grid.querySelectorAll('.ck-pf')] : [];
+        return { cells: before.length, removed, animation_starts: starts, refreshes,
+          same_nodes: before.length === after.length && before.every((b, i) => b === after[i]) };
+      };
+    }, READY_REFRESH);
+    const start = performance.now();
     await browser.startTracing(page, { categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'viz'] });
     await sleep(3000);
     const ev = (JSON.parse((await browser.stopTracing()).toString()).traceEvents) || [];
@@ -672,19 +757,35 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
       if (['Paint', 'RasterTask', 'Display::DrawAndSwap', 'CompositeLayers'].includes(e.name) && e.dur) draw += e.dur;
       if (e.name === 'Display::DrawAndSwap') frames++;
     }
-    return { draw_ms_in_3s: Math.round(draw / 1000), frames_drawn_in_3s: frames };
+    const ready_cells = await page.evaluate(() => window.__finishReadySample());
+    return { draw_ms_in_3s: Math.round(draw / 1000), frames_drawn_in_3s: frames,
+      measured_ms: Math.round(performance.now() - start), ready_cells };
   };
   const out = { gpu, errors, idle_home: { running: await running(), ...(await idleDraw()) } };
   let sheet = null;
-  for (const mode of Object.keys(MODES)) {
+  for (const mode of (IDLE_ONLY ? ['shipped'] : Object.keys(MODES))) {
     out[mode] = {};
     if (sheet) { await sheet.evaluate((el) => el.remove()); sheet = null; }
     if (MODES[mode]) sheet = await page.addStyleTag({ content: MODES[mode] });
     await sleep(300);
     for (const s of SURFACES) {
+      if (IDLE_ONLY && !['code', 'apollo'].includes(s.name)) continue;
       if (mode !== 'shipped' && mode !== 'effects_off' && !HEAVY.has(s.name)) continue;
       try {
         const oc = await openClose(s);
+        if (READY_REFRESH && s.name === 'code') {
+          await page.evaluate(() => {
+            window.__readyButtonsBefore = [...document.querySelectorAll('.ck-pf')];
+            document.getElementById('workspace-indicator-name').textContent = 'Fixture workspace';
+            document.getElementById('workspace-indicator-btn').style.display = '';
+          });
+          await page.waitForFunction(() => document.querySelector('.ck-pf[data-cell="workspace"] .v')?.textContent === 'Fixture workspace');
+          oc.ready_control = await page.evaluate(() => ({
+            entrances: window.__readyEntrances,
+            value_updated: document.querySelector('.ck-pf[data-cell="workspace"] .v').textContent,
+            same_nodes: window.__readyButtonsBefore.every((b, i) => b === document.querySelectorAll('.ck-pf')[i]),
+          }));
+        }
         let pts = await targets(s);
         // The chat list may be put away: open it the way a person would.
         for (const r of (pts.length ? [] : (s.reveal || []))) {
@@ -695,9 +796,23 @@ const HEAVY = new Set(['rail', 'composer_menu', 'settings', 'agents', 'apollo'])
           pts = await targets(s);
           if (pts.length) { oc.revealed_by = r; break; }
         }
-        if (!pts.length) { out[mode][s.name] = { skipped: 'nothing to point at', ...oc }; await close(s); continue; }
-        const r = await sweep(pts);
+        // Hover discovery and an opened surface's idle sample are separate.
+        // An empty list can skip the sweep, never the frame measurement.
+        const r = pts.length ? await sweep(pts) : { points: 0, hover_skipped: 'nothing to point at' };
         if (mode === 'shipped') { r.running = await running(); r.lands = await land(s, pts); if (s.open) r.idle_open = await idleDraw(); }
+        if (READY_REFRESH && s.name === 'code') {
+          // Retained cells must still operate their existing controls.
+          // A preceding streaming test may already have configured a model.
+          const noModel = await page.locator('.ck-pf[data-cell="model"] .v').textContent() === 'No model yet';
+          const opened = noModel ? '#settings-modal .modal-content' : '#model-picker-menu';
+          await page.locator('.ck-pf[data-cell="model"]').click();
+          await page.waitForSelector(opened, { state: 'visible', timeout: 10000 });
+          oc.ready_control.action_worked = true;
+          oc.ready_control.action = noModel ? 'settings' : 'model-picker';
+          if (noModel) await page.locator('#settings-modal .modal-header > .close-btn').click();
+          else await page.keyboard.press('Escape');
+          await page.waitForSelector(opened, { state: 'hidden', timeout: 10000 });
+        }
         const close_ms = await close(s);
         out[mode][s.name] = { ...oc, close_ms, ...r };
       } catch (e) {
@@ -748,20 +863,102 @@ def _cpu_and_memory(pid: int, seconds: float) -> dict:
         return {}
 
 
-def test_menus_and_hover_report_what_they_cost(served, tmp_path):
-    host_idle = _cpu_and_memory(served.pid, 15)
+def _hover_report(served, tmp_path, *, idle_only=False, without_hover=False, ready_refresh=False):
     script = tmp_path / "hover_perf.js"
     script.write_text(_HOVER_SCRIPT, encoding="utf-8")
     env = dict(os.environ, NODE_PATH=str(ROOT / "node_modules"))
-    done = subprocess.run([NODE, str(script), served.url, USER, PASSWORD],
+    mode = "idle-ready-refresh" if ready_refresh else "idle-no-hover" if without_hover else "idle" if idle_only else "all"
+    done = subprocess.run([NODE, str(script), served.url, USER, PASSWORD, mode],
                           cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=900)
     line = next((ln for ln in done.stdout.splitlines() if ln.startswith("HOVER_PERF ")), None)
     print(done.stdout[-20000:])
     print(done.stderr[-4000:])
+    assert done.returncode == 0, done.stderr[-3000:]
     assert line, f"the hover probe did not finish:\n{done.stdout[-4000:]}\n{done.stderr[-4000:]}"
     report = json.loads(line[len("HOVER_PERF "):])
-    report["host_idle_no_page"] = host_idle
     print("HOVER_PERF_PRETTY\n" + json.dumps(report, indent=1))
+    (tmp_path / "hover-report.json").write_text(json.dumps(report, indent=2))
+    return report
+
+
+def _open_idle_frames(shipped, names=OPEN_IDLE_SURFACES):
+    frames = {}
+    for name in names:
+        surface = shipped.get(name) or {}
+        assert not surface.get("skipped") and not surface.get("error"), f"{name} was not measured: {surface}"
+        assert surface.get("surface_ready") is True, f"{name} did not reach its surface: {surface}"
+        idle = surface.get("idle_open") or {}
+        got = idle.get("frames_drawn_in_3s")
+        assert type(got) is int and got >= 0, f"{name} has no real frame measurement: {idle}"
+        duration = idle.get("measured_ms")
+        assert isinstance(duration, (int, float)) and math.isfinite(duration) and duration >= 2900, f"{name} did not run the three-second probe: {idle}"
+        assert got <= OPEN_IDLE_FRAMES_CAP, f"{name} open and untouched drew {got} frames in 3 s"
+        frames[name] = got
+    return frames
+
+
+@pytest.mark.parametrize("broken", [
+    {}, {"skipped": "nothing to point at"}, {"error": "surface did not open"},
+    {"surface_ready": False, "points": 2},
+    {"surface_ready": True, "points": 0},
+    {"surface_ready": True, "points": 2, "idle_open": {}},
+    {"surface_ready": True, "points": 2, "idle_open": {"frames_drawn_in_3s": 0}},
+    {"surface_ready": True, "points": 2, "idle_open": {"frames_drawn_in_3s": 0, "measured_ms": 0}},
+    {"surface_ready": True, "points": 2, "idle_open": {"frames_drawn_in_3s": 61, "measured_ms": 3000}},
+])
+def test_an_unmeasured_or_over_budget_apollo_is_never_zero(broken):
+    with pytest.raises(AssertionError):
+        _open_idle_frames({"apollo": broken}, ("apollo",))
+
+
+def test_a_real_zero_frame_measurement_is_allowed():
+    surface = {"surface_ready": True, "points": 0, "hover_skipped": "nothing to point at",
+               "idle_open": {"frames_drawn_in_3s": 0, "measured_ms": 3000}}
+    assert _open_idle_frames({"apollo": surface}, ("apollo",)) == {"apollo": 0}
+
+
+@pytest.mark.parametrize("repeat", range(3))
+def test_code_and_apollo_are_really_measured_at_rest(served, tmp_path, repeat):
+    report = _hover_report(served, tmp_path, idle_only=True)
+    shipped = report.get("shipped", {})
+    frames = _open_idle_frames(shipped, ("code", "apollo"))
+    assert shipped["apollo"].get("standalone") is True
+    conversation = shipped["code"].get("conversation") or {}
+    assert conversation.get("frames", 0) > 0 and conversation.get("hidden") == 0, conversation
+    print("IDLE_REPEAT " + json.dumps({"repeat": repeat, "frames": frames,
+                                      "conversation": conversation, "apollo_standalone": True}))
+
+
+def test_code_and_apollo_are_measured_without_hover_targets(served, tmp_path):
+    report = _hover_report(served, tmp_path, without_hover=True)
+    shipped = report.get("shipped", {})
+    frames = _open_idle_frames(shipped, ("code", "apollo"))
+    for name in ("code", "apollo"):
+        assert shipped[name]["points"] == 0 and shipped[name].get("hover_skipped")
+    assert shipped["apollo"].get("standalone") is True
+    print("IDLE_WITHOUT_HOVER " + json.dumps({"frames": frames, "apollo_standalone": True}))
+
+
+def test_ready_cells_update_without_remounting_or_replaying_entry(served, tmp_path):
+    report = _hover_report(served, tmp_path, ready_refresh=True)
+    shipped = report.get("shipped", {})
+    frames = _open_idle_frames(shipped, ("code", "apollo"))
+    control = shipped["code"].get("ready_control") or {}
+    assert control.get("entrances", 0) >= 6, "the real entry animations must still run"
+    assert control.get("value_updated") == "Fixture workspace", control
+    assert control.get("same_nodes") is True and control.get("action_worked") is True, control
+    sample = shipped["code"]["idle_open"].get("ready_cells") or {}
+    assert sample.get("cells") == 6 and sample.get("refreshes", 0) >= 4, sample
+    assert sample.get("removed") == 0 and sample.get("same_nodes") is True, sample
+    assert sample.get("animation_starts") == 0, sample
+    assert shipped["apollo"].get("standalone") is True
+    print("READY_REFRESH " + json.dumps({"frames": frames, "control": control, "sample": sample}))
+
+
+def test_menus_and_hover_report_what_they_cost(served, tmp_path):
+    host_idle = _cpu_and_memory(served.pid, 15)
+    report = _hover_report(served, tmp_path)
+    report["host_idle_no_page"] = host_idle
 
     shipped = report.get("shipped", {})
     # The lit row is the one under the pointer: its colour on the next frame
@@ -779,8 +976,7 @@ def test_menus_and_hover_report_what_they_cost(served, tmp_path):
     # 2,261 ms in 3 s when the halo moved box-shadow over the blurred window.
     frames = report["idle_home"].get("frames_drawn_in_3s", 0)
     assert frames <= HOME_IDLE_FRAMES_CAP, f"the home page drew {frames} frames in 3 s with nobody touching it"
-    for name in OPEN_IDLE_SURFACES:
-        got = ((shipped.get(name) or {}).get("idle_open") or {}).get("frames_drawn_in_3s", 0)
-        assert got <= OPEN_IDLE_FRAMES_CAP, f"{name} open and untouched drew {got} frames in 3 s"
+    _open_idle_frames(shipped)
+    assert shipped["apollo"].get("standalone") is True
     idle = (shipped.get("settings") or {}).get("idle_open") or {}
     assert idle.get("draw_ms_in_3s", 0) <= SETTINGS_IDLE_DRAW_CAP_MS, f"Settings at rest drew {idle}"

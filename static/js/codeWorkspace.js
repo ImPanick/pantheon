@@ -309,6 +309,10 @@ export function createCodeWorkspace(deps) {
     }
     if (layout !== next) {
       layout = next;
+      // The pane choice must precede the root's layout selector: the width
+      // read below otherwise resolves :not([data-code-pane="native"]) and
+      // briefly hides a conversation that is meant to stay on screen.
+      paintChoice();
       root.dataset.codeLayout = layout;
       if (compact()) {
         delete win.modal.dataset.station;
@@ -323,12 +327,16 @@ export function createCodeWorkspace(deps) {
       focusBtn.setAttribute('aria-pressed', String(next === 'focus'));
       divider.hidden = next !== 'split';
       divider.setAttribute('aria-valuenow', String(Math.round(100 * host.offsetWidth / innerWidth)));
-      paintChoice();
     }
     refreshTabs();
   }
 
   function placed() { if (!frame && !closed) frame = requestAnimationFrame(place); }
+  function commitPlacement() {
+    if (closed) return;
+    cancelAnimationFrame(frame);
+    place();
+  }
   function sideChanged(visible) {
     unregisterFiles?.();
     unregisterFiles = null;
@@ -364,7 +372,7 @@ export function createCodeWorkspace(deps) {
   on(window, 'resize', placed);
   placed();
   return {
-    placed, schedule: team.schedule, presence: team.presence, sideChanged, narrow: () => narrow,
+    placed: commitPlacement, schedule: team.schedule, presence: team.presence, sideChanged, narrow: () => narrow,
     region() {
       if (mode === 'team' && layout) return ['Team', team.card];
       if (mode === 'agent' && layout) return ['Agent', agent];

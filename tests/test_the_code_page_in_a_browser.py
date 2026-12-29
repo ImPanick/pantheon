@@ -1064,7 +1064,11 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     // A previously restored live tab can be visible before the requested
     // file. Only type into the actual file under test.
     const editor = '.cde-host .cm-content:visible';
-    const sharedEditor = p => p.locator(editor).filter({ hasText: "station = 'OSL'" }).first();
+    // Inlay hints can render `station: str = ...`; the active file, not its
+    // decorated text, identifies the editor throughout the shared session.
+    const sharedEditor = p => p.locator('.cde-group').filter({
+      has: p.locator('[role="tab"][aria-selected="true"][data-focus="tab:together.py"]'),
+    }).locator(editor).filter({ hasText: 'OSL' }).first();
     const join = async p => {
       await p.goto(route('together.py'), { waitUntil: 'load', timeout: 60000 });
       await sharedEditor(p).waitFor({ timeout: 90000 });
