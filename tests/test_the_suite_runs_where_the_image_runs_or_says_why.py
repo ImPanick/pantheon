@@ -39,8 +39,16 @@ def test_the_tree_holds(contract):
     assert contract.image_python() == "3.14"
     # `B2458`: `postgres` runs the tests that need a Postgres server, on the image's Python too.
     # `B2604`: `code-browser` runs the Code page in a real browser, on it as well.
-    assert set(contract.suite_jobs()) == {"ci.yml:python-tests", "ci.yml:law16-egress", "ci.yml:postgres",
-                                          "ci.yml:code-browser"}
+    required = {"ci.yml:python-tests", "ci.yml:law16-egress", "ci.yml:postgres", "ci.yml:code-browser"}
+    # Historical benchmarks are retained when present. They are manual jobs,
+    # not substitutes for the four blocking jobs, and keep the same interpreter.
+    historical = {"scratch.yml:pictures", "scratch-pages.yml:t", "scratch-network.yml:t"}
+    actual = set(contract.suite_jobs())
+    assert required <= actual
+    assert actual <= required | historical
+    for job in actual - required:
+        workflow = contract.load_workflow(contract.WORKFLOWS / job.split(":", 1)[0])
+        assert set(workflow["on"]) == {"workflow_dispatch"}, job
     assert contract.rule_suite_runs_where_the_image_runs() == []
 
 

@@ -325,10 +325,10 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2703 tracked tasks, 2432 done.** Over the last ten waves, done went **89.9% → 90.0%** and open
-went **266 → 271**: 58 rows filed against 53 closed, a file-to-close ratio of **1.094**.
+**2704 tracked tasks, 2432 done.** Over the last ten waves, done went **90.0% → 89.9%** and open
+went **266 → 272**: 35 rows filed against 29 closed, a file-to-close ratio of **1.207**.
 The joined speech, fixture, Code and Design changes have focused coverage on their source heads; validation and required review of the final combined head remain pending.
-Of the last 40 rows filed (`B3061`–`B3309`), **none** is on the ship line
+Of the last 40 rows filed (`B3062`–`B3309`), **none** is on the ship line
 ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so
