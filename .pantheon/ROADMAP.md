@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2212 | 79 | 0 | **1959** |
-| **Total** | | **2707** | **96** | **3** | **2434** |
+| Backlog | Bugs and hardening found in flight | 2213 | 79 | 0 | **1959** |
+| **Total** | | **2708** | **96** | **3** | **2434** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,14 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Code Save and idle-session integration — in progress (2026-12-29)
+
+**2708 tracked, 2434 done.** `B3310`, `B3312`. Forward-only private join of exact #360 `35c847d4` with the reviewed idle feedback fix `53b04826`, preserving original browser assertions, the 60-frame cap, collaboration and B3321. Owner declined the old head; complete combined-tree lint, routing/wiring/specifier, navigation and browser verification plus final pytest triage are pending. No publication before the old run is terminal; a new head requires full CI and owner review.
+
+### Idle-session feedback ordering — in progress (2026-12-29)
+
+**2707 tracked, 2434 done.** `B3312`. The private topic on dev `8bccd0d7` separates shared feedback freshness from accepted second-factor writes, preserving initial enforcement data and successful-change feedback. Final authored regressions on unchanged dev: ten unit failures/eight controls passed and one browser timeout/one control passed; fixed source passes 50 focused unit/backend checks and all 18 idle/token/audit browser cases. Original browser fixture, assertions, password enforcement and timeouts remain unchanged; full CI and coordinated publication/review remain pending.
 
 ### Code Save keeps the incoming file — in progress (2026-12-29)
 
@@ -25591,3 +25599,5 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B3321** **Escape on Code could leave Pantheon.** Closing Code asks `backStack.closePage()` twice, once from its own module (`codePage.js`, `dock`) and once from `pages.js`. `history.back()` lands a task later, so the second call still read Code's address and went back again, past the app's first entry. Measured on `f336e414`: 22 ms apart, both before the first `popstate`. It is what failed `test_ready_cells_update_without_remounting_or_replaying_entry` on #356 and #358. An entry already being left is now let be until the browser answers. `Verify:` `tests/test_a_full_page_has_an_entry_of_its_own_js.py`, `tests/test_the_shell_keeps_up_in_a_browser.py` run whole and in order.
 
 - [·] **B3310** **A late Save response must preserve an incoming Code file link.** Async dirty/title status could replace the new address with the previous selected file before its load finished. Only settled acknowledged routes accept Save status; explicit file selection and split-editor edits still follow normally. Preserve B3321, collaboration and every original browser assertion. `CI:` `tests/test_code_is_its_own_page.py`, `tests/test_the_code_page_in_a_browser.py`. `Verify:` controlled delayed Save/file-read interleaving retains the incoming address and opens React, legitimate split edits update both file links, failed-read/project-only routes recover, original Code/Design and explicit Code/Apollo idle checks retain the 60-frame cap. Exact-head full CI and required review pending. — agent:`codex`
+
+- [·] **B3312** **A passive sign-in policy read must retain newer password feedback.** A late two-factor status response could overwrite the idle-timeout password warning. Invalidate older feedback when either shared-card control is used; only an accepted second-factor write invalidates older switch data. Preserve current reads, password checks, rollback and valid saves. `CI:` `tests/test_a_browser_nobody_is_at_signs_out_js.py`, `tests/test_an_idle_browser_and_a_lapsing_token_in_a_browser.py`. `Verify:` both response orders, blank/wrong/right password feedback, initial enforcement on/off, second-factor success and reads begun during its pending save, original idle/token and audit browser assertions, focused backend controls. Private candidate only; final verification, exact-head CI and required review pending. — agent:`codex`

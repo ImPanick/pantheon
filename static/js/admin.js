@@ -844,15 +844,23 @@ function initSignupToggle() {
   });
 }
 
+// Idle changes own the feedback, not the second-factor switch. Only a
+// successful second-factor write makes an older switch value stale.
+let signInPolicyTurn = 0;
+let require2faStateTurn = 0;
+
 async function loadRequire2fa() {
   const toggle = el('adm-require2faToggle');
   const msg = el('adm-require2faMsg');
   if (!toggle) return;
+  const mine = signInPolicyTurn;
+  const stateMine = require2faStateTurn;
   try {
     const res = await fetch('/api/auth/require-2fa', { credentials: 'same-origin' });
     if (!res.ok) return;
     const d = await res.json();
-    toggle.checked = !!d.enabled;
+    if (stateMine === require2faStateTurn) toggle.checked = !!d.enabled;
+    if (mine !== signInPolicyTurn || stateMine !== require2faStateTurn) return;
     const n = (d.without_2fa || []).length;
     msg.textContent = n ? `${n} ${n === 1 ? 'person has' : 'people have'} no second factor yet: ${d.without_2fa.join(', ')}.` : 'Everyone has a second factor.';
   } catch (_) { /* the switch keeps the last answer */ }
@@ -863,6 +871,7 @@ function initRequire2fa() {
   const msg = el('adm-require2faMsg');
   if (!toggle) return;
   toggle.addEventListener('change', async () => {
+    signInPolicyTurn++;
     const desired = toggle.checked;
     const pw = el('adm-require2faPassword').value;
     if (!pw) { toggle.checked = !desired; msg.textContent = 'Type your password first.'; return; }
@@ -880,6 +889,7 @@ function initRequire2fa() {
         return;
       }
       const d = await res.json();
+      require2faStateTurn++;
       toggle.checked = !!d.enabled;
       el('adm-require2faPassword').value = '';
       await loadRequire2fa();
@@ -925,6 +935,7 @@ function initSessionIdle() {
   const msg = el('adm-require2faMsg');
   if (!menu) return;
   menu.addEventListener('change', async () => {
+    signInPolicyTurn++;
     const pw = el('adm-require2faPassword').value;
     if (!pw) { menu.value = sessionIdleNow; msg.textContent = 'Type your password first.'; return; }
     menu.disabled = true;
