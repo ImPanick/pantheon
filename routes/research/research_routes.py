@@ -6,7 +6,7 @@
 # status probe a chat switch makes answers 200 (`P23-04`); an unreadable
 # privilege store refuses a delegated owner's research (`B531`), read through
 # the one privilege rule (`B530`); a library row says why its run stopped
-# (`B1188`); its handlers work off the event loop (`B1223`) on the shared UTC
+# (`B1188`, `B3080`); its handlers work off the event loop (`B1223`) on the shared UTC
 # clock (`B2196`); a report shared with someone is theirs to read (`B2557`).
 #
 # Upstream licence text (Tongyi DeepResearch): licenses/DeepResearch-Apache-2.0.txt
@@ -561,6 +561,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                     # from this list after a reload had no reason and said
                     # "Nothing was found." whatever had stopped it.
                     "stopped": str(d.get("stopped") or ""),
+                    "stopped_why": str(d.get("stopped_why") or ""),   # `B3080`
                 })
             except Exception:
                 continue
@@ -923,6 +924,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                     "raw_findings": d.get("raw_findings", []),
                     "category": d.get("category") or "",
                     "stopped": d.get("stopped") or "",      # `BRAIN-M-6`
+                    "stopped_why": d.get("stopped_why") or "",   # `B3080`
                     "evidence": d.get("evidence") or [],    # `DR-1`
                 }
             raise HTTPException(404, "No research result available")
@@ -930,6 +932,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         raw_findings = research_handler.get_raw_findings(session_id) or []
         return {"result": result, "sources": sources, "raw_findings": raw_findings, "category": "",
                 "stopped": research_handler.get_stopped(session_id),   # `BRAIN-M-6`
+                "stopped_why": research_handler.get_stopped_why(session_id),   # `B3080`
                 "evidence": research_handler.get_evidence(session_id)}  # `DR-1`
 
     @router.post("/api/research/spinoff/{session_id}")

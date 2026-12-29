@@ -95,7 +95,8 @@ def _drive(monkeypatch, team=1, live=None):
         seen["verify"] = self.verify_report
         return "REPORT"
 
-    for name, fn in (("_start_meter", nothing), ("_create_plan", plan), ("_classify_category", nothing),
+    # `_first_look` (`B3080`): no engine in a test.
+    for name, fn in (("_start_meter", nothing), ("_first_look", nothing), ("_create_plan", plan), ("_classify_category", nothing),
                      ("_plan_team", plan_team), ("_run_round", run_round), ("_synthesize", synth),
                      ("_should_stop", no), ("_write_from_ledger", write), ("_final_report", nothing)):
         monkeypatch.setattr(DeepResearcher, name, fn)

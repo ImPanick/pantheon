@@ -285,9 +285,11 @@ def give(db, *, kind: str, ref: Any, owner_id: str, principal_id: str, role: str
 
 
 def _members_now(db, group_id: str) -> List[str]:
-    from core.database import GroupMember
-    return [r[0] for r in db.query(GroupMember.account_id).filter(
-        GroupMember.group_id == group_id, GroupMember.left_at.is_(None)).all()]
+    """Whom a grant to this group reaches: nobody once it is archived, as
+    `_reaching` answers each of them."""
+    from core.database import Group, GroupMember
+    return [r[0] for r in db.query(GroupMember.account_id).join(Group, Group.id == GroupMember.group_id).filter(
+        GroupMember.group_id == group_id, GroupMember.left_at.is_(None), Group.archived_at.is_(None)).all()]
 
 
 def _tell(db, auth, row, by: Optional[str]) -> None:

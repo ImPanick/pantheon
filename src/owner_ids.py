@@ -68,6 +68,27 @@ def account_id_of(username: Optional[str]) -> Optional[str]:
         return None
 
 
+class RunsFor:
+    """The account a piece of work started for. The work carries the name it
+    began with; an account that has since been closed or renamed is not the one
+    that name leads to now, even when somebody else has it."""
+
+    def __init__(self, username: Optional[str]) -> None:
+        self.username = username
+        self.account_id = account_id_of(username)
+
+    def ended(self) -> Optional[str]:
+        """Why the work stops here, in a sentence, or None while the account it
+        started for is still the one of that name."""
+        if self.account_id is None or account_id_of(self.username) == self.account_id:
+            return None
+        manager = _manager()
+        if any(manager.account_id(name) == self.account_id for name in list(manager.users or {})):
+            return ("Your account's name changed while this was running, so it stopped here. "
+                    "Ask again and it carries on under your new name.")
+        return "The account this was running for is closed, so it stopped here."
+
+
 def owns(row: Any, username: Optional[str], *, name_column: str = "owner",
          id_column: str = "owner_id") -> bool:
     """Whether *username* is the person this row is filed under: by its id

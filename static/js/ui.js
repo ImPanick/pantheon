@@ -13,6 +13,7 @@ import { nextToolWindowZ, topToolWindowZ, toolWindowZ } from './toolWindowZOrder
 import { prefersReducedMotion, scrollBehavior, whenShut } from './motion.js';
 import { esc } from './util/escapeHtml.js';
 import backStack from './backStack.js';
+import * as pages from './pages.js';   // `B3000`
 
 let toastEl = null;
 let autoScrollEnabled = true;
@@ -1716,6 +1717,10 @@ if (!window._odyEscExpandGuard) {
   const _isVisible = (m) => !m.classList.contains('hidden') && getComputedStyle(m).display !== 'none';
   const _promote = (m) => {
     if (!m?.classList?.contains('modal') || !_isVisible(m)) return;
+    // A window with one opened from it over it is marked as that opens
+    // (`backStack.js`, `back-opener`). The mark is a class change too, and it
+    // raised the opener over the window just opened from it (`B3023`).
+    if (m.classList.contains('back-opener')) return;
     // Re-entry guard: setting style.zIndex itself fires the observer that
     // calls us back. Skip if this element is already pinned to the top
     // (matches the current counter) so we don't spin into an infinite loop.
@@ -1732,11 +1737,14 @@ if (!window._odyEscExpandGuard) {
     _zCounter = Math.max(_zCounter, z);
     if (z !== cur) m.style.setProperty('z-index', String(z), 'important');
   };
-  new MutationObserver((muts) => {
+  new MutationObserver((muts, watch) => {
     for (const m of muts) {
       if (m.type === 'childList') m.addedNodes.forEach(n => n.nodeType === 1 && _promote(n));
       else if (m.type === 'attributes' && m.target?.classList?.contains('modal')) _promote(m.target);
     }
+    // What is waiting now is only the z just written above. Answered, two
+    // windows that changed in one step raised each other for ever (`B3023`).
+    watch?.takeRecords?.();
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
   document.querySelectorAll('.modal').forEach(_promote);
 
@@ -1773,7 +1781,8 @@ if (!window._odyEscExpandGuard) {
   //   5. the top window, by z — through its own close path, so a window that
   //      asks before it closes still asks; Back and `←` close it the same way.
   //      Notes keeps its own layered Escape (`notes.js`).
-  //   6. nothing open: the phone drawer, then the document pane (to its chip),
+  //   6. nothing open: the phone drawer, then a full page (`pages.js`: what is
+  //      open on it, then the page), then the document pane (to its chip),
   //      then — unless a reply is streaming, when the key is its Stop
   //      (`B1243`) — an open thinking block.
   const _OWN_ESCAPE_DIALOGS = ['styled-confirm-overlay', 'styled-prompt-overlay'];
@@ -1781,7 +1790,7 @@ if (!window._odyEscExpandGuard) {
     const n = document.getElementById(id);
     return !!(n && !n.classList.contains('hidden') && n.style.display !== 'none');
   };
-  const _inWindow = (t) => !!(t && t.closest && t.closest('.modal, .doc-editor-pane, .notes-pane'));
+  const _inWindow = (t) => !!(t && t.closest && t.closest('.modal, .doc-editor-pane, .notes-pane, .network-page, .boards-page'));
   // Windows in other modules whose own Escape listener peels layers the stack
   // does not hold: Calendar's settings panel and event form, the Gallery's
   // photo (its *← Back*) and editor, the Forge's highlighted row and open
@@ -1845,6 +1854,12 @@ if (!window._odyEscExpandGuard) {
     }
     if (stackTop === 'notes-panel') return;        // `notes.js` peels its own layers
     if (stackTop === backStack.DRAWER) { done(); Modals.closeWindow(stackTop); return; }
+    if (pages.shownPage()) {
+      if (document.querySelector('dialog[open]')) return;   // the browser closes it
+      done();
+      pages.escapePage();
+      return;
+    }
 
     const dm = window.documentModule;
     if (dm && typeof dm.isPanelOpen === 'function' && dm.isPanelOpen()) {

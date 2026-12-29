@@ -91,10 +91,18 @@ def test_browser_form_followups_include_approval_and_send_phrases():
 
 def test_agent_loop_expands_browser_mcp_tools_from_connected_server():
     """Browser intent must not depend on stale hardcoded Playwright tool names."""
-    source = (Path(__file__).resolve().parent.parent / "src" / "agent_loop.py").read_text(encoding="utf-8")
-    assert "def _expand_browser_mcp_tools" in source
-    assert "server_id\") == \"builtin_browser\"" in source
-    assert "_relevant_tools = _expand_browser_mcp_tools(_relevant_tools, mcp_mgr)" in source
+    from src.agent_loop import _expand_browser_mcp_tools
+
+    class Manager:
+        def get_all_tools(self):
+            return [{"server_id": sid, "qualified_name": f"mcp__{sid}__{name}", "is_disabled": off}
+                    for sid, name, off in (("builtin_browser", "browser_renamed", False),
+                                           ("builtin_browser", "browser_off", True),
+                                           ("tracker", "file_issue", False))]
+
+    assert _expand_browser_mcp_tools({"builtin_browser"}, Manager()) == {
+        "builtin_browser", "mcp__builtin_browser__browser_renamed"}
+    assert _expand_browser_mcp_tools({"bash"}, Manager()) == {"bash"}
 
 
 def test_disabled_tools_respects_missing_vs_explicit_toggles():
@@ -117,7 +125,8 @@ def test_disabled_tools_respects_missing_vs_explicit_toggles():
     # assertion read `disabled_tools.update(WEB_TOOL_NAMES)` and would have
     # passed over a bare unattributed `update` — which is now the defect
     # `tests/test_a_route_says_why_it_withheld.py` forbids outright.
-    assert "_withholds.deny(WEB_TOOL_NAMES, WITHHELD_BY_POLICY)" in source, (
+    # `B3044`: the reason is the person's own switch, so a call to one asks them.
+    assert "_withholds.deny(WEB_TOOL_NAMES, WITHHELD_BY_SWITCH)" in source, (
         "the route must withhold web_search/web_fetch — with a reason — when web "
         "is not explicitly enabled"
     )

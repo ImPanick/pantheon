@@ -180,25 +180,17 @@ async def _read_text(client, account: str, full: str) -> Optional[str]:
 
 async def note_agent_writes(client, account: str, home: str, project: str, *,
                             agent: Optional[str], session: Optional[str],
-                            written: Iterable[str] = ()) -> List[str]:
-    """After an agent's tool, before the checkpoint that records it: each file
-    in `project` that differs from the last checkpoint (the project as it was
-    before the tool) gets a base, unless it has one already. Returns the files
-    newly pending. Run under the shadow repository, as the person. What a
-    command generated (`generated`) is left out, unless the tool wrote it by
-    name (`written`, full paths)."""
+                            written: Iterable[str] = (), changes: str) -> List[str]:
+    """What a mark is about to record as an agent's (`code_checkpoints.checkpoint`,
+    which holds the project's marks meanwhile): each file in `changes`, git's own
+    list of what differs from the last checkpoint, gets a base, unless it has one
+    already. Returns the files newly pending. What a command generated
+    (`generated`) is left out, unless the tool wrote it by name (`written`, full
+    paths)."""
     from src import code_checkpoints as C
-    from src.agent_tools.git_tools import outside_only
     gdir = C.git_dir(home, project)
     g = C._git(gdir, project)
-    got = await C._run(client, account,
-                       f"export GIT_INDEX_FILE={shlex.quote(gdir)}/index.pending; "
-                       f"{g} read-tree HEAD && {{ " + outside_only(g, project) + f"{g} add -A . >/dev/null 2>&1; }}; "
-                       f"{g} diff --cached --no-renames --name-status -z HEAD",
-                       cwd=project)
-    if got.get("exit_code") != 0:
-        return []
-    raw = (got.get("stdout") or "").split("\x00")
+    raw = changes.split("\x00")
     changed: List[Tuple[str, str]] = []
     for i in range(0, len(raw) - 1, 2):
         status, rel = raw[i].strip(), raw[i + 1]

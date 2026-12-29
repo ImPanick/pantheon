@@ -551,11 +551,12 @@ def fs_identity(uid: int, gid: int, groups: Sequence[int] = ()) -> Iterator[None
             _thread_groups([])
 
 
-def kill_processes(uid: int, *, proc: Path = Path("/proc"),
+def kill_processes(uid: int, *, group: Optional[int] = None, proc: Path = Path("/proc"),
                    kill: Callable[[int, int], None] = os.kill, rounds: int = 50,
                    pause: float = 0.05) -> int:
     """SIGKILL every live process whose real, effective or saved uid is `uid`,
-    until none is left. Read from `/proc`, so it needs no `pkill` in the image
+    until none is left — with `group`, only those that hold that group, which
+    a process keeps from when it started. Read from `/proc`, so it needs no `pkill` in the image
     and a test can hand it a fake one. Zombies are skipped: they are already
     dead and only their parent can clear them."""
     killed = 0
@@ -573,13 +574,16 @@ def kill_processes(uid: int, *, proc: Path = Path("/proc"),
             except OSError:
                 continue
             uids: List[int] = []
+            held: List[int] = []
             state = ""
             for line in status.splitlines():
                 if line.startswith("Uid:"):
                     uids = [int(x) for x in line.split()[1:4] if x.isdigit()]
+                elif line.startswith(("Gid:", "Groups:")):
+                    held += [int(x) for x in line.split()[1:] if x.isdigit()]
                 elif line.startswith("State:"):
                     state = line.split()[1] if len(line.split()) > 1 else ""
-            if uid in uids and state not in ("Z", "X"):
+            if uid in uids and state not in ("Z", "X") and (group is None or group in held):
                 found.append(int(entry.name))
         if not found:
             return killed
@@ -1702,6 +1706,26 @@ class UbuntuSystem(System):
             except (OSError, WorkstationError, KeyError) as e:
                 logger.warning("shared project %s not made ready: %s", folder, e)
         self._shared_gids = gids
+
+    def set_shared_projects(self, projects) -> None:
+        """The map, the folders and their groups (`make_shared_dirs`), and the
+        end of what a project taken back leaves: a group whose project is not
+        shared any more is emptied, and a process keeps the groups it started
+        with, so those of whoever lost one are ended."""
+        prefix = P.shared_project_group("x-00000000")[:-len("x-00000000")]
+        before = [(g.gr_name, g.gr_name[len(prefix):], g.gr_gid, list(g.gr_mem)) for g in grp.getgrall()
+                  if g.gr_name.startswith(prefix) and P.SHARED_PROJECT_RE.match(g.gr_name[len(prefix):])]
+        super().set_shared_projects(projects)
+        for name, slug, gid, members in before:
+            try:
+                if slug not in self.shared_projects and members:
+                    _run_root(["gpasswd", "-M", "", name])
+                for account in members:
+                    if account not in self.shared_projects.get(slug, ()):
+                        kill_processes(pwd.getpwnam(account).pw_uid, group=gid)
+            except (OSError, WorkstationError, KeyError) as e:
+                logger.warning("what %s held of shared project %s was not ended: %s",
+                               ", ".join(members), slug, e)
 
     def _has_unix_account(self, account: str) -> bool:
         try:

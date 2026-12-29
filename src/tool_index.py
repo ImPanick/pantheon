@@ -342,6 +342,45 @@ def asks_about_gear(text: str) -> bool:
     return bool(GEAR_WORDS_RE.search(str(text or "")) or OWN_GEAR_RE.search(str(text or "")))
 
 
+#: Words that ask for a page to be worked, not only read: `web_search` and
+#: `web_fetch` answer the rest.
+BROWSER_WORDS_RE = re.compile(
+    r"\b(?:browser|browse|open\s+(?:the\s+)?(?:site|page|url|link)|"
+    r"click|fill(?:\s+out)?|submit|send\s+(?:the\s+)?form|"
+    r"contact\s+form|web\s*form|form\s+submission|"
+    r"navigate\s+to|screenshots?\s+of|go\s+to\s+\S+\.[a-z]{2,}|"
+    # An account on a page, a page to move about on, a site to try out.
+    r"(?:log|sign)\s*-?in\s*to\s+\S+|scroll\s+(?:up|down|to)|"
+    r"(?:test|try|check)\s+(?:out\s+)?(?:my|our|the|this|that|their|your)\s+(?:\w+\s+){0,2}"
+    r"(?:web\s*(?:site|page|app)|site)|"
+    r"(?:test|try|check|open)\b.{0,80}\bhttps?://(?:localhost|127\.0\.0\.1)|"
+    # Something done at an address: "book a table on opentable.com".
+    r"(?:book|buy|order|reserve|register|subscribe|post|star|apply)\b.{0,80}\s(?:on|at|from|to|with)\s+"
+    r"(?:https?://)?[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}"
+    r")\b"
+    # The same thing asked for in another language, by its noun.
+    r"|navegador|navigateur|браузер|przeglądark|prohlížeč|tarayıcı|浏览器|瀏覽器|ブラウザ|브라우저|متصفح|דפדפן|ब्राउज़र",
+    re.I)
+
+
+#: A file called by its name: "notes.txt", "src/app.py", "./deploy/values.yaml".
+#: Not part of a web address or an e-mail address, and not a library whose name
+#: is spelled like a file ("node.js").
+FILE_NAME_RE = re.compile(
+    r"(?<![\w@:/.-])(?:[~.]{0,2}/)?(?:[\w.-]+/)*"
+    r"(?!(?:node|next|nuxt|vue|react|three|express|d3|chart|alpine|p5|ember|discord|socket|asp)\.)"
+    r"[\w-][\w.-]*\.(?:txt|md|rst|tex|log|csv|tsv|json|jsonl|ya?ml|toml|ini|cfg|conf|env|xml|html?|css|scss|"
+    r"[cm]?js|jsx|tsx?|pyi?|ipynb|rb|php|java|kt|swift|go|rs|cs|cpp|cc|hpp|lua|sql|sh|bash|zsh|ps1|bat|"
+    r"pdf|docx?|xlsx?|pptx?|odt|ods|rtf)(?![\w/@]|\.\w)", re.I)
+
+
+def asks_for_the_browser(text: str) -> bool:
+    """True when the request is for something done on a web page. The chat route
+    and the agent loop ask the same question, so the built-in browser's tools
+    arrive on the same words whichever of them starts the turn."""
+    return bool(BROWSER_WORDS_RE.search(FILE_NAME_RE.sub(" ", str(text or ""))))
+
+
 
 # ── Performance (the owner, 2026-12-23: "Performance is horrible") ─────────
 #
@@ -697,6 +736,9 @@ class ToolIndex:
              "reply_to_email", "bulk_email", "delete_email", "archive_email",
              "mark_email_read", "download_attachment", "resolve_contact",
              "ui_control"},
+        # Several of them: the loop's own test for file work reads the singular.
+        frozenset({"files", "folders", "directories", "repos"}):
+            {"ls", "read_file", "glob", "grep"},
         frozenset({"calendar", "event", "meeting", "schedule", "appointment"}):
             {"manage_calendar"},
         # `B1390` / `D-2026-10-14-01` §4. The vault's three tools are callable
@@ -1040,7 +1082,9 @@ class ToolIndex:
         # "serve", "reply" or "unread" don't fire inside unrelated words
         # ("prefix", "deadline"/"online", "observe"/"reserve", "replying",
         # "unreadable"). Same word-boundary matching used in topic_analyzer.
-        ql = query.lower()
+        # The words inside a file's name are not the request's: "calendar.md"
+        # is a file, not the calendar.
+        ql = FILE_NAME_RE.sub(" ", query).lower()
         for keywords, tools in ToolIndex._KEYWORD_HINTS.items():
             if _keyword_group_re(keywords).search(ql):
                 base.update(tools)

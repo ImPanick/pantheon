@@ -28,6 +28,7 @@ projects folder; a shared project is on the machine several people share
 from __future__ import annotations
 
 import asyncio
+import logging
 import posixpath
 import re
 import shlex
@@ -37,6 +38,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from src import access as grants
 from src.design_access import AccessRefused
 from src.owner_ids import account_id_of
+
+logger = logging.getLogger(__name__)
 
 KIND = "project"
 ROLES = ("viewer", "editor")
@@ -184,13 +187,14 @@ def rooms_of(account: Optional[str]) -> List[str]:
         db.close()
 
 
-def wanted() -> Dict[str, List[str]]:
-    """`daemon_map`, or nothing when the database can't say: a workstation
+def wanted() -> Optional[Dict[str, List[str]]]:
+    """`daemon_map`, or None when the database can't say: a workstation
     keeps the map it has rather than lose every shared project."""
     try:
         return daemon_map()
     except Exception:  # noqa: BLE001 — the workstation still works without it
-        return {}
+        logger.warning("Who edits the shared Code projects could not be read", exc_info=True)
+        return None
 
 
 def mine_and_shared(db, user: Optional[str]) -> List[Dict[str, Any]]:

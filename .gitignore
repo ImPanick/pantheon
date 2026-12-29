@@ -119,3 +119,6 @@ _scratch/
 # ── Pantheon ────────────────────────────────────────────────────────────────
 .pantheon/scratch/
 docker-compose.override.yml
+
+# What `scripts/score-local-model.ps1` measured on this machine.
+/scores/

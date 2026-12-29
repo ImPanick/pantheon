@@ -1,10 +1,10 @@
 # Pantheon on Docker Swarm (`B2457`, tier 1 of the Swarm and Kubernetes work).
 #
-# What runs here: the app, Chroma, SearXNG and ntfy, as Swarm services on one
-# overlay network. What does not: the workstations and the VM services. Swarm
+# What runs here: the app, Chroma, SearXNG and ntfy, as Swarm services on an
+# overlay network of their own. What does not: the workstations and the VM services. Swarm
 # gives a service no devices, no shared network namespace and no `shm_size`,
 # and those three are how the workstation family works, so they run on a KVM
-# node with plain Docker Compose joined to this stack's network:
+# node with plain Docker Compose joined to this stack's other network:
 # `docker/swarm-vm-node.yml`. `docs/deployment.md`, "Docker Swarm", is the
 # walk-through; `deploy/swarm/setup.sh` prepares a node.
 #
@@ -165,7 +165,7 @@ services:
       - YDC_API_KEY=${YDC_API_KEY:-}
       - PANTHEON_SOURCE_URL=${PANTHEON_SOURCE_URL:-}
       - PANTHEON_OTLP_ENDPOINT=${PANTHEON_OTLP_ENDPOINT:-}
-      - SEARXNG_GENERAL_ENGINES=${SEARXNG_GENERAL_ENGINES:-bing,mojeek,presearch}
+      - SEARXNG_GENERAL_ENGINES=${SEARXNG_GENERAL_ENGINES:-google cse,duckduckgo}
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
       - PANTHEON_WORKSTATION_URL=http://workstation:7040
@@ -180,6 +180,7 @@ services:
       - PANTHEON_WORKSTATION_ROCKY_URL=http://workstation:7044
     networks:
       - pantheon
+      - machines   # and the only one on both
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import json,sys,urllib.request as u; sys.exit(0 if json.load(u.urlopen('http://127.0.0.1:7000/api/ready', timeout=5)).get('ready') is True else 1)\""]
       interval: 15s
@@ -208,7 +209,7 @@ services:
   # chat waiting on an approval, the workstation desktop) stays reachable. The
   # Helm chart runs the same file (`deploy/helm/pantheon/files/router.conf.template`).
   router:
-    image: docker.io/library/nginx:1.30.8-alpine
+    image: docker.io/library/nginx:1.30.9-alpine
     ports:
       # Host mode on the data node: Swarm cannot bind one address the way
       # compose's 127.0.0.1 does, so this listens on every address that node
@@ -264,7 +265,7 @@ services:
         condition: any
 
   searxng:
-    image: docker.io/searxng/searxng:2026.5.31-7159b8aed
+    image: docker.io/searxng/searxng:2026.12.26-34c191342
     # The same wrapper as `docker-compose.yml`'s: the settings file is made
     # from the template with a secret of its own, then migrated.
     entrypoint:
@@ -320,7 +321,7 @@ services:
         condition: any
 
   ntfy:
-    image: docker.io/binwiederhier/ntfy:v2.38.2
+    image: docker.io/binwiederhier/ntfy:v2.39.0
     command: serve
     volumes:
       - ntfy-cache:/var/cache/ntfy
@@ -337,10 +338,15 @@ services:
         condition: any
 
 networks:
-  # Attachable, so the KVM node's compose services can join it, and named
-  # outright so `docker/swarm-vm-node.yml` finds it whatever the stack is called.
   pantheon:
     name: pantheon
+    driver: overlay
+  # The machines people work in, on the KVM node, and the app: no
+  # machine is beside the stores. Attachable, so that node's
+  # compose services can join it, and named outright so
+  # `docker/swarm-vm-node.yml` finds it whatever the stack is called.
+  machines:
+    name: pantheon-machines
     driver: overlay
     attachable: true
 

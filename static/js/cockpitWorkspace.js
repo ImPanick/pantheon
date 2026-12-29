@@ -26,6 +26,7 @@
 import { icon } from './cockpit.js';
 import { prefersReducedMotion } from './motion.js';
 import { renderEmptyState } from './ui.js';
+import { madeWay } from './pages.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -76,6 +77,7 @@ function save() {
 }
 
 let ws, grid, empty, tab, ghost, resizer;
+let wasOpen = [];
 let pendingFocus = '';   // a surface asked for from its tab, until its window lands
 let stationTarget = '';  // a temporary single pane requested from Code
 const stationTabs = ['code', 'vm', 'browser', 'phone'];
@@ -273,6 +275,9 @@ function fitLayout(lay, n) {
 function render() {
   if (!ws) return;
   const docked = ORDER.filter((k) => isOpen(k) && !W.floating.has(k));
+  // `B3000`: opened under a full page, which hides this column.
+  docked.filter((k) => !wasOpen.includes(k)).forEach(madeWay);
+  wasOpen = ORDER.filter((k) => isOpen(k) || SURFACES[k].node()?.dataset.paged);
   ORDER.forEach((k) => { if (isOpen(k)) seat(k); });
   if (W.max && !docked.includes(W.max)) W.max = null;
   if (pendingFocus && docked.includes(pendingFocus)) { W.focus = pendingFocus; pendingFocus = ''; }

@@ -563,6 +563,12 @@ def list_for_session(session_id: str) -> List[Dict[str, Any]]:
     return [r for r in refresh().values() if r.get("session_id") == session_id]
 
 
+def running_in(session_ids: Any) -> List[str]:
+    """The ids of the jobs still going that these chats started."""
+    return [jid for jid, r in refresh().items()
+            if r.get("status") == "running" and r.get("session_id") in session_ids]
+
+
 def kill(job_id: str) -> Optional[Dict[str, Any]]:
     """Terminate a running job's process tree and mark it killed. Returns the
     updated record, or None if the id is unknown. Idempotent: a job that already

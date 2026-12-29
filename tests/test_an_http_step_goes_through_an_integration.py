@@ -299,7 +299,7 @@ def test_a_tool_switched_off_for_everyone_is_refused(server, monkeypatch):
                         lambda key, default=None: ["api_call"] if key == "disabled_tools"
                         else real(key, default))
     out = _step(_call())
-    assert out.status == "error" and "disabled" in out.text
+    assert out.status == "error" and "switched off" in out.text
     assert server.requests == []
 
 

@@ -35,6 +35,11 @@ def inst(monkeypatch, tmp_path):
                         ("EMBEDDING_ENDPOINT_FILE", "embedding_endpoint.json"),
                         ("COOKBOOK_STATE_FILE", "cookbook_state.json")):
         monkeypatch.setattr(constants, name, str(tmp_path / fname))
+    # A test that ran before this one may have left a kept terminal or an unsaved
+    # file in the data folder they share, sealed with a key that is gone.
+    from src import code_hot_exit, code_term_keep
+    for kept in (code_hot_exit, code_term_keep):
+        monkeypatch.setattr(kept, "_folder_for_tests", str(tmp_path / kept.FOLDER))
     yield SimpleNamespace(SessionLocal=SessionLocal, tmp=tmp_path)
     secret_storage.reset_cache()
     label_crypto.forget_cached_keys()

@@ -52,6 +52,7 @@ class _Ticket:
         self.error: Optional[str] = None
         self.read = False
         self.stopped = False
+        self.expiry: Optional[threading.Timer] = None
         self.cond = threading.Condition()
 
     def add(self, piece: bytes) -> None:
@@ -72,12 +73,26 @@ _lock = threading.Lock()
 
 def _prune(now: float) -> None:
     for tid, t in list(_tickets.items()):
-        if (not t.read and now - t.made > _TTL) or (t.read and t.done):
-            t.stopped = True
-            _tickets.pop(tid, None)
+        if (not t.read and now - t.made >= _TTL) or (t.read and t.done):
+            _drop_locked(tid)
     while len(_tickets) >= _MAX:
         oldest = min(_tickets, key=lambda k: _tickets[k].made)
-        _tickets.pop(oldest).stopped = True
+        _drop_locked(oldest)
+
+
+def _drop_locked(tid: str) -> None:
+    ticket = _tickets.pop(tid, None)
+    if ticket is not None:
+        ticket.stopped = True
+        if ticket.expiry is not None:
+            ticket.expiry.cancel()
+
+
+def _expire(tid: str) -> None:
+    with _lock:
+        ticket = _tickets.get(tid)
+        if ticket is not None and not ticket.read and time.monotonic() - ticket.made >= _TTL:
+            _drop_locked(tid)
 
 
 def _media_type(first: bytes) -> str:
@@ -95,6 +110,11 @@ def open_stream(service, text: str, choice: Optional[dict], owner: Optional[str]
         _prune(time.monotonic())
         tid = secrets.token_urlsafe(18)
         _tickets[tid] = ticket
+        # At most _MAX pending timers; every eviction/read/failure cancels its
+        # timer. Idle audio is discarded even if no later request arrives.
+        ticket.expiry = threading.Timer(_TTL, _expire, args=(tid,))
+        ticket.expiry.daemon = True
+        ticket.expiry.start()
 
     def make():
         pieces: Iterator[bytes] = service.stream(text, choice=choice) if choice else service.stream(text)
@@ -132,9 +152,7 @@ def open_stream(service, text: str, choice: Optional[dict], owner: Optional[str]
 
 def _forget(tid: str) -> None:
     with _lock:
-        t = _tickets.pop(tid, None)
-    if t is not None:
-        t.stopped = True
+        _drop_locked(tid)
 
 
 def take(tid: str, owner: Optional[str]) -> Optional[_Ticket]:
@@ -144,7 +162,12 @@ def take(tid: str, owner: Optional[str]) -> Optional[_Ticket]:
         t = _tickets.get(tid)
         if t is None or t.read or t.owner != owner:
             return None
+        if time.monotonic() - t.made >= _TTL:
+            _drop_locked(tid)
+            return None
         t.read = True
+        if t.expiry is not None:
+            t.expiry.cancel()
         return t
 
 

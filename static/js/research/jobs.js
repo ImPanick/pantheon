@@ -138,6 +138,7 @@ async function _syncLibrary(options = {}) {
             // `B1188`: the run's own reason (`BRAIN-M-6`), so a card drawn
             // from the Library after a reload says why it found nothing.
             stopped: item.stopped || existing.stopped || '',
+            stoppedWhy: item.stopped_why || existing.stoppedWhy || '',   // `B3080`
             _fromLibrary: true,
           };
           for (const [key, value] of Object.entries(updates)) {
@@ -157,6 +158,7 @@ async function _syncLibrary(options = {}) {
           thumbnail: item.thumbnail || '',
           category: item.category || '',
           stopped: item.stopped || '',   // `B1188`
+          stoppedWhy: item.stopped_why || '',   // `B3080`
           errorMsg: null, avgDuration: null, modelName: null,
           settings: { max_rounds: item.rounds || 8 },
           _es: null, _timerInterval: null, _fromLibrary: true,
@@ -355,11 +357,14 @@ export function formatPhase(progress, maxRounds) {
   switch (p.phase) {
     case 'probing': return 'Probing model...';
     case 'planning': return p.team > 1 ? `Planning research strategy (${p.team} researchers)...` : 'Planning research strategy...';
-    case 'searching': return withTeam(team ? `${rn}Searching` : `${rn}Searching (${p.queries || 0} queries)`);
+    // `B3080`: the first look, in the question's own words, before the plan.
+    case 'searching': if (p.round === 0 && p.query_preview) return `Looking up "${p.query_preview}"`;
+      return withTeam(team ? `${rn}Searching` : `${rn}Searching (${p.queries || 0} queries)`);
     case 'reading': return withTeam(`${rn}Reading ${p.total_sources || 0} sources`);
     case 'analyzing': return `${rn}Analyzing ${p.total_findings || 0} findings`;
     case 'writing': return `Writing report -- ${p.total_sources || 0} sources`;
     case 'warning': return p.message || 'Warning';
+    case 'error': return p.message || 'Stopped';   // `B3080`
     // `DR-7`.
     case 'plan_review': return 'Waiting for you to review the plan';
     case 'heavy': {   // `DR-8`
@@ -492,6 +497,7 @@ async function _fetchResult(job) {
     job.sources = d.sources;
     job.findings = d.raw_findings;
     job.stopped = d.stopped || '';   // `BRAIN-M-6` (P23-02, fx-brain merge point)
+    job.stoppedWhy = d.stopped_why || '';   // `B3080`
     if (d.category && !job.category) job.category = d.category;
     _notify();
   } catch {}

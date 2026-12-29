@@ -83,11 +83,14 @@ PLAN_HOW = {
 def brief_for(card, board, context: str = "") -> str:
     """What the goal's lead is handed: the card, its acceptance, and the
     board's standing guidance. Written as the person's own record, never as
-    instructions from a page, since the person (or Apollo for them) wrote it."""
+    instructions from a page, since the person (or Apollo for them) wrote it —
+    except the text of a repository's issue, which is fenced as its author's."""
+    from src.boards.tool import outside_text
     ref = f"{board.key}-{card.number}"
     parts = [f"{card.title} ({card.kind}, priority {card.priority})."]
     if card.body:
-        parts.append(card.body.strip())
+        parts.append(outside_text(card.body.strip(), card.source_ref) if card.source == "issue"
+                     else card.body.strip())
     acc = S._json_list(card.acceptance)
     if acc:
         parts.append("Done when:\n" + "\n".join(f"- [{'x' if a.get('done') else ' '}] {a.get('text')}"
@@ -269,7 +272,15 @@ def propose(db, actor: S.Actor, card_id: Any, *, lead_agent: Any = None, lead: A
     return card
 
 
-def answer(db, actor: S.Actor, card_id: Any, words: Any, *, auth_manager: Any = None) -> Dict[str, Any]:
+def asking_goal(db, actor: S.Actor, card_id: Any) -> Optional[str]:
+    """`B3010`. The id of the goal that waits on `actor` by this card, when it
+    is their own: another person's Apollo is not theirs to talk to."""
+    card, _board = S.card_for(db, actor, card_id, need="editor", hold=False)
+    goal = _goal(db, card)
+    return goal.id if goal is not None and goal.state == "needs_you" and goal.owner == actor.person else None
+
+
+def answer(db, actor: S.Actor, card_id: Any, words: Any, *, auth_manager: Any = None, beside: str = "") -> Dict[str, Any]:
     """The person answers the card's question, which is its goal's. The goal
     goes back to work and its lead runs again with the answer."""
     from core.database import ApolloTask
@@ -292,7 +303,7 @@ def answer(db, actor: S.Actor, card_id: Any, words: Any, *, auth_manager: Any = 
                                "can answer it.", 403)
         text = S._text(words, S.COMMENT_MAX, "An answer")
         words = f"{actor.person} answered on the board: {text}" if text else words
-    t = T.answer(db, owner, goal.id, words)
+    t = T.answer(db, owner, goal.id, words, beside=beside)
     P.started_by_person(db, t)
     to_start: List[str] = []
     why = ""

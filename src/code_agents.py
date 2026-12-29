@@ -349,12 +349,16 @@ def _summoned_class():
 
         def policy(self, base):
             from dataclasses import replace
+            from src.tool_policy import GENERIC_REFUSALS
             allowed = base.allowed_tools
             if self.only is not None:
                 allowed = self.only if allowed is None else (self.only & allowed)
             reasons = dict(getattr(base, "reasons", {}) or {})
             for t in self.denied:
-                reasons.setdefault(t, f"{self.name} (this project's agent) does not use {t}.")
+                # Its own list outlives a switch: a name with only a general reason would be
+                # one the person is asked to turn on (`B3044`).
+                if reasons.get(t) in GENERIC_REFUSALS or t not in reasons:
+                    reasons[t] = f"{self.name} (this project's agent) does not use {t}."
             return replace(base, allowed_tools=allowed,
                            allowed_owner="this agent's" if self.only is not None else base.allowed_owner,
                            disabled_tools=frozenset(base.disabled_tools) | self.denied,

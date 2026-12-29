@@ -142,4 +142,5 @@ def test_the_approval_replay_keeps_its_own_grant():
 def test_the_route_reports_the_refusal_it_enforces():
     source, _ = _chat_stream_node()
     assert "shell_granted=_escalation_shell_granted," in source
-    assert "_withholds.deny(_escalation_withheld, WITHHELD_BY_POLICY)" in source
+    # `B3044`: refused to the model all the same, and the person may give it.
+    assert "_withholds.deny([n for n in _escalation_withheld if n in SHELL_SWITCH], WITHHELD_BY_LEFT_OUT)" in source

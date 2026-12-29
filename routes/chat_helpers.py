@@ -14,6 +14,7 @@ from typing import Any, Optional
 from core.models import ChatMessage
 from core.database import SessionLocal
 from core.database import Session as DBSession, ModelEndpoint
+from src.access_asks import ANSWER_IT_THERE
 from src.llm_core import normalize_model_id
 from src.endpoint_resolver import normalize_base
 from src.context_compactor import maybe_compact, trim_for_context, trim_left_out
@@ -21,6 +22,7 @@ from src.model_context import estimate_tokens, get_context_length
 from src.auth_helpers import effective_user, request_is_a_person
 from src.prompt_security import untrusted_context_message
 from src.attachment_refs import attachment_ref
+from src.apollo import passback as _passback
 from src.tool_policy import tool_toggle_enabled
 from routes.prefs_routes import _load_for_user as load_prefs_for_user
 
@@ -1017,6 +1019,8 @@ _APPROVAL_CONSUME_MESSAGES = {
         "answered here."
     ),
     "bad_decision": "That is not a choice this approval offers.",
+    # `B3040`. The card stays: it is answered once the access on it is given.
+    "needs_access": ANSWER_IT_THERE,
     # `P12-10`. `deny` is a decision the card offers, and it used to report
     # itself as `bad_decision` because `scope_for_decision` answers `None` for
     # both. The route never shows this one — a denial returns its own stream —
@@ -1322,7 +1326,10 @@ async def build_chat_context(
         # waited — and a send is the write a person makes first.
         user_message = await asyncio.to_thread(
             add_user_message, sess, chat_handler, preprocessed, incognito=False,
-            from_person=request_is_a_person(request),
+            # `B3010`. Words said to an agent and passed on are the person's
+            # own, but they were not said here: nothing that waits in Apollo's
+            # chat for their yes takes them as one.
+            from_person=request_is_a_person(request) and _passback.arriving(request) is None,
             # Named only when there is one, so a stand-in for this call that
             # predates it is still called the way it was.
             **({"project": project} if project else {}),
@@ -2145,7 +2152,7 @@ async def run_post_response_tasks(
     # `B2412`: and not on a labeled chat, until the route guard holds the
     # pass to the chat's labels (`labels-2`).
     if (allow_background_extraction and _policy.keeps_history
-            and not _policy.seals_history and not compare_mode
+            and not _policy.seals_history and _policy.other_spaces and not compare_mode
             and uprefs.get("auto_tags", True) and tag_pass_due(_user_turns)):
         _extraction_jobs.append(("tags", auto_tag_session(
             sess, memory_manager, owner=owner, memory_vector=memory_vector,
@@ -2253,7 +2260,7 @@ async def run_post_response_tasks(
             _extraction_jobs.append(("skill", _skill_job()))
 
     if _extraction_jobs:
-        _spawn_bg(_run_extraction_jobs_sequentially(session_id, _extraction_jobs))
+        _spawn_bg(_run_extraction_jobs_sequentially(session_id, _extraction_jobs), owner=owner)
 
     # Token accumulation — off the loop, and finished before this returns (`B1618`).
     if last_metrics:
@@ -2277,4 +2284,4 @@ async def run_post_response_tasks(
 
     # Auto-name
     if needs_auto_name(sess.name):
-        _spawn_bg(auto_name_session(session_manager, sess))
+        _spawn_bg(auto_name_session(session_manager, sess), owner=getattr(sess, "owner", None))

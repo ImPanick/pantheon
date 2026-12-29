@@ -119,6 +119,7 @@ export function setup({ stt = {}, tts = {}, transcripts = [], chat = {}, sttStat
     if (url === '/api/stt/stats') return json(sttStats);
     // `B1728`: the call asks with `?warm=1`, which loads the voice.
     if (url.split('?')[0] === '/api/tts/stats') return json({ provider: 'piper', available: true, ...tts });
+    if (url.split('?')[0] === '/api/tts/policy') return json({ local_only: !!tts.local_only });
     if (url === '/api/stt/transcribe') {
       if (sttStatus !== 200) return json({ detail: { message: 'Whisper is not installed on this server.' } }, sttStatus);
       if (sttDelays) return new Promise((resolve) => pendingStt.push(resolve));

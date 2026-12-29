@@ -57,9 +57,9 @@ _lock = threading.Lock()
 def own_root(owner: Optional[str], data_dir: Optional[str] = None) -> str:
     """Where a person's own agents live."""
     from src.constants import DATA_DIR
-    from src.workstation_access import workstation_owner
+    from src.workstation_access import machine_owner
     from workstation.protocol import project_folder
-    return os.path.join(data_dir or DATA_DIR, "agents", project_folder(workstation_owner(owner)))
+    return os.path.join(data_dir or DATA_DIR, "agents", project_folder(machine_owner(owner)))
 
 
 def platform_root(data_dir: Optional[str] = None) -> str:

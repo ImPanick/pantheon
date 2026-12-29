@@ -222,8 +222,11 @@ def test_the_suppression_population_is_counted_not_quoted():
     # not run in one — see `test_the_sheet_needs_a_browser_that_rings_on_focus_visible`.
     # The eight left substitute a ring of their own on `:focus-visible`;
     # whether those stay as emphasis is `B662` (c), a judgement by eye.
-    assert (nones, zeros) == (8, 0), (
-        f"expected 8 `outline: none` and 0 `outline: 0`, found {nones} and {zeros}"
+    # 8 -> 9 on 2026-12-26 (`B3001`): the Network drawing. Chromium's own sheet
+    # for SVG still rings on `:focus`, so a press on a drawn thing put a black
+    # box round it. A key's ring there is the global one, as everywhere.
+    assert (nones, zeros) == (9, 0), (
+        f"expected 9 `outline: none` and 0 `outline: 0`, found {nones} and {zeros}"
     )
 
 
@@ -250,8 +253,9 @@ def test_the_suppressions_split_three_ways():
     # in its selector paints nothing in any state once the guard is in, so a
     # new one is drift — this keeps the population at nothing.
     # 0 / 45 / 8 -> 0 / 0 / 8: `B662` (b), above.
-    assert (bare, focus, focus_visible) == (0, 0, 8), (
-        f"expected 0 / 0 / 8, found {bare} / {focus} / {focus_visible}. "
+    # 0 / 0 / 8 -> 0 / 1 / 8: `B3001`, above.
+    assert (bare, focus, focus_visible) == (0, 1, 8), (
+        f"expected 0 / 1 / 8, found {bare} / {focus} / {focus_visible}. "
         "Counted by RULE, not by selector: 100 rules carry a suppression and "
         "118 selectors are listed across them, and those are answers to "
         "different questions (`Law 5`)."
@@ -283,8 +287,8 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
     """The row's other stale number, measured in both of its readings."""
     occurrences = len(re.findall(r":focus-visible", CSS))
     rules = sum(1 for sel, _b in _rules() if ":focus-visible" in sel)
-    assert (occurrences, rules) == (65, 62), (
-        f"expected 65 occurrences across 62 rules, found {occurrences} / {rules}. "
+    assert (occurrences, rules) == (69, 66), (
+        f"expected 67 occurrences across 64 rules, found {occurrences} / {rules}. "
         "The row says 35 rules; it said so on 2026-08-27, and it was 45 "
         "occurrences across 42 rules the morning this one landed — `P10-01` "
         "adds the armoured guard and `P10-03` adds `:focus-visible` to three "
@@ -330,6 +334,12 @@ def test_the_focus_visible_rules_are_forty_two_not_thirty_five():
         "drawn things and lines are focusable: what a hover shows (the border, "
         "the dot to connect from, the thicker line) shows on keyboard focus too, "
         "on top of the global ring."
+        " 65/62 → 67/64 on 2026-12-26: a zone and a line between two on the "
+        "Network drawing (`B3001`), whose edge and stroke thicken on keyboard "
+        "focus too, the same way."
+        " 67/64 → 69/66 on 2026-12-26: a way in *More ways* and an agent in the "
+        "Tasks form (`B3020`, `B3021`), new controls whose hover fill shows on "
+        "keyboard focus too, on top of the global ring."
     )
 
 

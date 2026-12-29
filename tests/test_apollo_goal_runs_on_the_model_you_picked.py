@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.helpers.apollo_world import APOLLO_MODEL, APOLLO_URL, fleet, goal_world, plan, report  # noqa: F401
+from tests.helpers.apollo_world import APOLLO_MODEL, APOLLO_URL, bash, fleet, goal_world, plan, report  # noqa: F401
 from tests.helpers.apollo_world import down
 
 
@@ -55,7 +55,7 @@ def _models_for(w, name):
 async def test_a_goal_started_with_a_model_runs_its_lead_on_it_alone(goal_world, monkeypatch):
     w = goal_world
     _spy(w, monkeypatch)
-    w.says("Ops lead", [plan("Check the VM"), plan("Check the VM", done=1), report("The VM is ready.")])
+    w.says("Ops lead", [plan("Check the VM"), bash("uname -a"), plan("Check the VM", done=1), report("The VM is ready.")])
     tid = await w.go(VM, model=PICKED, endpoint_url=APOLLO_URL)
 
     calls = _models_for(w, "Ops lead")

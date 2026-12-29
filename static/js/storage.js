@@ -27,6 +27,7 @@ export const KEYS = {
   DENSITY: 'pantheon-density',
   UI_SCALE: 'pantheon-ui-scale',
   WORKSPACE: 'pantheon-workspace',
+  SUMMONED_AWAY: 'pantheon-summoned-away',   // `B3012`: put away while Apollo's page is up
   SUMMONED_AGENT: 'pantheon-summoned-agent'
 };
 

@@ -78,6 +78,9 @@ _IMPORT_REWRITES = {
     "import backStack from './backStack.js';   // `P23-01`": (
         "import backStack from './backStack.mjs';   // `P23-01`"
     ),
+    "import { byHand } from './pages.js';   // `B3000`": (
+        "import { byHand } from './pages.mjs';   // `B3000`"
+    ),
     # `B1194`: the Chats section asks the one visibility table whether the
     # Library is switched off (its header and *manage* stay while it is).
     "import { onToolVisibilityApplied, toolShown } from './ui_visibility.js';   // `B1194`": (
@@ -131,6 +134,8 @@ _VERBATIM = {
     "agentStops.mjs": _REPO / "static" / "js" / "agentStops.js",
     # `P23-01`. No imports of its own either; the real one.
     "backStack.mjs": _REPO / "static" / "js" / "backStack.js",
+    # `B3000`. The full pages; it imports the back stack above.
+    "pages.mjs": _REPO / "static" / "js" / "pages.js",
     # `B1194`. No imports of its own; the real table.
     "ui_visibility.mjs": _REPO / "static" / "js" / "ui_visibility.js",
     # `D-2026-10-09-01` §2. Every top-level reference to `window` is guarded,

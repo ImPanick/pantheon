@@ -41,6 +41,7 @@ import re
 import threading
 import time
 import uuid
+from contextvars import ContextVar
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qsl, urlsplit
 from src.local_hosts import PLAIN_HTTP_SUFFIXES
@@ -364,11 +365,16 @@ def granted(row) -> List[str]:
     return [str(a) for a in got if isinstance(a, str)] if isinstance(got, list) else []
 
 
+#: `B3043`. The items a person let the plan that runs now sign in with, on its card
+#: (`src/access_asks.py`): set around that one run and gone with it.
+lent: ContextVar[frozenset] = ContextVar("vault_items_lent", default=frozenset())
+
+
 def may_use(row, agent: Optional[str]) -> bool:
     """Whether `agent` (a summoned or hired agent's id; None is the plain
     chat) may use this item. An item not granted is invisible to it."""
     allowed = granted(row)
-    return not allowed or (agent or CHAT_AGENT) in allowed
+    return not allowed or (agent or CHAT_AGENT) in allowed or row.id in lent.get()
 
 
 def _clean_agents(raw: Any) -> List[str]:

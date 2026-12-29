@@ -381,6 +381,12 @@ export async function submitSteer(text, { spoken = false, queued = false } = {})
       return fallBack(why);
     }
     _clearComposerAfterSteer(input);
+    if (data.handed) {
+      // `B3011`. The words were for Apollo, or may have been: chat.js draws it.
+      try { document.dispatchEvent(new CustomEvent('pantheon:handed', { detail: { words: body, handed: data.handed, session: sid } })); } catch (_) {}
+      // Passed on whole, no run is waiting to pick them up.
+      if (data.handed.gone) return (spoken || queued) ? 'handed' : true;
+    }
     _steerPending++;
     if (queued) _steerPendingQueued++;
     try {

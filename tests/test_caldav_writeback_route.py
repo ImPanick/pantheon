@@ -139,14 +139,27 @@ class _FakeClient:
 
 
 class _FakeRemoteEvent:
-    def __init__(self, url, on_save):
+    def __init__(self, url, pushed):
         self.url = url
         self.etag = '"v1"'
-        self.data = "OLD"
-        self._on_save = on_save
+        self.pushed = pushed
 
-    def save(self):
-        self._on_save(self.data)
+    def load(self):   # `B2953`: the server's own copy is what gets edited
+        self.data = self.pushed.stored
+        self.raw_data = self.data.encode()
+
+    def save(self, raw_data, precondition="auto"):
+        self.pushed.append(raw_data.decode())
+
+
+class _Pushed(list):
+    """Every body the server was asked to store, and the last of them."""
+
+    stored = None
+
+    def append(self, body):
+        self.stored = body
+        super().append(body)
 
 
 class _FakeRemoteCalendar:
@@ -155,6 +168,13 @@ class _FakeRemoteCalendar:
         self.event = event
 
     def event_by_uid(self, uid):
+        from caldav.lib.error import NotFoundError
+        if self.event.pushed.stored is None:
+            raise NotFoundError(uid)
+        return self.event
+
+    def save_event(self, ical):
+        self.event.pushed.append(ical)
         return self.event
 
 
@@ -165,10 +185,10 @@ def remote(monkeypatch):
 
     acc_id = "acc-1"
     url = "https://caldav.example.com/principals/u/calendars/home/"
-    pushed = []
+    pushed = _Pushed()
 
     def _client(u, username, password):
-        event = _FakeRemoteEvent(url + "evt.ics", pushed.append)
+        event = _FakeRemoteEvent(url + "evt.ics", pushed)
         return _FakeClient([_FakeRemoteCalendar(url, event)])
 
     monkeypatch.setattr(csync, "_load_caldav_accounts",

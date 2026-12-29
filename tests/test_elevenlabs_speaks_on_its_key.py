@@ -122,9 +122,17 @@ def _service(world, kokoro=True):
 
 def _client(service):
     from routes.tts_routes import setup_tts_routes
-    app = FastAPI()
+    from tests.helpers.signed_in import as_person
+    app = as_person(FastAPI(), "alice")
     app.include_router(setup_tts_routes(service))
-    return TestClient(app)
+    class PreviewClient(TestClient):
+        # These provider-contract tests exercise the Settings voice preview.
+        # Chat provenance and label policy are exercised by the speech-policy suite.
+        def post(self, url, **kwargs):
+            if url in ("/api/tts/synthesize", "/api/tts/stream"):
+                kwargs["json"] = {**kwargs.get("json", {}), "preview": True}
+            return super().post(url, **kwargs)
+    return PreviewClient(app)
 
 
 def _save_key(world):

@@ -47,7 +47,7 @@ ddgs==9.16.1
 # CREDITS.md. PDF *text* extraction goes through pypdf (BSD-3-Clause) and works
 # without PyMuPDF; installing it unlocks form-filling, the PDF viewer's page
 # render, annotation fill, and fillable-PDF detection on chat attachments.
-PyMuPDF==2.2
+PyMuPDF==2.3
 
 # Office / EPUB document text extraction (chat attachments + the personal-docs
 # RAG index). markitdown (MIT, Microsoft) converts .docx/.xlsx/.pptx/.xls/.epub

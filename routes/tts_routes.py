@@ -9,7 +9,7 @@ themselves.
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 import asyncio
 import logging
@@ -17,6 +17,7 @@ import logging
 from core.middleware import require_admin, require_operator
 from src.auth_helpers import get_current_user
 from src.env_flags import request_flag
+from src.route_locality import RouteRefused
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,42 @@ class TTSRequest(BaseModel):
     # `B2097`. Spoken for a Nobody chat: said, and not kept in the speech
     # cache (`TTSService._put_cache` asks `src/nobody_mode.keeps_nothing`).
     incognito: bool = False
+    session_id: Optional[str] = None
+    # Settings previews contain the person's deliberately chosen sample, not
+    # an agent's reply. Only a browser session may request that exception.
+    preview: bool = False
+
+
+def _speech_guard(asked: TTSRequest, http: Request):
+    """B3301: resolve speech provenance and policy on the server, before work."""
+    from src.auth_helpers import request_is_a_person
+    from src.route_locality import RouteGuard
+    user = get_current_user(http)
+    if asked.session_id:
+        from core.database import SessionLocal
+        from src.chat_participants import chat_access
+        from src.chat_labels import guard_for_set
+        from src.design_access import AccessRefused
+        db = SessionLocal()
+        try:
+            chat, _role = chat_access(db, user, asked.session_id)
+            guard = guard_for_set(db, chat.label_set, session_id=chat.id, owner=user)
+            from src.apollo import spaces
+            pin = spaces.route_guard_for(spaces.local_only_for_session(db, chat.owner, chat.id))
+            if pin is not None:
+                guard = pin.stricter(guard)
+            if guard and guard.locked:
+                raise HTTPException(423, detail={"message": guard.locked})
+            return guard
+        except AccessRefused as e:
+            raise HTTPException(e.status, detail={"message": e.sentence}) from None
+        finally:
+            db.close()
+    if asked.preview:
+        if not user or not request_is_a_person(http):
+            raise HTTPException(403, detail={"message": "Only a person can preview a voice."})
+        return None
+    return RouteGuard(sentence="Speech without an originating chat stays on this server. Choose a local voice.")
 
 def setup_tts_routes(tts_service):
     """Setup TTS routes with the provided TTS service"""
@@ -50,6 +87,14 @@ def setup_tts_routes(tts_service):
             return personal_voice.checked_voice(
                 {"engine": asked.engine or "", "voice": asked.voice or "", "speed": asked.speed})
         return personal_voice.choice_for(get_current_user(request))
+
+    @router.get("/policy")
+    async def speech_policy(http: Request, session_id: Optional[str] = None):
+        # A browser voice has no server-verified provider/BAA identity. For a
+        # restricted chat it must therefore be a device-local voice.
+        guard = await asyncio.to_thread(_speech_guard, TTSRequest(text="", session_id=session_id), http)
+        return JSONResponse({"local_only": bool(guard and guard.reach != "allow")},
+                            headers={"Cache-Control": "no-store"})
 
     @router.get("/stats")
     async def get_tts_stats(request: Request):
@@ -94,8 +139,10 @@ def setup_tts_routes(tts_service):
     async def synthesize_speech(request: TTSRequest, http: Request):
         """Synthesize speech from text"""
         from src import nobody_mode
+        from src.route_locality import guard_scope
+        guard = await asyncio.to_thread(_speech_guard, request, http)
         # `B2097`: the worker threads below inherit the mark.
-        with nobody_mode.turn_scope(request.incognito):
+        with guard_scope(guard), nobody_mode.turn_scope(request.incognito or bool(guard)):
             return await _synthesize_speech(request, http)
 
     async def _synthesize_speech(request: TTSRequest, http: Request):
@@ -137,7 +184,7 @@ def setup_tts_routes(tts_service):
                         status_code=500,
                         detail={"message": _said("Synthesis failed")}
                     )
-                return {"audio": audio_b64}
+                return JSONResponse({"audio": audio_b64}, headers={"Cache-Control": "no-store"})
             
             else:  # audio format
                 audio_data = await asyncio.to_thread(
@@ -153,6 +200,7 @@ def setup_tts_routes(tts_service):
                 is_mp3 = audio_data[:3] == b'ID3' or (len(audio_data) >= 2 and audio_data[0] == 0xff and (audio_data[1] & 0xe0) == 0xe0)
                 mime = "audio/mpeg" if is_mp3 else "audio/wav"
                 headers = {
+                    "Cache-Control": "no-store",
                     "Content-Disposition": "inline; filename=speech.mp3" if "mpeg" in mime else "inline; filename=speech.wav"
                 }
                 spoke = getattr(tts_service, "voice_for", None)
@@ -172,6 +220,8 @@ def setup_tts_routes(tts_service):
         
         except HTTPException:
             raise
+        except RouteRefused as e:
+            raise HTTPException(403, detail={"message": f"{e} Choose a local voice in Settings → Conversation."}) from None
         except Exception as e:
             logger.error(f"Synthesis error: {e}", exc_info=True)
             raise HTTPException(
@@ -186,10 +236,12 @@ def setup_tts_routes(tts_service):
         ElevenLabs a piece at a time, any other voice whole
         (`services/tts/speech_stream.py`)."""
         from src import nobody_mode
+        from src.route_locality import guard_scope, RouteRefused
         from services.tts import speech_stream
         if not callable(getattr(tts_service, "stream", None)):
             raise HTTPException(status_code=404, detail={"message": "This server does not stream speech."})
-        with nobody_mode.turn_scope(request.incognito):
+        guard = await asyncio.to_thread(_speech_guard, request, http)
+        with guard_scope(guard), nobody_mode.turn_scope(request.incognito or bool(guard)):
             choice = await asyncio.to_thread(_choice_of, http, request) if personal else None
             if choice and choice.get("engine") == "browser":
                 raise HTTPException(status_code=400, detail={
@@ -199,15 +251,20 @@ def setup_tts_routes(tts_service):
                 raise HTTPException(status_code=503, detail={"message": reason or "TTS service not available"})
             owner = get_current_user(http)
             try:
+                check = getattr(tts_service, "check_speech_route", None)
+                if callable(check):
+                    await asyncio.to_thread(check, choice)
                 opened = await asyncio.to_thread(
                     speech_stream.open_stream, tts_service, request.text, choice, owner)
+            except RouteRefused as e:
+                raise HTTPException(403, detail={"message": f"{e} Choose a local voice in Settings → Conversation."}) from None
             except RuntimeError as e:
                 raise HTTPException(status_code=500, detail={"message": str(e) or "Synthesis failed"})
         body = {"url": f"/api/tts/stream/{opened['ticket']}", "media_type": opened["media_type"]}
         fell_back = getattr(tts_service, "fallback_reason", None)
         if callable(fell_back) and fell_back():
             body["fallback_reason"] = fell_back()
-        return body
+        return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
     @router.get("/stream/{ticket}")
     async def read_speech_stream(ticket: str, http: Request):

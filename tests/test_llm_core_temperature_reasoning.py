@@ -67,7 +67,8 @@ def test_reasoning_model_payload_omits_temperature(monkeypatch):
     payload = _capture_openai_payload(monkeypatch, "o3-mini", 0.0)
     assert "temperature" not in payload
     # Reasoning models also use max_completion_tokens, which must survive.
-    assert payload["max_completion_tokens"] == 5
+    # `B2941`: and room for the reasoning counted against it, on a length no person set.
+    assert payload["max_completion_tokens"] == 16_000
 
 
 def test_kimi_for_coding_payload_omits_temperature(monkeypatch):

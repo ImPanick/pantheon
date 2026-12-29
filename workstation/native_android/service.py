@@ -192,7 +192,7 @@ class WaitingStation:
     def _refuse(self, *_args, **_kwargs):
         raise agentd.WorkstationError('unavailable', self.system.why)
 
-    phone = control = choice = phone_screen = _refuse
+    phone = control = choice = phone_screen = reset = _refuse
 
 
 def waiting_server(station, bind, port):

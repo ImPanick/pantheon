@@ -86,6 +86,8 @@ class TurnPolicy:
                              (writes, code, MCP servers that are not read-only)
       log_user_text          the person's words and a tool's arguments may be
                              written to the server log
+      other_spaces           the turn may reach what is outside its own Apollo
+                             space (`B2954`; off inside an airgap)
     """
 
     keeps_history: bool = True
@@ -103,6 +105,7 @@ class TurnPolicy:
     cross_chat_tools: bool = True
     external_side_effects: bool = True
     log_user_text: bool = True
+    other_spaces: bool = True
 
     def stricter(self, other: "TurnPolicy") -> "TurnPolicy":
         """Both policies at once: a thing is allowed only if both allow it, and
@@ -124,6 +127,22 @@ KEPT_APART = TurnPolicy(
     tts_cache=False, vision_cache=False, cross_chat_tools=False,
     external_side_effects=True, log_user_text=False,
 )
+#: `B2954`. A chat inside an airgapped Apollo space: "shares nothing in or
+#: out". It is kept like any chat and keeps Apollo's own tool, whose lines
+#: have a store of their own there (`src/apollo/knows.py`); what the person's
+#: other chats teach and learn does not cross its edge.
+INSIDE_AN_AIRGAP = TurnPolicy(
+    shared_memory_read=False, shared_memory_write=False, skill_learning=False,
+    rag=False, style_profile=False, webhooks=False, gallery=False, library=False,
+    tts_cache=False, vision_cache=False, log_user_text=False, other_spaces=False,
+)
+#: The tools that read or write the person's shared memory, their skills or
+#: another chat: withheld from work inside an airgap.
+REACHES_OTHER_SPACES = frozenset({
+    "manage_memory", "manage_skills", "use_skill",
+    "search_chats", "read_chat", "list_sessions", "create_session", "manage_session",
+    "send_to_session", "chat_with_model", "manage_rag", "app_api",
+})
 #: Nobody: every flag off. History is held only in the request-local
 #: transcript, which ends with the chat.
 KEEPS_NOTHING = TurnPolicy(**{f.name: False for f in fields(TurnPolicy)})
@@ -173,7 +192,27 @@ def session_policy(sess) -> TurnPolicy:
     label_set = _get("label_set")
     if label_set is None and _get("id"):
         label_set = _stored_label_set(_get("id"))
-    return KEPT_APART if label_set else OPEN
+    policy = KEPT_APART if label_set else OPEN
+    return policy.stricter(INSIDE_AN_AIRGAP) if inside_an_airgap(_get("id"), _get("owner")) else policy
+
+
+def inside_an_airgap(session_id, owner) -> bool:
+    """`B2954`. Whether a chat is inside an airgapped Apollo space. A read that
+    fails is answered yes, which only ever withholds."""
+    if not session_id or not owner:
+        return False
+    try:
+        from core.database import SessionLocal
+        from src.apollo.spaces import edge_of_chat
+        db = SessionLocal()
+        try:
+            return edge_of_chat(db, owner, session_id) is not None
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning("Apollo space read failed for a chat, treating it as airgapped: %s",
+                       e.__class__.__name__)
+        return True
 
 
 def _stored_label_set(session_id: str):

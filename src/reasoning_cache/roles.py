@@ -14,9 +14,10 @@ choices were Opus and Haiku; nothing here assumes either):
 A role left empty falls back to the Utility model, then the default chat model
 (`endpoint_resolver._configured_entry`), as every other side model does.
 
-The mode is each person's own (`PUT /api/prefs/reasoning_cache`): `off` (the
-default), `shadow` (entries are built and checked, the model always answers)
-or `live` (an entry that has earned it answers in the model's place).
+The mode is each person's own (`PUT /api/prefs/reasoning_cache`): `auto` (the
+default: shadow while the cache's models are all unbilled, else off), `off`,
+`shadow` (entries are built and checked, the model always answers) or `live`
+(an entry that has earned it answers in the model's place).
 """
 from __future__ import annotations
 
@@ -28,9 +29,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 logger = logging.getLogger(__name__)
 
 ROLES = ("builder", "target", "judge")
-#: `B2242`. "auto" is the default: the cache learns and answers on its own
-#: whenever every model it uses is one nobody bills for, and sits out
-#: otherwise, so it never spends money unasked (`effective_mode`).
+#: `B2242`. "auto" is the default: the cache learns on its own whenever every
+#: model it uses is one nobody bills for, and sits out otherwise, so it never
+#: spends money unasked (`effective_mode`). It answers only when a person chose
+#: Live (`B2942`).
 MODES = ("auto", "off", "shadow", "live")
 DEFAULT_MODE = "auto"
 MODE_PREF = "reasoning_cache"
@@ -63,15 +65,16 @@ def mode_for(owner: Optional[str]) -> str:
 
 def effective_mode(owner: Optional[str]) -> str:
     """`B2242`. The mode the gate acts on: a chosen off, shadow or live as
-    chosen, and `auto` as live when every model the cache uses is one nobody
-    bills for (`all_local`), off when one is billed. Live still answers only
-    from an entry that agreed with the model `agreements_needed()` times in a
-    row, so auto learns everything in Shadow first."""
+    chosen, and `auto` as shadow when every model the cache uses is one nobody
+    bills for (`all_local`), off when one is billed.
+
+    `B2942`: auto was live. A reply in the model's place, from a match nobody
+    asked for, is a choice the person makes; learning and checking need none."""
     mode = mode_for(owner)
     if mode != "auto":
         return mode
     try:
-        return "live" if all_local(owner) else "off"
+        return "shadow" if all_local(owner) else "off"
     except Exception:
         return "off"
 

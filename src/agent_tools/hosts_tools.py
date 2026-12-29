@@ -45,7 +45,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any, Dict, Optional, Tuple
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from src.background_tasks import spawn_tracked
 
 TOOL_NAME = "host"
 logger = logging.getLogger(__name__)
@@ -201,19 +204,40 @@ def rendered(args: Dict[str, Any], host: Optional[Dict[str, Any]] = None) -> Tup
                 playbook_id=book.get("id") or book.get("name"), destructive=bool(book["destructive"])), None
 
 
-def step_tag(command: str) -> str:
-    """`destructive` when the command deletes or overwrites, or cannot be
-    read; `reversible` otherwise. The same reading the approval gate uses."""
+def destroys(command: str) -> bool:
+    """Whether it is known to delete or end something, or can't be read. The
+    same reading the approval gate uses."""
     from src.tool_capabilities import _command_reading
-    return "destructive" if _command_reading("bash", command)[0] is not None else "reversible"
+    return _command_reading("bash", command)[0] is not None
+
+
+def step_tag(command: str, way_back: bool = False) -> str:
+    """`reversible` only for a command known to be (`src/step_undo.py`), or a
+    known program's with a way back beside it on the card (`way_back`);
+    `destructive` for every other, one nobody has listed included."""
+    from src.step_undo import can_be_undone, is_known
+    if destroys(command):
+        return "destructive"
+    return "reversible" if can_be_undone(command) or (way_back and is_known(command)) else "destructive"
 
 
 NOT_THEIRS = "This account may not change “{name}”. Its owner, holding “Fix hosts”, or an admin approves fixes."
 
 
-def card_summary(content: Any) -> Optional[Dict[str, Any]]:
+def _with_sudo(args: Dict[str, Any], host: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """A fix with `sudo -n` where only root can do a step and it left the word out (`B2917`):
+    written by Pantheon before the card is drawn, so the yes is for it, and not sent back to
+    a model that then asks the person in words instead (`B3040`)."""
+    from src import hosts as H
+    if args["action"] != "fix" or (host or {}).get("backend") not in ("ssh", "tailscale"):
+        return args
+    return {**args, "steps": [H.as_root(s) for s in args["steps"]]}
+
+
+def card_summary(content: Any, owner: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """What the approval card shows for a fix (`B2672`): the header, the
-    finding, each step with its tag, and the check. None for anything else."""
+    finding, each step with its tag, and the check. None for anything else. With the
+    `owner` it is for, also what it lacks and they may give (`B3040`)."""
     args, problem = parse_args(content)
     if problem or args.get("action") not in CHANGES:
         return None
@@ -223,13 +247,27 @@ def card_summary(content: Any) -> Optional[Dict[str, Any]]:
         if problem:
             return None
         playbook = {"name": args["playbook"], "title": args["title"], "params": args.get("params") or {}}
+    else:
+        from src import hosts as H
+        args = _with_sudo(args, H.load_by_name(args.get("host")))
     check = args.get("check")
     tags = ["destructive" if (playbook and args.get("destructive")) else step_tag(c) for c in args["steps"]]
-    return {"kind": "host_fix", "title": f"Error detected on {args['host']}: {args['found']}",
+    asks = _asks(args, owner) if owner and args["action"] == "fix" else []
+    return {**({"asks": asks} if asks else {}), "kind": "host_fix", "title": f"Error detected on {args['host']}: {args['found']}",
             "host": args["host"], "found": args["found"], "playbook": playbook,
             "steps": [{"command": c, "tag": t} for c, t in zip(args["steps"], tags)],
             "check": f"{check['verb']} {check['arg']}".strip() if check else "",
-            "approve_label": "Resolve all" if len(args["steps"]) > 1 else "Approve"}
+            "approve_label": "Allow and go" if asks else "Resolve all" if len(args["steps"]) > 1 else "Approve"}
+
+
+def _asks(args: Dict[str, Any], owner: str) -> List[Dict[str, Any]]:
+    from src import access_asks as Q
+    from src import hosts as H
+    admin = _admin(owner)
+    try:
+        return Q.for_fix(H.pick(args.get("host"), owner, admin=admin), args["steps"], owner, admin=admin)
+    except (H.HostError, Q.NotTheirs):
+        return []       # `early` says why, before any card
 
 
 def early(content: Any, owner: Optional[str]) -> Optional[str]:
@@ -254,11 +292,12 @@ def early(content: Any, owner: Optional[str]) -> Optional[str]:
             return problem
     if not H.may_change(host, owner, admin=admin):
         return NOT_THEIRS.format(name=host["name"])
-    if host.get("backend") in ("ssh", "tailscale"):         # `B2917`
-        better = [H.as_root(s) for s in args.get("steps") or []]
-        if better != (args.get("steps") or []):
-            return (f"The account Pantheon signs in to “{host['name']}” with is not root, and that needs root. Write “steps” as: "
-                    + json.dumps(better, ensure_ascii=False))
+    if args["action"] == "fix":
+        from src import access_asks as Q
+        try:
+            Q.for_fix(host, _with_sudo(args, host)["steps"], owner, admin=admin)
+        except Q.NotTheirs as no:
+            return Q.WhoCan(no)
     return None
 
 
@@ -444,7 +483,8 @@ def _what_it_runs_in(host: str, owner: Optional[str], admin: bool) -> str:
 
 
 async def run_host(content: Any, *, owner: Optional[str],
-                   agent_id: Optional[str] = None) -> Dict[str, Any]:
+                   agent_id: Optional[str] = None, shown: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """`shown` is the card a person said yes to, for the access they gave with it (`B3040`)."""
     from src import hosts as H
 
     args, problem = parse_args(content)
@@ -485,7 +525,14 @@ async def run_host(content: Any, *, owner: Optional[str],
         if problem:
             return {"error": problem, "exit_code": 1}
     if action in CHANGES:
-        return await _run_fix(host, args, owner=owner, admin=admin, agent_id=agent_id)
+        from src import access_asks as Q
+        if action == "fix" and (shown or {}).get("steps"):
+            args = {**args, "steps": [s["command"] for s in shown["steps"]]}        # what the yes was for, as the card had it
+        access = Q.take((shown or {}).get("access_key"), owner)
+        try:
+            return await _run_fix(host, args, owner=owner, admin=admin, agent_id=agent_id, access=access)
+        finally:
+            await asyncio.shield(spawn_tracked(Q.over(access)))
     if action == "verbs":
         result = await H.verbs(host)
         if result.get("error"):
@@ -521,9 +568,10 @@ def _audit(host: Dict[str, Any], owner: Optional[str], agent_id: Optional[str], 
 
 
 async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optional[str], admin: bool,
-                   agent_id: Optional[str]) -> Dict[str, Any]:
+                   agent_id: Optional[str], access: Any = None) -> Dict[str, Any]:
     """The approved fix: each step through the host's change gate, in order,
-    stopping at the first that fails; then the check."""
+    stopping at the first that fails; then the check. `access` (`B3040`): what the person
+    let it run as root with their yes, and nothing but that."""
     from src import hosts as H
     if not await asyncio.to_thread(H.may_change, host, owner, admin=admin):
         return {"error": NOT_THEIRS.format(name=host["name"]), "exit_code": 1}
@@ -540,9 +588,11 @@ async def _run_fix(host: Dict[str, Any], args: Dict[str, Any], *, owner: Optiona
     failed = False
     refused = False
     for n, command in enumerate(args["steps"], 1):
-        result = await H.change(host, command)
+        root = bool(access and access.root(host["name"]) and re.search(r"\bsudo\b", command))
+        job = {"owner": owner, "agent": agent_id, "step": n}
+        result = await (H.change(access.on(host), command, root=True, job=job) if root else H.change(host, command, job=job))
         await asyncio.to_thread(_audit, host, owner, agent_id, n, command, result,
-                                args.get("playbook_id"), held)
+                                args.get("playbook_id"), held, **({"tier": "once"} if root else {}))
         # What a command prints may hold a password, as a log may (`hosts._shaped`).
         result = {**result, **{k: said(result[k]) for k in ("output", "stderr", "error") if isinstance(result.get(k), str)}}
         code = result.get("exit_code")

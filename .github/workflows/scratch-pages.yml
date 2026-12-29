@@ -1,0 +1,62 @@
+name: Page-close repeated browser checks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages-close-scratch-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {tree: fix, k: "new", files: "tests/test_the_drawing_is_taken_apart_and_put_back_in_a_browser.py"}
+          - {tree: fix, k: "new2", files: "tests/test_the_drawing_is_taken_apart_and_put_back_in_a_browser.py"}
+          - {tree: fix, k: "new3", files: "tests/test_the_drawing_is_taken_apart_and_put_back_in_a_browser.py"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "20"
+      - run: pip install -q -r requirements.txt -r requirements-dev.txt
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx --no-install playwright install --with-deps chromium
+      - if: matrix.tree == 'dev'
+        run: git checkout 78fc8c87b -- static src && git status --short | wc -l
+      - run: mkdir -p data
+      - if: matrix.files == ''
+        run: python -m pytest -q -rs -s tests/test_a_page_is_left_when_you_go_somewhere_else_in_a_browser.py -k "$SWEEP"
+        env:
+          PANTHEON_REQUIRE_BROWSER: "1"
+          NODE_PATH: ${{ github.workspace }}/node_modules
+          PANTHEON_SHOTS: ${{ runner.temp }}/shots
+          SWEEP: ${{ matrix.k }}
+      - if: matrix.files != ''
+        run: python -m pytest -q -rs -s ${{ matrix.files }}
+        env:
+          PANTHEON_REQUIRE_BROWSER: "1"
+          NODE_PATH: ${{ github.workspace }}/node_modules
+          PANTHEON_SHOTS: ${{ runner.temp }}/shots
+      - if: always()
+        run: |
+          pip install -q pillow
+          python - <<'P'
+          import base64, glob, io, os
+          from PIL import Image
+          for f in sorted(glob.glob(os.environ["RUNNER_TEMP"] + "/shots/*.png")):
+              im = Image.open(f).convert("RGB")
+              b = io.BytesIO(); im.save(b, "WEBP", quality=80)
+              s = base64.b64encode(b.getvalue()).decode()
+              print("@@SHOT", os.path.basename(f), len(s))
+              for i in range(0, len(s), 4000): print("@@", s[i:i+4000])
+          P

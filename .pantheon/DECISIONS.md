@@ -3898,6 +3898,8 @@ branch and is not intended for production. Direct delivery to `dev` is authorize
 so the owner can pull it and create a local Docker instance for acceptance testing.
 This authorizes no update to `main` or deployment to the live Arcane instance.
 
+*Superseded 2026-12-27 by `D-2026-12-27-30`: a change reaches `dev` by pull request only.*
+
 ## D-2026-11-08-02 - Android isolation, explicit preview and selected file transfer
 
 The owner rejected the browser-with-a-device-overlay experience and required
@@ -5099,3 +5101,154 @@ The lines that cut a person off from a switch are ordinary ones, and the order o
 NX-OS and anything that only talks like a Cisco have no timer. The card says so, and the change is typed back if a check fails. None of it has met a real switch.
 
 **Changed the same day (`B2923`):** the change was kept as soon as Pantheon could sign in again, before the plan's checks, so one that let it in and broke what it was for stayed if Pantheon then stopped. The timer now runs five minutes instead of three and is ended last, once every check has passed. That holds for a plan's last steps, on three devices at most: a device has one timer, and what other kinds of step take can't be told.
+
+---
+
+## D-2026-12-26-08 — What deletes or overwrites asks, whatever the chat has read
+
+*Rows `B2950` to `B2955`. The owner, 2026-12-26: "What this list ultimately gives up front is refinement."*
+
+**Decided:**
+
+1. `StopCondition.BEFORE_DELETING` is in the floor of every rung. The sentence beside the mode switch, *"a step that deletes or overwrites something still asks"*, is true of a chat that has read nothing from outside. Only what is known to delete is asked about: a command that can't be read asks for the reasons it did before.
+2. A card says "reversible" only of a command known to look or to have a plain opposite, or of a known program with its way back in the plan. Everything else is destructive.
+3. An edit to a synced event is made in the server's copy of it, and one the server's copy can't take is refused and tried again, never written over.
+4. An airgapped space's edge is asked for outside Apollo as well. A read that fails is answered "inside", which only withholds.
+5. A chat's copy of its provider key is sealed as every other secret is, by the post-quantum-safe AES-256-GCM of `src/secret_storage.py`.
+
+### What was weighed
+
+- **Asking only in Manual.** Auto's own warning says a deletion still asks, and it is the mode where nobody is looking.
+- **Letting a scheduled prompt delete as it did.** A model writes a schedule as easily as a person, so it would have been the way around the question. A workflow step and a hire allowed to delete are the two answers a person gives ahead of time.
+- **Asking again after *Allow for this chat*.** The person has answered for that chat. It would be a second question about the same thing.
+- **Dropping the chat's copy of the key and reading the endpoint's each time.** Smaller, but a chat can hold headers no endpoint has, and those would be lost.
+- **Keeping the notes, events and documents made from an airgapped chat inside the space.** A person who asks for a note is told where it goes. It is theirs to put there, and spaces have no files of their own yet.
+
+### What stays
+
+Clearing scratch files asks in Manual too, unless the chat is told to allow it. A backup made before `B2955` holds the chats' rows as they were then. A package upgrade and a disk that grows are not called destructive, as `B2924` has it: they remove nothing, though neither has an opposite.
+
+---
+
+## D-2026-12-27-01 — A command a person approved belongs to its machine, whatever it is and however long it takes
+
+*Rows `B3060`–`B3066`. The owner, 2026-12-26, asked whether long jobs should run to the end, with live progress: "Yes, fix the cut-off".*
+
+**Decided:** the change gate starts every approved command as a process of its own (`netagent/change.py`, `@long`) and Pantheon asks how it stands (`src/host_jobs.py`). There is no time limit on the job and no list of commands that take long. A connection, a chat and a Pantheon can all end without ending it. Its end is what the machine says it is; where the machine can't know, that is what is said. A plan cut off by a restart goes on by itself, from the end of the step it was on (`src/infra_resume.py`).
+
+### Why
+
+A command was ended after five minutes on the machine and half a minute later here. An upgrade cut off there leaves packages unpacked and not configured, and the plan called that a failure and began to undo it. `B2920` let jobs with a known name go on for two hours. Anything else, a backup script or an image pulled by another tool, was still cut off, and after a restart nobody read how it had ended.
+
+### What was weighed
+
+- **A longer limit.** Any number is too short for some disk and too long for a command that hangs.
+- **`systemd-run`, `tmux` or `at`.** Not on every machine, and each needs a right of its own. The gate is there already, and needs only what it had.
+- **Only for commands known to take long.** The list was wrong the first time somebody wrapped one in a script.
+- **Leaving the rest of the plan to the person after every restart.** Then an update of Pantheon at night leaves work half done that a person had said yes to. After more than an hour away it is left to them, since a yes is for now.
+- **Answering a question it stands at.** What answers is a guess with root's rights. It is named, and the person decides.
+
+### What stays
+
+A machine set up earlier has the old gate until its setup script is run again, and is told apart by what it answers. A job whose watching process was killed on the machine is followed to its end, but how it ended is not known. On Windows a stop ends the job at once, without the half minute.
+
+---
+
+## D-2026-12-27-10 — Access a person can give is asked for on the card of the thing it is for
+
+*Rows `B3040`–`B3046`. The owner, 2026-12-26: "When Apollo needs elevated permissions or privilege.. It should ask for it. Not be outright denied."; 2026-12-25, on zones and out-of-band: "these are protected and rule based boundaries. They shouldnt be auto-piloted."*
+
+**Decided:** where the person in front of Apollo could lift what stops it, it asks there and then, once, on the card that also holds the plan. Pantheon words the ask from the sealed call. A yes covers that plan and ends with it; *from now on* is a box of its own, off. Someone who can't lift it is told who can, by Pantheon and not by the model. What protects other people, or a boundary somebody drew, stays a refusal and never becomes a button.
+
+### Why
+
+The plan was approved first and refused afterwards, and a model then described the way out in words of its own, two steps of six wrong. A right is best judged beside the exact thing it is for: a settings page asks for all of root to run two commands.
+
+### What was weighed
+
+- **A second card for the access.** Two questions for one job teach a person to press yes twice.
+- **Tick *any command as root* and carry on.** One press for good, asked at the moment a person least wants to read. It is there, as a separate box.
+- **A list of extra sudo lines for the change account.** Every later fix, playbook and Autopilot run would inherit them.
+- **Ask for everything that refuses.** An admin's setting, an account's rights, an airgap and a hold file are there against exactly this moment.
+
+### What stays
+
+About twenty more refusals could be asked on the spot and still only say who can and where: a login linked to nothing, a certificate seen for the first time, a folder outside the project, a tool an admin switched off for everybody among them. `pantheon-once` stays on a machine as an empty account.
+
+---
+
+## D-2026-12-27-20 — A goal is Done when its run bears it out, and Pantheon says no more than that
+
+*Row `B3103`. The gap analysis said an Apollo goal's result is checked. It was checked for two things: open plan
+steps, and a lead that used nothing at all. A weak model gets past both by ticking its whole plan.*
+
+**Decided:** what can be read in a run's own record is read, by code and never by a second model: whether anything
+ran, whether the last thing it tried failed, whether it only looked and said it made a change, and whether its last
+words are a question, nothing, or that it isn't done. A lead that fails one of these goes back to the goal once, and then
+the person is asked in words that say what the run shows.
+
+### What it costs
+
+A goal whose whole product is words ("draft an intro") has no run to show, so its lead goes round once more and the person
+presses Done. That is how a plain question put to Apollo as a goal already ended.
+
+### What it does not show
+
+That the work was the right work. One call that has nothing to do with the goal, followed by "done", still reads
+Done; so do open steps reworded into ticked ones. An admin's judge model (`agents_judge`) reads further, and is off as
+shipped. A refusal and a claimed change are recognized in English only.
+
+---
+
+## D-2026-12-26-04 — A search is held to its subject on this machine, and the conversation is not sent
+
+*Rows `B3080`, `B3081`. The owner, 2026-12-26: "a lot of the time i tell it to look up "server" stuff - I can see it sifting through fucking restaurant shit".*
+
+**Decided:** which meaning of a word was meant is decided after the engines answer, here, by comparing their results with the conversation. The conversation is never part of a request. The one thing that can be taken from it is a word standing next to the query's own ("rack server"), and only for a query of a word or two whose results were about something else. A private address, key or machine name does not leave in a query unless the person typed it in that message.
+
+### Why
+
+Sending the context would find better pages and would hand a conversation to whichever engine answers (`P16-10`). Adding OR terms was tried and made results worse (`query.enhance_query`).
+
+### What was weighed
+
+- **A list of meanings, or of blocked sites.** It fixes the word somebody complained about and no other.
+- **Asking the model to judge each result.** A call for every search on a local model, and a small one keeps the restaurant.
+- **Dropping harder.** At twice the threshold the fixed set gains a point and three real result lists lose half their good pages.
+
+### What stays
+
+Which outside engines are asked is still the operator's choice, and a search with none of them left is refused, not widened.
+
+---
+
+## D-2026-12-26-05 — A fresh install's searches go to Google and DuckDuckGo
+
+*Row `B3080`. The owner, 2026-12-26, asked which engines Pantheon should send searches to: "Google and DuckDuckGo".*
+
+**Decided:** the stock list is `google cse,duckduckgo`. It is a default and nothing more: a list set in Settings → Search or in `SEARXNG_GENERAL_ENGINES` stands as it was set.
+
+### Why
+
+Of `bing,mojeek,presearch`, SearXNG still has Bing. Two engines that do not share a block list mean one can answer while the other refuses. Both were already receiving these searches through the leak `B3080` closed, so nobody new sees them.
+
+### What was weighed
+
+- **DuckDuckGo alone.** Google sees nothing, and a self-hosted SearXNG that DuckDuckGo blocks has no search at all.
+- **Bing alone.** What was left of the old list, and the weakest results.
+
+### What stays
+
+`P16-10`: a search goes to the engines named and to no others, and one they all refuse says so and is not widened.
+
+## D-2026-12-27-30 — Every agent works in its own branches, and `dev` takes pull requests only
+
+The owner, 2026-12-27: *"This will be one unified cohesive project. Going forward all agents will work within their respective branches."* Offered three rules (a prefix for each agent, `dev` by pull request only, one merge at a time after a green run), he answered: *"Open the PR. Give me the ID and i'll let codex know that's the new rules and binding docs going forward."*
+
+**Decided.** The rules are in the root `AGENTS.md`, which Codex reads by itself; `CLAUDE.md` is one line that hands Claude Code the same file. `CONTRIBUTING.md`, the pull request template and `.pantheon/AGENTS.md` point there and don't repeat them.
+
+**What it replaces.** Direct delivery to `dev`, allowed on 2026-11-08 in `D-2026-11-08-01`.
+
+**What it costs.** A one-line fix needs a pull request and a run too, and finished work waits its turn.
+
+**What holds it.** Nothing on GitHub: branch protection is on `main` only (`D-2026-11-24-04`), so a push to `dev` still goes through.

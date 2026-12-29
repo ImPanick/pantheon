@@ -8,6 +8,7 @@ The on-disk format is SKILL.md (frontmatter + structured body) under
 (`description`, `when_to_use`, `body_extra`, `procedure`).
 """
 
+import asyncio
 import logging
 import re
 from typing import Dict, List, Literal, Optional
@@ -15,6 +16,7 @@ from typing import Dict, List, Literal, Optional
 import httpx
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from services.memory.skills import SkillsManager, describe_skill_gate
@@ -1802,7 +1804,13 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
         # procedures the model is given had no card and could not be forked.
         # The vendored library stays out of a signed-in list, as it always was
         # (see `load_visible`); a vendored skill is still read and forked by name.
-        user = _owner(request)
+        #
+        # The whole answer is made on a worker thread: it reads every skill,
+        # compares each with every other and writes half a megabyte of JSON,
+        # and the page asks for it twice as it opens.
+        return await asyncio.to_thread(_skill_cards, _owner(request))
+
+    def _skill_cards(user: Optional[str]) -> JSONResponse:
         skills = skills_manager.load_visible(owner=user, include_vendored=False)
         # `B793` (absorbs `B731`). Which of these overlap, and by how much, on
         # the server's one scale (`skill_lint.overlap_map`). The Workshop's
@@ -1811,12 +1819,13 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
         similar = overlap_map(skills)
         for sk in skills:
             sk["similar"] = similar.get(str(sk.get("name") or sk.get("id") or ""), [])
-        return {"skills": skills, "count": len(skills),
-                # The two points on that scale, for the pill's sentence: worth a
-                # look (what `similar` is cut at) and the same skill (what
-                # `add_skill` refuses a model's new skill at).
-                "similarity": {"advisory": DUPLICATE_SIMILARITY,
-                               "refusal": DUPLICATE_REFUSAL}}
+        return JSONResponse({
+            "skills": skills, "count": len(skills),
+            # The two points on that scale, for the pill's sentence: worth a
+            # look (what `similar` is cut at) and the same skill (what
+            # `add_skill` refuses a model's new skill at).
+            "similarity": {"advisory": DUPLICATE_SIMILARITY,
+                           "refusal": DUPLICATE_REFUSAL}})
 
     @router.get("/index")
     async def get_index(request: Request, can_fetch: bool = True):
@@ -1996,9 +2005,11 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
         `skill_injection.invokable_index` now, which the invoke route and the
         turn that carries a `/name` read too: one rule for all three.
         """
+        return await asyncio.to_thread(_slash_catalog, _owner(request))
+
+    def _slash_catalog(user: Optional[str]) -> dict:
         from services.memory.skill_injection import invokable_index
 
-        user = _owner(request)
         all_skills = {s.get("name"): s for s in skills_manager.load(owner=user)}
         entries = []
         for s in invokable_index(skills_manager, user):

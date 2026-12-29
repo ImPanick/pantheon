@@ -163,7 +163,7 @@ def rbox(tmp_path_factory):
     root = tmp_path_factory.mktemp("wbwidthroom")
     (root / "workbench").mkdir()
     sandbox = _make_sandbox(root / "workbench", room_t.ROOM_JS, room_t._SHIM, {})
-    for rel in canvas_t._UP + ("approvalBox.js", "skillGateNote.js", "settings/mcpFields.js"):
+    for rel in canvas_t._UP + ("approvalBox.js", "accessAsk.js", "infraStore.js", "skillGateNote.js", "settings/mcpFields.js"):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(JS / rel, root / rel)
     (root / "windowDrag.js").write_text(

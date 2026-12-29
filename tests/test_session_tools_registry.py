@@ -11,6 +11,7 @@ legacy dispatch_ai_tool elif.
 """
 import asyncio
 from pathlib import Path
+import pytest
 
 import src.ai_interaction as ai_interaction
 import src.database as database
@@ -103,6 +104,9 @@ def test_manage_session_fork_reaches_uuid(monkeypatch):
         def first(self):
             return object()
 
+        def all(self):
+            return []
+
     class FakeDB:
         def query(self, *a, **k):
             return FakeQ()
@@ -166,7 +170,7 @@ class _FakeMgr:
     def __init__(self, sessions):
         self._s = sessions
 
-    def get_session(self, sid):
+    def get_session(self, sid, **kwargs):
         return self._s.get(sid)
 
 
@@ -212,3 +216,36 @@ def test_dispatched_via_registry_not_dispatch_ai_tool():
     legacy_tuple = source[branch_head:idx]
     for name in _SESSION_TOOLS:
         assert f'"{name}"' not in legacy_tuple, f"{name} still routed via dispatch_ai_tool"
+
+
+def test_a_scoped_session_read_checks_ownership_before_touching_the_chat(monkeypatch):
+    from datetime import datetime
+    import core.database as db
+    import core.session_manager as sm_module
+    from tests.helpers.signed_in import no_accounts
+    from tests.helpers.sqlite_db import make_temp_sqlite
+
+    no_accounts(monkeypatch)
+    factory, engine, handle = make_temp_sqlite(db.Base.metadata)
+    monkeypatch.setattr(sm_module, "SessionLocal", factory)
+    old = datetime(2020, 1, 1)
+    with factory() as session:
+        session.add(db.Session(id="fixture-chat", owner="alice", name="Fixture",
+                               endpoint_url="http://127.0.0.1:9/v1", model="fixture",
+                               last_accessed=old, updated_at=old))
+        session.commit()
+    manager = sm_module.SessionManager.__new__(sm_module.SessionManager)
+    manager.sessions = {}
+    try:
+        with pytest.raises(KeyError):
+            manager.get_session("fixture-chat", owner="bob")
+        assert manager.sessions == {}
+        with factory() as session:
+            row = session.query(db.Session).filter_by(id="fixture-chat").one()
+            assert row.last_accessed == old and row.updated_at == old
+        assert manager.get_session("fixture-chat", owner="alice").owner == "alice"
+        with factory() as session:
+            assert session.query(db.Session).filter_by(id="fixture-chat").one().last_accessed > old
+    finally:
+        engine.dispose()
+        handle.close()

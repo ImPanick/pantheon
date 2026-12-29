@@ -304,7 +304,7 @@ def test_removing_a_staged_file_removes_the_name_kept_beside_it(mailbox):
     client, _messages, _sent, dirs = mailbox
     up = client.post("/api/email/compose-upload", files={
         "file": (HOSTILE["windows"], PDF, "application/pdf")}).json()
-    assert len(list(dirs["compose"].iterdir())) == 2
+    assert len(list(dirs["compose"].iterdir())) == 3   # the file, its name and whose it is
     r = client.delete(f"/api/email/compose-upload/{quote(up['token'], safe='')}")
     assert r.json() == {"success": True}
     assert list(dirs["compose"].iterdir()) == []

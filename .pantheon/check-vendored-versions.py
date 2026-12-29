@@ -196,12 +196,13 @@ class Vendored:
 
 VENDORED = [
     Vendored(
-        "highlight.js", "@highlightjs/cdn-assets", "11.12.0", "2026-09-16",
-        "https://registry.npmjs.org/@highlightjs/cdn-assets/-/cdn-assets-11.12.0.tgz",
-        "v11.12.0",
+        "highlight.js", "@highlightjs/cdn-assets", "11.13.0", "2026-12-22",
+        "https://registry.npmjs.org/@highlightjs/cdn-assets/-/cdn-assets-11.13.0.tgz",
+        "v11.13.0",
         files={"static/lib/highlight.min.js":
-               "8ab71eb09c51f501e5e25157d9cff100e46cc29bcbfc744d0b746d451fca7f53"},
-        note="No CVE at any version and no scanner will ever flag it. 11.12.0 "
+               "06304a5de1d3fa5b5d4029e6036b083d061e9f023f27e1ee9cc03a504fa92aba"},
+        note="Bumped from 11.12.0 on 2026-12-22 (B3202, the monthly dependency audit). "
+             "No CVE at any version and no scanner will ever flag it. 11.12.0 "
              "carries unnumbered ReDoS fixes in the C/C++ and XML grammars, "
              "recorded only in the project's own CHANGES.md, and we highlight "
              "code the user did not write (B332).",
@@ -230,12 +231,13 @@ VENDORED = [
              "the SheetJS section of CREDITS.md before 'fixing' this.",
     ),
     Vendored(
-        "docx", "docx", "9.16.0", "2026-11-24",
-        "https://registry.npmjs.org/docx/-/docx-9.16.0.tgz",
-        "v9.16.0",
+        "docx", "docx", "9.21.0", "2026-12-27",
+        "https://registry.npmjs.org/docx/-/docx-9.21.0.tgz",
+        "v9.21.0",
         files={"static/lib/docx.umd.min.js":
-               "9e882643b852c0865b2603ae31d795c3ba800dd18cabac7365aedbad6dd82b27"},
-        note="Bumped from 9.7.1 on 2026-11-24 (B2219, D-2026-11-24-04, which "
+               "9deccb1d8c097f1c97c4bb506ea87265a152fde5fc9e5799ceeef06b1d93a898"},
+        note="Bumped from 9.16.0 on 2026-12-22 and to 9.21.0 on 2026-12-27 (B3202, the monthly dependency audit). "
+             "Bumped from 9.7.1 on 2026-11-24 (B2219, D-2026-11-24-04, which "
              "overrides D-2026-10-29-02 §4's hold and closes B1673); 8.5.0 -> "
              "9.7.1 was B424. Upstream's `dist/index.umd.cjs` byte for byte, "
              "from the tarball the registry's `dist.integrity` vouched for. "
@@ -253,12 +255,13 @@ VENDORED = [
              "is no inner version banner left for `contains=` to pin.",
     ),
     Vendored(
-        "mammoth.js", "mammoth", "1.13.0", "2026-11-24",
-        "https://registry.npmjs.org/mammoth/-/mammoth-1.13.0.tgz",
-        "v1.13.0",
+        "mammoth.js", "mammoth", "1.13.1", "2026-12-22",
+        "https://registry.npmjs.org/mammoth/-/mammoth-1.13.1.tgz",
+        "v1.13.1",
         files={"static/lib/mammoth.browser.min.js":
-               "92914a3708cfdf1e62cb553d1856a7fedab21da83d8ee82845de2f897b368cab"},
-        note="Bumped from 1.12.3 on 2026-11-24 (B2216, D-2026-11-24-04); "
+               "766d130ab1feed41391ca340ac880f04452688d435d696859b9e2f5c8bbbc10e"},
+        note="Bumped from 1.13.0 on 2026-12-22 (B3202, the monthly dependency audit). "
+             "Bumped from 1.12.3 on 2026-11-24 (B2216, D-2026-11-24-04); "
              "1.8.0 -> 1.12.3 was B331. Upstream's `mammoth.browser.min.js` "
              "byte for byte. 1.13.0 replaces bluebird with native promises "
              "(637 KB -> 405 KB; `bluebird` leaves the bundle and keeps its "
@@ -301,12 +304,13 @@ VENDORED = [
              "Current, and zero advisories (OSV, 2026-10-29).",
     ),
     Vendored(
-        "DOMPurify", "dompurify", "3.5.0", "2026-11-24",
-        "https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz",
-        "v3.5.0",
+        "DOMPurify", "dompurify", "3.5.2", "2026-12-22",
+        "https://registry.npmjs.org/dompurify/-/dompurify-3.5.2.tgz",
+        "v3.5.2",
         files={"static/lib/purify.min.js":
-               "f69a46022ab1f53e969c8ebbca98172c8995785a9b3be72ea4a12d25b1a1bf67"},
-        note="B421 took 3.4.17 as its own file; B2216 (2026-11-24, "
+               "4393b00a2550753ce7ea2b54034f88d9a0759242af9d28c4315823ee52aaf4f9"},
+        note="Bumped from 3.5.0 on 2026-12-22 (B3202, the monthly dependency audit). "
+             "B421 took 3.4.17 as its own file; B2216 (2026-11-24, "
              "D-2026-11-24-04) moved it to 3.5.0, upstream's `dist/purify.min.js` "
              "byte for byte. On Pantheon's path: `_rasterisePdf` hands jsPDF's "
              "`html()` a string, and `html()` sanitises a string with this "
@@ -398,16 +402,17 @@ VENDORED = [
     # question with a different answer (`Law 1`), and CREDITS.md says which
     # release was the last to carry the file.
     Vendored(
-        "KaTeX", "katex", "0.19.1", "2026-11-24",
-        "https://registry.npmjs.org/katex/-/katex-0.19.1.tgz",
-        "v0.19.1",
+        "KaTeX", "katex", "0.19.3", "2026-12-27",
+        "https://registry.npmjs.org/katex/-/katex-0.19.3.tgz",
+        "v0.19.3",
         files={
             "static/lib/katex/katex.min.js":
-                "fa140498b8cfc8302cbe5e7cb1bdbc1f952bc38b3fa258ede09e73edbf9a74bc",
+                "77f0f3640297ee2311544427574bb0566b641b75a32fd5efc5aff8727cb3d73a",
             "static/lib/katex/katex.min.css":
-                "00e0b094171b07f58422075f469b4feac2b2f7bce1aeec943c08da4d697f4dcf",
+                "ec8d7bb3a153f90c47853d8759e63cb60154ddb1f06f8d46b815c26e6a23da96",
         },
-        note="Bumped from 0.16.22 on 2026-09-17 (B335), across two 0.x minors "
+        note="Bumped from 0.19.1 on 2026-12-27 (B3202, the monthly dependency audit). "
+             "Bumped from 0.16.22 on 2026-09-17 (B335), across two 0.x minors "
              "that are both semver-breaking. Zero advisories either side. "
              "0.17.0's break is the internal `__defineFunction` extension API "
              "and 0.18.0's is the CSS class prefix (`base` -> `katex-base`, "
@@ -424,9 +429,9 @@ VENDORED = [
              "tests/test_vendored_bumps_still_render.py drives both.",
     ),
     Vendored(
-        "KaTeX fonts", "katex", "0.19.1", "2026-11-24",
-        "https://registry.npmjs.org/katex/-/katex-0.19.1.tgz",
-        "v0.19.1",
+        "KaTeX fonts", "katex", "0.19.3", "2026-12-27",
+        "https://registry.npmjs.org/katex/-/katex-0.19.3.tgz",
+        "v0.19.3",
         files={
             "static/lib/katex/fonts/KaTeX_AMS-Regular.woff2":
                 "0cdd387c9590a1a9f9794560022dbb59654a7d86f187aa0c81495ad42d3a7308",
@@ -469,7 +474,8 @@ VENDORED = [
             "static/lib/katex/fonts/KaTeX_Typewriter-Regular.woff2":
                 "71d517d67827787cfabdf186914cc3358eda539e37931941f2b2fd4a21f68c0b",
         },
-        note="Shipped with KaTeX and versioned with it — the fonts are in the "
+        note="Bumped from 0.19.1 on 2026-12-27 (B3202, the monthly dependency audit). "
+             "Shipped with KaTeX and versioned with it — the fonts are in the "
              "same npm tarball. The row CREDITS.md links the OFL text from is "
              "in the font table rather than the library table, and it carries "
              "the version now; before 2026-09-16 it carried none, so a font "
@@ -503,6 +509,9 @@ VENDORED = [
              "to Safari 17.4 / ES2024. The vscode-* packages inside moved to "
              "jsonrpc 9.0.3 and protocol/types 3.18.4, same MIT text. Not "
              "rendered in a browser here: run()/render() need a real SVG tree.",
+        behind_ok="B3206 — Mermaid 13.0.0 is a major release; it waits for a "
+                  "render check of every diagram type Pantheon draws, as 12.0.0 "
+                  "did (B2220). Filed by the monthly dependency audit, 2026-12-22.",
         contains=(
             # `B2219` moved rule 6's subject here when docx stopped carrying
             # JSZip: Mermaid's esbuild bundle keeps DOMPurify's own banner.
@@ -518,12 +527,12 @@ VENDORED = [
         ),
     ),
     Vendored(
-        "CodeMirror", "@codemirror/view", "6.44.2", "2026-12-02",
-        "https://registry.npmjs.org/@codemirror/view/-/view-6.44.2.tgz",
-        "v6.44.2",
+        "CodeMirror", "@codemirror/view", "6.44.5", "2026-12-27",
+        "https://registry.npmjs.org/@codemirror/view/-/view-6.44.5.tgz",
+        "v6.44.5",
         build="cd scripts/codemirror && npm ci && npm run build",
         files={"static/lib/codemirror/codemirror.min.js":
-               "aaa3eefd5add6a37ff00de0acfaf2414f4007c3002d50f61e4dd16e3463dacdf"},
+               "4d71bae4b86f46978e1f338901c37819db8d209f6f7552b201ada684ac480788"},
         note="`code-ide` P2 (B2321), the Code surface's editor. Built, not "
              "upstream's bytes: CodeMirror 6 ships ES modules that import "
              "each other by package name, so esbuild bundles "
@@ -554,7 +563,11 @@ VENDORED = [
              "(@replit/codemirror-lang-svelte 6.0.0), every one MIT and at npm "
              "`latest` that day, and exports legacy-modes' F# and Visual "
              "Basic; one copy of state, language and the Lezer runtime still, "
-             "and the same bytes on two builds.",
+             "and the same bytes on two builds. B3203 "
+             "(2026-12-22, the monthly dependency audit) moved view to 6.44.4 (published that morning) and on 2026-12-27 to 6.44.5, "
+             "lang-java 6.0.3, lang-yaml 6.1.4 and lsp-client 6.3.2, all npm "
+             "`latest` that day; rebuilt on top of P33, the bytes are the same "
+             "on every `npm ci && npm run build` (measured twice).",
     ),
     Vendored(
         "xterm.js", "@xterm/xterm", "6.0.0", "2026-12-02",

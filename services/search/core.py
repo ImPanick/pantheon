@@ -12,6 +12,7 @@ from .analytics import (
     NetworkError,
     ParseError,
     RateLimitError,
+    SearchDownError,
     error_logger,
     _record_query,
 )
@@ -27,6 +28,7 @@ from .query import (
     build_enhanced_query,
 )
 from .ranking import rank_search_results, relevance_report, search_excerpt
+from . import relevance as on_subject
 from .providers import (
     searxng_search_api,
     brave_search,
@@ -324,6 +326,11 @@ def searxng_search_results(query: str, count: int = 10, time_filter: str = None)
                 # way back through `paced_http`.
                 error_logger.error(f"{provider_name} rate-limited, not retrying: {e}")
                 break
+            except SearchDownError as e:
+                # `B3080`: blocked or unreachable. Asked again at once it is
+                # still both, and a blocked engine stays blocked longer.
+                error_logger.error(f"{provider_name} search is down: {e}")
+                break
             except (NetworkError, ParseError) as e:
                 error_logger.error(f"{provider_name} search error (attempt {attempt + 1}): {e}")
             except Exception as e:
@@ -528,6 +535,10 @@ def _block_within(budget: int, head: List[str], search_results, fetched_content,
 # ----------------------------------------------------------------------
 # Comprehensive web search (with advanced filtering)
 # ----------------------------------------------------------------------
+# How many results that say too little to judge are read for it in one search.
+_CHECKED_PAGES = 3
+
+
 def comprehensive_web_search(
     query: str,
     max_pages: int = 3,
@@ -542,6 +553,7 @@ def comprehensive_web_search(
     fetch_content: bool = True,
     report: Optional[dict] = None,
     budget: Optional[int] = None,
+    context: str = "",
 ):
     """Perform comprehensive web search with content fetching and advanced filtering.
 
@@ -554,6 +566,13 @@ def comprehensive_web_search(
     of them, ``report["sync"]`` is ``throttle_sync``'s ``{"source":
     "throttled", "retry_in": …}`` — the soonest any of them clears — so the
     feature can say when search comes back instead of showing nothing.
+    `B3080`: when search was down (no engine answered), ``report["down"]`` is
+    ``{"reason", "fix"}`` in plain words.
+
+    ``context``: the conversation the query came from (`B3081`). It says which
+    meaning of a short query was meant, is read on this machine, and is not
+    sent; `relevance` says the one thing that can be taken from it, a word
+    that stands beside the query's own.
 
     ``budget``: the most characters the caller can pass on (`B1806`). A block
     longer than that has its fetched pages shortened to share what the rest
@@ -587,58 +606,71 @@ def comprehensive_web_search(
     # `time_filter` are what change the provider's answer, so they are the key
     # with the query; the domain/content-type/language filters and
     # `min_content_length` shape what happens *after* the provider and are not.
-    search_results = []
+    # `B3081`. More rows than are shown, because the ones about something else
+    # are left out below: ten is what every provider gives for one request.
+    ask_for = max(fetch_count, 10)
     provider_attempts = {}
-    answered_by = None
-    provider_note = ""
-    cached = _read_search_cache(query, fetch_count, time_filter)
-    if cached is not None:
-        search_results = cached["results"]
-        answered_by = cached["provider"]
-        provider_note = _cache_note(cached["age_seconds"])
-
-    provider_chain = _build_provider_chain(search_provider)
     held: List[RateLimitError] = []   # `B492`: providers the limiter is holding
-    for provider_name in ([] if search_results else provider_chain):
-        last_err = None
-        empty = False
-        for attempt in range(2):
-            try:
-                search_results = _call_provider(provider_name, sent_query, fetch_count, time_filter)
-                if search_results:
-                    provider_attempts[provider_name] = f"ok ({len(search_results)})"
-                    answered_by = provider_name
-                    logger.info(f"Comprehensive search: {provider_name} returned {len(search_results)} results")
-                    break
-                empty = True
-                # `B1810`. An empty answer is an answer. This asked the same
-                # provider the same query again before the chain moved on: two
-                # requests to every provider for each search that found nothing
-                # (SearXNG retries inside itself, so four or six to its
-                # engines, or a second billed call to an API provider), and on
-                # a slow instance the repeat spent `web_search`'s 30 s before
-                # the next provider was reached. Only a failure is tried again,
-                # and a failure followed by an empty answer is tallied empty.
-                last_err = None
-                break
-            except RateLimitError as e:
-                # Not retried: a rate limit is not transient (`B1533`), and the
-                # second attempt was only another refusal.
-                last_err = e
-                logger.warning(f"Comprehensive search: {provider_name} is held: {e}")
-                break
-            except Exception as e:
-                last_err = e
-                logger.warning(f"Comprehensive search: {provider_name} attempt {attempt + 1} failed: {e}")
-        if search_results:
-            break
-        if last_err is not None:
-            provider_attempts[provider_name] = f"error: {last_err}"
-            if isinstance(last_err, RateLimitError):
-                held.append(last_err)
-        elif empty:
-            provider_attempts[provider_name] = "empty"
+    down: List[SearchDownError] = []  # `B3080`: providers whose search could not run
+    provider_chain = _build_provider_chain(search_provider)
 
+    def _search_once(words: str, sent: str):
+        """``(rows, provider, note, was cached)`` for one wording: the cache,
+        else the provider chain, primary first."""
+        cached = _read_search_cache(words, fetch_count, time_filter)
+        if cached is not None:
+            return cached["results"], cached["provider"], _cache_note(cached["age_seconds"]), True
+        for provider_name in provider_chain:
+            rows: List[dict] = []
+            last_err = None
+            empty = False
+            for attempt in range(2):
+                try:
+                    rows = _call_provider(provider_name, sent, ask_for, time_filter)
+                    if rows:
+                        provider_attempts[provider_name] = f"ok ({len(rows)})"
+                        logger.info(f"Comprehensive search: {provider_name} returned {len(rows)} results")
+                        break
+                    empty = True
+                    # `B1810`. An empty answer is an answer. This asked the same
+                    # provider the same query again before the chain moved on: two
+                    # requests to every provider for each search that found nothing
+                    # (SearXNG retries inside itself, so four or six to its
+                    # engines, or a second billed call to an API provider), and on
+                    # a slow instance the repeat spent `web_search`'s 30 s before
+                    # the next provider was reached. Only a failure is tried again,
+                    # and a failure followed by an empty answer is tallied empty.
+                    last_err = None
+                    break
+                except RateLimitError as e:
+                    # Not retried: a rate limit is not transient (`B1533`), and the
+                    # second attempt was only another refusal.
+                    last_err = e
+                    logger.warning(f"Comprehensive search: {provider_name} is held: {e}")
+                    break
+                except SearchDownError as e:
+                    # `B3080`: nor is a blocked engine or a service that is not
+                    # there; asking again at once keeps a blocked one blocked.
+                    last_err = e
+                    logger.warning(f"Comprehensive search: {provider_name} is down: {e}")
+                    break
+                except Exception as e:
+                    last_err = e
+                    logger.warning(f"Comprehensive search: {provider_name} attempt {attempt + 1} failed: {e}")
+            if rows:
+                _write_search_cache(words, fetch_count, time_filter, rows, provider_name)
+                return rows, provider_name, "", False
+            if last_err is not None:
+                provider_attempts[provider_name] = f"error: {last_err}"
+                if isinstance(last_err, RateLimitError):
+                    held.append(last_err)
+                elif isinstance(last_err, SearchDownError):
+                    down.append(last_err)
+            elif empty:
+                provider_attempts[provider_name] = "empty"
+        return [], None, "", False
+
+    search_results, answered_by, provider_note, was_cached = _search_once(query, sent_query)
     if not search_results:
         _record_query(query, False, cache_hit=False, provider=None)
         tally = ", ".join(f"{p}:{r}" for p, r in provider_attempts.items()) or "no providers configured"
@@ -656,7 +688,16 @@ def comprehensive_web_search(
                    f"Tried: {tally}")
             logger.warning(msg)
             return (msg, []) if return_sources else msg
-        if any_errors:
+        if down and len(down) + len(held) == len(provider_attempts):
+            # `B3080`. No engine searched: this is not "nothing matched", and a
+            # model told that would answer as if it were.
+            reason = " ".join(dict.fromkeys(e.reason for e in down))
+            fix = next((e.fix for e in down if e.fix), "")
+            if report is not None:
+                report["down"] = {"reason": reason, "fix": fix}
+            msg = (f"Web search failed: it could not run, which is not the same as finding nothing. "
+                   f"{reason} {fix} Tell the person this, and do not answer as though a search had been made.")
+        elif any_errors:
             msg = f"Web search failed — all providers errored or returned empty. Tried: {tally}"
         else:
             msg = (
@@ -667,10 +708,67 @@ def comprehensive_web_search(
         logger.warning(msg)
         return (msg, []) if return_sources else msg
 
-    if cached is None:
-        _write_search_cache(query, fetch_count, time_filter, search_results, answered_by)
+    # `B3081`. What is about the subject stays; the rest is left out here, before
+    # anything is fetched, shown to a model or listed as a source.
+    found = on_subject.judge(query, rank_search_results(query, search_results), context)
+    kept, left_out, silent = found.kept, found.dropped, found.silent
+    asked_again = ""
+    if found.poor:
+        better = on_subject.sharpen(query, found, context)
+        better = on_subject.keep_private(better, typed=query) if better else ""
+        if better and better.lower() != sent_query.lower():
+            rows, provider, _note, _hit = _search_once(better, better)
+            again = on_subject.judge(better, rank_search_results(better, rows), context) if rows else None
+            if again is not None and again.kept:
+                asked_again = better
+                answered_by = answered_by or provider
+                have = {r.get("url") for r in again.kept}
+                # Words from the conversation were added: the first answer was
+                # to another meaning, and the second stands alone.
+                meant = set(on_subject.keys_of(better)) - set(on_subject.keys_of(query))
+                first = [] if meant else [r for r in kept if r.get("url") not in have]
+                left_out = left_out + again.dropped + (kept if meant else [])
+                seen = {r.get("url") for r in [*again.kept, *again.silent]}
+                silent = again.silent + ([] if meant else [r for r in silent if r.get("url") not in seen])
+                kept = again.kept + first
+    # A row that says too little may be about it and may not: its page is read
+    # before anybody is shown it, after the rows that are, and only while there
+    # is room for it.
+    room = max(0, fetch_count - len(kept))
+    # In the engine's order: ours is made of the words these do not have.
+    came = {r.get("url"): i for i, r in enumerate(search_results)}
 
-    search_results = rank_search_results(query, search_results)
+    def _as_it_came(rows):
+        return sorted((r for r in rows if r.get("url")), key=lambda r: came.get(r["url"], len(came)))
+    doubted = _as_it_came([*found.unsure, *silent])[:_CHECKED_PAGES] if room else []
+    # With nothing better, titles without a text beside them are listed as they
+    # stand, as many as there is room for.
+    unsure = [r for r in found.unsure if r.get("url") and (not kept or r in doubted)][:max(room, _CHECKED_PAGES)]
+    checks = [r for r in doubted if r in silent] if fetch_content else []
+    unread = [r for r in [*found.unsure, *silent] if r not in unsure and r not in checks]
+    search_results = kept[:fetch_count] + unsure + checks
+
+    def _nothing_on_it():
+        # `B3081`: it answered, and with nothing on the subject.
+        _record_query(query, True, cache_hit=was_cached,
+                      provider=None if was_cached else answered_by, verdict="none")
+        verdict = relevance_report(query, left_out + unread)
+        msg = "\n".join(part for part in (
+            f"No search result was about this. Query: {query}",
+            f"Query as sent: {sent_query}",
+            f"Provider: {answered_by}{provider_note}" if answered_by else "",
+            on_subject.left_out_line(left_out),
+            on_subject.unread_line(unread),
+            f"The closest result matches {verdict['matched']} of {verdict['terms']} words.",
+            "No result mentions: " + ", ".join(verdict["missing"]) if verdict["missing"] else "",
+            "Search once more with words that name the subject in full, or say plainly that the "
+            "search did not find it. Do not answer from general knowledge as though it had.",
+        ) if part)
+        logger.info("Search for %r: nothing on the subject in %d results", query, len(left_out) + len(unread))
+        return (msg, []) if return_sources else msg
+
+    if not search_results:
+        return _nothing_on_it()
 
     # URL filter helper
     def url_passes_filters(url: str) -> bool:
@@ -708,26 +806,18 @@ def comprehensive_web_search(
     # unread at [4] and [5]. The caller asked for three and the filter it
     # supplied quietly reduced that to two.
     passing_urls = [r["url"] for r in search_results if url_passes_filters(r.get("url", ""))]
-    filtered_urls = passing_urls[:max_pages]
+    # The ones being checked are read beside the pages asked for, not in place
+    # of one.
+    checking = {r["url"] for r in checks}
+    to_read = {r["url"] for r in doubted}
+    filtered_urls = passing_urls[:max_pages] + [u for u in passing_urls[max_pages:] if u in to_read]
     if not passing_urls:
         logger.warning("All URLs filtered out by advanced criteria")
         # The search itself worked; the caller's filters excluded every result.
-        _record_query(query, True, cache_hit=cached is not None,
-                      provider=None if cached is not None else answered_by)
+        _record_query(query, True, cache_hit=was_cached,
+                      provider=None if was_cached else answered_by)
         msg = "No suitable results after applying filters."
         return (msg, []) if return_sources else msg
-
-    # Build sources list for the frontend (before content fetching)
-    _source_list = [
-        {"url": r.get("url", ""), "title": r.get("title", "")}
-        for r in search_results if r.get("url")
-    ]
-
-    # Map each URL to its [i] number in the sources list so fetched content
-    # blocks can be labeled with the SAME index the model cites.
-    _url_index = {
-        r["url"]: i for i, r in enumerate(search_results, 1) if r.get("url")
-    }
 
     # Fetch content in parallel
     fetched_content = []
@@ -751,17 +841,55 @@ def comprehensive_web_search(
                     # Remember which source this fetch belongs to: redirects
                     # can change result["url"] and completion order is
                     # arbitrary, so the block label cannot be recomputed later.
-                    result["source_index"] = _url_index.get(url)
+                    result["_asked"] = url
                     fetched_content.append(result)
                 else:
                     reason = (result.get("error") or "").strip()
                     if not reason:
                         reason = "no readable text" if result.get("success") else "fetch failed"
-                    not_fetched.append((_url_index.get(url), url, reason))
+                    not_fetched.append((url, reason))
             except Exception as e:
                 logger.error(f"Exception while fetching {url}: {str(e)}")
-                not_fetched.append((_url_index.get(url), url, f"{type(e).__name__}: {e}"))
+                not_fetched.append((url, f"{type(e).__name__}: {e}"))
 
+    # `B3081`. A result that said too little is judged again on the page
+    # itself. A page with little on it (a cookie notice) says nothing either way.
+    bare = {r["url"] for r in search_results if r.get("url") and len(str(r.get("snippet") or "")) < 40} | checking
+    read = {c["_asked"]: c["content"] for c in fetched_content
+            if c["_asked"] in bare and len(c["content"]) >= 500}
+    off = {r["url"] for r in on_subject.judge(
+        query, [r for r in search_results if r.get("url") in read], context, pages=read).dropped} if read else set()
+    waiting = {r["url"] for r in [*unsure, *checks] if r["url"] not in read}
+    gone = off | waiting
+    if len(gone) >= len(search_results):
+        # Nothing is known to be about it. A title with no text beside it is
+        # shown for what it is; the rest is not.
+        gone -= {r["url"] for r in unsure if r["url"] in waiting}
+    if gone:
+        left_out = left_out + [r for r in search_results if r.get("url") in gone - (waiting & checking)]
+        unread = [r for r in checks if r["url"] in waiting] + unread
+        search_results = [r for r in search_results if r.get("url") not in gone]
+        fetched_content = [c for c in fetched_content if c["_asked"] not in gone]
+        not_fetched = [(url, why) for url, why in not_fetched if url not in gone]
+    search_results = search_results[:fetch_count]
+    listed = {r.get("url") for r in search_results}
+    fetched_content = [c for c in fetched_content if c["_asked"] in listed]
+    if not search_results:
+        return _nothing_on_it()
+
+    # Build sources list for the frontend, and map each URL to its [i] number in
+    # it so fetched content blocks can be labeled with the SAME index the model
+    # cites.
+    _source_list = [
+        {"url": r.get("url", ""), "title": r.get("title", "")}
+        for r in search_results if r.get("url")
+    ]
+    _url_index = {
+        r["url"]: i for i, r in enumerate(search_results, 1) if r.get("url")
+    }
+    for content in fetched_content:
+        content["source_index"] = _url_index.get(content.pop("_asked"))
+    not_fetched = [(_url_index.get(url), url, reason) for url, reason in not_fetched]
     not_fetched.sort(key=lambda row: row[0] or len(search_results) + 1)
     logger.info(f"Successfully fetched content from {len(fetched_content)} pages")
 
@@ -801,8 +929,8 @@ def comprehensive_web_search(
     # hit is already counted as a hit, and crediting the provider again would
     # make `pantheon_search_provider_answers` count something other than round
     # trips, which is the number an operator watching a quota needs.
-    _record_query(query, True, cache_hit=cached is not None,
-                  provider=None if cached is not None else answered_by,
+    _record_query(query, True, cache_hit=was_cached,
+                  provider=None if was_cached else answered_by,
                   verdict=relevance.get("verdict"))
 
     output_parts.append("=" * 70)
@@ -822,6 +950,12 @@ def comprehensive_web_search(
     for idx, url, reason in not_fetched:
         label = f"[{idx}]" if idx else "[-]"
         output_parts.append(f"Not fetched {label} {url} — {reason}")
+    if asked_again:
+        output_parts.append(f"Asked again as: {asked_again} (the first answer was mostly about something else)")
+    if left_out:
+        output_parts.append(on_subject.left_out_line(left_out))
+    if unread:
+        output_parts.append(on_subject.unread_line(unread))
     output_parts.append(_relevance_lines(relevance))
     output_parts.append("=" * 70)
     output_parts.append("")

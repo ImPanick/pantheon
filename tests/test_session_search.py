@@ -524,7 +524,7 @@ def test_search_chats_formats_shared_results(monkeypatch):
 
     # `P9-15c`: the tool passes `report` for the keyword-only sentence.
     def fake_search(query, limit=20, owner=None, include_archived=False, context_messages=1, db=None,
-                    report=None):
+                    report=None, for_a_chat=False):
         return [
             SessionSearchResult(
                 message_id="m2",

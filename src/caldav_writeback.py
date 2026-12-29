@@ -119,6 +119,42 @@ def _resource_etag(obj) -> str:
         return ""
 
 
+#: How often an edit is made again when the server's copy changed under it.
+_TRIES = 3
+
+
+def _edit_in_place(existing, ev: dict) -> str:
+    """Change in the server's copy what changed here, and nothing else. Gives
+    what went wrong, or "".
+
+    `B2953`. The copy was replaced by one built from the ten things Pantheon
+    keeps, so a new title took the guests, the organizer, the alarms, the time
+    zone and the moved occurrences with it, for everyone who had the event. The
+    server is told which copy was edited: one that changed meanwhile is read and
+    edited again.
+    """
+    from caldav.lib.error import ETagMismatchError, ScheduleTagMismatchError
+    from src.ical_in_place import CannotEdit, edit, seen_from
+
+    seen = seen_from(ev.get("remote_seen"))
+    for _ in range(_TRIES):
+        existing.load()
+        raw = existing.raw_data or existing.data
+        text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+        try:
+            new = edit(text, ev, seen)
+        except CannotEdit as e:
+            return f"left as it is on the server: {e}"[:200]
+        if new == text:
+            return ""
+        try:
+            existing.save(raw_data=new.encode("utf-8"), precondition="etag")
+            return ""
+        except (ETagMismatchError, ScheduleTagMismatchError):
+            continue
+    return "the event keeps changing on the server"
+
+
 def push_event(calendars, local_cal_id: str, ev: dict, *, delete: bool = False,
                owner: str = "", account_id: str = "") -> dict:
     """Create/update (or delete) ``ev`` on the matching remote calendar.
@@ -137,9 +173,17 @@ def push_event(calendars, local_cal_id: str, ev: dict, *, delete: bool = False,
         return {"ok": False, "error": "remote calendar not found"}
     remote_url = str(getattr(remote, "url", "") or "")
 
+    # `B2953`. "It isn't there" and "the server did not say" are two answers. On
+    # the second a delete was called done and an edit was written as a new event,
+    # over whatever the server had under that name.
+    from caldav.lib.error import NotFoundError
     try:
         existing = remote.event_by_uid(uid)
-    except Exception:
+    except NotFoundError:
+        existing = None
+    except Exception as e:
+        if delete or ev.get("remote_href"):
+            return {"ok": False, "error": f"the event could not be looked up ({e})"[:200]}
         existing = None
 
     if delete:
@@ -153,10 +197,10 @@ def push_event(calendars, local_cal_id: str, ev: dict, *, delete: bool = False,
             "remote_etag": _resource_etag(existing),
         }
 
-    ical = build_event_ical(ev)
     if existing is not None:
-        existing.data = ical
-        existing.save()
+        problem = _edit_in_place(existing, ev)
+        if problem:
+            return {"ok": False, "error": problem}
         return {
             "ok": True,
             "updated": True,
@@ -164,7 +208,7 @@ def push_event(calendars, local_cal_id: str, ev: dict, *, delete: bool = False,
             "remote_href": _resource_href(existing),
             "remote_etag": _resource_etag(existing),
         }
-    created = remote.save_event(ical)
+    created = remote.save_event(build_event_ical(ev))
     return {
         "ok": True,
         "created": True,
@@ -211,7 +255,8 @@ def _still_what_was_pushed(event, pushed: dict | None) -> bool:
     if not isinstance(pushed, dict):
         return True
     from src.caldav_sync import _event_payload
-    return all(pushed[k] == now for k, now in _event_payload(event).items() if k in pushed)
+    return all(pushed[k] == now for k, now in _event_payload(event).items()
+               if k in pushed and not k.startswith("remote_"))
 
 
 def _persist_writeback_result(owner: str, calendar_id: str, uid: str, result: dict, *, delete: bool,
@@ -254,6 +299,9 @@ def _persist_writeback_result(owner: str, calendar_id: str, uid: str, result: di
                 event.remote_href = result.get("remote_href")
             if result.get("remote_etag"):
                 event.remote_etag = result.get("remote_etag")
+            if pushed and pushed.get("dtstart"):
+                from src.ical_in_place import as_seen
+                event.remote_seen = as_seen(pushed)
             if _still_what_was_pushed(event, pushed):
                 event.caldav_sync_pending = None
         db.commit()

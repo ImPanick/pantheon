@@ -64,6 +64,10 @@ class Station:
                 phone._save_device()
             return phone.info('device')
 
+    def reset(self,account):
+        self.phones.reset(account)
+        with self._lock:self._holders.pop(account,None)
+
     def control(self,account,body):
         who=body.get('holder')
         if who not in P.HOLDERS:raise agentd.WorkstationError('bad_request','holder is person or agent.')
@@ -129,6 +133,10 @@ class Handler(agentd.Handler):
                 self.deadline.cancel()
                 answer={'phone':self.station.phone,'control':self.station.control,'phone/choice':self.station.choice}[rest](account,body)
                 self._send(200,answer);return
+            if method=='POST' and rest=='reset':
+                self._body();self.deadline.cancel()
+                self.station.reset(account)
+                self._send(200,{'account':account,'reset':True});return
             if method=='GET' and rest=='phone/screen':
                 if self.headers.get('Upgrade','').lower()!='websocket':
                     self._send(200,self.station.phone_screen(account));return

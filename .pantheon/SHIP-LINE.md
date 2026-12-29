@@ -494,6 +494,10 @@ Re-measured 2026-12-26, after the enterprise readiness rows (`B2740`, `B2741`, `
 
 **Direction as of 2026-12-26, after enterprise readiness: the open count is falling.**
 
+Re-measured 2026-12-27, after eight branches joined (`B2940` to `B3066`, each row filed and closed in its own branch): the ten distinct headlines read **40 filed, 40 closed**, open **266 → 266**, done 89.9 % → 90.0 %. The window no longer holds the wave that closed three rows open before it.
+
+**Direction as of 2026-12-27, after the joined branches: the open count is flat.**
+
 ### A second number, which is the one that moves
 
 Of the last 40 `B` rows filed — `B360` through `B455`, four waves of sweeps plus
@@ -505,6 +509,14 @@ find is a gate. The figure is recomputed by `check-ship-line.py` rather than car
 forward, which is the failure `B44` is named after.
 
 ---
+
+Re-measured 2026-12-27 for `B3308`: **78 filed, 80 closed**, open **269 → 267** over the last ten distinct waves.
+
+**Direction as of 2026-12-27: the open count is falling.**
+
+Re-measured 2026-12-29 on the owner-directed joined tree for #352: **35 filed, 29 closed**, open **266 → 272**, done **90.0% → 89.9%**, a file-to-close ratio of **1.207** over the last ten distinct tracker waves. All source task rows remain; combined validation and required review are pending.
+
+**Direction as of 2026-12-29, after the #352 join: the open count is rising.**
 
 ## 2. What "blocking" means here
 
@@ -1036,7 +1048,8 @@ weakest one in this document: it means nobody adjudicated them individually.
 | `B2412` | tracked | security | the rule read *security* in a labeled chat's sealed tags: new work in the same phase as `B2413`; before it no chat carried a label, so no tag a stranger relies on was plaintext by mistake |
 | `B2413` | tracked | security | the rule read *security* in a new label's isolation: a labeled chat kept out of search, the vector index, memory, skills, webhooks and the cross-chat tools. Before this phase no chat carried a label, so nothing a stranger already relies on was open; it is new work, claimed until the owner has tested it |
 | `B2452` | tracked | security | the rule read *security* in where `data/auth.json` and `data/sessions.json` keep second-factor secrets and session tokens. Reading either file takes access to the data folder, which already holds `data/.app_key` and the database, so nothing a stranger relies on opens that was closed before; it is hardening the compliance map (`COMPLIANCE.md` G7) asks for, filed 2026-12-09 and not built until the owner picks it |
-| `B3306` | tracked | performance | The Code layout and mandatory idle probes have repeated local browser coverage; existing features and the 60-frame cap remain. Broader timing checks and exact-head CI are pending. |
+| `B3306` | tracked | performance | The explicit Code/Apollo probes and 60-frame cap passed full exact-head CI and owner review; #353 merged at 75d18a38. |
+| `B3308` | tracked | process | Explicit chat provenance and retained manual-job contracts passed 176 checks on dev and 214 on PR #352; original application privacy controls and assertions remain. Full CI and review are pending. |
 
 ---
 
@@ -1080,3 +1093,9 @@ matters here:
   sits between tags; stamping a build ref needs the `Dockerfile` and the
   workflows. `B454` — the published image tag would move 1.0.3 → 0.1.0, which is
   backwards, and nobody has looked at whether any image exists.
+
+| `B3301` | tracked | security | Speech is bound to its source chat and checked against the existing label policy; focused route and browser fixtures pass. Full integrated CI remains pending before promotion. |
+
+| `B3302` | tracked | security | Idle speech is retired after its TTL, including without a later request; cancellation and access expiry have focused fixture coverage. Full integrated CI remains pending before promotion. |
+
+| `B3303` | tracked | security | Owner-scoped session retrieval checks the persisted account before hydration or a last-accessed write, so a refused tool call cannot alter another chat’s recency. Final integrated CI pending. |

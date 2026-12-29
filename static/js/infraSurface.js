@@ -25,7 +25,7 @@ import { topPortalZ } from './toolWindowZOrder.js';
 import { STATES, iconPath, mountMap, spoken, where } from './infraMap.js';
 import { inside } from './infraLayout.js';
 import { certificate, isMachine, wayInForm } from './infraWayIn.js';
-import { changeZone, drawZone, keptOf, mayKeep, putInZone, zoneDetails, zoneForm, zoneLine } from './infraZones.js';
+import { changeZone, drawZone, keptOf, mayKeep, putInZone, sure, zoneDetails, zoneForm, zoneLine } from './infraZones.js';
 import { consoleFact, hasLine, lineFact } from './infraConsole.js';
 import * as Store from './infraStore.js';
 
@@ -105,6 +105,8 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   let _open = null;          // the entry whose details are open
   let _line = null;          // or the line, `[a, b]`
   let _zone = null;          // or the zone, as the drawing has it (`B2787`)
+  let _across = null;        // or the line between two zones, `{a, b, both}` (`B3001`)
+  const _backs = [];         // what Undo does for the changes the server keeps no undo of
   let _form = null;          // `{id | null, preset}` while one is being added or edited
   let _unwide = null;
   let _deaf = null;          // stops hearing the store
@@ -149,6 +151,56 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   }
 
   const _entry = (id) => _data.entries.find((e) => e.id === id);
+
+  // ── undo (`B3001`) ──────────────────────────────────────────────────────────
+  //
+  // The server keeps a way back from every change to a thing and its lines. A
+  // zone, a line between two and where something stands have none there, so this
+  // page keeps theirs, each beside the change it came after. Undo takes the
+  // newest of the two, so it is always the last thing done.
+
+  const _lastChange = () => _data.changes.find((c) => c.state === 'applied');
+
+  /** Something was done that `back()` undoes; it answers false when it could not. */
+  function _keepBack(back) {
+    const one = { after: _lastChange()?.id || '', back };
+    _backs.push(one);
+    if (_backs.length > 100) _backs.shift();
+    hooks.drawn?.(_data);
+    return async () => {
+      const at = _backs.indexOf(one);
+      if (at < 0) return;
+      _backs.splice(at, 1);
+      if (await back() === false) _backs.splice(at, 0, one);
+      hooks.drawn?.(_data);
+    };
+  }
+
+  const _newest = () => { const b = _backs.at(-1); return b && b.after === (_lastChange()?.id || '') ? b : null; };
+  const canUndo = () => !!(_newest() || _lastChange());
+
+  let _undoing = false;
+  async function undoLast() {
+    if (_undoing) return;
+    _undoing = true;
+    try {
+      const b = _newest();
+      if (!b) { const c = _lastChange(); if (c) await _answer(c.id, 'undo'); return; }
+      _backs.pop();
+      if (await b.back() === false) _backs.push(b);
+      hooks.drawn?.(_data);
+    } finally { _undoing = false; }
+  }
+
+  /** Put things where they were, or where they went. False when it was refused. */
+  async function _putAt(places) {
+    const r = await Store.ask('PUT', '/api/infrastructure/positions', { positions: places });
+    if (!r.ok) { _say(r.sentence, true); return false; }
+    for (const [id, p] of Object.entries(places)) Object.assign(_entry(id) || {}, { x: p && p[0], y: p && p[1] });
+    if (_map) _map.draw(_drawn());
+    return true;
+  }
+  const _where = (ids) => Object.fromEntries(ids.map(_entry).filter(Boolean).map((e) => [e.id, Number.isFinite(e.x) ? [e.x, e.y] : null]));
 
   // ── the list ────────────────────────────────────────────────────────────────
 
@@ -252,11 +304,15 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   async function _putInZone(id, name, spot) {
     const e = _entry(id);
     const at = spot || (name && _map ? _map.inZone(name) : null);
+    const net = e && e.network && _data.networks.find((n) => n.name === e.network.name);
+    const was = { zone: (e && e.drawn) || (net && (net.hosts || []).includes(e.at) ? net.name : ''), at: _where([id]) };
     const r = await putInZone(id, name);
     if (!r.ok) { if (_map) _map.draw(_drawn(), { zones: _data.networks }); _say(r.sentence, true); return false; }
     if (at && !e.inside) await Store.ask('PUT', '/api/infrastructure/positions', { positions: { [id]: at } });
     if (at && !e.inside) Object.assign(r.data.entries.find((o) => o.id === id) || {}, { x: at[0], y: at[1] });
-    return _took(r);
+    const ok = _took(r);
+    if (ok) _keepBack(async () => _took(await putInZone(id, was.zone)) && (!at || e.inside ? true : _putAt(was.at)));
+    return ok;
   }
 
   /** A line between zones, drawn or taken off, and the way back. */
@@ -269,7 +325,8 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
     if (!r.ok) { _say(r.sentence, true); return false; }
     _say('');
     _have(r.data);
-    if (r.data.done) uiModule.showToast(r.data.done, { duration: 7000, action: 'Undo', onAction: async () => _took(await back()) });
+    const undo = _keepBack(async () => _took(await back()));
+    if (r.data.done) uiModule.showToast(r.data.done, { duration: 7000, action: 'Undo', onAction: undo });
     return true;
   }
 
@@ -280,7 +337,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
         took: (r, { back } = {}) => (back ? _tookBack(r, back) : _took(r)),
         edit: () => { _form = { zone: net.name }; _drawUnder(); },
         pick: (id) => { _zone = null; _open = id; _render(); _map?.reveal(id); hooks.selected?.(id); },
-        gone: () => { _zone = null; _drawUnder(); },
+        remove: () => _removeZone(net.name),
       });
     }
     if (net) {
@@ -400,6 +457,39 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   async function _connect(a, b) {
     const r = await Store.ask('PUT', `/api/infrastructure/${encodeURIComponent(a)}/links/${encodeURIComponent(b)}`, {});
     _took(r, { undo: `Connected ${(_entry(a) || {}).name} and ${(_entry(b) || {}).name}.` });
+  }
+
+  /** Take a zone off. Undo draws it again as it was: its range, how it is kept,
+   *  what was in it and its lines. */
+  async function _removeZone(name) {
+    const net = (_data.networks || []).find((n) => n.name === name);
+    if (!net || (net.trust === 'out-of-band' && !await sure('out-of-band', 'open', name))) return;
+    // Drawn again it would be a trusted one, so this is asked and not undone.
+    const once = net.trust === 'untrusted';
+    if (once && !await uiModule.styledConfirm(`Nothing is ever connected to on “${name}” because it is untrusted. Taken off, that ends, and it can't be undone here.`,
+      { title: `Remove “${name}”`, confirmText: 'Remove', danger: true })) return;
+    const from = [...new Set([...(net.from || []), ..._data.networks.filter((n) => (n.to || []).includes(name)).map((n) => n.name)])];
+    const was = { name, range: net.cidrs.join(' '), kept: keptOf(net), at: net.at, to: net.to || [], from, things: net.things || [], hosts: net.hosts || [], apollo: !!(net.apart && net.apollo) };
+    const r = await Store.ask('POST', '/api/infrastructure/zones/remove', { zone: name });
+    if (r.ok) _zone = null;
+    if (once ? _took(r) : _tookBack(r, () => drawZone(was))) hooks.selected?.(null);
+  }
+
+  /** Take the line between two zones off, both ways when it went both ways. */
+  async function _removeAcross({ a, b, both }) {
+    const set = async (on) => { const r = await zoneLine(a, b, on); return r.ok && both ? zoneLine(b, a, on) : r; };
+    _across = null;
+    _tookBack(await set(false), () => set(true));
+  }
+
+  function _acrossDetails({ a, b, both }) {
+    const box = el('div', 'infra-details');
+    box.append(el('strong', '', `${a} – ${b}`),
+      el('p', 'infra-hint', both ? `Each may start connections to the other.` : `${a} may start connections to ${b}. Not the other way round.`));
+    const acts = el('div', 'infra-acts');
+    acts.append(btn('Remove line', () => _removeAcross({ a, b, both }), 'infra-remove'));
+    box.appendChild(acts);
+    return box;
   }
 
   async function _disconnect(a, b) {
@@ -553,17 +643,26 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   function _drawMap() {
     if (!_map) {
       _map = mountMap($('map'), {
-        select: (id) => { _open = id; _line = null; _zone = null; _form = null; _drawUnder(); hooks.selected?.(id); },
-        selectZone: (z) => { _zone = z; _open = null; _line = null; _form = null; _drawUnder(); hooks.selected?.(null, z.name); },
+        select: (id) => { _open = id; _line = null; _zone = null; _across = null; _form = null; _drawUnder(); hooks.selected?.(id); },
+        selectZone: (z) => { _zone = z; _open = null; _line = null; _across = null; _form = null; _drawUnder(); hooks.selected?.(null, z.name); },
+        selectZoneLine: (l) => { _across = l; _open = null; _line = null; _zone = null; _form = null; _drawUnder(); hooks.selected?.(null, '', true); },
+        removeLine: (a, b) => _disconnect(a, b),
+        removeZone: (z) => _removeZone(z.name),
+        removeZoneLine: (l) => _removeAcross(l),
         zoneLine: (a, b) => _zoneLine(a, b),
-        zoneMoved: async (name, at) => { const r = await changeZone(name, { at }); if (!_took(r)) _map.draw(_drawn(), { zones: _data.networks }); },
+        zoneMoved: async (name, at) => {
+          const was = (_data.networks.find((n) => n.name === name) || {}).at;
+          const r = await changeZone(name, { at });
+          if (!_took(r)) { _map.draw(_drawn(), { zones: _data.networks }); return; }
+          if (was) _keepBack(async () => _took(await changeZone(name, { at: was })));
+        },
         putInZone: _putInZone,
-        selectLine: (a, b) => { _line = [a, b]; _open = null; _zone = null; _form = null; _drawUnder(); hooks.selected?.(null); },
+        selectLine: (a, b) => { _line = [a, b]; _open = null; _zone = null; _across = null; _form = null; _drawUnder(); hooks.selected?.(null, '', true); },
         moved: async (places) => {
+          const was = _where(Object.keys(places));
           for (const [id, [x, y]] of Object.entries(places)) Object.assign(_entry(id) || {}, { x, y });
           _map.draw(_drawn());
-          const r = await Store.ask('PUT', '/api/infrastructure/positions', { positions: places });
-          if (!r.ok) _say(r.sentence, true);
+          if (await _putAt(places)) _keepBack(() => _putAt(was));
         },
         putInside: async (id, parent, spot) => {
           const e = _entry(id);
@@ -580,7 +679,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
       }, { wheel: seat === 'page' });
     }
     _map.draw(_drawn(), { zones: _data.networks });
-    _map.choose(_line ? [..._line].sort().join(' ') : _zone ? _zone.key : _open);
+    _map.choose(_line ? [..._line].sort().join(' ') : _across ? _map.zoneLineKey(_across) : _zone ? _zone.key : _open);
   }
 
   /** What is drawn: the map, and what the page puts over it (a plan's own
@@ -590,7 +689,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   function _drawUnder() {
     const box = $('under');
     const e = _open && _entry(_open);
-    const part = _zone ? _zonePart() : _line ? _lineDetails(_line) : e ? _details(e) : null;
+    const part = _zone ? _zonePart() : _across ? _acrossDetails(_across) : _line ? _lineDetails(_line) : e ? _details(e) : null;
     box.replaceChildren(...(part ? [part] : hooks.nothing ? hooks.nothing() : [el('div', 'infra-hint', 'Drag a thing to move it, or onto another to put it inside. Drag the dot on its edge to something it is connected to. Double-click an empty spot to add something there.')]));
   }
 
@@ -637,12 +736,13 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
     const none = Object.fromEntries(_data.entries.map((e) => [e.id, null]));
     const put = async (places) => {
       const r = await Store.ask('PUT', '/api/infrastructure/positions', { positions: places });
-      if (!r.ok) { _say(r.sentence, true); return; }
+      if (!r.ok) { _say(r.sentence, true); return false; }
       for (const [id, p] of Object.entries(places)) Object.assign(_entry(id) || {}, { x: p && p[0], y: p && p[1] });
       _map.draw(_drawn(), { refit: true });
+      return true;
     };
     await put(none);
-    if (Object.keys(before).length) uiModule.showToast('Arranged.', { duration: 7000, action: 'Undo', onAction: () => put(before) });
+    if (Object.keys(before).length) uiModule.showToast('Arranged.', { duration: 7000, action: 'Undo', onAction: _keepBack(() => put(before)) });
   }
 
   /** Draw again what is over the map, without asking for the map again. */
@@ -685,6 +785,10 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   function _render() {
     if (_open && !_entry(_open)) _open = null;
     if (_form && _form.id && !_entry(_form.id)) _form = null;
+    if (_across) {
+      const goes = (x, y) => (_data.networks || []).some((n) => n.name === x && (n.to || []).includes(y));
+      _across = goes(_across.a, _across.b) ? { ..._across, both: goes(_across.b, _across.a) } : null;
+    }
     if (_zone && _zone.declared && !(_data.networks || []).some((n) => n.name === _zone.name)) _zone = null;
     const map = seat === 'page' || _drawPanel(_data.entries.length > 0);
     if (map) { _drawMap(); _drawUnder(); }
@@ -745,7 +849,7 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
     $('wide').addEventListener('click', _wide);
     // `B2724`. The same map on a page of its own.
     $('page').addEventListener('click', () => {
-      window.location.hash = '#/network';
+      import('./networkPage.js').then((m) => m.networkPage().go()).catch(() => { window.location.hash = '#/network'; });
       import('./settings.js?v=20261009census').then((m) => m.close()).catch(() => { /* the page is under it */ });
     });
     $('learn').addEventListener('change', async (ev) => {
@@ -773,8 +877,11 @@ export function createSurface({ part: $, seat = 'settings', hooks = {} }) {
   return {
     open, refresh, redraw, close: () => _deaf?.(), took: _took, say: _say, answer: _answer, connect: _connect,
     entry: _entry, map: () => _map, chosen: () => _open,
-    select: (id) => { _open = id; _line = null; _zone = null; _form = null; _render(); hooks.selected?.(id); },
-    selectZone: (name) => { _zone = { declared: true, name, key: `n:${name}` }; _open = null; _line = null; _form = null; _render(); hooks.selected?.(null, name); },
+    select: (id) => { _open = id; _line = null; _zone = null; _across = null; _form = null; _render(); hooks.selected?.(id); },
+    selectZone: (name) => { _zone = { declared: true, name, key: `n:${name}` }; _open = null; _line = null; _across = null; _form = null; _render(); hooks.selected?.(null, name); },
+    /** Is a part chosen, or a form open for one? */
+    picked: () => !!(_open || _line || _zone || _across || _form),
+    keepBack: _keepBack, canUndo, undoLast,
   };
 }
 

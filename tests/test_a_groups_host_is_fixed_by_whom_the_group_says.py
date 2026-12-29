@@ -56,7 +56,7 @@ def world(tmp_path, monkeypatch):
     import src.tool_execution as te
     engine = create_engine(f"sqlite:///{tmp_path / 'h.db'}", connect_args={"check_same_thread": False},
                            poolclass=NullPool)
-    cdb.Base.metadata.create_all(engine, tables=[cdb.ManagedHost.__table__, cdb.Group.__table__,
+    cdb.Base.metadata.create_all(engine, tables=[cdb.Session.__table__, cdb.ManagedHost.__table__, cdb.HostLongJob.__table__, cdb.Group.__table__,
                                                  cdb.GroupMember.__table__, cdb.TelemetrySource.__table__])
     Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(cdb, "SessionLocal", Session)
@@ -78,6 +78,9 @@ def world(tmp_path, monkeypatch):
     from src import netagent_client as N
     monkeypatch.setattr(N, "_setting", lambda key: "")
     db = Session()
+    # The approval belongs to a real, unlabeled chat; missing chats stay quiet.
+    db.add(cdb.Session(id="s1", owner="olive", name="Fixture",
+                       endpoint_url="http://127.0.0.1:9/v1", model="fixture"))
     db.add(cdb.Group(id="g-ops", name="Ops"))
     db.add(cdb.Group(id="g-lab", name="Lab"))
     for name, role in (("olive", "owner"), ("manny", "manager"), ("mem", "member")):

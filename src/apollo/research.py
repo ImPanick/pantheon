@@ -176,6 +176,9 @@ async def research(owner: str, session_id: Any, args: Dict[str, Any]) -> Dict[st
     its findings back. Shows in the research panel and Apollo's pane while it
     runs; nothing is saved to the person's library."""
     question = " ".join(str(args.get("question") or args.get("topic") or "").split())[:QUESTION_MAX]
+    # `B3081`. A lead writes the question; what is private in it stays here.
+    from src import search_subject
+    question = await asyncio.to_thread(search_subject.for_outside, question, owner)
     if not question:
         return {"error": NO_QUESTION, "exit_code": 1}
     try:

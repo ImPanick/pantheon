@@ -52,7 +52,7 @@ Splitting the families into separate services is deliberate:
 | `pantheon` | The app: web UI, API, agent loop, scheduler, mail pollers | `ghcr.io/impanick/pantheon`, published by each release, or built from `Dockerfile` | `./data`, `./logs` (bind mounts by default) | None added. Drops to `PUID`/`PGID`. |
 | `chromadb` | Vector store for memory and document search | `chromadb/chroma:1.5.9`, pinned | `chromadb-data` volume | None added |
 | `searxng` | Self-hosted web search | `searxng/searxng`, pinned | `searxng-data` volume | `CHOWN`, `SETGID`, `SETUID`, `DAC_OVERRIDE` only, everything else dropped |
-| `ntfy` | Push for lock-screen approvals | `binwiederhier/ntfy:v2.38.2`, pinned | `ntfy-cache` volume | None added |
+| `ntfy` | Push for lock-screen approvals | `binwiederhier/ntfy:v2.39.0`, pinned | `ntfy-cache` volume | None added |
 | `workstation-net` | Owns the network namespace the container workstation runs in, and the only thing allowed to write its firewall rules | `ghcr.io/impanick/pantheon-workstation`, published by each release, or built from `workstation/` | pairing volume | `NET_ADMIN`, `CHOWN`; all else dropped |
 | `workstation` | Container backend for the desktop: one Ubuntu container, a Unix account and desktop per person. For hosts without KVM. | `ghcr.io/impanick/pantheon-workstation`, published by each release, or built from `workstation/` (always built with `WORKSTATION_PHONE=on`) | `workstation-homes`, Android SDK volume | No added capability, `NET_RAW` dropped, one device-cgroup rule for `/dev/kvm` |
 | `workstation-debian` / `-fedora` / `-rocky` | The same desktop on another distro, for people who pick it. Off unless its profile is on. | `ghcr.io/impanick/pantheon-workstation:<version>-debian` (`-fedora`), published by each release, or built from `workstation/`; Rocky is built where it runs and does not build yet (`B2362`) | own homes and pairing volumes | as `workstation` |
@@ -469,10 +469,9 @@ loopback for a reason.
 This is a development setup, and a good one for that. Know what's underneath it:
 
 - **Docker Desktop's containers run inside WSL2, which is a Hyper-V VM.** Every Pantheon VM is
-  therefore nested once. Desktops are usable. A phone running inside a desktop VM (the fallback
-  above) is nested twice, and that's where boots crawl. Use the native Android host worker on
-  Windows (WHPX), which runs the phone directly on Windows's hypervisor, and `android-vm` will
-  keep phones out of the desktops once it lands.
+  therefore nested once, the phone's included: `android-vm` keeps it beside the desktop, never
+  inside it. Desktops and phones are both usable. The native Android host worker (WHPX) would run
+  the phone directly on Windows's hypervisor, but it isn't signed off on Windows yet.
 - **KVM inside WSL2 needs nested virtualization.** On Windows 11 it's on by default; to be explicit,
   put this in `%UserProfile%\.wslconfig` and run `wsl --shutdown`:
 
@@ -554,10 +553,11 @@ the VMs need the first, the container workstation the second, and both the third
 
 - **`deploy/swarm/pantheon-stack.yml`**, the stack: `pantheon` (one copy unless you
   [ask for more](#more-than-one-copy-on-swarm)) behind `router`, then `chromadb`, `searxng` and
-  `ntfy`, pinned to the node labelled `pantheon.data=true`, on an attachable overlay network named
-  `pantheon`. Images are the release's, as Compose pulls them.
+  `ntfy`, pinned to the node labelled `pantheon.data=true`, on an overlay network named `pantheon`.
+  The app is also on a second, attachable one named `pantheon-machines`, where nothing else of the
+  stack's is. Images are the release's, as Compose pulls them.
 - **`docker/swarm-vm-node.yml`**, a Compose overlay for the KVM node: the workstations and VM
-  services from `docker-compose.yml`, joined to that network under the names the app already dials
+  services from `docker-compose.yml`, joined to `pantheon-machines` under the names the app already dials
   (`workstation`, `workstation-vm`, `android-vm`). Compose runs them, so the device rule, the shared
   namespace and `/dev/shm` work exactly as on one host.
 
@@ -594,8 +594,12 @@ Things that differ from Compose on one host:
 - **No `host.docker.internal`.** Point `LLM_HOSTS` at your model server's real address.
 - **Chroma, SearXNG and ntfy publish no port.** The app reaches them on the overlay. Publish one
   yourself if you need it from outside.
-- If Compose on a worker node says the `pantheon` network can't be found, attach one container to
-  it first so the node learns it: `docker run --rm --network pantheon busybox true`.
+- **Updating a stack from before `pantheon-machines`:** deploy the stack first, which makes the
+  network, then run `docker compose up -d` on the KVM node. Until you do, the machines stay on
+  `pantheon` and keep working there, beside Chroma.
+- If Compose on a worker node says the `pantheon-machines` network can't be found, attach one
+  container to it first so the node learns it:
+  `docker run --rm --network pantheon-machines busybox true`.
 
 ### More than one copy on Swarm
 

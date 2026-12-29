@@ -67,3 +67,4 @@ timetree*.png
 *_signin_page.png
 *_calendar_view.png
 .gitignore
+/scores/

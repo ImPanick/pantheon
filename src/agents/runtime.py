@@ -358,7 +358,7 @@ def plan_for_task(db, task, run_id: Optional[str] = None) -> Optional[RunPlan]:
     # Apollo. A hire that leads one of the person's Apollo goals is told it is
     # doing that goal, and gets the brief; every other hire runs as before.
     from src.apollo.runs import apollo_plan_parts
-    _apollo = apollo_plan_parts(db, hire, manifest)
+    _apollo = apollo_plan_parts(db, hire, manifest, run_id)
     if _apollo:
         # Handing the lead its team's reports marks them read (`fleet.mark_seen`),
         # which is a write. Kept now: left open it held the database's write
@@ -401,7 +401,10 @@ def plan_for_task(db, task, run_id: Optional[str] = None) -> Optional[RunPlan]:
     # On a goal an agent's job is the goal, and what it delivers is its report
     # (`apollo_brief`): a saved agent leading one is not held to the mail or
     # the file its own job promises, which the goal never asked it for.
-    delivers = ({"kind": "answer"},) if _apollo else manifest.delivers
+    # An admin's judge model is told the goal itself, in the person's words: asked
+    # only whether there is "an answer", it passed any. A teammate's brief is
+    # another agent's words, so its judge is asked the plain question.
+    delivers = ({"kind": "answer", "goal": _apollo.get("goal")},) if _apollo else manifest.delivers
     # Apollo. A lead written for a goal, and any agent working what another
     # agent handed it, are held by their table, Computer Use and the trust
     # ladder alone. The sealed and blind lifts are for a hire whose kit and
@@ -638,13 +641,22 @@ def repair_prompt(checks: List[Dict[str, Any]]) -> str:
             "ending with your Report section.")
 
 
-def answer_so_far(answer: str) -> dict:
+def read_outside(steps: List[Dict[str, Any]]) -> bool:
+    """Whether a run's steps include a tool whose result armed its gate."""
+    from src.tool_capabilities import ResultIntegrity, capabilities_for_action
+    return any(s.get("kind") == "tool" and s.get("status") != "blocked"
+               and capabilities_for_action(s.get("tool"), s.get("detail")).result_integrity
+               is not ResultIntegrity.SYSTEM for s in steps or ())
+
+
+def answer_so_far(answer: str, *, from_outside: bool = False) -> dict:
     """The first pass's answer, handed to the repair pass as data: it may
-    quote mail or a page the run read, so it never arms the gate and is never
-    an instruction."""
+    quote mail or a page the run read, so it is never an instruction. The
+    repair pass is the same run, so when the first pass had read something
+    from outside (`read_outside`) its gate stays armed."""
     from src.prompt_security import untrusted_context_message
     return untrusted_context_message("your answer so far (this run)", (answer or "")[:ANSWER_MAX_CHARS],
-                                     arm_tool_gate=False)
+                                     arm_tool_gate=from_outside)
 
 
 # ── `P24-09` · the judge, second and optional ───────────────────────────────
@@ -683,6 +695,8 @@ def describe_deliverable(d: Dict[str, Any], inputs: Optional[Dict[str, Any]] = N
     words = d.get("must_contain") or []
     say = f", which says: {', '.join(words)}" if words else ""
     kind = d.get("kind")
+    if d.get("goal"):
+        return f"This goal met, and not only planned or described: {d['goal']}"
     if kind == "answer":
         return "An answer" + say
     if kind == "document":
@@ -784,8 +798,21 @@ async def checks_for_run(db, plan: "RunPlan", answer: str, steps: List[dict], *,
     `judge_enabled()`) — the judge's reading beside them."""
     checks = check_contract(db, plan, answer, steps, since=since)
     if judge is not None and plan.delivers and not failed(checks):
-        checks.append(await judge_delivery(plan, answer, checks, judge))
+        ran = [{"detail": _what_ran(steps)}] if any(d.get("goal") for d in plan.delivers) else []
+        checks.append(await judge_delivery(plan, answer, checks + ran, judge))
     return checks
+
+
+def _what_ran(steps: List[dict]) -> str:
+    """The run's recorded calls by tool, for a judge to hold the answer to."""
+    from collections import Counter
+    calls = [s for s in steps or () if s.get("kind") == "tool"]
+    if not calls:
+        return "It used no tool."
+    made = Counter(_bare(s.get("tool")) or "?" for s in calls)
+    wrong = Counter(_bare(s.get("tool")) or "?" for s in calls if s.get("status") in ("error", "blocked"))
+    return "The calls it made: " + ", ".join(
+        f"{tool} {n}" + (f" ({wrong[tool]} failed)" if wrong[tool] else "") for tool, n in made.items()) + "."
 
 
 def undelivered_sentence(name: str, checks: List[Dict[str, Any]]) -> str:

@@ -2,8 +2,8 @@
 #
 # Swarm gives a service no devices, no shared network namespace and no
 # `shm_size`, and the workstation family needs all three, so on Swarm it runs
-# here: plain Docker Compose on a node with KVM, joined to the stack's overlay
-# network (`deploy/swarm/pantheon-stack.yml`) under the names the app already
+# here: plain Docker Compose on a node with KVM, joined to an overlay
+# network of the stack's (`deploy/swarm/pantheon-stack.yml`) under the names the app already
 # dials — `workstation`, `workstation-vm`, `android-vm`. On that node:
 #
 #   sudo deploy/swarm/setup.sh vm-node    # once, with the pairing files copied over
@@ -35,7 +35,7 @@ services:
 
   workstation-net:
     networks:
-      pantheon:
+      stack:
         aliases: [workstation]
     volumes:
       - ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-net:/workstation-net-pairing
@@ -53,21 +53,20 @@ services:
       - ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-rocky:/workstation-pairing
   workstation-vm:
     networks:
-      default: {}
-      pantheon:
+      stack:
         aliases: [workstation-vm]
     volumes:
       - ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/workstation-vm:/workstation-pairing
   android-vm:
     networks:
-      default: {}
-      pantheon:
+      stack:
         aliases: [android-vm]
     volumes:
       - ${PANTHEON_PAIRING_DIR:-/srv/pantheon/pairing}/android-vm:/android-pairing
 
 networks:
-  # The stack's network, which it names outright.
-  pantheon:
+  # The network the stack keeps for these machines, which it names outright. The
+  # app is on it; Chroma, SearXNG and ntfy are not.
+  stack:
     external: true
-    name: pantheon
+    name: pantheon-machines

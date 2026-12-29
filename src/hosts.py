@@ -577,8 +577,10 @@ def may_answer_fix(summary: Optional[Dict[str, Any]], owner: Optional[str], user
 HISTORY_ACTIONS = {
     "host_change": "ran", "host_fix_answered": "answered a fix", "host_registered": "set it up",
     "host_changed": "edited it", "host_root_on": "let approved plans run any command as root",
-    "host_root_off": "took back any command as root", "host_removed": "removed it", "host_right_set": "set who may fix it",
+    "host_root_off": "took back any command as root", "host_root_once": "let one plan run its commands as root",
+    "host_root_once_over": "that plan's root ended", "host_removed": "removed it", "host_right_set": "set who may fix it",
     "autopilot_on": "turned Autopilot on", "autopilot_off": "turned Autopilot off",
+    "host_job_stopped": "stopped a job",
     "autopilot_host_on": "turned Autopilot back on here", "autopilot_host_off": "stopped Autopilot here",
 }
 
@@ -702,13 +704,13 @@ def validate(data: Dict[str, Any], *, existing: Optional[Dict[str, Any]] = None)
             from src import host_ssh as S
             who = str(data.get("login") if "login" in data else options.get("login") or "").strip()
             who = who or S.DIAG_USER
-            if not S._ACCOUNT.match(who) or who in ("root", S.ROOT_USER):
+            if not S._ACCOUNT.match(who) or who in ("root", S.ROOT_USER, S.ONCE_USER):
                 raise HostError("The login is the unprivileged account the tailnet policy lets Pantheon "
                                 "in as, like pantheon-diag; never root.")
             fields["login"] = who
             change_who = str(data.get("change_login") if "change_login" in data
                              else options.get("change_login") or "").strip() or S.CHANGE_USER
-            if not S._ACCOUNT.match(change_who) or change_who in ("root", S.ROOT_USER):
+            if not S._ACCOUNT.match(change_who) or change_who in ("root", S.ROOT_USER, S.ONCE_USER):
                 raise HostError("The change login is an unprivileged account too, like pantheon-change; "
                                 "never root.")
             fields["change_login"] = change_who
@@ -1088,72 +1090,13 @@ def as_root(command: str) -> str:
     return "".join(out)
 
 
-#: `B2920`. What takes longer than a change may, and must not be stopped in the middle: an
-#: update cut off leaves a machine half installed.
-_LONG = re.compile(
-    r"\b(?:apt|apt-get|dnf|yum|zypper|pacman|apk|pkg|brew|snap|flatpak|winget|choco|freebsd-update|do-release-upgrade|pveupgrade)\b"
-    r"[^|;&]*\b(?:upgrade|dist-upgrade|full-upgrade|install|update|up|patch|refresh|add|-Syu\w*)\b|-Syu"
-    r"|\bsoftwareupdate\b[^|;&]*\s-\w*i|\b(?:vzdump|qmrestore|pct\s+restore|qm\s+(?:move[-_]disk|importdisk|clone)|pct\s+clone|zfs\s+(?:send|receive|recv)|rsync|restic|borg|"
-    r"proxmox-backup-client|pg_dump(?:all)?|pg_restore|mysqldump|docker\s+(?:compose\s+)?(?:pull|build)|podman\s+pull)\b", re.I)
-LONG_MINUTES = 120
-LONG_ASK_SECONDS = 5.0
-#: How long nothing is said to have been run, since a slow host may only be about to
-#: start it, and how long one is asked that never said it had.
-LONG_START_SECONDS, LONG_SILENT_SECONDS = 20.0, 60.0
-
-
-def takes_long(command: str) -> bool:
-    return bool(_LONG.search(command))
-
-
-async def job(host: Dict[str, Any], key: str, *, root: bool) -> Dict[str, Any]:
-    """`B2920`. How a long job stands, asked once: `state` is `running`, `ended` (with
-    `ok` and `said`), `lost` where the host does not know how it ended, or `silent`."""
-    got = await _sent(host, f"@ended {key}", root=root)
-    if got.get("long") == "ended":
-        said = "\n".join(t for t in ((got.get("output") or "").rstrip(), (got.get("stderr") or "").rstrip()) if t)
-        return {"state": "ended", "ok": not got.get("error") and got.get("exit_code") == 0, "said": str(got.get("error") or said)}
-    return {"state": "running" if got.get("long") == "running" else "silent" if _lost(got) or got.get("held") else "lost", "ok": False, "said": ""}
-
-
-async def _to_its_end(host: Dict[str, Any], command: str, *, root: bool, minutes: int, key: str = "") -> Optional[Dict[str, Any]]:
-    """`B2920`. Run it on the host as a job of its own and wait for how it ended: a
-    connection that breaks, or a Pantheon that restarts, does not stop it. None where the
-    host's change gate is from before it could, so nothing was started."""
-    key = key or secrets.token_hex(16)
-    got = first = await _sent(host, "@long " + json.dumps({"id": key, "do": command, "minutes": minutes}), root=root)
-    if got.get("long") != "running" and not _lost(got):
-        old = got.get("exit_code") == 127 or "not a guarded change" in str(got.get("error") or "")
-        return None if old else got
-    began, pause, heard = time.monotonic(), 1.0, got.get("long") == "running"
-    while time.monotonic() < began + minutes * 60 + 120:
-        await asyncio.sleep(pause)
-        pause = min(pause * 1.6, LONG_ASK_SECONDS)
-        got = await _sent(host, f"@ended {key}", root=root)
-        if got.get("long") == "ended":
-            return {k: v for k, v in got.items() if k != "long"}
-        if got.get("long") == "lost":
-            return {"error": str(got.get("output") or "It was cut off."), "exit_code": 1, "unknown": True}
-        if got.get("held"):
-            return {"error": f"{got.get('error')} The job goes on there by itself, and how it ends is not known here.", "exit_code": 1, "unknown": True}
-        if got.get("long") == "unknown" and not heard and time.monotonic() < began + LONG_START_SECONDS:
-            continue
-        if got.get("long") == "unknown":
-            return {"error": "The connection broke before it started, so nothing was run.", "exit_code": 1} if not heard else {
-                "error": "The host does not know that job any more, so how it ended is not known.", "exit_code": 1, "unknown": True}
-        heard = heard or got.get("long") == "running"
-        if not heard and time.monotonic() > began + LONG_SILENT_SECONDS:
-            return {"error": f"{first.get('error')} Whether it started there is not known.", "exit_code": 1, "unknown": True}
-    return {"error": f"It was still running after {minutes} minutes, or “{host.get('name')}” stopped answering. How it ended is not known.",
-            "exit_code": 124, "timed_out": True, "unknown": True}
-
-
-async def change(host: Dict[str, Any], command: str, *, root: bool = False, planned: str = "", job: str = "") -> Dict[str, Any]:
+async def change(host: Dict[str, Any], command: str, *, root: bool = False, planned: str = "", job: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """`B2672`. One change a person approved, run on `host` through its
     backend's change gate. `root` (`B2731`): a step of an approved plan, on a
     host that lets those run anything as root. `planned` (`B2798`): a plan's own
-    step, or its way back, which its card held to the drawing already. Never
-    raises."""
+    step, or its way back, which its card held to the drawing already. It runs
+    there as a job of its own, to its own end (`src/host_jobs.py`, `B3060`); `job`
+    says whose it is and which step. Never raises."""
     command = str(command or "").strip()
     if not command:
         return {"error": "An empty command is not a change.", "exit_code": 1}
@@ -1167,11 +1110,24 @@ async def change(host: Dict[str, Any], command: str, *, root: bool = False, plan
         refused = await asyncio.to_thread(zones.host_refusal, host, command)        # `B2798`
     if refused:
         return {"error": refused, "exit_code": 1, "refused": True}
-    if takes_long(command) and not command.startswith("@"):
-        got = await _to_its_end(host, command, root=root, minutes=LONG_MINUTES, key=job)
-        if got is not None:
-            return got
-    return await _sent(host, command, root=root)
+    if command.startswith("@"):
+        return await _sent(host, command, root=root)
+    from src import host_jobs as J
+    got = await J.run(host, command, root=root, job=job)
+    if got is not None:
+        return got
+    got = await _sent(host, command, root=root)     # a host set up before it could: as it was
+    if got.get("timed_out") or got.get("exit_code") == 124:
+        return {**got, "unknown": True, "error": f"“{host.get('name')}” was set up before jobs ran to their own end, so it cut this one off "
+                                                 f"after a few minutes, and how far it got is not known. {J.renew(host)}"}
+    return got
+
+
+def _most(line: str) -> float:
+    """How long a line to the change gate may take: a question about a job is answered at
+    once, or after the few seconds it says itself."""
+    from src import host_ssh as S
+    return 75.0 if line.startswith(("@long ", "@ended ", "@never ", "@stop ", "@done ")) else S.CHANGE_SECONDS
 
 
 async def _sent(host: Dict[str, Any], command: str, *, root: bool) -> Dict[str, Any]:
@@ -1179,10 +1135,10 @@ async def _sent(host: Dict[str, Any], command: str, *, root: bool) -> Dict[str, 
     backend = host.get("backend")
     if backend in ("ssh", "tailscale"):
         from src import host_ssh as S
-        return await S.run(host, "root" if root else "change", command, timeout=S.CHANGE_SECONDS)
+        return await S.run(host, ("once" if host.get("lent") else "root") if root else "change", command, timeout=_most(command))
     if backend == "runner":
         from src import host_runner as R
-        return await R.run_change(host, command)
+        return await R.run_change(host, command, timeout=_most(command))
     if backend == "netagent":
         from src import netagent_client as N
         if host.get("local"):
@@ -1286,7 +1242,8 @@ async def change_guarded(host: Dict[str, Any], command: str, undo: str, *, root:
     return {**{k: v for k, v in result.items() if k in ("output", "stderr")},
             "error": said or f"After it, Pantheon could not reach “{host.get('name')}”. The host puts it back by "
                              "itself, and has not answered yet.",
-            "exit_code": 1, "put_back": state.get("guard") == "undone", "unknown": said is None}
+            "exit_code": 1, "put_back": state.get("guard") == "undone", "unknown": said is None,
+            **({"refused": True} if state.get("guard") == "failed" else {})}
 
 
 def _pauses() -> Iterator[float]:

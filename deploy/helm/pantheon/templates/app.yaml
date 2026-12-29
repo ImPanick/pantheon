@@ -93,8 +93,8 @@ spec:
       securityContext:
         fsGroup: {{ include "pantheon.pgid" . }}
         fsGroupChangePolicy: OnRootMismatch
-      # Compose gives the app 10 s by default; a stream or a poller mid-write
-      # is better given 30.
+      # Kubernetes' own default, said: a stopping Pantheon saves the replies in
+      # progress and ends its tasks within it (`B2944`; Compose gives it 45 s).
       terminationGracePeriodSeconds: 30
       containers:
         - name: pantheon

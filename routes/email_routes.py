@@ -55,7 +55,7 @@ from routes.email_helpers import (
     require_owner, require_user, _assert_owns_account,
     _account_visible_to_owner,
     _q, _attach_compose_uploads, _cleanup_compose_uploads,
-    _new_compose_token, _remember_compose_name, _compose_name_path, _attachment_name,
+    _new_compose_token, _remember_compose_name, own_compose_uploads, drop_compose_upload, _attachment_name,
     _shown_listed_name,
     _load_settings, _save_settings, _get_email_config,
     _send_smtp_message, _smtp_security_mode, _MAIL_CONNECT_SECONDS,
@@ -4580,7 +4580,7 @@ def setup_email_routes():
                 "Attachment")
             with open(filepath, "wb") as f:
                 f.write(content)
-            _remember_compose_name(token, shown)
+            _remember_compose_name(token, shown, owner)
             return {
                 "success": True,
                 "token": token,
@@ -4607,7 +4607,7 @@ def setup_email_routes():
         filepath = COMPOSE_UPLOADS_DIR / token
         with open(filepath, "wb") as f:
             f.write(content)
-        _remember_compose_name(token, shown)
+        _remember_compose_name(token, shown, owner)
         return {"success": True, "token": token, "filename": shown, "size": len(content)}
 
     def _stage_compose_file(filename: str, src: Path, owner: str | None) -> dict:
@@ -4620,7 +4620,7 @@ def setup_email_routes():
         dest = COMPOSE_UPLOADS_DIR / token
         import shutil as _shutil
         _shutil.copyfile(str(src), str(dest))
-        _remember_compose_name(token, shown)
+        _remember_compose_name(token, shown, owner)
         return {"success": True, "token": token, "filename": shown, "size": size}
 
     def _load_pantheon_attachment_source(db, kind: str, item_id: str, owner: str):
@@ -4786,7 +4786,7 @@ def setup_email_routes():
             dest = COMPOSE_UPLOADS_DIR / token
             import shutil as _shutil
             _shutil.copyfile(str(filepath), str(dest))
-            _remember_compose_name(token, shown)
+            _remember_compose_name(token, shown, owner)
             return {
                 "success": True,
                 "token": token,
@@ -4801,14 +4801,8 @@ def setup_email_routes():
     async def delete_compose_upload(token: str, owner: str = Depends(require_owner)):
         """Delete a staged compose upload."""
         try:
-            # Prevent path traversal
-            safe_token = Path(token).name
-            filepath = COMPOSE_UPLOADS_DIR / safe_token
-            if filepath.exists():
-                filepath.unlink()
-            kept = _compose_name_path(safe_token)  # `B1000`: the name beside it
-            if kept is not None:
-                kept.unlink(missing_ok=True)
+            for mine in own_compose_uploads([token], owner):
+                drop_compose_upload(mine)
             return {"success": True}
         except Exception as e:
             logger.error(f"delete_compose_upload {token!r} failed: {e}")
@@ -4853,7 +4847,7 @@ def setup_email_routes():
                 req.get("body") or "",
                 req.get("in_reply_to") or None,
                 req.get("references") or None,
-                json.dumps(req.get("attachments") or []),
+                json.dumps(own_compose_uploads(req.get("attachments"), owner)),
                 send_at,
                 utcnow_naive().isoformat(),
                 req.get("account_id") or None,
@@ -5153,6 +5147,7 @@ def setup_email_routes():
             logger.warning(f"No SMTP-capable account resolved: {e}")
             return {"success": False, "error": str(e) or "No SMTP-capable email account configured"}
 
+        req.attachments = own_compose_uploads(req.attachments, owner)
         # Use 'mixed' if we have attachments, 'alternative' otherwise
         has_attachments = bool(req.attachments)
         logger.info(f"Sending email to {req.to}: subject={req.subject!r}, attachments={req.attachments}")
