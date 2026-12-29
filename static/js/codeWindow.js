@@ -1163,7 +1163,9 @@ function _changed(doc, gi, u) {
   _paintDirty(doc);
 }
 
-function _paintDirty(doc) {
+// Save responses may finish after a newer file was requested. Their status
+// follows only a settled address; selection and edits keep normal following.
+function _paintDirty(doc, { statusOnly = false } = {}) {
   for (const g of _groups) {
     if (!g.paths.includes(doc.path)) continue;
     const i = g.paths.indexOf(doc.path);
@@ -1174,7 +1176,7 @@ function _paintDirty(doc) {
     const sv = g.active === doc.path ? g.tabs.querySelector('.cde-tab-save') : null;
     if (sv) _paintSave(sv, doc);
   }
-  _syncTitle();
+  _syncTitle({ statusOnly });
 }
 
 function _show(gi, path) {
@@ -1537,7 +1539,7 @@ async function _save(doc) {
     _pin(doc.path);   // `B2579`: a saved preview is kept
     if (_scm) _scm.changed();
     if (_lspFor(doc.path)) _api('/api/code/lsp/saved', { method: 'POST', body: { project: _project, path: doc.path } }).catch(() => {});
-    _paintDirty(doc);
+    _paintDirty(doc, { statusOnly: true });
     _refreshPreviews(doc.path);
     for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
     return true;
@@ -2018,7 +2020,7 @@ async function _goLive(doc) {
     shown: _groups.some((g) => g.active === doc.path),   // `B2539`
     // `B2443`: the server writes on its own only when autosave after typing is on.
     autosave: () => _settings.autosave === 'delay',
-    onSaved: () => { if (doc.live === live) _paintDirty(doc); },
+    onSaved: () => { if (doc.live === live) _paintDirty(doc, { statusOnly: true }); },
     onActivity: (activity) => {
       if (doc.live !== live) return;
       const hint = activity?.proposals?.[0] || activity?.drafts?.[0] || null;
@@ -2179,7 +2181,7 @@ async function _saveLive(doc) {
     _pin(doc.path);   // `B2579`: a saved preview is kept
     if (_scm) _scm.changed();
     if (_lspFor(doc.path)) _api('/api/code/lsp/saved', { method: 'POST', body: { project: _project, path: doc.path } }).catch(() => {});
-    _paintDirty(doc);
+    _paintDirty(doc, { statusOnly: true });
     _refreshPreviews(doc.path);
     return true;
   } catch (e) {
@@ -5060,7 +5062,7 @@ function _paintBarProblems() {
   _attr(el, 'aria-label', `${count.label || 'No problems'}. Open Problems`);
 }
 
-function _syncTitle() {
+function _syncTitle({ statusOnly = false } = {}) {
   if (!_win) return;
   const g = _groups[_focus];
   const doc = g && _docs.get(g.active);
@@ -5069,7 +5071,7 @@ function _syncTitle() {
   _prop(_win.projectName, 'title', _project ? `${_project}: switch project` : 'Open a project');
   _prop(_win.backBtn, 'hidden', !_project);
   _put(_win.projectBtn.querySelector('.cde-project-label'), _project ? _base(_project) : 'Open project');
-  codePage().follow({ project: _project, path: g && g.active && !_pseudo(g.active) ? g.active : '' });
+  codePage().follow({ project: _project, path: g && g.active && !_pseudo(g.active) ? g.active : '', statusOnly });
   const dirty = [..._docs.values()].filter(_dirty).length;
   if (dirty && !_win.status.classList.contains('cde-tone-error') && !_win.status.classList.contains('cde-tone-warn')) {
     _status(`${dirty} ${dirty === 1 ? 'file has' : 'files have'} unsaved changes`);

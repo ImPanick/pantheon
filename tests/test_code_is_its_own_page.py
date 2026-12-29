@@ -361,3 +361,75 @@ def test_the_window_offers_the_page_reveal_switch_and_everything():
         assert needle in w, needle
     css = _read("static/style.css")
     assert "html.code-paged #chat-container" in css and "#code-page > .modal.cde-paged" in css
+
+
+def test_status_following_keeps_incoming_links_and_settled_split_saves():
+    got = _node(r"""
+const P = await import('./static/js/codePage.js');
+const doc = makeDoc(); const win = makeWin();
+const project = '/home/ann/projects/shop';
+let node = null, release = null, hold = false, fail = false, failFile = false;
+const codeWindow = {
+  async openCode() {
+    if (fail) { fail = false; throw new Error('fixture load failed'); }
+    if (hold) await new Promise(resolve => { release = resolve; });
+    if (!node) { node = doc.createElement('div'); doc.body.appendChild(node); }
+    return true;
+  },
+  windowNode: () => node,
+  async open({path}) {
+    if (failFile) { failFile = false; return false; }
+    page.follow({project, path}); return true;
+  },
+};
+const page = P.createCodePage({doc, win, load: async () => codeWindow});
+win.location.hash = '#/code';
+await page.route();
+page.follow({project, path:'page.html'});
+// Settled Save from a different focused split retains its existing following.
+page.follow({project, path:'other.py', statusOnly:true});
+const settled = win.location.hash === P.routeFor(project, 'other.py');
+// Incoming address precedes the import microtask that calls route().
+win.location.hash = P.routeFor(project, 'src/App.jsx');
+page.follow({project, path:'page.html', statusOnly:true});
+const beforeRoute = win.location.hash.endsWith('/src/App.jsx');
+// The rejected status must not acknowledge the new address on a second call.
+page.follow({project, path:'page.html', statusOnly:true});
+const stillIncoming = win.location.hash.endsWith('/src/App.jsx');
+await page.route();
+// Reopening the same hash still has a pending route, despite no hash change.
+hold = true;
+const reopening = page.route();
+while (!release) await new Promise(resolve => setImmediate(resolve));
+page.follow({project, path:'page.html', statusOnly:true});
+const pendingSameHash = win.location.hash.endsWith('/src/App.jsx');
+hold = false; release();
+await reopening;
+page.follow({project, path:'page.html', statusOnly:true});
+const afterRoute = win.location.hash.endsWith('/page.html');
+// A settled project-only address has no new tab to acknowledge it.
+win.location.hash = P.routeFor(project);
+await page.route();
+page.follow({project, path:'project-save.py', statusOnly:true});
+const projectOnly = win.location.hash.endsWith('/project-save.py');
+// File reads report failure as false; opening the page can still succeed.
+failFile = true;
+win.location.hash = P.routeFor(project, 'unreadable.py');
+await page.route();
+page.follow({project, path:'page.html', statusOnly:true});
+const fileFailureProtected = win.location.hash.endsWith('/unreadable.py');
+// A failed route must release its pending state for a subsequent selection.
+fail = true;
+win.location.hash = P.routeFor(project, 'missing.py');
+const failed = await page.route().then(() => false, () => true);
+page.follow({project, path:'page.html', statusOnly:true});
+const failedProtected = win.location.hash.endsWith('/missing.py');
+page.follow({project, path:'recovered.py'});
+page.follow({project, path:'saved.py', statusOnly:true});
+const recovered = win.location.hash.endsWith('/saved.py');
+console.log(JSON.stringify({settled,beforeRoute,stillIncoming,pendingSameHash,afterRoute,projectOnly,fileFailureProtected,failed,failedProtected,recovered}));
+""")
+    assert got == {"settled": True, "beforeRoute": True, "stillIncoming": True,
+                   "pendingSameHash": True, "afterRoute": True, "projectOnly": True,
+                   "fileFailureProtected": True,
+                   "failed": True, "failedProtected": True, "recovered": True}

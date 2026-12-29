@@ -1322,3 +1322,112 @@ def test_a_10mb_file_opens_and_keeps_up_with_typing(run):
     got = run["huge"]
     assert got["slowWork"] <= got["keys"] * SLOW_SHARE, f"{got}; profile: {run.get('hugeProfile')}"
     assert got["worstWork"] < CAP_MS, f"{got}; profile: {run.get('hugeProfile')}"
+
+
+@pytest.fixture
+def navigation_served(tmp_path_factory):
+    """A fresh app/workstation for the ordered Save and incoming-link race."""
+    yield from served.__wrapped__(tmp_path_factory)
+
+
+_SAVE_NAVIGATION_SCRIPT = r"""
+const { chromium } = require('playwright');
+const [BASE, PROJECT, USER, PASSWORD] = process.argv.slice(2);
+(async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  const page = await context.newPage();
+  const out = {};
+  const route = path => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + path;
+  // Hold consumption of the real Save result, not the server's write or its
+  // response headers. This puts the late callback at a known incoming link.
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    window.fetch = async function(...args) {
+      const response = await Reflect.apply(original, this, args);
+      if (String(args[0]).endsWith('/api/code/live/save')) {
+        const json = response.json.bind(response);
+        response.json = async () => {
+          const data = await json();
+          await new Promise(resolve => { window.__releaseSaveResult = resolve; });
+          return data;
+        };
+      }
+      return response;
+    };
+  });
+  const creds = { username: USER, password: PASSWORD };
+  await page.request.post(BASE + '/api/auth/setup', { data: creds });
+  await page.request.post(BASE + '/api/auth/login', { data: { ...creds, remember: true } });
+  await page.goto(route('page.html'), { waitUntil: 'load' });
+  const html = page.locator('.cm-content', { hasText: 'Welcome to the shop' });
+  await html.waitFor();
+  await html.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('\n<!-- saved before following another file -->');
+  await page.waitForFunction(() => document.querySelector('.cde-snapshot')?.textContent.includes('Shared'));
+  await page.locator('[data-focus="design"]').first().click();
+  await page.frameLocator('.cde-design-frame').locator('h1').waitFor();
+  await page.locator('.cde-design-item[data-item="card"]').focus();
+  const saving = page.waitForResponse(r => r.url().endsWith('/api/code/live/save') && r.request().method() === 'POST');
+  await page.locator('.cde-live-save').click();
+  const saved = await saving;
+  out.savedHTML = saved.ok() && saved.request().postDataJSON().path === 'page.html';
+  await page.waitForFunction(() => typeof window.__releaseSaveResult === 'function');
+  // Let the incoming route begin, but keep its source pending while the old
+  // Save completes. A status repaint must not replace that incoming address.
+  let releaseFile;
+  const fileReady = new Promise(resolve => { releaseFile = resolve; });
+  const fileRequested = page.waitForRequest(r => r.url().includes('/api/code/file?') && new URL(r.url()).searchParams.get('path') === 'src/App.jsx');
+  await page.route('**/api/code/file?**', async r => {
+    if (new URL(r.request().url()).searchParams.get('path') === 'src/App.jsx') {
+      await fileReady;
+    }
+    await r.continue();
+  });
+  await page.goto(route('src/App.jsx'), { waitUntil: 'load' });
+  await fileRequested;
+  out.incomingRequested = true;
+  await page.evaluate(() => window.__releaseSaveResult());
+  await page.waitForFunction(() => document.querySelector('.cde-status')?.textContent.includes('Saved page.html'));
+  out.incomingRetained = page.url() === route('src/App.jsx');
+  releaseFile();
+  const jsx = page.locator('.cm-content', { hasText: 'Hello from React' });
+  await jsx.waitFor();
+  out.jsxOpened = true;
+  // Clicking another already-visible editor and editing it must still make
+  // its file the address. Async status paint and user edits are distinct.
+  await html.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('\n<!-- edited in the other split -->');
+  out.splitHTML = await page.waitForFunction(() => location.hash.endsWith('/page.html')).then(() => true, () => false);
+  const appSource = page.locator('.cm-content', { hasText: 'Hello from React' });
+  await appSource.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('\n// edited in the React split');
+  out.splitJSX = await page.waitForFunction(() => location.hash.endsWith('/src/App.jsx')).then(() => true, () => false);
+  const group = page.locator('.cde-group', { has: jsx });
+  await group.locator('[data-focus="design"]').click();
+  const heading = page.frameLocator('.cde-design-frame').locator('main h2');
+  await heading.waitFor();
+  out.jsxDrawn = await heading.textContent() === 'Hello from React';
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def test_a_late_save_preserves_an_incoming_file_and_split_edits_follow(navigation_served, tmp_path):
+    script = tmp_path / 'save_navigation.js'
+    script.write_text(_SAVE_NAVIGATION_SCRIPT, encoding='utf-8')
+    done = subprocess.run(
+        [NODE, str(script), navigation_served.url, str(navigation_served.project), USER, PASSWORD],
+        capture_output=True, text=True, timeout=180, cwd=ROOT,
+        env=dict(os.environ, NODE_PATH=str(ROOT / 'node_modules')))
+    assert done.returncode == 0, done.stderr[-3000:] + navigation_served.log.read_text()[-3000:]
+    report = json.loads(done.stdout.strip().splitlines()[-1])
+    print('SAVE_NAVIGATION', json.dumps(report))
+    assert report['savedHTML'] and report['incomingRequested'], report
+    assert report['incomingRetained'], report
+    assert report['jsxOpened'] and report['jsxDrawn'], report
+    assert report['splitHTML'] and report['splitJSX'], report

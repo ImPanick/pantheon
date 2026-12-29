@@ -86,6 +86,13 @@ On a phone, use the chat control to switch between the file and the conversation
 
 ![The same shared file in Code on a phone](screenshots/code-idle-mobile.png)
 
+Choosing another Code file keeps that file's address even when an earlier Save finishes.
+The same project can remain open in split editors, with React rendered beside its source:
+
+![React source and preview after opening a file during Save](screenshots/code-save-navigation-desktop.png)
+
+![The same React file and preview on a phone](screenshots/code-save-navigation-mobile.png)
+
 ## Voice
 - Voice chat like a call, dictation that says *Listening . . .* and *Transcribing . . .*, and a
   per-person *Conversation* switch that reads every reply aloud — Kokoro, Chatterbox or Piper, Whisper
