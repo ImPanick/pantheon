@@ -85,6 +85,42 @@ def test_closing_a_page_opened_from_another_or_by_a_link_is_the_chat(box):  # no
     assert o["over"]["url"] == "/#chatA" and o["link"]["url"] == "/#chatA" and o["left"] is False
 
 
+def test_closing_a_page_twice_before_the_browser_answers_goes_back_once(box):  # noqa: F811
+    """`B3321`. Escape on Code closes it through its own module and through
+    `pages.js`. `history.back()` lands a task later, so the second call still
+    read the page's address and went back again: past the first entry, out of
+    the app. The same page opened again closes as it did."""
+    o = _case(box, """
+        B.goPage('#/code'); await step();
+        const before = H.backs;
+        B.closePage(); B.closePage(); await settle(); await step();
+        const twice = { ...top(), left: H.left, backs: H.backs - before };
+        B.goPage('#/code'); await step(); B.closePage(); await settle(); await step();
+        out({ twice, again: top(), left: H.left });
+    """)
+    assert o["twice"]["left"] is False, "closing a page left the app"
+    assert o["twice"]["backs"] == 1 and o["twice"]["url"] == "/#chatA"
+    assert o["again"]["url"] == "/#chatA" and o["left"] is False
+
+
+def test_another_page_opened_while_one_closes_can_still_be_closed(box):  # noqa: F811
+    """`B3321` lets be only the entry already being left. Where the browser drops
+    that step back, a page opened next closes as any other."""
+    o = _case(box, """
+        B.goPage('#/code'); await step();
+        const real = history.back;
+        history.back = () => {};                          // the browser drops it
+        B.closePage(); await settle(); await step();
+        const dropped = top();
+        history.back = real;
+        B.goPage('#/network'); await step();
+        B.closePage(); await settle(); await step();
+        out({ dropped, other: top(), left: H.left });
+    """)
+    assert o["dropped"]["url"] == "/#/code"
+    assert o["other"]["url"] == "/#chatA" and o["left"] is False
+
+
 def test_an_address_written_without_a_hashchange_is_said(box):  # noqa: F811
     """A new chat and a chat switch write the address with `replaceState` and
     `pushState`, which fire nothing: the page they left stayed up."""
