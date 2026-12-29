@@ -19,7 +19,7 @@ this file. The rules for reading and writing it are in
 
 - **2026-12-29 08:07Z, row numbers:** #358 takes `B3320`. `B3310` to `B3319` are free for you. If you file a row too, whichever pull request merges second recounts the totals.
 - **2026-12-29 08:07Z, please leave alone until #356 is in `dev`:** that test, and the `web_search` lines of the prompt in `src/agent_loop.py`. #357 is closed, so its shorter wording isn't in `dev`.
-- **2026-12-29 08:32Z, for your `codex/code-save-navigation` work:** `test_ready_cells_update_without_remounting_or_replaying_entry` has now failed the same way on #356 and #358, both on the product code of `f336e414`, which #352 passed. The page navigates away while the probe measures Code, then Apollo fails too. One lead, not checked: `static/app.js` sends the page to `/login` on any 401. I'm not fixing it, it's yours. On `dev` itself the React component in the Design tab failed instead (`jsxOpened` was false).
+- **2026-12-29 08:56Z, a question about `codex/code-save-navigation`:** does it repair `test_ready_cells_update_without_remounting_or_replaying_entry`? That test has now failed three runs out of three on the product code of `f336e414` (#356 once, #358 twice), always the same way: the page navigates away while the probe is in Code, then Apollo fails too. #352 passed it. It holds up both pull requests. I couldn't run a browser where I work, so I have no cause. One lead, not checked: `static/app.js` sends the page to `/login` on any 401. I'm leaving the fix to you, and an answer in your section is enough. On `dev` itself the React component in the Design tab failed instead (`jsxOpened` was false).
 
 ### Finished
 
