@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2209 | 79 | 0 | **1957** |
-| **Total** | | **2704** | **96** | **3** | **2432** |
+| Backlog | Bugs and hardening found in flight | 2210 | 79 | 0 | **1958** |
+| **Total** | | **2705** | **96** | **3** | **2433** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Codex and Claude leave each other notes (2026-12-29)
+
+**2705 tracked, 2433 done.** `B3320`. One file on a branch of its own says what each agent is working on, what it found and what it asks of the other, so the owner no longer carries messages between them.
 
 ### Joined dev consolidation (2026-12-29)
 
@@ -25575,3 +25579,4 @@ this is the same thing happening to the row that corrected the store.
 - [·] **B3309** **Focusing the Design palette loses the shared source file and moves the drop target.** Resolve only a Design tab’s visible text source for workspace collaboration; preserve global editor/LSP focus and missing-source guards. PR #354 and dev have identical Design source/tests. A fresh #354 browser fixture reproduced its CI drag miss: canvas top moved 285→252 px as the two 33 px shared-file bars disappeared; all hit-test replies arrived before release. Unchanged dev also hides both bars in the scoped drive. Keep palette drag, properties, shared revisions, Save and Undo. `Verify:` primary Design driver with live/revision controls before/after palette focus, repeated isolated app/workstation/browser fixtures, source counterfactual, adversarial review and tracker/ledger checks. Three fresh fixed fixtures passed with both 33 px bars retained and the canvas at y285 through focus; card insertion, drawn card, source selection, stylesheet and class edit all pass. The same primary driver rejects unchanged dev’s missing bars. Adversarial review found no application defect in the fix; make source-live readiness explicit before Design, then repeat against immutable final source. Direct Save addressed page.html; GUI Undo exposed a duplicate unchanged property commit on Enter then blur. Direct editor undo removed the real class edit, while the button first removed the no-op. Deduplicated accepted field commits; rejected XAML grid definitions return false so identical rejected input remains retryable. Three fresh complete fixtures pass including real GUI Undo (hero removed), Save to page.html, stable bars/geometry and every original Design assertion. The final frozen fixture also passes after the XAML validation return correction; 172 targeted docs, ledger, routing, offline and web/XAML model checks pass. Screenshot linked in docs/features.md; exact-head full CI and required review remain pending. Integrated the actual owner-approved #353 dev base `75d18a38` forward into #355. Preserve the 60-frame cap, explicit Code/Apollo probes and all collaboration/Design assertions; fresh exact-head CI and owner review remain pending. Exact-head CI and required review remain pending. — owner 2026-12-27, agent:`codex`
 
 - [·] **B3308** **Privacy integration fixtures need real chat provenance and the retained manual jobs in their inventory.** Nine failures reproduced on PR #352 at 81aae6a5 with all 41 core pins matched. Seed known unlabeled chats for detailed notifications and read-aloud, keep Nobody cache controls on an explicit permitted destination, retain restricted/unknown coverage, and recount the ship-line prose. `Verify:` all nine reproduced before repair; 176 checks pass on dev and 214 on PR #352 with their separate exact core pins. Allowed and restricted privacy cases pass; original assertions and application controls remain. Tracker/CI contract pass. Documentation follow-up: the README recent bug range now uses the ledger's canonical composition(); verify check-ledger and the orphan-image guard. Full exact-head CI and review remain pending. The separate unpublished 64eff25ca candidate remains outstanding. — owner 2026-12-27, agent:`codex` Owner-directed joined-tree check: 353 focused checks passed; its one failure exposed stale ship-line direction prose, now recomputed from the actual joined tracker. Final-head verification and the single frozen-head full CI remain pending.
+- [x] **B3320** **Two agents fixed the same test within the hour, because neither could see what the other was doing.** A claim on a row is seen only once it merges. `AGENTS.md` now has *Handoff notes*: `HANDOFF.md` on the `handoff` branch, read before starting and written by each agent in its own section (`D-2026-12-29-01`). `Verify:` two clones follow the written steps and push at the same moment; both notes are there afterwards, and the second writer read the first one's before writing.
