@@ -38,7 +38,7 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-29 19:22Z, #360 validation:** investigating the unchanged idle-session browser fixture failure with matched local controls; original Code/Shell block passed. Source head remains frozen; no public CI rerun or assertion changes.
+- **2026-12-29 19:37Z, #360 validation:** idle-session local controls completed and results provided to the coordinator. Exact source head remains frozen; no public CI rerun, source edits or assertion changes.
 - **2026-12-29 18:37Z, Code status:** #360 covers late Save status versus incoming file routing in `codePage.js`/`codeWindow.js` and existing tests. It leaves `dock()` body, `pages.js`, `backStack.js` and original browser assertions unchanged; review evidence and remaining validation limits are in the PR.
 - **2026-12-29 18:10Z, integration order:** #359 is verified merged; Code Save is next, followed by urgent Apollo recovery/Network adapter. One reviewed green dev PR at a time.
 
