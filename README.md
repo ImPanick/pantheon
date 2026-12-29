@@ -320,12 +320,11 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2634 tracked tasks, 2368 done.** Over the last ten waves, done went **89.5% → 89.9%** and open
-went **269 → 266**: 81 rows filed against 84 closed, a file-to-close ratio of **0.964**. That's new
-work held open until it's been tested by hand, not a pile of defects; on 2026-11-11 I closed 177 rows
-on CI evidence, every test each one names passing. Of the last 40 rows filed
-(`B2814`–`B3222`), **none** is on the ship line, the short list of things that would stop a
-stranger relying on this repository ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
+**2635 tracked tasks, 2368 done.** Over the last ten waves, done went **89.5% → 89.9%** and open
+went **269 → 267**: 78 rows filed against 80 closed, a file-to-close ratio of **0.975**.
+The Code idle and Apollo probes have local browser coverage; other Code timing checks and full CI remain pending.
+Of the last 40 rows filed (`B2815`–`B3306`), **none** is on the ship line
+([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so
 the figure carries its date and commit instead of pretending to be live.

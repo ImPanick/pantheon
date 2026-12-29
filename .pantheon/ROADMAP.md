@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2139 | 78 | 0 | **1893** |
-| **Total** | | **2634** | **95** | **3** | **2368** |
+| Backlog | Bugs and hardening found in flight | 2140 | 78 | 0 | **1893** |
+| **Total** | | **2635** | **95** | **3** | **2368** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Code idle and Apollo probe (2026-12-27)
+
+**2635 tracked, 2368 done.** `B3306` retains welcome cells across background refreshes and requires explicit Code/Apollo idle samples. Targeted browser verification: 15 passed, including three fresh contexts and a controlled refresh regression; exact-head CI/review remain pending.
 
 ### Workstation, Code and shared editing (2026-12-27)
 
@@ -25425,3 +25429,5 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B3220** **Workstation and Code compete with chat for space.** Dock Code to the right of navigation and conversation. Verify: open from Workstation and a project link, switch surfaces, resize and recover the editor and terminal. - owner 2026-12-27, agent:codex-workstation
 - [x] **B3221** **Live labels obscure code and remote selections are hard to follow.** Keep names off source text, show team activity and revision state. Verify: type and undo from independent clients, check viewers, reduced motion and narrow layouts. - owner 2026-12-27, agent:codex-workstation
 - [x] **B3222** **A stale agent write can run into a teammate’s edit on the same line.** Hold overlaps for review. Verify: interleave a person and agent, change the target during review, check permissions and preserve other edits. - owner 2026-12-27, agent:codex-workstation
+
+- [·] **B3306** **Code opening replays welcome animations and its idle probe can sample opening work or skip Apollo after `287c8717`.** Keep the conversation visible through layout changes, await the real opened surface, and measure idle frames even without hover targets. The 60-frame cap and all features remain. `Verify:` repeated real-browser Code/Apollo traces, `tests/test_the_shell_keeps_up_in_a_browser.py`, adversarial comparison and tracker checks. At `4daccc78`: Code 0/0/0 and standalone Apollo 40/40/40; no-hover samples 16/40. Unchanged-source control reproduced one hidden conversation frame; fixed transitions hide none. Full menu checks passed; a separate continuity drive captured desktop/mobile fixture screenshots in `docs/screenshots/`. The local broader Code drag/cursor/10 MB run had three timing failures (28 passed, three failed); the later CI browser job passed on 381bb744. Documentation follow-up: both screenshots now illustrate the existing Code section in `docs/features.md`; verify the orphan-image, tracker and ledger checks. Repeat CI at `8782e7c4` failed with 61 Code frames and repeated `ck-in` on six preflight cells. Tracing confirmed same-value model-label warmup triggers the observer and replaces all six buttons. A controlled 250 ms refresh during the unchanged three-second sample reproduced 157 frames on that application; retain keyed cells and update their values in place, preserving real entry animations and current click actions. Fixed source: 15 targeted checks passed (Python 3.14.10, all 41 core pins, Playwright 1.66.1/Chromium 1260). Three fresh contexts measured Code 0/0/0 and standalone Apollo 42/41/41; no-hover 2/40. Controlled refresh measured 11/36 with zero removed cells/replayed entrances; all six initial entrances, a real workspace value update and the model-button action still passed. Adversarial source review found no blocking issue. CI at `086e64c7` confirmed Code 0/0/0, standalone Apollo 42/41/42, no-hover 2/42; its sole browser failure was the new action fixture expecting Settings after an earlier test configured a model. Both actual fixture states now pass: unset model opens Settings and its own Close control dismisses it (11/42 frames); a configured loopback model opens/closes the model picker (11/40). Both retain six nodes, all six initial entrances and zero replayed starts/replacements. Exact-head full CI and required review remain pending. — owner 2026-12-27, agent:`codex`
