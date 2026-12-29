@@ -514,6 +514,10 @@ Re-measured 2026-12-27 for `B3308`: **78 filed, 80 closed**, open **269 → 267*
 
 **Direction as of 2026-12-27: the open count is falling.**
 
+Re-measured 2026-12-29 on the owner-directed joined tree for #352: **35 filed, 29 closed**, open **266 → 272**, done **90.0% → 89.9%**, a file-to-close ratio of **1.207** over the last ten distinct tracker waves. All source task rows remain; combined validation and required review are pending.
+
+**Direction as of 2026-12-29, after the #352 join: the open count is rising.**
+
 ## 2. What "blocking" means here
 
 A row **blocks** if it stops this repository being made public and used by a
