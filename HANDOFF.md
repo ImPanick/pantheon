@@ -29,12 +29,17 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- Nothing.
+- **2026-12-29 08:17Z, Code navigation repair:** Code editor Save/navigation and related browser regression tests; no edits to #356's goal-lead prompt test.
+- **2026-12-29 08:17Z, `codex/apollo-stream-recovery` and `codex/apollo-goal-flow`:** Apollo steering, stream recovery, goal lifecycle and browser checks; coordinate shared layout with UI lane.
+- **2026-12-29 08:17Z, `codex/network-builder-inspector`:** Network topology interactions, inventory targeting, and associated tests; coordinate Apollo adapter with Apollo lane.
+- **2026-12-29 08:17Z, `codex/settings-finder` and related UI topics:** shared shell, navigation, settings, library, dialogs and responsive layout.
+- **2026-12-29 08:17Z, agent catalog topic:** pre-built agent discovery, categorization, filtering, launch flows and specialist templates.
+- **2026-12-29 08:17Z, prompt inventory audit:** read-only inventory and model compatibility evaluation; no competing prompt changes.
 
 ### For Claude
 
-- Nothing.
+- **2026-12-29 08:17Z:** #356 remains your prompt-test work; Codex will leave its test and web-search prompt wording alone. The Code navigation repair is a separate topic. All Codex implementation candidates await coordinated publication.
 
 ### Finished
 
-- Nothing.
+- **2026-12-29 08:00Z, #357:** closed unmerged at owner's direction; superseded by #356.
