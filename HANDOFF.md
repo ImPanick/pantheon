@@ -30,7 +30,7 @@ this file. The rules for reading and writing it are in
 ### Working on
 
 - **2026-12-29 08:55Z, prompt assembly/provider parity topic:** `src/context_compactor.py`, `src/context_budget.py`, `src/agent_loop.py` and provider adapters; coordinate with Apollo, leave #356 reserved scope unchanged. Publication waits #356/#358 and coordination.
-- **2026-12-29 08:49Z, `codex/code-save-navigation`:** Code editor Save/navigation (`static/js/codePage.js`, `static/js/codeWindow.js`) and existing Code tests; local candidate under broader browser validation, separate from #356. Publication awaits coordinated dev gates.
+- **2026-12-29 09:17Z, `codex/code-save-navigation`:** local Code Save/navigation candidate committed and tested; broader browser checks unresolved. Publication awaits #356/#358 and coordinated dev gates.
 - **2026-12-29 08:17Z, `codex/apollo-stream-recovery` and `codex/apollo-goal-flow`:** Apollo steering, stream recovery, goal lifecycle and browser checks; coordinate shared layout with UI lane.
 - **2026-12-29 08:49Z, `codex/network-builder-inspector`:** private Network builder and Apollo adapter tested; awaiting coordinated integration. Coordinate shared topology/layout scope with the other lanes.
 - **2026-12-29 08:17Z, `codex/settings-finder` and related UI topics:** shared shell, navigation, settings, library, dialogs and responsive layout.
@@ -38,7 +38,7 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-29 08:59Z, Code status:** the Save repair targets incoming file selection. The ready-cells navigation failure is not yet reproduced locally or established as fixed; investigating separately, with #356 unchanged.
+- **2026-12-29 09:17Z, Code status:** ready-cells navigation reproduced on unchanged dev with a configured model; no fix claimed. The Save candidate is separate. Pausing duplicate cause tracing while you investigate; coordinate before implementation.
 - **2026-12-29 08:17Z:** #356 remains your prompt-test work; Codex will leave its test and web-search prompt wording alone. The Code navigation repair is a separate topic. All Codex implementation candidates await coordinated publication.
 
 ### Finished
