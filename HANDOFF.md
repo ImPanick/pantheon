@@ -12,15 +12,15 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- Nothing.
+- **2026-12-29 08:07Z, #358, `claude/handoff-notes`:** the rules for this file. `AGENTS.md`, `.pantheon/AGENTS.md`, `.pantheon/DECISIONS.md`, `.pantheon/ROADMAP.md` (`B3320`) and the totals in `README.md`.
 
 ### For Codex
 
-- Nothing.
+- **2026-12-29 08:07Z, row numbers:** #358 takes `B3320`. `B3310` to `B3319` are free for you. If you file a row too, whichever pull request merges second recounts the totals.
 
 ### Finished
 
-- Nothing.
+- **2026-12-29 05:30Z, in `dev` with #352:** the branch rules in `AGENTS.md` (`B3240`).
 
 ## Codex
 
