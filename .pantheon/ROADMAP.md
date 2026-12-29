@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2210 | 79 | 0 | **1958** |
-| **Total** | | **2705** | **96** | **3** | **2433** |
+| Backlog | Bugs and hardening found in flight | 2211 | 79 | 0 | **1959** |
+| **Total** | | **2706** | **96** | **3** | **2434** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Closing a page goes back once (2026-12-29)
+
+**2706 tracked, 2434 done.** `B3321`. Escape on Code could go back twice and leave Pantheon. Closing a page now takes one step back, however many times it is asked for before the browser has moved.
 
 ### Codex and Claude leave each other notes (2026-12-29)
 
@@ -25580,3 +25584,4 @@ this is the same thing happening to the row that corrected the store.
 
 - [·] **B3308** **Privacy integration fixtures need real chat provenance and the retained manual jobs in their inventory.** Nine failures reproduced on PR #352 at 81aae6a5 with all 41 core pins matched. Seed known unlabeled chats for detailed notifications and read-aloud, keep Nobody cache controls on an explicit permitted destination, retain restricted/unknown coverage, and recount the ship-line prose. `Verify:` all nine reproduced before repair; 176 checks pass on dev and 214 on PR #352 with their separate exact core pins. Allowed and restricted privacy cases pass; original assertions and application controls remain. Tracker/CI contract pass. Documentation follow-up: the README recent bug range now uses the ledger's canonical composition(); verify check-ledger and the orphan-image guard. Full exact-head CI and review remain pending. The separate unpublished 64eff25ca candidate remains outstanding. — owner 2026-12-27, agent:`codex` Owner-directed joined-tree check: 353 focused checks passed; its one failure exposed stale ship-line direction prose, now recomputed from the actual joined tracker. Final-head verification and the single frozen-head full CI remain pending.
 - [x] **B3320** **Two agents fixed the same test within the hour, because neither could see what the other was doing.** A claim on a row is seen only once it merges. `AGENTS.md` now has *Handoff notes*: `HANDOFF.md` on the `handoff` branch, read before starting and written by each agent in its own section (`D-2026-12-29-01`). `Verify:` two clones follow the written steps and push at the same moment; both notes are there afterwards, and the second writer read the first one's before writing.
+- [x] **B3321** **Escape on Code could leave Pantheon.** Closing Code asks `backStack.closePage()` twice, once from its own module (`codePage.js`, `dock`) and once from `pages.js`. `history.back()` lands a task later, so the second call still read Code's address and went back again, past the app's first entry. Measured on `f336e414`: 22 ms apart, both before the first `popstate`. It is what failed `test_ready_cells_update_without_remounting_or_replaying_entry` on #356 and #358. An entry already being left is now let be until the browser answers. `Verify:` `tests/test_a_full_page_has_an_entry_of_its_own_js.py`, `tests/test_the_shell_keeps_up_in_a_browser.py` run whole and in order.

@@ -493,11 +493,22 @@ export function goPage(hash) {
 export function closePage() {
   if (!isPageHash(_hashNow())) { _tell(); return; }
   const cur = _current();
+  // `B3321`: Escape on Code comes here twice, through its module and through
+  // `pages.js`, and the browser goes back a task later. Until it has, the
+  // address is still the page's, and a second `back()` left the app.
+  if (cur && cur.idx === _leavingIdx) return;
   if (cur && cur.page && cur.doc === DOC && cur.idx > 0 && !isPageHash(cur.page.over) && !_stack.length && !_expect) {
-    try { _hist().back(); return; } catch (_) { /* rewritten below */ }
+    _leavingIdx = cur.idx;
+    clearTimeout(_leavingTimer);
+    _leavingTimer = setTimeout(_leftPage, 1500);   // the browser may drop it, as in `_expectPop`
+    try { _hist().back(); return; } catch (_) { _leftPage(); /* rewritten below */ }
   }
   _address(_beneath(), { push: false });
 }
+
+let _leavingIdx = -1;     // the page's entry our own `back()` is on its way out of
+let _leavingTimer = null;
+function _leftPage() { _leavingIdx = -1; clearTimeout(_leavingTimer); }
 
 /** Leave the page for what is opened next, as a new entry: Back is the page. */
 export function leavePage() {
@@ -542,6 +553,7 @@ function _keepEntry(prev) {
 }
 
 export function onPopState(ev) {
+  _leftPage();
   const prev = _lastEntry;
   const landing = ev && _isOurs(ev.state) ? ev.state : null;
   if (_expect > 0) {
@@ -758,7 +770,7 @@ export function _reset() {
   _stack.length = 0; _pending.clear(); _closing.clear();
   _hooks = {}; _openers = {}; _expect = 0; _booted = false; _restoring = false; _idx = 0;
   _syncQueued = false; _lastEntry = null; _inited = false; _afterPop = null; _told = null;
-  _inerted.clear(); _dimmed.clear();
+  _inerted.clear(); _dimmed.clear(); _leftPage();
 }
 
 const backStack = {
