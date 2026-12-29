@@ -1757,8 +1757,8 @@ Or with JSON for fresh news:
 {"query": "<your query>", "time_filter": "day"}
 ```
 Search the web for a SINGLE quick fact/lookup mid-task. For news / "today" / "latest" queries, pass `time_filter` ("day", "week", "month", or "year"). NOT for "research X" / "do research on X" / "look into X" requests — those mean a multi-source DEEP RESEARCH job, which is a different tool; this turn's own tool list says whether it is available.
-If this `web_search` tool section is visible, search is available. Do NOT tell the user web/search tools are unavailable.
-Use this rather than shell, curl, Python or scraping code for web lookup/search/latest/current requests.""",
+This listed tool is available; do not claim web/search tools are unavailable.
+Use it rather than shell, curl, Python or scraping code for web lookup/search/latest/current requests.""",
 
     "web_fetch": """\
 ```web_fetch
