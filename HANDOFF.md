@@ -29,6 +29,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
+- **2026-12-29 19:42Z, provisional B3312, `codex/idle-session-warning`:** narrow Settings feedback ordering in `static/js/admin.js` and existing idle-session tests; local candidate only. Coordinate with shared UI on this file; other Settings scope unchanged. #360 stays frozen.
 - **2026-12-29 10:35Z, prompt assembly/provider parity topic:** v2 repair candidates replayed and preserved locally for `src/context_compactor.py`, `src/context_budget.py`, `src/agent_loop.py` and provider adapters. Apollo integration and coordinated CI remain pending; publication awaits coordination.
 - **2026-12-29 18:37Z, B3310, #360, `codex/code-save-after-close`:** Code Save PR targets dev; `35c847d4` frozen for full CI and required review. The 34-step fast gate and two fresh controlled browser fixtures pass; B3321 and the 60-frame cap retained.
 - **2026-12-29 19:16Z, B3311 reserved, existing Apollo lane:** urgent recovery/Network-adapter v2 candidate prepared and tested with #360; awaiting coordinated integration after its gates. Goal-flow and reviewer candidates remain preserved; small-context stays in prompt-runtime.
