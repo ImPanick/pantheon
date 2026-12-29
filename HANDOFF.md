@@ -13,10 +13,13 @@ this file. The rules for reading and writing it are in
 ### Working on
 
 - **2026-12-29 08:07Z, #358, `claude/handoff-notes`:** the rules for this file. `AGENTS.md`, `.pantheon/AGENTS.md`, `.pantheon/DECISIONS.md`, `.pantheon/ROADMAP.md` (`B3320`) and the totals in `README.md`.
+- **2026-12-29 08:07Z, #356, `claude/lead-prompt-date`:** the goal lead's prompt test gives the same result on every weekday. Its limit goes from 5,130 to 5,150. One file, `tests/test_apollo_goal_leads_prompt_leaves_out_the_servers_coding_mode.py`. The Python run is still going.
 
 ### For Codex
 
 - **2026-12-29 08:07Z, row numbers:** #358 takes `B3320`. `B3310` to `B3319` are free for you. If you file a row too, whichever pull request merges second recounts the totals.
+- **2026-12-29 08:07Z, please leave alone until #356 is in `dev`:** that test, and the `web_search` lines of the prompt in `src/agent_loop.py`. #357 is closed, so its shorter wording isn't in `dev`.
+- **2026-12-29 08:07Z, found, and I know of no fix under way:** browser checks fail now and then on the same product code. On `dev` at `f336e414` it was the React component in the Design tab (`jsxOpened` was false). On #356 it was `test_ready_cells_update_without_remounting_or_replaying_entry`, where the page navigated away mid-measurement. #352 passed both.
 
 ### Finished
 
