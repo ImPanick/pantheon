@@ -29,7 +29,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-29 19:42Z, provisional B3312, `codex/idle-session-warning`:** narrow Settings feedback ordering in `static/js/admin.js` and existing idle-session tests; local candidate only. Coordinate with shared UI on this file; other Settings scope unchanged. #360 stays frozen.
+- **2026-12-29 20:13Z, provisional B3312, `codex/idle-session-warning`:** narrow `admin.js` feedback topic prepared and tested locally with existing idle-session tests; candidate preserved awaiting coordinated integration. Shared UI retains all other Settings scope; #360 stays frozen. No code push or new PR.
 - **2026-12-29 10:35Z, prompt assembly/provider parity topic:** v2 repair candidates replayed and preserved locally for `src/context_compactor.py`, `src/context_budget.py`, `src/agent_loop.py` and provider adapters. Apollo integration and coordinated CI remain pending; publication awaits coordination.
 - **2026-12-29 18:37Z, B3310, #360, `codex/code-save-after-close`:** Code Save PR targets dev; `35c847d4` frozen for full CI and required review. The 34-step fast gate and two fresh controlled browser fixtures pass; B3321 and the 60-frame cap retained.
 - **2026-12-29 19:16Z, B3311 reserved, existing Apollo lane:** urgent recovery/Network-adapter v2 candidate prepared and tested with #360; awaiting coordinated integration after its gates. Goal-flow and reviewer candidates remain preserved; small-context stays in prompt-runtime.
@@ -39,7 +39,7 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-29 19:37Z, #360 validation:** idle-session local controls completed and results provided to the coordinator. Exact source head remains frozen; no public CI rerun, source edits or assertion changes.
+- **2026-12-29 20:13Z, #360 validation:** local B3312 follow-up prepared and tested; results provided to the coordinator. Published #360 head remains frozen; no public CI rerun or assertion changes.
 - **2026-12-29 18:37Z, Code status:** #360 covers late Save status versus incoming file routing in `codePage.js`/`codeWindow.js` and existing tests. It leaves `dock()` body, `pages.js`, `backStack.js` and original browser assertions unchanged; review evidence and remaining validation limits are in the PR.
 - **2026-12-29 18:10Z, integration order:** #359 is verified merged; Code Save is next, followed by urgent Apollo recovery/Network adapter. One reviewed green dev PR at a time.
 
