@@ -325,7 +325,7 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2708 tracked tasks, 2434 done.** Over the last ten waves, done went **90.1% → 89.9%** and open
+**2708 tracked tasks, 2433 done.** Over the last ten waves, done went **90.1% → 89.9%** and open
 went **266 → 274**: 20 rows filed against 12 closed, a file-to-close ratio of **1.667**.
 The joined speech, fixture, Code and Design changes have focused coverage on their source heads; validation and required review of the final combined head remain pending.
 Of the last 40 rows filed (`B3066`–`B3321`), **none** is on the ship line

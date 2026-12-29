@@ -86,6 +86,7 @@ any tool that would leave the install.
 from __future__ import annotations
 
 from src.owner_ids import owned as _owned  # `B2551`: account id first
+import atexit
 import asyncio
 import json
 import logging
@@ -797,6 +798,38 @@ def isolated(root: Optional[str] = None):
                 moved = type(v)(moved) if isinstance(v, PurePath) else moved
                 p.set(mod, k, moved) if record else setattr(mod, k, moved)
 
+    finished = False
+    unregister_exit = atexit.unregister
+
+    def finish():
+        nonlocal finished
+        if finished:
+            return
+        # An exit callback finishes while modules still exist. A generator
+        # held by a module can close afterwards, when even shutil is gone.
+        finished = True
+        try:
+            if old_gate is not gate_unset:
+                if old_gate is None:
+                    os.environ.pop(gate_key, None)
+                else:
+                    os.environ[gate_key] = old_gate
+            p.undo()
+            if factory is not None:
+                # A module first imported inside the world copied its names.
+                _swap(factory, old_session, data, old_data, False)
+                _swap_paths(data, old_data, False)
+                if contacts_mod is None and "routes.contacts.contacts_routes" in sys.modules:
+                    sys.modules["routes.contacts.contacts_routes"]._contact_cache = {"contacts": [], "fetched_at": None}
+            if engine is not None:
+                engine.dispose()
+        finally:
+            if made_here:
+                shutil.rmtree(root, ignore_errors=True)
+
+    # Distinct callbacks run inner worlds first, like nested with-blocks.
+    # Normal exit unregisters its callback, including when restoration raises.
+    atexit.register(finish)
     try:
         if made_here:
             with open(os.path.join(root, WORLD_OWNER_FILE), "w", encoding="utf-8") as fh:
@@ -850,30 +883,10 @@ def isolated(root: Optional[str] = None):
         os.environ[gate_key] = "0"
         yield factory, data
     finally:
-        # `B1645`: the folder goes whatever putting the install back raises.
         try:
-            if old_gate is not gate_unset:
-                if old_gate is None:
-                    os.environ.pop(gate_key, None)
-                else:
-                    os.environ[gate_key] = old_gate
-            p.undo()
-            if factory is not None:
-                # A module first imported inside the world copied the world's names;
-                # it is given the install's back, so nothing outlives the world.
-                _swap(factory, old_session, data, old_data, False)
-                _swap_paths(data, old_data, False)
-                if contacts_mod is None and "routes.contacts.contacts_routes" in sys.modules:
-                    # First imported in the world: its cache holds the world's book.
-                    sys.modules["routes.contacts.contacts_routes"]._contact_cache = {"contacts": [], "fetched_at": None}
-            if engine is not None:
-                engine.dispose()
+            finish()
         finally:
-            if made_here:
-                # `shutil` is imported with the module: a world still open
-                # when the interpreter exits is closed then, when an import
-                # here fails ("sys.meta_path is None") and the folder stayed.
-                shutil.rmtree(root, ignore_errors=True)
+            unregister_exit(finish)
 
 
 # ── The model ───────────────────────────────────────────────────────────────
