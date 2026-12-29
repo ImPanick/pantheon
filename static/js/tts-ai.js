@@ -5,11 +5,18 @@
 import { getSettings } from './appConfig.js';
 import { playIcon, stopIcon } from './icons.js';
 import { markUnreached, quietIfUnreached } from './presets.js';   // `B1256`
-import { speakableText } from './speechText.js';   // `B1718`
+import { speakableText, speechRequiresLocalVoice } from './speechText.js';   // `B1718`
 
 // Apollo's orb (phase 6) ripples while a reply is read aloud: it hears that
 // here. `pantheon:speaking` says when a voice starts and stops, with the audio
 // element when there is one, so the orb can follow its loudness.
+function speechContext(context = {}) {
+    return {
+        sessionId: context.sessionId ?? window.sessionModule?.getCurrentSessionId?.() ?? '',
+        incognito: context.incognito ?? !!document.getElementById('incognito-toggle')?.checked,
+    };
+}
+
 function _speaking(active, audio = null) {
     try {
         window.dispatchEvent(new CustomEvent('pantheon:speaking', { detail: { active: !!active, audio } }));
@@ -40,6 +47,7 @@ export function watchUtterance(u) {
 
 class AITTSManager {
     constructor() {
+        this._speechGeneration = 0;
         this.currentAudio = null;
         this.isPlaying = false;
         this.available = false;
@@ -165,7 +173,8 @@ class AITTSManager {
         return hash.toString(36);
     }
 
-    async synthesize(text, onProgress = null) {
+    async synthesize(text, onProgress = null, context = {}) {
+        context = speechContext(context);
         // `B1730`: whenever a voice can speak, read-aloud button or not
         // (Conversation says replies without one).
         if (!this.speaks) {
@@ -183,7 +192,7 @@ class AITTSManager {
             return '__browser_tts__';
         }
 
-        const cacheKey = this.getCacheKey(plainText);
+        const cacheKey = this.getCacheKey((context.sessionId || '') + '|' + plainText);
 
         // Check cache first
         if (this.cache.has(cacheKey)) {
@@ -201,8 +210,9 @@ class AITTSManager {
                 // `B2097`: a Nobody reply is spoken and not kept in the speech cache.
                 body: JSON.stringify(Object.assign({
                     text: plainText,
+                    session_id: context.sessionId || null,
                     format: 'audio'
-                }, document.getElementById('incognito-toggle')?.checked ? { incognito: true } : {}))
+                }, context.incognito ? { incognito: true } : {}))
             });
 
             if (!response.ok) {
@@ -236,7 +246,8 @@ class AITTSManager {
                null;
     }
 
-    async play(text) {
+    async play(text, context = {}) {
+        context = speechContext(context);
         // Stop current audio if playing
         this.stop();
 
@@ -244,11 +255,11 @@ class AITTSManager {
         if (!plainText) return;
 
         if (this.useBrowserTTS) {
-            return this._playBrowser(plainText);
+            return this._playBrowser(plainText, context);
         }
 
         try {
-            const audioUrl = await this.synthesize(text);
+            const audioUrl = await this.synthesize(text, null, context);
 
             this.currentAudio = watchSpeaking(new Audio(audioUrl));
             await this.currentAudio.play();
@@ -262,10 +273,17 @@ class AITTSManager {
         }
     }
 
-    _playBrowser(plainText) {
+    async _playBrowser(plainText, context = {}) {
+        const generation = this._speechGeneration;
+        const localOnly = await speechRequiresLocalVoice(context.sessionId);
+        if (generation !== this._speechGeneration) return;
+        const picked = this._findBrowserVoice();
+        const voice = localOnly
+            ? (picked?.localService ? picked : (window.speechSynthesis.getVoices() || []).find((v) => v.localService))
+            : picked;
+        if (localOnly && !voice) throw new Error('This chat needs a device-local voice. Choose a voice on this server.');
         return new Promise((resolve, reject) => {
             const utterance = watchUtterance(new SpeechSynthesisUtterance(plainText));
-            const voice = this._findBrowserVoice();
             if (voice) utterance.voice = voice;
             utterance.rate = this.playbackSpeed;
 
@@ -284,6 +302,7 @@ class AITTSManager {
     }
 
     stop() {
+        this._speechGeneration += 1;
         // Cancel streaming TTS
         this._streamActive = false;
         if (this._streamDebounceTimer) {
@@ -315,8 +334,8 @@ class AITTSManager {
      * Enqueue a message for auto-play. Plays sequentially — each message
      * finishes before the next starts. Stopping any message clears the queue.
      */
-    enqueue(text, button, resetFn) {
-        this._queue.push({ text, button, resetFn });
+    enqueue(text, button, resetFn, context = {}) {
+        this._queue.push({ text, button, resetFn, context: speechContext(context) });
         if (!this._processing) {
             this._processQueue();
         }
@@ -343,7 +362,7 @@ class AITTSManager {
     }
 
     async _playQueueItem(item) {
-        const { text, button, resetFn } = item;
+        const { text, button, resetFn, context } = item;
         const ICON_LOADING = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="9" stroke-dasharray="42" stroke-dashoffset="12" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.8s" repeatCount="indefinite"/></circle></svg>';
         var ICON_STOP = stopIcon({ size: 14 });
 
@@ -355,7 +374,7 @@ class AITTSManager {
         try {
             if (!this._processing) return;
 
-            const audioUrl = await this.synthesize(text);
+            const audioUrl = await this.synthesize(text, null, context);
 
             if (!this._processing) return;
 
@@ -366,7 +385,7 @@ class AITTSManager {
 
             if (this.useBrowserTTS) {
                 const plainText = this.extractPlainText(text);
-                await this._playBrowser(plainText);
+                await this._playBrowser(plainText, context);
             } else {
                 if (this.currentAudio) {
                     this.currentAudio.pause();
@@ -406,23 +425,30 @@ class AITTSManager {
 
     // ── Streaming TTS (sentence-by-sentence) ──
 
-    streamingStart() {
+    streamingStart(context = {}) {
+        if (this._streamDebounceTimer) clearTimeout(this._streamDebounceTimer);
+        this._streamDebounceTimer = null;
+        this._streamContext = speechContext(context);
         this._streamSentencesSent = 0;
         this._streamActive = true;
         this._streamButton = null;
         this._streamResetFn = null;
+        return this._streamContext;
     }
 
-    streamingUpdate(accumulatedText) {
+    streamingUpdate(accumulatedText, context = this._streamContext) {
+        if (context !== this._streamContext) return;
         if (!this._streamActive || !this.speaks || !this.autoPlay) return;
         if (this._streamDebounceTimer) return;
         this._streamDebounceTimer = setTimeout(() => {
+            if (context !== this._streamContext) return;
             this._streamDebounceTimer = null;
-            this._processStreamingSentences(accumulatedText);
+            this._processStreamingSentences(accumulatedText, context);
         }, 150);
     }
 
-    _processStreamingSentences(accumulatedText) {
+    _processStreamingSentences(accumulatedText, context = this._streamContext) {
+        if (context !== this._streamContext) return;
         if (!this._streamActive) return;
 
         var text = accumulatedText
@@ -460,7 +486,7 @@ class AITTSManager {
             }
             var btn = this._streamButton || this._createPlaceholderButton();
             var resetFn = this._streamResetFn || function() {};
-            this.enqueue(sentence, btn, resetFn);
+            this.enqueue(sentence, btn, resetFn, this._streamContext);
             advancedChars += sentence.length + 1;
         }
 
@@ -481,7 +507,8 @@ class AITTSManager {
         return btn;
     }
 
-    streamingAttachButton(button, resetFn) {
+    streamingAttachButton(button, resetFn, context = this._streamContext) {
+        if (context !== this._streamContext) return;
         this._streamButton = button;
         this._streamResetFn = resetFn;
         for (var i = 0; i < this._queue.length; i++) {
@@ -492,7 +519,8 @@ class AITTSManager {
         }
     }
 
-    streamingEnd(finalText) {
+    streamingEnd(finalText, context = this._streamContext) {
+        if (context !== this._streamContext) return;
         if (!this._streamActive) return;
         this._streamActive = false;
         if (this._streamDebounceTimer) {
@@ -511,7 +539,7 @@ class AITTSManager {
         if (remaining.length >= 15) {
             var btn = this._streamButton || this._createPlaceholderButton();
             var resetFn = this._streamResetFn || function() {};
-            this.enqueue(remaining, btn, resetFn);
+            this.enqueue(remaining, btn, resetFn, this._streamContext);
         }
         this._streamSentencesSent = 0;
     }
@@ -528,7 +556,8 @@ class AITTSManager {
 window.aiTTSManager = new AITTSManager();
 
 // Function to add AI TTS button to a message element's action bar
-export function addAITTSButton(messageElement, text) {
+export function addAITTSButton(messageElement, text, sessionId = null) {
+    const context = speechContext({ sessionId: sessionId ?? window.sessionModule?.getCurrentSessionId?.() ?? '' });
     if (!window.aiTTSManager.available || window.aiTTSManager._provider === 'disabled') {
         return;
     }
@@ -574,7 +603,7 @@ export function addAITTSButton(messageElement, text) {
             return;
         }
 
-        mgr.enqueue(text, playButton, resetButton);
+        mgr.enqueue(text, playButton, resetButton, context);
     });
 
     actions.appendChild(playButton);

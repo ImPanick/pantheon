@@ -50,8 +50,7 @@ pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="node binary no
 def _materialize_source() -> str:
     src = SESSIONS.read_text(encoding="utf-8")
     at = src.index("export async function materializePendingSession(")
-    guard = js_definition(src, src.index("function _besideCode("))
-    return guard + "\n" + js_definition(src, at).replace("export async function", "async function", 1)
+    return js_definition(src, at).replace("export async function", "async function", 1)
 
 
 # The B893 shim, plus: the strip's drawn children readable as names, and a
@@ -81,6 +80,7 @@ _PREAMBLE = (
     "const uiModule = { showError: (m) => errors.push(m) };\n"
     "const Storage = { set() {}, remove() {} };\n"
     "globalThis.history = { replaceState() {} };\n"
+    "const backStack = { isPageHash: () => false };\n"   # no page over the chat here
     "function _markIncognito() {}\n"
     "async function loadSessions() {}\n"
     "let nextChat = { id: 'chat-new' };\n"

@@ -92,6 +92,7 @@ KS.initKeyboardShortcuts({
 // the way its × does; the back stack has nothing on it; no menu is open.
 const closed = [];
 const Modals = { closeWindow: (id) => { closed.push(id); document.getElementById(id).classList.add('hidden'); } };
+const pages = { shownPage: () => null };
 const backStack = { DRAWER: 'sidebar-drawer', top: () => null, isTracked: (id) => /-modal$/.test(id) };
 const toolWindowZ = () => 0;
 const dismissTopMenu = () => false;

@@ -391,6 +391,11 @@ def test_only_pantheons_own_notice_counts_as_a_model_that_gave_nothing():
 
     # The loop and the scheduler still write them this way. If one changes its
     # words, `EMPTY_ANSWERS` and the pattern beside it change with it.
-    assert f'_error_msg = "{EMPTY_ANSWERS[0]}"' in inspect.getsource(loop._empty_response_fallback)
+    assert loop._empty_response_fallback("", "", [])[0] == EMPTY_ANSWERS[0]
+    for reason, said in (("content_filter", "Its model declined to answer this."),
+                         ("length", "Its model used its whole reply length on reasoning")):
+        notice = loop._empty_response_fallback("", "", [], reason)[0]
+        assert model_gave_nothing(notice).startswith(said)
+        assert model_gave_nothing(f"Half a report.\n\n{notice}") is None
     assert '"*[Stream error: " + str(err_msg) + "]*"' in inspect.getsource(loop)
     assert f'return full_text or "{EMPTY_ANSWERS[1]}"' in inspect.getsource(scheduler.TaskScheduler)

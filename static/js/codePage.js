@@ -17,6 +17,8 @@
 // Leaving the route (Back, or picking a chat in the sidebar, which writes the
 // chat's own `#id`) puts the window back beside the chat as it was.
 
+import backStack from './backStack.js';
+
 /** The page's route: `#/code`, or `#/code/<project, encoded as one part>/<path>`. */
 export const ROUTE_PREFIX = '#/code';
 export const HOST_ID = 'code-page';
@@ -61,9 +63,9 @@ export function routeFor(project = '', path = '') {
  * window's module, `codeWindow.js`). Answers `{ route, show, dock, isShown,
  * follow }`.
  */
-export function createCodePage({ doc = document, win = window, load }) {
-  let _prev = '';        // the address before the page opened, for "beside the chat"
+export function createCodePage({ doc = document, win = window, load, goTo = null, beside = null }) {
   let _busy = null;
+  let _turn = 0;
 
   function _host() {
     let host = doc.getElementById(HOST_ID);
@@ -91,10 +93,13 @@ export function createCodePage({ doc = document, win = window, load }) {
   }
 
   /** Seat the Code window on the page, opening it (and `project`, and `path`) first. */
-  async function show({ project = '', path = '' } = {}) {
+  async function show({ project = '', path = '' } = {}, still = () => true) {
     const m = await load();
-    const ok = await m.openCode(project ? { project } : {});
+    const had = !!(m.isCodeOpen && m.isCodeOpen());
+    const ok = still() && await m.openCode(project ? { project } : {});
     if (!ok) return false;
+    // Left while the editor loaded: it is not opened after all.
+    if (!still()) { if (!had && m.closeCode) await m.closeCode(); return false; }
     const node = _node(m);
     if (!node) return false;
     const host = _host();
@@ -134,8 +139,13 @@ export function createCodePage({ doc = document, win = window, load }) {
       _say(false);
     }
     if (m.placed) m.placed('dock');
+    // Left for something else on a phone, which has no column beside the chat:
+    // it is put away as its own button does, not laid over where they went.
+    if (!leaveRoute && m.putAway) m.putAway();
     if (leaveRoute && isCodeRoute(win.location.hash)) {
-      win.history.replaceState(win.history.state, '', _prev || `${win.location.pathname}${win.location.search}`);
+      // The chat it goes beside is where the page was opened from.
+      if (beside) beside();
+      else win.history.replaceState(win.history.state, '', `${win.location.pathname}${win.location.search}`);
     }
     return true;
   }
@@ -143,8 +153,9 @@ export function createCodePage({ doc = document, win = window, load }) {
   /** Follow the address: on the page's route, show it; off it, dock. */
   async function route() {
     const want = parseRoute(win.location.hash);
+    const mine = ++_turn;
     const run = async () => {
-      if (want) return show(want);
+      if (want) return show(want, () => mine === _turn);
       if (isShown()) return dock({ leaveRoute: false });
       return false;
     };
@@ -155,10 +166,10 @@ export function createCodePage({ doc = document, win = window, load }) {
   /** Open the page from the sidebar or the rail: a new entry in the history,
    *  so Back returns to the chat. Already on it, nothing changes. */
   function go(target = {}) {
-    if (!isCodeRoute(win.location.hash)) _prev = win.location.hash || '';
     const next = routeFor(target.project || '', target.path || '');
     if (win.location.hash === next || (isShown() && !target.project && isCodeRoute(win.location.hash))) return route();
-    win.location.hash = next;   // `hashchange` routes it
+    if (goTo && !isShown()) return Promise.resolve(goTo(next));
+    win.location.hash = next;   // `pantheon:address` routes it
     return Promise.resolve(true);
   }
 
@@ -177,7 +188,7 @@ let _page = null;
 
 /** The page for this tab, made once. */
 export function codePage() {
-  if (!_page) _page = createCodePage({ load: () => import('./codeWindow.js') });
+  if (!_page) _page = createCodePage({ load: () => import('./codeWindow.js'), goTo: backStack.goPage, beside: backStack.closePage });
   return _page;
 }
 

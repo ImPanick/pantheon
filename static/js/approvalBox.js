@@ -22,6 +22,8 @@
 // from outside data; they reach the page through `textContent` only. The class
 // names are the skill test's, so the card looks the same in both places.
 
+import { accessAsk, givenFirst } from './accessAsk.js';
+
 /**
  * `B1211`. What the two buttons do on a workflow step's or a task run's
  * question (`approve_task`, the row's scope: the gate re-arms behind a yes),
@@ -77,11 +79,17 @@ export function approvalBox(approval, {
     ].filter(Boolean).join('\n');
     box.appendChild(action);
   }
+  const more = accessAsk(a.approval_id, a.summary, 'box');       // `B3040`
+  if (more) box.appendChild(more.el);
   const actions = document.createElement('div');
   actions.className = 'modal-footer';
   const decide = async (decision) => {
     actions.querySelectorAll('button').forEach((btn) => { btn.disabled = true; });
     try {
+      if (more && !await givenFirst(more, decision)) {
+        actions.querySelectorAll('button').forEach((btn) => { btn.disabled = false; });
+        return;
+      }
       if (typeof onDecide === 'function') await onDecide(decision);
     } catch (error) {
       if (typeof onError === 'function') onError(String((error && (error.sentence || error.message)) || error));

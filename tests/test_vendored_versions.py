@@ -259,7 +259,7 @@ def test_credits_that_does_not_carry_the_recorded_version_fails(clean):
     the version that drifts, and it drifted for weeks."""
     credits = clean / "CREDITS.md"
     credits.write_text(
-        credits.read_text(encoding="utf-8").replace("mammoth.js) v1.13.0",
+        credits.read_text(encoding="utf-8").replace("mammoth.js) v1.13.1",
                                                     "mammoth.js) v1.8.0"),
         encoding="utf-8")
     r = run(clean)
@@ -305,7 +305,7 @@ def test_credits_carries_every_recorded_version():
 # ── rule 5: the bookkeeping ────────────────────────────────────────────────
 
 def test_a_checked_date_that_is_not_a_date_fails(clean):
-    patch_checker(clean, '"11.12.0", "2026-09-16"', '"11.12.0", "last tuesday"')
+    patch_checker(clean, '"11.13.0", "2026-12-22"', '"11.13.0", "last tuesday"')
     r = run(clean)
     assert r.returncode == 1, r.stdout
     assert "BAD DATE" in r.stdout, r.stdout
@@ -313,7 +313,7 @@ def test_a_checked_date_that_is_not_a_date_fails(clean):
 
 def test_a_checked_date_in_the_future_fails(clean):
     soon = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
-    patch_checker(clean, '"11.12.0", "2026-09-16"', f'"11.12.0", "{soon}"')
+    patch_checker(clean, '"11.13.0", "2026-12-22"', f'"11.13.0", "{soon}"')
     r = run(clean)
     assert r.returncode == 1, r.stdout
     assert "FUTURE" in r.stdout, r.stdout
@@ -325,7 +325,7 @@ def test_staleness_is_opt_in_and_works_when_asked(clean):
     that is always red is a gate nobody reads (`P3-20`). `--max-age-days` is
     there for whoever wants the ratchet, and the freshness workflow is what
     actually goes red when a newer release exists."""
-    patch_checker(clean, '"11.12.0", "2026-09-16"', '"11.12.0", "2024-01-02"')
+    patch_checker(clean, '"11.13.0", "2026-12-22"', '"11.13.0", "2024-01-02"')
     assert run(clean).returncode == 0, "a stale date is not a gate by default"
     assert run(clean, "--max-age-days", "36500").returncode == 0
     r = run(clean, "--max-age-days", "30")

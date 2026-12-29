@@ -46,6 +46,8 @@ import * as D from './apolloDeckModel.js';
 import * as Sp from './apolloSpaces.js';
 import { createTaskChat, popOutTaskChat } from './apolloTaskChat.js';
 import { renderText } from './apolloText.js';
+import { passbackAfter } from './agentStops.js';   // `B3011`
+import { accessAsk, givenFirst } from './accessAsk.js';
 
 const DECK_ID = 'apollo-deck';
 const POLL_MS = 5000;
@@ -540,8 +542,10 @@ function _answerBox(task) {
     send.disabled = true;
     try {
       const out = await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/answer`, { method: 'POST', body: { answer: words } });
-      _say(out && out.started ? 'Sent. The lead is back on it.' : 'Sent.');
       input.value = '';
+      passbackAfter(form, out && out.handed);          // `B3011`
+      if (out && out.handed && out.handed.gone) { _say(out.handed.line); return; }
+      _say(out && out.started ? 'Sent. The lead is back on it.' : 'Sent.');
       refresh();
     } catch (err) {
       _say(err.message);
@@ -563,11 +567,14 @@ function _approvalRow(a) {
   row.appendChild(_el('p', 'apo-q', w.ask));
   if (w.detail) row.appendChild(_el('pre', 'apo-need-what', w.detail));
   if (w.why) row.appendChild(_el('p', 'apo-card-line', w.why));
+  const more = accessAsk(a.approval_id, a.summary, 'deck');      // `B3040`
+  if (more) row.appendChild(more.el);
   const acts = _el('div', 'apo-acts');
   // One answer per card: Allow and Deny both wait while either is on its way.
   const pair = [];
   const answer = (decision, said) => () => D.pressOnce(pair, async () => {
     try {
+      if (more && !await givenFirst(more, decision)) return;
       await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
         method: 'POST', body: { approval_id: a.approval_id, decision },
       });

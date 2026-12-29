@@ -52,6 +52,7 @@ from src.context_compactor import (
 from src.settings import get_setting
 from src import file_readback as _file_readback   # `B2501`
 from src import command_place as _command_place   # `B2502`
+from src.owner_ids import RunsFor
 from src.prompt_security import (
     capability_manifest_message,
     is_framed_context_content,
@@ -68,6 +69,7 @@ from src.tool_security import (
     feature_disabled_tools,
     setting_disabled_tools,
 )
+from src.access_asks import SHOWN_BELOW, WhoCan, answer_line as access_answer_line
 from src.tool_policy import (
     CONFIRM_TOOLS_DIRECTIVE,
     GENERIC_REFUSALS,
@@ -78,13 +80,17 @@ from src.tool_policy import (
     AGENT_KIT,
     WITHHELD_BY_CALLER,
     WITHHELD_BY_FEATURE,
+    WITHHELD_BY_LEFT_OUT,
     WITHHELD_BY_PLAN_MODE,
     WITHHELD_BY_POLICY,
     WITHHELD_BY_PRIVILEGE,
     WITHHELD_BY_STEP_TOOLS,
+    WITHHELD_BY_SWITCH,
     WITHHELD_BY_TURN,
     WITHHELD_BY_VM_ASK,
     WITHHELD_BY_WORKSTATION,
+    switch_named_in,
+    switch_of,
     turn_tool_access,
 )
 from src.tool_capabilities import (
@@ -137,7 +143,7 @@ from src.interactive_gate import bind_tool_call_started_by  # `B1061`
 # module in with one that refuses to be asked). `tool_index` imports nothing
 # of this module's, so there is no cycle.
 from src.tool_execution import cannot_run
-from src.tool_index import GEAR_WORDS_RE, MODEL_WORDS_RE, asks_about_gear, asks_for_a_workflow
+from src.tool_index import FILE_NAME_RE, GEAR_WORDS_RE, MODEL_WORDS_RE, ToolIndex, asks_about_gear, asks_for_a_workflow, asks_for_the_browser
 from src.agent_tools import (
     parse_tool_blocks,
     strip_tool_blocks,
@@ -151,7 +157,10 @@ from src.agent_tools import (
     ToolBlock,
     MAX_AGENT_ROUNDS,
 )
+from src import empty_replies   # `B2940`, `B2941`
+from src.tool_parsing import unread_call_in_text   # `B2940`
 from src.active_plan import ActivePlan, bind_active_plan   # `B1415`
+from src.search_subject import bind as bind_search_subject   # `B3081`
 from src.failure_explain import FAILURE_KEY   # `B2340`
 from src.agent_tools.document_tools import bind_turn_document, new_turn_document  # `B1599`
 from src.agent_tools.document_tools import normalize_document_language  # `B2026`
@@ -692,27 +701,59 @@ def steer_directive(text: str) -> str:
     )
 
 
-def _expand_browser_mcp_tools(tool_names: Set[str], mcp_mgr) -> Set[str]:
-    """Expand browser intent to every connected Playwright MCP tool.
+#: The built-in browser's tools in the order a narrow turn takes them: enough to
+#: open a page, read it and act on it, then what most jobs reach for next. The
+#: names are the Playwright server's; one it does not have is simply not there,
+#: and one it has that is not listed comes after these.
+_BROWSER_FIRST = tuple(_BROWSER_MCP_PREFIX + "browser_" + n for n in (
+    "navigate", "snapshot", "click", "type",
+    "press_key", "select_option", "navigate_back", "wait_for", "fill_form",
+    "take_screenshot", "tabs", "close", "hover", "drag", "file_upload",
+    "handle_dialog",
+))
+_BROWSER_CORE = frozenset(_BROWSER_FIRST[:4])
+
+
+def _expand_browser_mcp_tools(tool_names: Set[str], mcp_mgr, *,
+                              costs: Optional[Dict[str, int]] = None,
+                              room: Optional[int] = None) -> Set[str]:
+    """Expand browser intent to the connected Playwright MCP server's tools.
 
     Playwright MCP tool names can change between releases (for example
     browser_click vs browser_mouse_down). Route-level intent only needs to say
     "browser"; the final prompt/schema set should use the names the connected
     MCP server actually exposed.
+
+    `room` is what the turn's tool budget has left, in the tokens `costs`
+    prices each name at. The whole server used to be added after the budget
+    was spent, so on a narrow turn the budget bound everything except the
+    largest thing in it. Without a `room` every tool is added, as on a turn
+    whose whole suite fits.
     """
     names = set(tool_names or set())
     if not mcp_mgr:
         return names
     if not any(name == "builtin_browser" or name.startswith(_BROWSER_MCP_PREFIX) for name in names):
         return names
+    served: Set[str] = set()
     try:
         for tool in mcp_mgr.get_all_tools():
             if tool.get("server_id") == "builtin_browser" and not tool.get("is_disabled"):
                 qualified = tool.get("qualified_name")
                 if qualified:
-                    names.add(qualified)
+                    served.add(qualified)
     except Exception as exc:
         logger.warning("Failed to expand browser MCP tools: %s", exc)
+    if room is None:
+        return names | served
+    names |= served & _BROWSER_CORE
+    left = room - sum(int((costs or {}).get(n, 0)) for n in names if n in served)
+    rank = {name: i for i, name in enumerate(_BROWSER_FIRST)}
+    for name in sorted(served - names, key=lambda n: (rank.get(n, len(rank)), n)):
+        price = int((costs or {}).get(name, 0))
+        if price <= left:
+            names.add(name)
+            left -= price
     return names
 
 
@@ -1499,6 +1540,14 @@ def plan_turn_tool_suite(
     pinned |= {str(n) for n in (pinned_tools or ())}      # `B1372`
     pinned &= candidates
 
+    # Connecting a server is the person asking for its tools (rule 5). Nobody
+    # connected the built-in browser: it comes with Pantheon, and it is the
+    # largest server on a fresh install. On a turn that cannot carry the whole
+    # suite it waits for words that ask for it, or for `find_tools`;
+    # `_expand_browser_mcp_tools` adds it then.
+    asked_mcp = {n for n in mcp_names & candidates
+                 if not n.startswith(_BROWSER_MCP_PREFIX)}
+
     return plan_tool_suite(
         candidates,
         cost=cost,
@@ -1507,7 +1556,7 @@ def plan_turn_tool_suite(
         window_known=room["window_known"],
         window_basis=window_basis,
         pinned=pinned,
-        mcp=mcp_names & candidates,
+        mcp=asked_mcp,
         keyword_picks=keyword_picks,
         domains=domains,
         domain_map=_DOMAIN_TOOL_MAP,
@@ -1701,13 +1750,13 @@ Do NOT use Python/requests for web lookup/search/latest/current requests when `w
     # a docstring. The record belongs here, where the register is defined.
     "web_search": """\
 ```web_search
-<search query>
+<the subject in full, 2 to 8 words, names as the user wrote them>
 ```
 Or with JSON for fresh news:
 ```web_search
 {"query": "<your query>", "time_filter": "day"}
 ```
-Search the web for a SINGLE quick fact/lookup mid-task. For news / "today" / "latest" queries, pass `time_filter` ("day", "week", "month", or "year"). NOT for "research X" / "do research on X" / "look into X" requests — those mean a multi-source DEEP RESEARCH job, which is a different tool; this turn's own tool list says whether it is available. web_search is one quick query.
+Search the web for a SINGLE quick fact/lookup mid-task. For news / "today" / "latest" queries, pass `time_filter` ("day", "week", "month", or "year"). NOT for "research X" / "do research on X" / "look into X" requests — those mean a multi-source DEEP RESEARCH job, which is a different tool; this turn's own tool list says whether it is available.
 If this `web_search` tool section is visible, search is available. Do NOT tell the user web/search tools are unavailable.
 Use this rather than shell, curl, Python or scraping code for web lookup/search/latest/current requests.""",
 
@@ -2425,6 +2474,11 @@ _PARTIAL_SUITE_NOTICE_FINDABLE = (
 )
 
 
+#: `B3045`. The reasons `_find_tools_refusal` has true words for.
+_SAYS_WHY = frozenset({WITHHELD_BY_FEATURE, WITHHELD_BY_LEFT_OUT, WITHHELD_BY_PLAN_MODE, WITHHELD_BY_POLICY, WITHHELD_BY_SWITCH,
+                       WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_WORKSTATION})
+
+
 def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
                         owner: Optional[str] = None) -> str:
     """Why `find_tools` could not load `name` this turn, in words a model can
@@ -2432,7 +2486,8 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
     (`TurnToolAccess.reasons_for`), never guessed."""
     from src.tool_policy import (
         WITHHELD_BY_FEATURE, WITHHELD_BY_PLAN_MODE, WITHHELD_BY_POLICY,
-        WITHHELD_BY_PRIVILEGE, WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_VM_ASK, WITHHELD_BY_WORKSTATION,
+        WITHHELD_BY_LEFT_OUT, WITHHELD_BY_PRIVILEGE, WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_SWITCH, WITHHELD_BY_VM_ASK,
+        WITHHELD_BY_WORKSTATION,
     )
     if outside_step:
         return "not in this agent's own tools."
@@ -2462,10 +2517,14 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
             return "no telemetry source is linked; an admin links one in Settings → Telemetry."
         if name == "host":
             return "no host is set up; an admin or a host's owner adds one in Settings → Host access."
-        return "switched off in Settings by an admin."
+        return "switched off for everyone here. An admin can switch it on in Settings → Tools."
     if WITHHELD_BY_STEP_TOOLS in why:
         return "not in this agent's own tools."
-    if WITHHELD_BY_POLICY in why:
+    if WITHHELD_BY_POLICY in why:       # `B3045`: no switch in the composer brings it back
+        return "not available in this chat, and nothing to switch on here changes that. Say what you can't do without it."
+    if WITHHELD_BY_LEFT_OUT in why:
+        return "left out of this message, which didn't seem to need it."
+    if WITHHELD_BY_SWITCH in why:
         if name in ("computer", "bash", "host_shell", "shell_with_login", "python", "debug"):
             return ("switched off for this chat: the Shell switch in the composer "
                     "also governs the workstation desktop. Ask the person to turn "
@@ -2484,6 +2543,24 @@ def _partial_suite_notice(offered: int, total: int, reason: str,
     why = _PARTIAL_SUITE_WHY.get(str(reason or ""), _PARTIAL_SUITE_WHY["route"])
     template = _PARTIAL_SUITE_NOTICE_FINDABLE if findable else _PARTIAL_SUITE_NOTICE
     return template.format(n=offered, total=total, why=why)
+
+
+#: A real count over `estimate_tokens`' (which leans high on purpose), and the shortest reply worth asking a narrow window for.
+_ESTIMATED_TO_REAL = 0.85
+_LEAST_REPLY_TOKENS = 256
+
+_COMPACT_PREAMBLE = (
+    "You are an AI assistant with native tool/function calling. "
+    "Only the tool schemas provided by the API are available for this turn. "
+    "Use native tool calls when action is needed; do not write tool syntax or tool instructions in chat."
+)
+#: The same prompt on a route where nobody has said which way the server calls
+#: tools, and the long form, which describes each one in the text, does not fit.
+_COMPACT_PREAMBLE_EITHER = (
+    "You are an AI assistant with tool access. The tools for this turn are described by the schemas "
+    "sent with this request. Call one with a native tool call, or write "
+    '<tool_call>{"name": "...", "arguments": {...}}</tool_call> on a line of its own; both run.'
+)
 
 
 def _assemble_prompt(tool_names: set, disabled_tools: set = None, compact: bool = False,
@@ -2535,9 +2612,7 @@ def _assemble_prompt(tool_names: set, disabled_tools: set = None, compact: bool 
                 ", ".join(sorted(_named_without_schema)),
             )
         parts = [
-            "You are an AI assistant with native tool/function calling. "
-            "Only the tool schemas provided by the API are available for this turn. "
-            "Use native tool calls when action is needed; do not write tool syntax or tool instructions in chat.",
+            _COMPACT_PREAMBLE,
             "## Available tools\n" + ("\n".join(tool_lines) if tool_lines else "none"),
             # `B1304`. The base rules name tools too — `manage_memory`,
             # `manage_notes`, `manage_rag`, `write_file` — and on a turn that
@@ -3545,10 +3620,13 @@ from src.casual_signal import (  # noqa: E402
     _CASUAL_BLOCKLIST_RE,
     _CASUAL_OPENING_RE,
     _is_casual_low_signal,
+    after_greeting,
 )
 _EXPLICIT_CONTINUATION_RE = re.compile(
     r"^\s*(?:"
     r"yes|y|yeah|yep|ok|okay|sure|do it|go ahead|continue|carry on|"
+    r"go on|please do|(?:yes|yeah|yep|ok|okay|sure),? (?:please|go ahead|go on|do it|do)|"
+    r"sí|si|oui|ja|sim|da|tak|evet|jo|да|так|ναι|はい|是|是的|好|好的|네|예|نعم|כן|हाँ|"
     r"run it|launch it|start it|use that|that one|same|the same|"
     r"first|second|third|the first one|the second one|the third one|"
     r"[123]|[abc]"
@@ -3572,8 +3650,9 @@ _COOKBOOK_CONTEXT_RE = re.compile(
     re.IGNORECASE,
 )
 def _is_explicit_continuation(text: str) -> bool:
-    """Only these terse replies may inherit older user turns for tool retrieval."""
-    return bool(_EXPLICIT_CONTINUATION_RE.match(str(text or "").strip()))
+    """Only these terse replies may inherit older user turns for tool retrieval.
+    A greeting ahead of one ("thanks, go ahead") does not change what it is."""
+    return bool(_EXPLICIT_CONTINUATION_RE.match(after_greeting(text)))
 
 
 def _is_small_talk_turn(text: str) -> bool:
@@ -3599,7 +3678,55 @@ def _is_small_talk_turn(text: str) -> bool:
     help"; this is the fact the direct path needs.
     """
     s = str(text or "").strip()
-    return not s or bool(_LOW_SIGNAL_RE.match(s)) or _is_casual_low_signal(s)
+    if not s or _LOW_SIGNAL_RE.match(s):
+        return True
+    # A greeting whose one other word names a tool ("hey weather") is a request
+    # for it, by the same words that would have brought the tool in.
+    return _is_casual_low_signal(s) and not ToolIndex.select_without_embeddings(s, set())
+
+
+async def _without_thinking(stream):
+    """`stream`, run with the model's thinking switched off where the person
+    left the effort on Auto and the server has a switch. A greeting needs no
+    reasoning pass; a level somebody chose is theirs and stands."""
+    from src import reasoning_effort
+    chosen = reasoning_effort.current_level()
+    with reasoning_effort.turn_scope(
+            reasoning_effort.OFF if chosen == reasoning_effort.AUTO else chosen):
+        async for chunk in stream:
+            yield chunk
+
+
+def _is_turn_boilerplate(message: Dict) -> bool:
+    """What the chat route puts in front of every turn whatever was typed. A
+    greeting's request does without it; anything beside it was put there by the
+    person (a character, custom instructions) and goes along."""
+    from src.chat_formatting import MARKDOWN_RULES
+    from src.message_reactions import INSTRUCTION
+    from src.prompt_security import TURN_NOTE_HEADER, UNTRUSTED_CONTEXT_POLICY
+    content = str(message.get("content") or "").strip()
+    if message.get("role") == "system":
+        return content in ("", INSTRUCTION.strip(), UNTRUSTED_CONTEXT_POLICY.strip(),
+                           MARKDOWN_RULES.strip())
+    return content.startswith(TURN_NOTE_HEADER)
+
+
+def _greeting_messages(messages: List[Dict], last_user: str) -> Optional[List[Dict]]:
+    """What a bare greeting sends the model, or `None` where the turn carries
+    something a greeting's short request would drop.
+
+    Nothing but the greeting, unless the chat has a character or instructions
+    of the person's own: those answer a "hello" as they answer anything else,
+    so they go with it. A picture beside the words, or a block the
+    route added for this turn (a skill invoked by name, a saved memory), is
+    work for the full path."""
+    if not messages or messages[-1].get("role") != "user" \
+            or not isinstance(messages[-1].get("content"), str):
+        return None
+    kept = [m for m in messages[:-1] if not _is_turn_boilerplate(m)]
+    if any(m.get("role") != "system" for m in kept):
+        return None
+    return kept + [{"role": "user", "content": last_user}]
 
 
 def _skills_may_ship_for_turn(last_user: str) -> bool:
@@ -3721,9 +3848,13 @@ def _classify_agent_request(messages: List[Dict], last_user: str,
     retry_continuation = _is_contextual_retry_continuation(messages, text)
     continuation = _is_explicit_continuation(text) or _assistant_requested_followup(messages) or retry_continuation
     retrieval_query = _recent_context_for_retrieval(messages) if continuation else text
+    if _is_explicit_continuation(text) and retrieval_query.startswith(text + "\n"):
+        # The assent itself names nothing, and read as a request it can: "go on"
+        # ahead of "my calendar" was a command to run on this computer.
+        retrieval_query = retrieval_query[len(text) + 1:]
     q = retrieval_query.lower()
 
-    if _is_small_talk_turn(text):   # `B1370` (fx10-intent), `Law 7`
+    if _is_small_talk_turn(text) and not _is_explicit_continuation(text):   # `B1370` (fx10-intent), `Law 7`
         return {
             "low_signal": True,
             "continuation": False,
@@ -3732,6 +3863,14 @@ def _classify_agent_request(messages: List[Dict], last_user: str,
         }
 
     domains: Set[str] = set()
+
+    # A file called by its name is file work, and the words inside the name are
+    # not the request's: "read notes.txt and fix the typo" was offered the
+    # notes, the calendar and the reminders, and nothing that opens a file. An
+    # attachment's name rides in the message with its text, and is not typed.
+    if FILE_NAME_RE.search(retrieval_query if continuation else _persons_typed_words(messages, text)):
+        domains.add("files")
+    q = FILE_NAME_RE.sub(" ", q)
 
     def has(*patterns: str) -> bool:
         return any(re.search(p, q) for p in patterns)
@@ -3943,6 +4082,22 @@ def _turn_targets_active_document(intent: Dict[str, object], last_user: str, act
         r")\b",
         text,
     ))
+
+
+def _names_a_host(owner: Optional[str], words: str, disabled_tools) -> bool:
+    """Whether the person's words name one of the hosts they may reach."""
+    if not disabled_tools.allows("host"):
+        return False
+    try:
+        from src import hosts
+        from src.tool_execution import _owner_is_admin
+        from src.tool_index import _mentions_word
+        said = str(words or "").lower()
+        return any(_mentions_word(said, h["name"].lower()) for h in hosts.list_hosts(
+            owner, admin=_owner_is_admin(owner), include_disabled=False))
+    except Exception as exc:
+        logger.warning("the hosts were not read for this turn: %s", exc)
+        return False
 
 
 def _persons_typed_words(messages: List[Dict], fallback: str = "") -> str:
@@ -4674,6 +4829,10 @@ def _recent_context_for_retrieval(messages: List[Dict], max_user: int = 3, max_c
         meta = msg.get("metadata") or {}
         if not content or meta.get("trusted") is False or content.startswith("[Tool execution results]"):
             continue
+        # Nor what Pantheon put beside the message: its note for the turn names
+        # mail, dates and lists, and a bare "yes" was offered the mailbox for it.
+        if is_framed_context_content(content):
+            continue
         collected.append(content)
         if len(collected) >= max_user:
             break
@@ -4905,6 +5064,7 @@ def _build_system_prompt(
     relevant_tools: Optional[Set[str]] = None,
     mcp_disabled_map: Optional[Dict[str, set]] = None,
     compact: bool = False,
+    either_channel: bool = False,   # the short form where written calls run too
     owner: Optional[str] = None,
     suppress_local_context: bool = False,
     suppress_skills: bool = False,
@@ -5686,7 +5846,7 @@ def _build_system_prompt(
         try:
             # `B2142`: the MCP tools this turn offers, not every one.
             _mcp_desc = mcp_mgr.get_tool_descriptions_for_prompt(
-                mcp_disabled_map or {}, channel=schema_offer,
+                mcp_disabled_map or {}, channel="native" if compact else schema_offer,
                 only=None if relevant_tools is None else set(relevant_tools))
             if _mcp_desc:
                 # `fx7-agent`, closing `fx6-tools`'s `B1308`. This went
@@ -5708,6 +5868,8 @@ def _build_system_prompt(
         except Exception as _mcp_err:
             logger.debug(f"MCP description injection skipped: {_mcp_err}")
 
+    if either_channel:
+        agent_prompt = agent_prompt.replace(_COMPACT_PREAMBLE, _COMPACT_PREAMBLE_EITHER, 1)
     agent_msg = {
         "role": "system",
         "content": agent_prompt,
@@ -6188,24 +6350,23 @@ def _suite_tally(tool_suite, names, disabled_tools) -> Optional[Dict[str, Any]]:
 
 def _switched_off_here(disabled) -> str:
     """One line naming the desktop, shell and web tools this chat's own
-    switches took away, so a model asked to use the workstation says "turn
-    Shell on" instead of searching for a tool it cannot have (the owner's
-    Gemma run, 2026-11-07). `""` when none is, or nothing says why."""
+    switches took away, so a model asked to use the workstation asks for it
+    instead of searching for a tool it cannot have (the owner's Gemma run,
+    2026-11-07), and says so where nobody can give it. `""` when none is, or nothing says why."""
     from src.tool_policy import WITHHELD_BY_POLICY
+    names = ("computer", "bash", "web_search")
     try:
-        off = [n for n in ("computer", "bash", "web_search")
-               if WITHHELD_BY_POLICY in set(disabled.reasons_for(n))]
+        give = [n for n in names if disabled.askable(n)]        # `B3044`
+        gone = [n for n in names if WITHHELD_BY_POLICY in set(disabled.reasons_for(n))]
     except Exception:
         return ""
-    if not off:
-        return ""
-    how = []
-    if "computer" in off or "bash" in off:
-        how.append("Shell (also governs the workstation desktop)")
-    if "web_search" in off:
-        how.append("Web search")
-    return ("- Switched off for this chat: " + ", ".join(off)
-            + " — ask the person to turn on " + " and ".join(how) + ".")
+    lines = []
+    if give:
+        lines.append("- Switched off for this chat: " + ", ".join(give) + ". If the job needs one, load it with `find_tools` and "
+                     "call it: the person is asked on a card, and on their yes you go on.")
+    if gone:
+        lines.append("- Not available in this chat: " + ", ".join(gone) + ". No switch here brings them back, so say what you can't do.")
+    return "\n".join(lines)
 
 
 def _suite_notice_for(tool_suite, tool_names, disabled) -> str:
@@ -6591,11 +6752,65 @@ def _unknown_tool_refusal(name: str) -> str:
     )
 
 
-#: `B1383`. How many rounds a turn whose model asked only for tools that do
-#: not exist is handed back, told so, before it ends. Two, like the
-#: intent-without-action supervisor's cap: enough for a model that misspelled
-#: a name to correct it, and a bound on one that cannot.
+#: `B1383`. How many rounds in a row a turn whose model asked only for tools
+#: that do not exist, or only in calls nobody could read (`B2940`), is handed
+#: back, told so, before it ends. Two, like the intent-without-action
+#: supervisor's cap: enough for a model that misspelled a name to correct it,
+#: and a bound on one that cannot. A call that runs starts the count again: a
+#: slip at step 3 and one at step 30 are two slips, not a model that is stuck.
 _MAX_UNKNOWN_TOOL_NUDGES = 2
+
+
+def _unread_native_calls(native_tool_calls, converted_calls) -> list:
+    """`B2940`. `[(name, why)]` for this round's calls to a tool that exists
+    whose arguments could not be read: cut off part way, quoted like Python, a
+    comma too many, or the one argument the tool needs left out.
+
+    Such a call is refused like an unknown name and was said to nobody either,
+    so one slip ended the turn as *"The model returned an empty response"*, or
+    with nothing at all when the model had reasoned first."""
+    from src.tool_schemas import unread_call_reason
+
+    unread: list = []
+    for tc in native_tool_calls or []:
+        if not isinstance(tc, dict) or any(tc is c for c in (converted_calls or [])):
+            continue
+        name = str(tc.get("name") or "").strip()
+        why = unread_call_reason(name, tc.get("arguments", "{}")) if name else ""
+        if why:
+            unread.append((name, why))
+    return unread
+
+
+def _unread_call_note(unread: list) -> str:
+    """`B2940`. What the model is told: which call, what was wrong with it, and
+    what a right one looks like. Never the call itself, which it would copy."""
+    from src.tool_schemas import required_argument_names
+
+    lines = []
+    for name, why in unread:
+        needs = required_argument_names(name)
+        lines.append(
+            f"Your call to `{name}` did not run: {why}."
+            + (f" It needs {', '.join(f'`{n}`' for n in needs)}." if needs else "")
+        )
+    note = " ".join(dict.fromkeys(lines)) + (
+        " Send the arguments again as one complete JSON object, with every name "
+        "and every text value in double quotes."
+    )
+    if any("cut off" in why for _name, why in unread):
+        note += " If it is long, do the work in smaller calls so each one fits."
+    return note
+
+
+#: `B2940`. The same, for a call written in the reply's text by a model with no
+#: structured channel: which tool it meant is part of what could not be read.
+_UNREAD_TEXT_CALL_NOTE = (
+    "Your last reply held a tool call that could not be read, so nothing ran. "
+    "Either it stopped before its end, its JSON is not valid, or it names a "
+    "tool you were not given. Write the call again, complete, with its "
+    "arguments as one JSON object in double quotes, or answer without a tool."
+)
 
 
 def _keeps_every_reasoning(endpoint_url: str) -> bool:
@@ -7574,10 +7789,12 @@ async def _run_verifier_subagent(
     return VerifierVerdict("fail", issues=issues)
 
 
+
 def _empty_response_fallback(
     full_response: str,
     round_reasoning: str,
     tool_events: list,
+    finish_reason: str = "",
 ) -> tuple:
     """Return (final_response, sse_chunk_or_none) for the end-of-loop empty-response guard.
 
@@ -7594,7 +7811,7 @@ def _empty_response_fallback(
         return full_response, None
     if round_reasoning.strip():
         return round_reasoning, None
-    _error_msg = "The model returned an empty response. Please try again or switch to a different model."
+    _error_msg = empty_replies.BY_REASON.get(finish_reason, empty_replies.EMPTY)
     return _error_msg, f'data: {json.dumps({"delta": _error_msg})}\n\n'
 
 
@@ -8133,8 +8350,14 @@ async def stream_agent_loop(
     on_model_call: Optional[Callable[[int, int], None]] = None,
     workspace_rules: bool = True,
     vm_hold=None,
+    held_plan: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """Streaming agent loop generator.
+
+    ``held_plan`` (Apollo): the checklist an earlier run of a goal's lead left,
+    which `update_plan` holds this run's first checklist to (`B1415`) as it
+    holds every later one to the one before. Said to the model nowhere: the
+    lead has it in its context. ``None`` for every other caller.
 
     ``vm_hold`` (`B2760`): a `vm_request.Hold` for a run whose person asked for
     the VM somewhere this conversation doesn't show — a goal, a hand-off, a
@@ -8318,7 +8541,9 @@ async def stream_agent_loop(
         # so a command's path spelled against it is looked for there.
         hired=bool(getattr(tool_policy, "hired", False)),
     )
+    _runs_for = RunsFor(owner)
     run_security = ToolRunSecurityContext(
+        runs_for=_runs_for,
         external_untrusted_context_seen=(
             bool(external_untrusted_context_seen)
             or bool(
@@ -8405,9 +8630,26 @@ async def stream_agent_loop(
     requested_endpoint_cost_tracked = requested_route.get("endpoint_cost_tracked")
     if not isinstance(requested_endpoint_cost_tracked, bool):
         requested_endpoint_cost_tracked = None
+    _asked_switch = getattr(getattr(exact_approval, "pending", None), "switched_off", None)
+    #: What a yes switched on for this answer. A later card of the same answer carries it.
+    _switch_given: Set[str] = set(getattr(getattr(exact_approval, "pending", None), "switch_given", None) or ())
+    if _asked_switch:
+        # `B3044`. The person said yes to a tool a switch kept off. The run that goes on is
+        # held to what was off when it asked, less that switch, whatever this request says;
+        # a name that something else withholds now stays withheld for that.
+        disabled_tools.withhold(_asked_switch, because=WITHHELD_BY_SWITCH)
+        _switch_given |= switch_of(exact_approval.pending.tool_name)[1]
+    if _switch_given:
+        disabled_tools.give(_switch_given)
+        if tool_policy is not None:
+            tool_policy = tool_policy.without(_switch_given)
     if tool_policy:
-        disabled_tools.withhold(tool_policy.all_disabled_names(),
-                                because=WITHHELD_BY_POLICY)
+        # A name the person can give here keeps that as its one reason (`B3044`), unless the
+        # policy has a reason of its own: a guide-only turn, a step's own list.
+        disabled_tools.withhold(
+            (n for n in tool_policy.all_disabled_names()
+             if not (disabled_tools.askable(n) and tool_policy.reason_for(n) in GENERIC_REFUSALS)),
+            because=WITHHELD_BY_POLICY)
         if tool_policy.disable_mcp:
             mcp_mgr = None
     guide_only = bool(tool_policy and tool_policy.mode == "guide_only")
@@ -8629,8 +8871,17 @@ async def stream_agent_loop(
     # sends `[{"role": "user", "content": _last_user}]`, so it throws the
     # conversation away, and it may only be taken when there is none to throw.
     # That is why `_user_turn_count` had to be right first.
+    #
+    # The Web switch does not stand in the way. It puts the two web tools on
+    # every turn (`forced_tools`) and it is on by default in Agent mode, so a
+    # plain "hello" went out with the whole Agent prompt behind it on every
+    # install nobody had changed. A switch left on is not a request; a turn
+    # whose words ask for the browser still forces more than those two, and a
+    # greeting that names the web is not small talk.
+    _greeting = (_greeting_messages(messages, _last_user)
+                 if _small_talk_turn and not uploaded_files else None)
     _direct_low_signal = (
-        _small_talk_turn
+        _greeting is not None
         and not _existing_conversation
         and not bool(_intent.get("continuation"))
         and not plan_mode
@@ -8639,8 +8890,9 @@ async def stream_agent_loop(
         and (_casual_low_signal_turn or not _active_document_relevant)
         and (_casual_low_signal_turn or not active_email)
         and (_casual_low_signal_turn or not workspace)
-        and not forced_tools
+        and not set(forced_tools or ()) - set(WEB_TOOL_NAMES)
         and not relevant_tools
+        and not pinned_tools    # Apollo's own chat, a scheduled task: their frame needs its tools
     )
     # Tool retrieval uses the latest message by default. It may inherit recent
     # user turns only for explicit continuations ("yes", "do it", "1").
@@ -8703,7 +8955,7 @@ async def stream_agent_loop(
             # names `manage_memory` and the email tools.
             if _pan_qwen_finetune_model
             and (tool_policy is None or tool_policy.allowed_tools is None)
-            else [{"role": "user", "content": _last_user}]
+            else _greeting
         )
         direct_response = ""
         direct_start = time.time()
@@ -8728,7 +8980,7 @@ async def stream_agent_loop(
             candidate_messages = (
                 _minimal_pantheon_general_messages(messages, include_memory=True)
                 if candidate_is_qwen
-                else [{"role": "user", "content": _last_user}]
+                else _greeting
             )
             direct_candidate_messages[_index] = candidate_messages
             return {
@@ -8799,11 +9051,13 @@ async def stream_agent_loop(
 
         _told_model_call(on_model_call, 1, direct_messages)
         try:
-            async for chunk in stream_llm_with_fallback(
+            async for chunk in _without_thinking(stream_llm_with_fallback(
                 [(endpoint_url, model, headers)] + list(fallbacks or []),
                 direct_messages,
                 temperature=temperature,
-                max_tokens=min(max_tokens or 128, 128),
+                # The person's own length, or none. This was cut to 128 tokens,
+                # which a model that reasons first spends before it says hello.
+                max_tokens=max_tokens,
                 prompt_type=None,
                 tools=None,
                 explicit_params=explicit_params,
@@ -8814,7 +9068,7 @@ async def stream_agent_loop(
                 fallback_on_empty=fallback_on_empty,
                 candidate_request_factory=_direct_candidate_request,
                 candidate_route_descriptors=route_descriptors,
-            ):
+            )):
                 if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                     try:
                         data = json.loads(chunk[6:])
@@ -9009,6 +9263,8 @@ async def stream_agent_loop(
         for _sid, _names in _mcp_block_map.items():
             _mcp_disabled_map.setdefault(_sid, set()).update(_names)
         disabled_tools.withhold(_mcp_block_q, because=WITHHELD_BY_POLICY)
+    if not _nobody_mode.current_policy().other_spaces:   # `B2954`: a chat's turn and a goal's run alike
+        disabled_tools.withhold(_nobody_mode.REACHES_OTHER_SPACES, because=WITHHELD_BY_POLICY)
     from src import route_locality as _route_locality
     _turn_guard = _route_locality.current_guard()
     if _turn_guard is not None and not _turn_guard.external_tools:   # `B2427`
@@ -9113,7 +9369,10 @@ async def stream_agent_loop(
         except Exception as _infra_err:
             logger.warning("the infrastructure map was not read for this turn: %s", _infra_err)
             _infra_said = []
-        if _infra_said:
+        # A machine set up under Host access answers to its name too, whether
+        # or not it was ever drawn on the map: "why is box slow" was offered
+        # nothing that could ask box.
+        if _infra_said or await asyncio.to_thread(_names_a_host, owner, _typed_words, disabled_tools):
             # `B2905`. The map, and the machine itself; what this person may not
             # use, or has none of, was withheld above.
             _turn_pinned_tools.update({"infra", "host"})
@@ -9569,7 +9828,15 @@ async def stream_agent_loop(
         _relevant_tools.update(forced_set)
 
     if not guide_only and _relevant_tools is not None:
-        _relevant_tools = _expand_browser_mcp_tools(_relevant_tools, mcp_mgr)
+        if asks_for_the_browser(_retrieval_query or _last_user):
+            _relevant_tools |= set(_suite_mcp_names or ()) & _BROWSER_CORE
+        _browser_room = None
+        if _tool_suite is not None and _tool_suite.partial:
+            _browser_room = max(0, _tool_suite.room - _tool_suite.cost + sum(
+                int(_suite_mcp_costs.get(n, 0)) for n in _tool_suite.offered
+                if n.startswith(_BROWSER_MCP_PREFIX)))
+        _relevant_tools = _expand_browser_mcp_tools(
+            _relevant_tools, mcp_mgr, costs=_suite_mcp_costs, room=_browser_room)
 
     # The skill index injected by _build_system_prompt tells the model to
     # call `manage_skills action=view`, and Jaccard-matched skills are pasted
@@ -9631,6 +9898,17 @@ async def stream_agent_loop(
     if not guide_only and _relevant_tools is not None and _turn_pinned_tools:
         _relevant_tools |= _turn_pinned_tools
 
+    _base_relevant_tools: Optional[set] = None
+    _handed_over = False        # a model going in circles was handed what is switched off, once
+
+    def _put_on_offer(names) -> List[str]:
+        """`B3044`. The names only a switch keeps off join the turn's list; using one asks."""
+        asks = [n for n in names if n in _within_allowed({n}) and disabled_tools.offer(n)]
+        for held in (_relevant_tools, _base_relevant_tools) if asks else ():
+            if held is not None:
+                held.update(asks)
+        return asks
+
     # `B1350` (fx11-cap). **The invariant, in one place.** Everything above
     # widens `_relevant_tools` — the selector's floor, the intent's domains,
     # the cookbook and UI additions, the open document, uploads, forced tools,
@@ -9646,6 +9924,9 @@ async def stream_agent_loop(
         if _capped_out:
             logger.info("[tool-access] selected but not callable this turn: %s", _capped_out)
             _relevant_tools = disabled_tools.allowed_among(_relevant_tools)
+        # A switch the person's own words name is in the model's list though it is off, and
+        # its use asks: a small model doesn't go looking for a tool it can't see (`B3044`).
+        _put_on_offer(switch_named_in(_last_user))
 
     _base_relevant_tools = None if _relevant_tools is None else set(_relevant_tools)
 
@@ -9693,7 +9974,7 @@ async def stream_agent_loop(
             # Site A's answer does not cover them: the notes clamp's literal is
             # where an anonymous visitor was offered `manage_calendar` and
             # `manage_tasks`.
-            route_tools = disabled_tools.allowed_among(route_tools)
+            route_tools = disabled_tools.listed().allowed_among(route_tools)
         return route_tools
 
     (
@@ -9776,7 +10057,7 @@ async def stream_agent_loop(
             # cap holds 85 by the time the prompt is built). `_suite_tally` is
             # the one answer and the prompt's own notice asks it too, so the
             # two records of this turn cannot state two numbers (`Law 7`).
-            _tally = _suite_tally(_tool_suite, _relevant_tools, disabled_tools)
+            _tally = _suite_tally(_tool_suite, _relevant_tools, disabled_tools.listed())
             _record = _tool_suite.as_record()
             _record["offered"] = len(_tally["offered"])
             _record["candidates"] = len(_tally["candidates"])
@@ -9793,8 +10074,8 @@ async def stream_agent_loop(
             # selection. Two facts, two keys, from the one tally (`Law 10`).
             _record["prompt_listed"] = len(_suite_tally(
                 _tool_suite,
-                _prompt_tool_names(_relevant_tools, disabled_tools, _needs_admin),
-                disabled_tools,
+                _prompt_tool_names(_relevant_tools, disabled_tools.listed(), _needs_admin),
+                disabled_tools.listed(),
             )["offered"])
             await asyncio.to_thread(  # `B1598`: an event row's write
                 _record_run_config, suite=_record, session_id=session_id, owner=owner)
@@ -9806,6 +10087,18 @@ async def stream_agent_loop(
     yield _agent_prep_frame(prep_timings, running="prompt_build")   # `P4-08`
     _t2 = time.time()
     _route_context_lengths = {}
+    #: Each route's window as its server gave it for the request being built. Asked
+    #: once a request: a server that does not answer is waited for every time.
+    _route_windows: Dict[tuple, int] = {}
+
+    def _route_window(candidate_url, candidate_model) -> int:
+        from src.model_context import budget_context_for_model
+        key = (candidate_url, candidate_model)
+        if key not in _route_windows:
+            _route_windows[key] = budget_context_for_model(
+                candidate_url, candidate_model, fallback=context_length)
+        return _route_windows[key]
+
     # `B1572` (`D-2026-10-29-01` §4). What this turn's trims cost, said where
     # the person reads the reply. The loop trims every request to the agent
     # input budget (`trim_for_context` below) and said so in a log line only:
@@ -9816,6 +10109,8 @@ async def stream_agent_loop(
     # how much of it a `context_trimmed` frame has carried.
     _turn_trim: Dict[str, Any] = {}
     _turn_trim_holds: Dict[tuple, Dict[str, Any]] = {}   # `B2133`
+    #: What each route's `tools` array takes of its window, by (url, model).
+    _route_schema_tokens: Dict[tuple, int] = {}
     # `B1650`. The saved memories this turn's requests were built with, and the
     # ones a request carried after its trim: a memory no request carried was
     # never used, and the `context_trimmed` notice names it so the route takes
@@ -9851,13 +10146,8 @@ async def stream_agent_loop(
             from src.context_budget import (
                 agent_input_budget, resolve_agent_input_budget_setting,
             )
-            from src.model_context import budget_context_for_model
 
-            candidate_context = budget_context_for_model(
-                candidate_url,
-                candidate_model,
-                fallback=context_length,
-            )
+            candidate_context = _route_window(candidate_url, candidate_model)
             _route_context_lengths[(candidate_url, candidate_model)] = candidate_context
             # `B751`: role profile → instance setting → default, the one
             # resolver the context meter reads too.
@@ -9878,6 +10168,20 @@ async def stream_agent_loop(
             # `P23-04` (CHAT-M-4): the one computation the context wheel
             # draws too (`src/context_budget.py`).
             effective_budget = agent_input_budget(candidate_context, get_setting, owner=owner)
+            # The tools' schemas share the window with the messages. On a wide
+            # one the budget above leaves them room; on a narrow one it did
+            # not, and a request over the window is refused or cut by the
+            # server, from its beginning. The estimator reads about a sixth
+            # high, so this binds only where the request really is too long;
+            # and where the schemas alone fill the window, cutting the talk
+            # would save nothing.
+            window = int(candidate_context or 0)
+            beside_the_tools = int(
+                (window - _LEAST_REPLY_TOKENS) / _ESTIMATED_TO_REAL
+                - _route_schema_tokens.get((candidate_url, candidate_model), 0))
+            if beside_the_tools > 0:
+                effective_budget = min(
+                    effective_budget, beside_the_tools + min(max(max_tokens or 1024, 512), 2048))
             trimmed_messages = trim_for_context(
                 route_messages,
                 effective_budget,
@@ -9947,17 +10251,32 @@ async def stream_agent_loop(
             from src.context_budget import (
                 agent_input_budget, resolve_agent_input_budget_setting,
             )
-            from src.model_context import budget_context_for_model
             if int(resolve_agent_input_budget_setting(owner).value or 0) <= 0:
                 return None
-            candidate_context = budget_context_for_model(
-                candidate_url, candidate_model, fallback=context_length)
+            candidate_context = _route_window(candidate_url, candidate_model)
             reserve = min(max(max_tokens or 1024, 512), 2048)
             room = int(agent_input_budget(candidate_context, get_setting, owner=owner)) - reserve
             return room if room > 0 else None
         except Exception as e:
             logger.debug("[agent] no input budget for %s: %s", candidate_model, e)
             return None
+
+    def _prompt_outgrows(candidate_url, candidate_model, route_messages, talk) -> bool:
+        """Whether what goes out before anybody speaks (the prompt, the
+        person's own instructions, the tools' schemas) leaves this route no
+        room for the message. Read without the conversation's length, so the
+        answer, and with it the prefix a local server keeps, holds from turn
+        to turn."""
+        room = _route_input_budget(candidate_url, candidate_model)
+        if room is None:
+            return False
+        said = estimate_tokens([m for m in talk if m.get("role") != "system"])
+        standing = estimate_tokens(route_messages) - said + min(said, 512)
+        if standing > room:
+            return True
+        window = int(_route_window(candidate_url, candidate_model) or 0)
+        schemas = _route_schema_tokens.get((candidate_url, candidate_model), 0)
+        return bool(window) and standing + schemas + min(max(max_tokens or 1024, 512), 2048) > window
 
     _route_sees_cache: Dict[tuple, bool] = {}   # `code-ide` P22
     # `B1281`. Set when a round is refused for a tool's picture: every request
@@ -10013,6 +10332,12 @@ async def stream_agent_loop(
         _route_tools_refused = (candidate_url, candidate_model) in _tools_refused_routes
         if _route_tools_refused:
             is_api, _schema_offer = False, "fenced"
+        _route_windows.pop((candidate_url, candidate_model), None)   # a server can restart mid-turn
+        _schema_costs = {**_suite_mcp_costs, **_builtin_schema_token_costs()}
+        _route_schema_tokens[(candidate_url, candidate_model)] = (
+            0 if _schema_offer == "fenced" else sum(
+                int(_schema_costs.get(n) or 0)
+                for n in _prompt_tool_names(route_tools or (), disabled_tools, _needs_admin)))
         _prompt_report: Dict[str, Any] = {}
         # `code-ide` P22. Whether this route's model sees the screen it would
         # check its work on, asked once per model and run, and only with
@@ -10032,71 +10357,82 @@ async def stream_agent_loop(
             _route_sees = _route_sees_cache[_sees_key]
         # `B1368` (fx9-suite). The plan goes to the prompt as well as to the
         # schema list, so a turn that carries part of the suite says so.
-        route_messages, route_mcp_schemas = _build_system_prompt(
-            _strip_agent_injected_messages(compacted_source),
-            candidate_model,
-            _prompt_active_document,
-            mcp_mgr,
-            disabled_tools,
-            needs_admin=_needs_admin,
-            relevant_tools=route_tools,
-            computer_use=_workstation_lift,   # `B1725`
-            model_sees=_route_sees,           # `code-ide` P22
-            mcp_disabled_map=_mcp_disabled_map,
-            # `B39`. Was `is_api or is_native_ollama or is_ollama_compat`, and
-            # those last two terms produced the only combination in the product
-            # where the prompt and the transport disagree. When a route is
-            # Ollama, `_agent_route_tool_mode` forces `is_api_model = False`
-            # unless the endpoint row declares `supports_tools` — which is
-            # `nullable, default=None`, and the add-endpoint form has no field
-            # for it, so an admin adding Ollama through Settings gets None. From
-            # that one value: `_tool_schemas_for_route` returns `[]`, so nothing
-            # is sent; `skip_fenced` is False, so the fenced parser is the only
-            # live channel; and `compact` was True, so the prompt said "only the
-            # tool schemas provided by the API are available… do not write tool
-            # syntax in chat" and listed bare names with no fenced syntax, since
-            # only the full prompt carries that. Every tool unreachable, in
-            # silence.
-            #
-            # The rest of the system already handles "no native tools" correctly
-            # and that is the proof this was an oversight rather than a trade: a
-            # `gpt-oss` model on llama.cpp is also `is_api_model = False`, is not
-            # Ollama, gets `compact = False`, and therefore gets the full prompt
-            # with the fenced syntax its parser is running. Ollama was the only
-            # family routed away from that.
-            #
-            # Measured before and after across LM Studio, vLLM local and LAN,
-            # llama.cpp, both Ollama URL forms and OpenAI: **this changes the two
-            # Ollama rows and nothing else.** An Ollama endpoint that does
-            # declare `supports_tools=True` is `is_api`, so it keeps the compact
-            # prompt exactly as before.
-            compact=_compact_prompt_applies(is_api),
-            owner=owner,
-            suppress_local_context=guide_only,
-            # `B60`. Six conditions decide whether the index may ship and no
-            # single place knew all of them. `suppress_skills` arrives from the
-            # route carrying the four it owns — the user's preference,
-            # `incognito`, `allow_tool_preprocessing` and its own low-signal
-            # predicate — and this loop adds the two it owns. Before this, four
-            # of the six were enforced on a copy of the index that another
-            # copy shipped anyway.
-            suppress_skills=_skills_suppressed,
-            skills_on_demand=SKILLS_ON_DEMAND,   # `B2130`
-            active_email=active_email,
-            workspace=workspace,
-            workspace_rules=workspace_rules,
-            context_report=_prompt_report,
-            schema_offer=_schema_offer,
-            tool_suite=_tool_suite,
-            approved_plan=approved_plan,
-            project_rules=_project_rules_msg,   # `B2324`
-            repo_map=_repo_map_msg,             # `B2326`
-            child_reports=_child_reports,       # `B2329`
-            vm_rules=(                          # `B2760`
-                "" if not _vm.firm else _vmr.PLAN_RULE if plan_mode
-                else _vmr.turn_rules(_vm, blocked=_vm_blocked, asks=not _workstation_lift,
-                                     sees=_route_sees)),
-        )
+        def _prompted(compact: bool, either_channel: bool = False):
+            return _build_system_prompt(
+                _strip_agent_injected_messages(compacted_source),
+                candidate_model,
+                _prompt_active_document,
+                mcp_mgr,
+                disabled_tools.listed(),
+                needs_admin=_needs_admin,
+                relevant_tools=route_tools,
+                computer_use=_workstation_lift,   # `B1725`
+                model_sees=_route_sees,           # `code-ide` P22
+                mcp_disabled_map=_mcp_disabled_map,
+                # `B39`. Was `is_api or is_native_ollama or is_ollama_compat`, and
+                # those last two terms produced the only combination in the product
+                # where the prompt and the transport disagree. When a route is
+                # Ollama, `_agent_route_tool_mode` forces `is_api_model = False`
+                # unless the endpoint row declares `supports_tools` — which is
+                # `nullable, default=None`, and the add-endpoint form has no field
+                # for it, so an admin adding Ollama through Settings gets None. From
+                # that one value: `_tool_schemas_for_route` returns `[]`, so nothing
+                # is sent; `skip_fenced` is False, so the fenced parser is the only
+                # live channel; and `compact` was True, so the prompt said "only the
+                # tool schemas provided by the API are available… do not write tool
+                # syntax in chat" and listed bare names with no fenced syntax, since
+                # only the full prompt carries that. Every tool unreachable, in
+                # silence.
+                #
+                # The rest of the system already handles "no native tools" correctly
+                # and that is the proof this was an oversight rather than a trade: a
+                # `gpt-oss` model on llama.cpp is also `is_api_model = False`, is not
+                # Ollama, gets `compact = False`, and therefore gets the full prompt
+                # with the fenced syntax its parser is running. Ollama was the only
+                # family routed away from that.
+                #
+                # Measured before and after across LM Studio, vLLM local and LAN,
+                # llama.cpp, both Ollama URL forms and OpenAI: **this changes the two
+                # Ollama rows and nothing else.** An Ollama endpoint that does
+                # declare `supports_tools=True` is `is_api`, so it keeps the compact
+                # prompt exactly as before.
+                compact=compact,
+                either_channel=either_channel,
+                owner=owner,
+                suppress_local_context=guide_only,
+                # `B60`. Six conditions decide whether the index may ship and no
+                # single place knew all of them. `suppress_skills` arrives from the
+                # route carrying the four it owns — the user's preference,
+                # `incognito`, `allow_tool_preprocessing` and its own low-signal
+                # predicate — and this loop adds the two it owns. Before this, four
+                # of the six were enforced on a copy of the index that another
+                # copy shipped anyway.
+                suppress_skills=_skills_suppressed,
+                skills_on_demand=SKILLS_ON_DEMAND,   # `B2130`
+                active_email=active_email,
+                workspace=workspace,
+                workspace_rules=workspace_rules,
+                context_report=_prompt_report,
+                schema_offer=_schema_offer,
+                tool_suite=_tool_suite,
+                approved_plan=approved_plan,
+                project_rules=_project_rules_msg,   # `B2324`
+                repo_map=_repo_map_msg,             # `B2326`
+                child_reports=_child_reports,       # `B2329`
+                vm_rules=(                          # `B2760`
+                    "" if not _vm.firm else _vmr.PLAN_RULE if plan_mode
+                    else _vmr.turn_rules(_vm, blocked=_vm_blocked, asks=not _workstation_lift,
+                                         sees=_route_sees)),
+            )
+
+        route_messages, route_mcp_schemas = _prompted(_compact_prompt_applies(is_api))
+        if _schema_offer == "both" and not is_api and _prompt_outgrows(
+                candidate_url, candidate_model, route_messages, compacted_source):
+            # Every tool in the text and again as a schema, on a window with no
+            # room for both: the trim kept the first 2,000 characters, so the
+            # rules, and most of the tools, went. The short form says how to
+            # call a tool and leaves describing each to its schema, whole.
+            route_messages, route_mcp_schemas = _prompted(True, either_channel=True)
         # `P4-16`. Up to a dozen procedures enter a request and until now
         # nothing said which. One source since `B60`: this loop is the only
         # place the index is assembled, so the merge now deduplicates a single
@@ -10272,7 +10608,7 @@ async def stream_agent_loop(
     # steps were ticked with no effectful call behind them this turn — the
     # owner's transcript ticked six with none, and the verifier, gated on
     # `_effectful_used` alone, waved that turn through.
-    _plan_holder = ActivePlan(approved_plan)
+    _plan_holder = ActivePlan(approved_plan or held_plan)
     # `B1599`. The document this turn has in hand — the one open in the
     # editor for it, else the one it reads — so a document tool that names
     # none acts on this turn's document, never on whichever one another turn
@@ -10377,8 +10713,9 @@ async def stream_agent_loop(
     # that *can't* call the tool from looping forever.
     _intent_nudge_count = 0
     _MAX_INTENT_NUDGES = 2
-    # `B1383`. Rounds handed back because every call named a tool that does
-    # not exist; capped by `_MAX_UNKNOWN_TOOL_NUDGES`.
+    # `B1383`, `B2940`. Rounds in a row handed back because every call named a
+    # tool that does not exist or could not be read; capped by
+    # `_MAX_UNKNOWN_TOOL_NUDGES`.
     _unknown_tool_nudges = 0
     # `B1327`. The intent supervisor's mirror image. It catches a turn that
     # announced an action and did not take it; this catches a turn that **asked
@@ -10514,6 +10851,7 @@ async def stream_agent_loop(
     _HANDBACK_TAIL = 400
 
     _awaiting_user = False  # set by ask_user → end the turn and wait for a choice
+    _needs_someone: List[str] = []      # what only someone else can lift, in words (`B3045`)
 
     _doc_stream_create_completed = False
     _pan_doc_tool_completed = False
@@ -10558,7 +10896,7 @@ async def stream_agent_loop(
                 # `B1350` (fx11-cap): the same pin, capped the same way, so
                 # the prompt's list and the schema list stay one decision.
                 schema_names = _prompt_tool_names(
-                    route_relevant_tools, disabled_tools, _needs_admin)   # `B1396`
+                    route_relevant_tools, disabled_tools.listed(), _needs_admin)   # `B1396`
                 base_schemas = [
                     schema for schema in FUNCTION_TOOL_SCHEMAS
                     if schema.get("function", {}).get("name") in schema_names
@@ -10602,10 +10940,11 @@ async def stream_agent_loop(
                 # policy-equivalent spelling and this filter asked the literal
                 # name; one predicate now, so a tool refused at the call cannot
                 # be sent as a schema.
+                _listed = disabled_tools.listed()     # `B3044`: and what is on offer is sent
                 schemas = [
                     schema for schema in schemas
-                    if disabled_tools.allows(schema.get("function", {}).get("name"))
-                    and disabled_tools.allows(schema.get("name"))
+                    if _listed.allows(schema.get("function", {}).get("name"))
+                    and _listed.allows(schema.get("name"))
                 ]
             return _filter_route_tool_schemas(schemas)
 
@@ -10735,6 +11074,7 @@ async def stream_agent_loop(
             bind_run_limits(_run_limits)
             bind_tool_call_started_by(workload)  # `B1061`
             bind_active_plan(_plan_holder)       # `B1415`
+            bind_search_subject(messages)        # `B3081`
             bind_turn_document(_doc_holder)      # `B1599`
             bind_run_files(_run_files)           # `B1660`
             bind_friend_context(_friend_ctx)     # `B2590`
@@ -11224,6 +11564,7 @@ async def stream_agent_loop(
                 ),
                 ttl_seconds=approval_ttl_seconds,
                 held_by_run=approval_held_by_run,
+                switch_given=_switch_given,
             )
             ask = pending.public_payload(reason=decision.reason)
             said = (("\n\n" if full_response.strip() else "")
@@ -11306,6 +11647,14 @@ async def stream_agent_loop(
         round_reasoning = ""  # reasoning_content deltas (DeepSeek-thinking, vLLM --reasoning-parser)
         native_tool_calls = []  # populated if model uses function calling
 
+        # The account this run started for was closed or renamed: what it still
+        # did would land under a name that isn't that person's any more.
+        _account_ended = _runs_for.ended()
+        if _account_ended:
+            full_response += _account_ended
+            yield f'data: {json.dumps({"delta": _account_ended})}\n\n'
+            break
+
         # P6-18 — deliver anything the user steered with while the previous
         # round was running. This is the ONLY point in the loop where a new
         # user instruction can enter the conversation; the module block at the
@@ -11333,7 +11682,7 @@ async def stream_agent_loop(
                 if _vm_ask.firm and not _vm.firm:
                     _hold_to_the_vm(_vm_ask)
                     if _relevant_tools is not None:
-                        _relevant_tools = disabled_tools.allowed_among(
+                        _relevant_tools = disabled_tools.listed().allowed_among(
                             _relevant_tools | _within_allowed({"computer"}))
                     _steer_sees = not _pictures_refused and await asyncio.to_thread(
                         tool_result_images.sees_images, model, endpoint_url)
@@ -12074,11 +12423,24 @@ async def stream_agent_loop(
             [] if _force_answer
             else _unknown_native_call_names(native_tool_calls, converted_calls)
         )
-        for _unknown_name in _unknown_tool_names:
-            _unknown_reason = _unknown_tool_refusal(_unknown_name)
+        # `B2940`. And a call that could not be read, the same way: refused,
+        # said to the person as a row and to the model as the next request.
+        _unread_calls = (
+            [] if _force_answer
+            else _unread_native_calls(native_tool_calls, converted_calls)
+        )
+        _unread_text_call = bool(
+            not _force_answer and not tool_blocks and not native_tool_calls
+            and not guide_only and unread_call_in_text(_normalized_doc_round)
+        )
+        for _unknown_name, _unknown_reason, _refused_policy in (
+            [(n, _unknown_tool_refusal(n), "unknown_tool") for n in _unknown_tool_names]
+            + [(n, f"The model's call could not be read ({why}), so nothing ran.",
+                "unread_call") for n, why in _unread_calls]
+        ):
             logger.info(
-                "[agent] round %s asked for a tool nothing registers: %s",
-                round_num, _unknown_name,
+                "[agent] round %s made a call nothing can run: %s (%s)",
+                round_num, _unknown_name, _refused_policy,
             )
             yield (
                 "data: "
@@ -12089,7 +12451,7 @@ async def stream_agent_loop(
                     **_step_fields(_step_offset),   # `B1199`
                     "command": "",
                     "reason": _unknown_reason,
-                    "policy": "unknown_tool",
+                    "policy": _refused_policy,
                 })
                 + "\n\n"
             )
@@ -12104,7 +12466,7 @@ async def stream_agent_loop(
                 "command": "",
                 "status": tool_outcome({"error": _unknown_reason}),
                 "blocked": True,
-                "policy": "unknown_tool",
+                "policy": _refused_policy,
                 "output": _unknown_reason,
                 "exit_code": 1,
             })
@@ -12343,32 +12705,47 @@ async def stream_agent_loop(
         if _pan_qwen_finetune_model and not tool_blocks and cleaned_round:
             yield f'data: {json.dumps({"delta": cleaned_round})}\n\n'
 
-        if not tool_blocks and _unknown_tool_names:
-            # `B1383`. Every call this round named a tool that does not exist.
-            # Hand the round back with the fact, the way the intent supervisor
-            # below hands back a promise with no call — capped, so a model that
-            # cannot stop inventing names does not pin the loop.
+        if tool_blocks:
+            _unknown_tool_nudges = 0
+        elif _unknown_tool_names or _unread_calls or _unread_text_call:
+            # `B1383`, `B2940`. Every call this round named a tool that does not
+            # exist or could not be read. Hand the round back with the fact, the
+            # way the intent supervisor below hands back a promise with no call
+            # — capped, so a model that cannot stop does not pin the loop.
+            _listed = ", ".join(f"`{n}`" for n in _unknown_tool_names)
             if _unknown_tool_nudges < _MAX_UNKNOWN_TOOL_NUDGES:
                 _unknown_tool_nudges += 1
-                _listed = ", ".join(f"`{n}`" for n in _unknown_tool_names)
-                _next_round_reason = "supervisor:unknown_tool"   # `B2120`
-                _loop_note(messages, (
-                    f"You called {_listed}, but no tool by that name exists "
-                    "here, so nothing ran. Use one of the tools you were "
-                    "given, by its exact name, or answer without a tool."
-                ), answer=cleaned_round)
+                _next_round_reason = (   # `B2120`
+                    "supervisor:unknown_tool" if _unknown_tool_names
+                    else "supervisor:unread_call")
+                _refused_notes = []
+                if _unknown_tool_names:
+                    _refused_notes.append(
+                        f"You called {_listed}, but no tool by that name exists "
+                        "here, so nothing ran. Use one of the tools you were "
+                        "given, by its exact name, or answer without a tool."
+                    )
+                if _unread_calls:
+                    _refused_notes.append(_unread_call_note(_unread_calls))
+                if _unread_text_call:
+                    _refused_notes.append(_UNREAD_TEXT_CALL_NOTE)
+                _loop_note(messages, " ".join(_refused_notes), answer=cleaned_round)
                 _step = _next_step_frame(round_num)   # `B906`
                 if _step:
                     yield _step
                 continue
             if not _strip_think_blocks(cleaned_round).strip():
-                # Told and still inventing: the turn ends on what happened,
-                # not on "the model returned an empty response".
-                _listed = ", ".join(f"'{n}'" for n in _unknown_tool_names)
-                _unknown_close = (
-                    f"The model kept asking for a tool that does not exist "
-                    f"({_listed}), so nothing ran and it gave no answer."
-                )
+                # Told and still at it: the turn ends on what happened, not on
+                # "the model returned an empty response".
+                if _unknown_tool_names:
+                    _listed = ", ".join(f"'{n}'" for n in _unknown_tool_names)
+                    _unknown_close = empty_replies.no_usable_call(
+                        f"asking for a tool that does not exist ({_listed})")
+                else:
+                    _listed = ", ".join(dict.fromkeys(
+                        f"'{n}': {why}" for n, why in _unread_calls))
+                    _unknown_close = empty_replies.no_usable_call(
+                        "making a tool call that could not be read" + (f" ({_listed})" if _listed else ""))
                 full_response += _unknown_close
                 yield f'data: {json.dumps({"delta": _unknown_close})}\n\n'
 
@@ -12786,6 +13163,26 @@ async def stream_agent_loop(
                     yield _step
                 continue
             _off = [t for t in ("web_search", "bash") if disabled_tools.blocks(t)]
+            # `B3044`. Going round in circles beside a switched-off tool the person may allow:
+            # it is put in the model's hands once before the run is stopped.
+            _offered_now = [] if _force_answer or _handed_over else _put_on_offer(_off)
+            if _offered_now:
+                _handed_over = True
+                _stuck_rounds = 0
+                _rounds_without_news = 0
+                _recent_call_sigs.clear()
+                _call_freq.clear()
+                _next_round_reason = "switched_off"
+                _loop_note(messages, (
+                    "You're repeating tool calls without converging. Switched off here, and the person may allow it: "
+                    + ", ".join(_offered_now) + ". If the job needs one, call it now with what the job needs, and they are "
+                    "asked on a card. If it doesn't, write your answer from what you have.\n"
+                    + "\n".join((TOOL_SECTIONS.get(n) or f"- {n}").strip() for n in _offered_now)))
+                full_response += "\n\n"
+                _step = _next_step_frame(round_num)
+                if _step:
+                    yield _step
+                continue
             # `P4-10`. Which tool, how many times, with what, and what to do
             # next — instead of one fixed sentence for both conditions. The
             # arguments are quoted only through `safe_arguments`, which
@@ -12986,6 +13383,14 @@ async def stream_agent_loop(
             blocked_by_disabled_tools = disabled_tools.blocks(block.tool_type)
             _plan_not_in_vm = (_vm.firm and not plan_mode   # `B2760`
                                and _vmr.does_unwatched(block.tool_type, block.content))
+            # `B3044`. Off by a switch of the person's own: they are asked, on a card, and
+            # not told afterwards that it was refused. A policy with a reason of its own
+            # still answers first, and so does a run nobody is watching.
+            _switched_off = (
+                disabled_tools.askable(block.tool_type) and not approval_held_by_run and not _plan_not_in_vm
+                and not (blocked_by_tool_policy and tool_policy.refusal_for(policy_names, called=block.tool_type) not in GENERIC_REFUSALS))
+            if _switched_off:
+                blocked_by_tool_policy = blocked_by_disabled_tools = False
             if (
                 (blocked_by_tool_policy or blocked_by_disabled_tools or _plan_not_in_vm)
                 and not _pan_clamped_tool_allowed
@@ -13013,14 +13418,15 @@ async def stream_agent_loop(
                     reason = _policy_reason
                 elif _privilege_reason:
                     reason = _privilege_reason
-                elif _policy_reason:
-                    reason = _policy_reason
                 elif WITHHELD_BY_VM_ASK in disabled_tools.reasons_for(block.tool_type):
                     reason = _vmr.refusal(block.tool_type)   # `B2760`
                 elif _plan_not_in_vm and not blocked_by_disabled_tools:
                     reason = _vmr.plan_refusal()
+                elif disabled_tools.reasons_for(block.tool_type) & _SAYS_WHY:
+                    # `B3045`: why, and who can change it, as `find_tools` says it.
+                    reason = f"`{block.tool_type}` is " + _find_tools_refusal(block.tool_type, disabled_tools, owner=owner)
                 else:
-                    reason = (
+                    reason = _policy_reason or (
                         f"Tool '{block.tool_type}' is disabled by the current "
                         "request policy."
                     )
@@ -13101,6 +13507,9 @@ async def stream_agent_loop(
                 # answered now, to the model, which can put it right: no card.
                 desc = f"{block.tool_type}: BLOCKED"
                 result = {"error": _cannot, "exit_code": 1, "blocked": True, "policy": "cannot_run"}
+                if isinstance(_cannot, WhoCan):       # `B3045`
+                    result["error"] = _cannot + SHOWN_BELOW
+                    _needs_someone.append(_cannot)
                 yield (
                     "data: "
                     + json.dumps({
@@ -13116,7 +13525,7 @@ async def stream_agent_loop(
                     })
                     + "\n\n"
                 )
-            elif not security_decision.allowed:
+            elif not security_decision.allowed or _switched_off:
                 approval_document = (
                     # `B1599`: the document this turn has in hand — a hired
                     # run's is the one it read, never the person's editor's.
@@ -13159,7 +13568,7 @@ async def stream_agent_loop(
                     )
                     approval_selected_tools.add(block.tool_type)
                     approval_selected_tools = disabled_tools.allowed_among(
-                        approval_selected_tools)
+                        approval_selected_tools) | ({block.tool_type} if _switched_off else set())
                     pending_approval = tool_approval_store.create(
                         owner=owner,
                         session_id=session_id,
@@ -13236,6 +13645,11 @@ async def stream_agent_loop(
                         ttl_seconds=approval_ttl_seconds,
                         # `B1103`. A workflow step's question is its run's.
                         held_by_run=approval_held_by_run,
+                        # `B3043`: whose access the card asks for.
+                        agent_id=getattr(tool_policy, "agent_id", None),
+                        switched_off=disabled_tools.switched_off() if _switched_off else (),
+                        switch_given=_switch_given,
+                        left_out=WITHHELD_BY_SWITCH not in disabled_tools.reasons_for(block.tool_type),
                     )
                     desc = f"{block.tool_type}: APPROVAL REQUIRED"
                     result = {
@@ -13270,6 +13684,7 @@ async def stream_agent_loop(
                     bind_run_limits(_run_limits)
                     bind_tool_call_started_by(workload)  # `B1061`
                     bind_active_plan(_plan_holder)       # `B1415`
+                    bind_search_subject(messages)        # `B3081`
                     bind_turn_document(_doc_holder)      # `B1599`
                     bind_run_files(_run_files)           # `B1660`
                     bind_friend_context(_friend_ctx)     # `B2590`
@@ -13421,6 +13836,9 @@ async def stream_agent_loop(
                     _already = [n for n in _found if _relevant_tools is None or n in _relevant_tools]
                     _loaded = [n for n in _found if n in _may and n not in _already]
                     _refused = [n for n in _found if n not in _may and n not in _already]
+                    # `B3044`: one only a switch keeps off is loaded too, and asks when it is used.
+                    _asks = _put_on_offer(_refused)
+                    _refused = [n for n in _refused if n not in _asks]
                     if _loaded and _relevant_tools is not None:
                         _relevant_tools.update(_loaded)
                         if _base_relevant_tools is not None:
@@ -13440,6 +13858,10 @@ async def stream_agent_loop(
                             _sec = TOOL_SECTIONS.get(_n, "")
                             _one = _sec.strip() if _sec and _sec.lstrip().startswith("- ") else ""
                             _parts.append(_one or f"- {_n} — {_descs.get(_n, '')}")
+                    if _asks:
+                        _parts.append("Switched off here, and the person may allow it. Callable from your next step: call it with what "
+                                      "the job needs, and they are asked. Don't ask them in words first.")
+                        _parts += [(TOOL_SECTIONS.get(_n) or f"- {_n} — {_descs.get(_n, '')}").strip() for _n in _asks]
                     if _already:
                         _parts.append("Already in your list: " + ", ".join(_already) + ".")
                     if _refused:
@@ -14098,6 +14520,9 @@ async def stream_agent_loop(
                 f"You also called {_listed}, but no tool by that name "
                 "exists here, so nothing ran for it."
             ))
+        if _unread_calls:   # `B2940`
+            _next_round_reason = "tool_results+unread_call"
+            _loop_note(messages, _unread_call_note(_unread_calls))
 
         # `B2590`. Steps failing one after another: the run phones a friend.
         _stuck_why = _friend_ctx.stuck()
@@ -14136,7 +14561,7 @@ async def stream_agent_loop(
     # If the response is completely empty and no tools were executed,
     # yield a fallback message so the user is not left hanging.
     full_response, _fallback_chunk = _empty_response_fallback(
-        full_response, round_reasoning, tool_events
+        full_response, round_reasoning, tool_events, _round_finish_reason
     )
     if _fallback_chunk:
         yield _fallback_chunk
@@ -14207,6 +14632,13 @@ async def stream_agent_loop(
     ):
         _final_delta = full_response.strip()
         yield f"data: {json.dumps({'delta': _final_delta})}\n\n"
+
+    # `B3045`. Who can lift what this answer ran into, and where, in Pantheon's own words.
+    _who_can_line = access_answer_line(_needs_someone, full_response) if not _awaiting_user else ""
+    if _who_can_line:
+        _who_can_delta = ("\n\n" if full_response.strip() else "") + _who_can_line
+        full_response = full_response.rstrip() + _who_can_delta
+        yield f"data: {json.dumps({'delta': _who_can_delta})}\n\n"
 
     # `B2501`. Pantheon's own line under the answer, whatever the model said:
     # a file that did not read back as written, one it could not read back,

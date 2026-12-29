@@ -116,6 +116,9 @@ class _Run(DeepResearcher):
         tag = ",".join(str(i) for i in (focus or [])) or "all"
         return [f"{question} [{tag}] r{round_num}"]
 
+    async def _search(self, query):
+        return []       # `B3080`: the look before the plan, with no engine in a test
+
     async def _search_and_extract(self, queries, question):
         self.inflight += 1
         self.peak = max(self.peak, self.inflight)

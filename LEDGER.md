@@ -33,13 +33,13 @@ are the numbers most likely to be quoted and least able to carry the weight.
 | --- | --- | --- | --- |
 | 156 commits and 175,966 inserted lines past the fork point. | `0 commits` | **`156 commits, 1,964 files changed, 175,966 insertions, 6,625 deletions`** | `diffed` |
 | 537 files added. Sixteen removed, and all sixteen are argued. | `—` | **`537 added · 1,387 modified · 16 removed`** | `diffed` |
-| Twelve upstream commits are not merged, and five of them are real fixes. | `0 behind` | **`8 with no patch-equivalent here (5 docs/deps, 2 advisory merges and 1 fix landed by hand)`** | `measured` |
-| recall@5 on one corpus: 0.40 lexical, 0.77 hybrid, 1.00 semantic. | `recall@5 0.40` | **`recall@5 1.00`** | `fixture` |
-| MRR 0.319 -> 0.931. Rank matters because memory is injected under a slot limit. | `MRR 0.319` | **`MRR 0.931`** | `fixture` |
+| Upstream has moved 1,162 commits since the fork, and this tree does not follow it. | `0 behind` | **`948 with no patch-equivalent here`** | `measured` |
+| Both find the right memory equally often. Pantheon sends fewer wrong ones with it. | `recall@5 0.93` | **`recall@5 0.93`** | `fixture` |
+| MRR 0.933 for Odysseus and 0.917 for Pantheon, which is half a probe and not a lead. | `MRR 0.933` | **`MRR 0.917`** | `fixture` |
 | The first scored run found three defects, which is what it was built for. | `0 measured` | **`3 defects on the first run`** | `measured` |
 | Ten thousand memories, under a millisecond a query, no service running. | `a service, or nothing` | **`0.82ms at 10,000 memories (15MB of index)`** | `measured` |
 | Thirty-one checkers in CI, each one built from a defect that actually shipped. | `0` | **`31`** | `counted` |
-| Test files 792 -> 2791, and a suite of 20,309 passing with nothing red. | `792 test files` | **`2791 test files · 20,309`** | `diffed` |
+| Test files 792 -> 2849, and a suite of 20,309 passing with nothing red. | `792 test files` | **`2849 test files · 20,309`** | `diffed` |
 | One tracker, checked by a script, after it was silently wrong by nineteen. | `untracked` | **`every phase row recounted against its own ticks`** | `measured` |
 | Agents can run commands on the host. 55 rules they cannot reach say what never runs. | `no host reach` | **`55 compiled-in rules · 0 bypasses`** | `counted` |
 | Five of the 55 rules aren't about danger. They keep the other 50 enforceable. | `—` | **`5 opaque · 50 nuclear`** | `counted` |
@@ -94,18 +94,18 @@ git diff --name-status b4d1293..HEAD | grep '^D'
 
 Argued in: `P0-19`, `P0-23`, `P3-10`, `P0-13`, `B71`, `B1167`, `D-2026-08-27-01`.
 
-### Twelve upstream commits are not merged, and five of them are real fixes.
+### Upstream has moved 1,162 commits since the fork, and this tree does not follow it.
 
-**`0 behind` → `8 with no patch-equivalent here (5 docs/deps, 2 advisory merges and 1 fix landed by hand)`**  ·  provenance **`measured`**
+**`0 behind` → `948 with no patch-equivalent here`**  ·  provenance **`measured`**
 
-**Odysseus:** `upstream/dev` has moved 12 commits past the fork point.
+**Odysseus:** `upstream/dev` is 1,162 commits past the fork point at `082ce7eb` (2026-12-23).
 
-**Pantheon:** None are merged yet. `P19-06` does the merge.
+**Pantheon:** Read for fixes and ideas, and written fresh here where they fit. Never merged wholesale.
 
-**How we got there.** **This row exists because a ledger with no limitations section reads as marketing** — and it earned its place twice over. Measuring the gap found that **two of the twelve are a security fix**, shipped through a private advisory fork: a bearer API token inherited its minting admin's tool authority, and a chat-session approval grant was readable back out of caller-writable message metadata. Neither is in this tree. `B70` backports them ahead of the rest, because the full merge carries 18 conflicts over branding and the README and a security fix must not wait on those. The other five that matter are ordinary: `#6158` docker cache ownership, `#6228` caching an empty Tailscale lookup, `#6174` task singleflight cleanup, `#5937` psycopg2-binary, `#6168` version alignment. **A fork that stops taking upstream's fixes does not merely go stale.** Counted with `git cherry` rather than `git rev-list`, and that distinction was found by this ledger's own check failing: a cherry-pick is a new commit with a new sha, so `rev-list` still reported twelve behind after five had landed. `git cherry` compares patch ids. Two of the seven remaining are the advisory merge commits themselves — their **content** is in this tree as `B70`, ported by hand, so no patch id matches and the count says seven where the substance is five. **Re-measured 2026-09-13**: upstream moved to `9d5c0319` and the count is eight, of which the newest is `#6215` — malformed MCP `args` silently defaulting to `[]`. Taken as `P19-08`, by hand rather than by sha because this fork's three files have diverged and the change is larger here: upstream's argument (*an unparseable value is discarded downstream, so the caller must be told*) applies equally to the `env` one line below it and the `oauth_config` four lines below that, and both were left. So the count stays eight while the substance of three is in, and it is written that way rather than rounded down.
+**How we got there.** **This row exists because a ledger with no limitations section reads as marketing** — and it earned its place twice over. Measuring the gap found that **two of the twelve are a security fix**, shipped through a private advisory fork: a bearer API token inherited its minting admin's tool authority, and a chat-session approval grant was readable back out of caller-writable message metadata. Neither is in this tree. `B70` backports them ahead of the rest, because the full merge carries 18 conflicts over branding and the README and a security fix must not wait on those. The other five that matter are ordinary: `#6158` docker cache ownership, `#6228` caching an empty Tailscale lookup, `#6174` task singleflight cleanup, `#5937` psycopg2-binary, `#6168` version alignment. **A fork that stops taking upstream's fixes does not merely go stale.** Counted with `git cherry` rather than `git rev-list`, and that distinction was found by this ledger's own check failing: a cherry-pick is a new commit with a new sha, so `rev-list` still reported twelve behind after five had landed. `git cherry` compares patch ids. Two of the seven remaining are the advisory merge commits themselves — their **content** is in this tree as `B70`, ported by hand, so no patch id matches and the count says seven where the substance is five. **Re-measured 2026-09-13**: upstream moved to `9d5c0319` and the count is eight, of which the newest is `#6215` — malformed MCP `args` silently defaulting to `[]`. Taken as `P19-08`, by hand rather than by sha because this fork's three files have diverged and the change is larger here: upstream's argument (*an unparseable value is discarded downstream, so the caller must be told*) applies equally to the `env` one line below it and the `oauth_config` four lines below that, and both were left. So the count stays eight while the substance of three is in, and it is written that way rather than rounded down. **Re-measured 2026-12-26, and everything above is history** (`B2992`): this row still said twelve while upstream had moved 1,162. In between, upstream was read twice. The November pass (`B1780`–`B1829`, `B1900`–`B2102`) took 412 pieces of work: 159 ported or adapted, 44 already here, 320 skipped, 47 left to the owner. A shorter one on 2026-12-09 took what mattered from the weeks after. A port written fresh here shares no patch id, so 948 counts what was never copied, not what was never read.
 
 ```
-git cherry main upstream/dev | grep -c '^+'
+git cherry HEAD upstream/dev | grep -c '^+'
 ```
 
 Argued in: `P19-05`, `P19-06`.
@@ -116,37 +116,37 @@ Argued in: `P19-05`, `P19-06`.
 
 *The Brain. The one place a number was already being quoted, and the one that needed correcting first.*
 
-### recall@5 on one corpus: 0.40 lexical, 0.77 hybrid, 1.00 semantic.
+### Both find the right memory equally often. Pantheon sends fewer wrong ones with it.
 
-**`recall@5 0.40` → `recall@5 1.00`**  ·  provenance **`fixture`**
+**`recall@5 0.93` → `recall@5 0.93`**  ·  provenance **`fixture`**
 
-**Odysseus:** A lexical scorer — BM25 with corpus IDF — reached through two duplicate implementations serving five surfaces differently.
+**Odysseus:** BM25 with corpus IDF, blended with vectors from `all-MiniLM-L6-v2` in a ChromaDB service: recall@5 0.93, and 62% of what it returns was wanted. With that service down, recall@5 is 0.63.
 
-**Pantheon:** One retrieval path, with a local ONNX embedding model that needs no service and no network. The degraded path — no vector service running — is the one scored, because it is the one a person actually meets.
+**Pantheon:** One retrieval path, the same model, in-process, with nothing else to run: recall@5 0.93, and 80% of what it returns was wanted.
 
-**How we got there.** **Read the provenance tag before quoting this.** The corpus is a harness fixture and says so in its own file: *"pairs written from imagination test the imagination."* What these numbers prove is that the scorer works, that both engines run over one corpus, and that named collisions are caught rather than argued about. They are **not** a measurement of how well Pantheon remembers in real use; only an operator's own memories with probes they wrote can support that, and `retrieval_eval.py --generate` exists to build one. The eval prints this caveat above the numbers every run, so the number cannot travel without it.
-
-```
-python3 .pantheon/retrieval_eval.py
-```
-
-Argued in: `P13-11`, `P13-13`, `P13-14`, `P13-21`, `D-2026-09-08-07`.
-
-### MRR 0.319 -> 0.931. Rank matters because memory is injected under a slot limit.
-
-**`MRR 0.319` → `MRR 0.931`**  ·  provenance **`fixture`**
-
-**Odysseus:** Lexical only: MRR 0.319.
-
-**Pantheon:** Semantic: MRR 0.931. The hybrid path in between reads 0.767.
-
-**How we got there.** **recall@5 and MRR disagree on purpose, and the disagreement is the point.** An engine that is always right at rank 5 scores 1.00 recall and 0.20 MRR — and memories are injected under a slot limit, so rank is not cosmetic. Reporting recall alone would have hidden exactly the failure this metric exists to catch. **This is also the pair the phase was opened to correct**: `0.319` is an MRR and `0.77` is a recall, and quoting one against the other as a single improvement is the first thing a sceptic breaks.
+**How we got there.** **Read the provenance tag before quoting this.** The corpus is a harness fixture and says so in its own file: *"pairs written from imagination test the imagination."* Twenty memories and thirty probes, so one probe is three points. These numbers are **not** a measurement of how well either product remembers in real use; only an operator's own memories with probes they wrote can support that, and `retrieval_eval.py --generate` exists to build one. Odysseus's side is its own code, copied unedited from the fork point and still the same on 2026-12-23, given the cosine scores its service would return. **Where Odysseus does better:** of eight questions that no memory answers it stays silent on seven, and Pantheon on six.
 
 ```
-python3 .pantheon/retrieval_eval.py
+PANTHEON_ALLOW_MODEL_DOWNLOAD=1 python3 .pantheon/retrieval_eval.py
 ```
 
-Argued in: `P13-13`, `P13-21`.
+Argued in: `P13-11`, `P13-13`, `P13-14`, `P13-21`, `D-2026-09-08-07`, `B2990`.
+
+### MRR 0.933 for Odysseus and 0.917 for Pantheon, which is half a probe and not a lead.
+
+**`MRR 0.933` → `MRR 0.917`**  ·  provenance **`fixture`**
+
+**Odysseus:** As it installs: MRR 0.933. With its vector service down: 0.633.
+
+**Pantheon:** As it installs: MRR 0.917. With no embedding model at all: 0.767.
+
+**How we got there.** **This row said 0.319 to 0.931 until 2026-12-26, and both halves were wrong.** `0.319` was a word-overlap scorer from `src/memory.py`, which this fork deleted and which was never what an Odysseus chat used. `0.931` was scored with fastembed's default model, not the one Pantheon installs, and measured the vectors alone rather than the product. MRR is kept beside recall because memories go in under a slot limit, so rank matters: an engine that is always right at rank 5 scores 1.00 recall and 0.20 MRR.
+
+```
+PANTHEON_ALLOW_MODEL_DOWNLOAD=1 python3 .pantheon/retrieval_eval.py
+```
+
+Argued in: `P13-13`, `P13-21`, `B2990`.
 
 ### The first scored run found three defects, which is what it was built for.
 
@@ -202,13 +202,13 @@ python3 .pantheon/release-gate.py --fast
 
 Argued in: `P1-10`, `P3-13`, `P3-14`, `P3-17`, `P3-23`, `P10-04`, `P11-02b`, `B74`, `B111`, `B161`, `B320`, `B330`, `B2360`, `D-2026-09-08-01`, `D-2026-09-10-03`.
 
-### Test files 792 -> 2791, and a suite of 20,309 passing with nothing red.
+### Test files 792 -> 2849, and a suite of 20,309 passing with nothing red.
 
-**`792 test files` → `2791 test files · 20,309`**  ·  provenance **`diffed`**
+**`792 test files` → `2849 test files · 20,309`**  ·  provenance **`diffed`**
 
 **Odysseus:** 792 test files.
 
-**Pantheon:** 2791 test files, and 20,309 tests passing, 0 failing, 113 skipped, 0 xfailed when the suite was last run whole — 2026-10-18, at `c66fe54`.
+**Pantheon:** 2849 test files, and 20,309 tests passing, 0 failing, 113 skipped, 0 xfailed when the suite was last run whole — 2026-10-18, at `c66fe54`.
 
 **How we got there.** Every row in this fork's tracker lands with tests **and** mutations: the change is made, then the code is deliberately broken in a dozen ways to check the new tests actually notice. Mutation runs have repeatedly found that a passing test was proving nothing — a window that matched the next block's code, a scan satisfied by a name inside `if False:`. **Proximity is not reachability**, and only a mutation run says so. **Re-measured 2026-10-17 and both figures were badly stale**: the claim said *1,2603 test files and 14,154 passing*, last set when that was true, while the tree held **1,541** and the suite answered **20,092 passing, 113 skipped, 2 xfailed, nothing red** in 1h16m. 353 of those files had landed without the headline moving — `B44`'s defect one level up, in the one line whose whole job is to summarise the rest. The file count is a `git ls-files` away, so `check-ledger.py` now derives it and fails on drift. The passing count cannot be checked without running the suite (1h16m), so it is a **dated** measurement that names the commit it was taken at, and the checker holds it to carrying both. That is a weaker claim than the file count and deliberately so: adding one test file is a one-line edit and does not pretend to re-measure 20,092 tests, while a figure five waves old is visibly five waves old instead of silently wrong — which is the whole defect this row is about. **The suite carried 14 standing failures for the fork's whole life and now carries none** — and the accounting is worth more than the number: eight were this container missing dependencies the project already declares, so they were never defects; three were test stubs left behind by a `headers=` argument, each raising `TypeError` into a broad `except` so the probe returned `None` and the assertion read as a logic bug; one was a rule written as an allowlist of one name instead of the property it meant; and two were pinning upstream's README and wordmark against a decision this fork had already recorded.
 
@@ -550,11 +550,11 @@ limitations section reads as marketing.
    a measurement of how well Pantheon remembers in daily use, and no number in
    this repository is. Building one takes an operator's own memories and probes
    they wrote themselves: `.pantheon/retrieval_eval.py --generate`.
-2. **Eight upstream commits have no patch-equivalent here** (5 docs/deps, 2 advisory merges and 1 fix landed by hand).
-   The documentation restructuring and dependency bumps were deliberately
-   declined. The real fixes were cherry-picked (`P19-06`), the two that were a
-   security advisory were backported ahead of them (`B70`), and one was taken
-   by hand (`P19-08`). Measuring this gap is what
+2. **948 upstream commits have no patch-equivalent here**.
+   This tree doesn't follow upstream. It has been read three times for fixes and
+   ideas, in September, November and December 2026, and what fitted was cherry-picked
+   (`P19-06`), backported (`B70`) or written fresh here, which leaves no matching
+   patch. Measuring this gap is what
    found them: a bearer API token had inherited its minting admin's tool
    authority, and an approval grant was readable out of caller-writable message
    metadata. **A fork that stops taking upstream's fixes does not merely go

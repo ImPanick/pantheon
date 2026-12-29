@@ -419,9 +419,12 @@ def fabricated_retrieval_stop(
 #: of the entry did (`src/reasoning_cache/gate.py`).
 #: `B2760` added `vm_work`: the job was asked for in the VM, so it is worked on
 #: its screen, with the way to watch; or why it can't be.
+#: `B3011` added `apollo_passback`: a message typed to an agent that was for
+#: Apollo, where it is now, and the way to take it back (`src/apollo/passback.py`).
 AGENT_NOTE_TYPES = ("rounds_exhausted", "budget_exceeded", "teacher_takeover",
                     "skill_saved", "escalation_failed", "skill_save_failed",
-                    "compacted", "mcp_unavailable", "reasoning_cache", "vm_work")
+                    "compacted", "mcp_unavailable", "reasoning_cache", "vm_work",
+                    "apollo_passback")
 
 
 def _positive_round(value: Any) -> Optional[int]:
@@ -621,13 +624,14 @@ class AgentNotes:
             self._seen.append((dict(data), "takeover", self._round))
             self._taken_over = True
             self._round = 1              # the teacher's run numbers its own rounds
-        elif kind in ("compacted", "mcp_unavailable", "vm_work"):
+        elif kind in ("compacted", "mcp_unavailable", "vm_work", "apollo_passback"):
             # `B921`. A compaction shapes the request of the round now starting,
             # so it is drawn before that round: after the one before it, or
             # before the first (`0`). `B1326`: a down MCP server is said before
             # the turn's first round, for the same reason — it shaped what the
             # turn could do before the model said anything. `B2760`: where the
             # work is done is said before the round that starts it there.
+            # `B3011`: and who has the message, before anything about it.
             phase = "teacher" if teacher else ("after" if self._taken_over else "student")
             self._seen.append((dict(data), phase, self._round - 1))
         elif kind in AGENT_NOTE_TYPES:

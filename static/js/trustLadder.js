@@ -137,8 +137,9 @@ export const TRUST_RUNGS = [
     band: 'none',
     sentence:
       'What your install already does: Pantheon gets on with the job and does '
-      + 'not interrupt you, and stops to ask once a web page, an email or a file '
-      + 'from outside has been read.',
+      + 'not interrupt you, and stops to ask before it deletes or overwrites '
+      + 'something, and before more once a web page, an email or a file from '
+      + 'outside has been read.',
     cost: '',
   },
   {

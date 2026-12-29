@@ -163,6 +163,8 @@ def create(db, owner: str, *, title: Any, brief: Any = None, kind: Any = None,
                       started_by=started_by, next_step=note)
     db.add(task)
     db.flush()
+    from src.apollo.passback import goal_made
+    goal_made(db, owner, task.id)     # `B3010`: taken back, the message takes this goal with it
     return task
 
 
@@ -224,7 +226,10 @@ def set_state(task, state: str, *, question: Any = None, next_step: Any = ...,
     if outcome is not ...:
         task.outcome = _line(outcome, LINE_MAX, "An outcome")
     task.state = state
-    task.done_at = utcnow_naive() if state == "done" else None
+    if state == "done":
+        # Kept when the task is opened again: what counts as work on it then
+        # is what ran since (`runs.goal_steps`).
+        task.done_at = utcnow_naive()
     task.updated_at = utcnow_naive()
     return task
 
@@ -291,16 +296,21 @@ def move(db, owner: str, task, space_id: Any) -> None:
     db.flush()
 
 
-def answer(db, owner: str, task_id: Any, words: Any):
+def answer(db, owner: str, task_id: Any, words: Any, *, beside: str = ""):
     """The person answers the task's question. It goes back to working, and the
-    answer is kept as its next step until the lead picks it up."""
+    answer is kept as its next step until the lead picks it up. `beside` is a
+    line of Pantheon's for the lead alone: a part of it that Apollo has (`B3010`)."""
     task = get(db, owner, task_id)
     if task.state != "needs_you":
         raise ApolloRefused("That task isn't waiting on an answer from you.", 409)
     said = _line(words, LINE_MAX, "Your answer", required=True)
     from src.apollo import fleet as F
+    from src.apollo import progress as P
+    aside = f"\n\n({beside})" if beside else ""
     moved = F.answered(db, task, said)      # a delegate's work, put to the person for review
     if moved is not None:
+        if aside and moved["run_this"]:
+            P.say(db, task, f"{P.row(db, task.id).said}{aside}")
         task._fleet_moved = moved           # read by the caller: what to run next
         return task
     asked = task.question
@@ -312,8 +322,7 @@ def answer(db, owner: str, task_id: Any, words: Any):
     # The question is the lead's own writing, perhaps after it read a page,
     # so it is kept apart from the answer: the answer reaches the next run as
     # the person's, the question as outside content (`runs.apollo_plan_parts`).
-    from src.apollo import progress as P
-    P.say(db, task, f"I answered: {said}", asked=asked)
+    P.say(db, task, f"I answered: {said}{aside}", asked=asked)
     db.flush()
     return task
 
@@ -407,7 +416,7 @@ def _to_dict(task, *, budget_cap, iso) -> Dict[str, Any]:
         "budget_limit": B.limit_for(task, cap=budget_cap),
         "started_by": task.started_by,
         "created_at": iso(task.created_at), "updated_at": iso(task.updated_at),
-        "done_at": iso(task.done_at),
+        "done_at": iso(task.done_at) if task.state == "done" else None,
         # The model the person picked for the goal (`runs.goal_model`); None
         # on a goal that runs on Apollo's model.
         "model": getattr(task, "model", None), "endpoint_url": getattr(task, "endpoint_url", None),

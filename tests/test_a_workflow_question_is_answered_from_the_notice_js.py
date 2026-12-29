@@ -232,7 +232,8 @@ def test_tasks_js_offers_a_question_from_its_queue_and_when_it_loads(box):
 def test_the_skill_test_still_posts_approve_through_the_same_card(box):
     skills = (JS / "skills.js").read_text(encoding="utf-8")
     abox = (JS / "approvalBox.js").read_text(encoding="utf-8")
-    shared = js_definition(abox, abox.index("function approvalBox("))
+    # It asks for no access, so that module (`B3040`) is left out of the case.
+    shared = "const accessAsk = () => null, givenFirst = async () => true;\n" + js_definition(abox, abox.index("function approvalBox("))
     skill_box = ("function _skillApprovalBox(approval, name, { onAnswered, onError } = {}) "
                  + js_function(skills, "function _skillApprovalBox"))
     o = _case(box, """

@@ -83,7 +83,7 @@ def test_katex_still_typesets(katex):
     measurement.
     """
     assert katex["ok"], katex
-    assert katex["version"] == "0.19.1", katex
+    assert katex["version"] == "0.19.3", katex
     simple = katex["render"]["simple"]
     assert simple["katex"] and not simple["error"], simple
     assert katex["render"]["display"]["display"], katex["render"]["display"]

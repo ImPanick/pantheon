@@ -424,8 +424,9 @@ It was 552 until 2026-09-18, and the one that arrived is named rather than
     )
     # 810 -> 811: the same `--ctl-accent` site (PR 60).
     # 811 -> 815: the Boards sidebar's four (above).
-    assert len(_var_uses("accent")) == 815, (
-        f"expected 815 uses of --accent in total, found {len(_var_uses('accent'))}"
+    # 815 -> 816: the edge of the note that a message went to Apollo (`B3011`).
+    assert len(_var_uses("accent")) == 816, (
+        f"expected 816 uses of --accent in total, found {len(_var_uses('accent'))}"
     )
 
 

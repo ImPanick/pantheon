@@ -180,7 +180,9 @@ def test_a_scratch_deletion_asks_until_the_hirer_allows_it_and_no_other_runs_una
     ask = frozenset(e for e, r in table.items() if r == "ask")
     assert "destructive" not in ask
     for auto in (False, True):
-        run = ToolRunSecurityContext(hire_ask_effects=ask, auto_approved=auto)
+        run = ToolRunSecurityContext(
+            hire_ask_effects=ask, auto_approved=auto,
+            hire_allow_effects=frozenset(e for e, r in table.items() if r == "allow"))
         assert run.decision_for("bash", command).allowed is True, auto
         # The command's answer is in the run: a shell's output is the
         # workspace's words, not Pantheon's, so the gate is armed.

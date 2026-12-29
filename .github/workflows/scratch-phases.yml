@@ -1,0 +1,66 @@
+name: Historical operations phase benchmark
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ops-models-p2
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 7639f5c5c0f20fc63290fade5744aade0d8c49ea
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+      - id: m
+        run: python .github/scratch/matrix.py | tail -1 >> "$GITHUB_OUTPUT"
+  score:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.tree }} ${{ matrix.name }} ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 7639f5c5c0f20fc63290fade5744aade0d8c49ea
+          path: bench
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+          path: tree
+      - run: |
+          diff bench/scripts/ops_suite.py tree/scripts/ops_suite.py && echo the same ruler
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: tree/requirements*.txt
+      - run: cd tree && pip install -r requirements.txt -r requirements-dev.txt
+      - env:
+          MODEL_IMAGE: ${{ matrix.image }}
+        run: |
+          mkdir -p /tmp/m && python bench/.github/scratch/model.py "$MODEL_IMAGE" /tmp/m/m.gguf && ls -la /tmp/m
+          docker run -d --name ll --user 0 --network host -v /tmp/m:/m --entrypoint /app/llama-server docker/model-runner:latest -m /m/m.gguf --jinja -c 32768 -np 1 -t 4 -b 1024 -ub 1024 --no-warmup --reasoning-budget 0 --port 9001 --host 127.0.0.1
+          for ((attempt=0; attempt<120; attempt++)); do curl -s -m 2 http://127.0.0.1:9001/health | grep -q ok && break; sleep 2; done
+      - env:
+          MODEL_NAME: ${{ matrix.name }}
+          MODEL_JOBS: ${{ matrix.jobs }}
+        run: |
+          cd tree
+          read -r -a job_args <<< "$MODEL_JOBS"
+          python scripts/ops_suite.py --url http://127.0.0.1:9001/v1 --model "$MODEL_NAME" --out ../record.jsonl "${job_args[@]}"
+      - if: always()
+        run: echo RECORD-START; gzip -c record.jsonl | base64 -w 200; echo RECORD-END

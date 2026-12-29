@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Your agent gets its own computer, and its own phone.</strong><br>
-  Pantheon is a self-hosted AI workspace. The agent works in a Linux desktop and on a real Android
+  Pantheon is a self-hosted AI workspace. The agent works in a Linux desktop and on an Android 15
   phone while you watch, and you can take either one back whenever you want. It runs on hardware
   you own, against the models you choose.
 </p>
@@ -95,7 +95,7 @@ runtime.
 
 ---
 
-## A real phone, not a mobile view
+## Real Android, not a mobile view
 
 When the agent needs a phone, Pantheon boots one. It's Google's Android Emulator running Android
 15 (API 35), accelerated by the host's own hypervisor: Hypervisor.Framework on macOS, WHPX on
@@ -122,12 +122,16 @@ device in somebody else's cloud.
 | Where it runs | Accelerator | State |
 |---|---|---|
 | macOS on Apple Silicon | Hypervisor.Framework | Accepted on real hardware: boot, image switching, live input, file transfer |
-| Windows | WHPX | Tested on real hardware |
-| Linux | KVM | Tested on a multi-node Proxmox cluster, in Debian LXC containers running Docker. Also runs inside a workstation VM with nested KVM |
+| Windows, Docker Desktop on WSL 2 | KVM inside WSL 2 | Tested on real hardware: boot, live input, file transfer, and a local 27B model driving it |
+| Windows, the host worker | WHPX | Google's emulator boots on it. Pantheon's worker isn't signed off there yet |
+| Linux | KVM | Pantheon is tested on a multi-node Proxmox cluster, in Debian LXC containers running Docker. The phone's own checklist isn't signed off there yet |
 | No hardware acceleration | none | No Android. You get a mobile browser view instead, and it says so |
 
-The phone runs on a small host worker outside Docker, because that's where the hypervisor is.
-Pantheon sets it up and starts it for you on launch: [Android host guide](docs/android-host.md).
+What this phone doesn't have yet: a camera, sound, a SIM, or controls for its location and battery.
+
+On Linux and Windows the phone is a Docker service of its own, `android-vm`, beside the desktop. On
+a Mac, Docker can't reach the hypervisor, so a small worker on the host runs it, and Pantheon sets
+that up and starts it for you: [Android host guide](docs/android-host.md).
 
 ---
 
@@ -138,15 +142,16 @@ Every memory shows where it came from and how often it's been used, and you can 
 rebuilt it around a local embedding model that ships in the image, so it needs no extra service and
 no network.
 
-On the retrieval test set, putting the right memory first went from an MRR of **0.319** with
-Odysseus's keyword search to **0.931**. That's nearly three times better, a 192% gain, and it
-matters because memories are injected into a limited number of slots: a right answer ranked fifth
-might as well not be there.
+CI scores it beside Odysseus's own code, each one the way it installs, with the same embedding model.
+They find the right memory equally often. What changes is what comes along with it: of the memories
+Pantheon puts in front of the model, 80% are the ones the question needed, against 62%, and it does
+that without a vector service to run.
 
-| Retrieval test set | MRR | recall@5 |
-|---|---|---|
-| Odysseus, keyword search (BM25) | 0.319 | 0.40 |
-| Pantheon, local embeddings | 0.931 | 1.00 |
+| Retrieval test set | MRR | recall@5 | Memories sent that were wanted |
+|---|---|---|---|
+| Odysseus, as it installs | 0.933 | 0.93 | 62% |
+| Pantheon, as it installs | 0.917 | 0.93 | 80% |
+| Odysseus with its vector service down | 0.633 | 0.63 | 79% |
 
 The test set is a fixture, not anyone's real memories, and the
 [proof ledger](LEDGER.md#memory-and-retrieval) says so next to the number. To score it on your own
@@ -180,7 +185,7 @@ data, `.pantheon/retrieval_eval.py --generate` builds a test set from your memor
   retyping anything (on your own install, that's you), and from then on the agent can call it. The
   agent can't register a server itself, on purpose: text it reads must never become a program it
   runs.
-- **259 agents to hire.** 26 departments and 18 teams, each agent a runbook with its own schedule,
+- **259 agents to hire.** 26 departments and 18 teams, each agent a playbook with its own schedule,
   tools and evaluation cases. `@` in the message box summons one, `/` calls a skill. The roster is
   growing: more agents are coming, and the ones already here keep getting sharper.
 - **A desktop of its own.** XFCE on Ubuntu 24.04, Debian 13, Fedora 45 or Rocky Linux 9, kept
@@ -320,10 +325,10 @@ lands and test it on my own machines. The repository is the evidence:
   command you can run, and this README's own figures are pinned to their sources, so the build
   fails when one drifts.
 
-**2635 tracked tasks, 2368 done.** Over the last ten waves, done went **89.5% → 89.9%** and open
-went **269 → 267**: 78 rows filed against 80 closed, a file-to-close ratio of **0.975**.
-The Code idle and Apollo probes have local browser coverage; other Code timing checks and full CI remain pending.
-Of the last 40 rows filed (`B2815`–`B3306`), **none** is on the ship line
+**2704 tracked tasks, 2432 done.** Over the last ten waves, done went **90.0% → 89.9%** and open
+went **266 → 272**: 35 rows filed against 29 closed, a file-to-close ratio of **1.207**.
+The joined speech, fixture, Code and Design changes have focused coverage on their source heads; validation and required review of the final combined head remain pending.
+Of the last 40 rows filed (`B3062`–`B3309`), **none** is on the ship line
 ([`.pantheon/SHIP-LINE.md`](.pantheon/SHIP-LINE.md)).
 
 Test suite: **20,309 passing**, measured 2026-10-18 at `c66fe54`. A full run takes over an hour, so

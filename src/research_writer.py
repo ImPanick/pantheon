@@ -27,7 +27,7 @@ import re
 from typing import Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from src.research_evidence import (
-    EvidenceLedger, bm25_scores, cited_ids, domain_of, sentences, tokens,
+    EvidenceLedger, bm25_scores, cited_ids, cites_inside, domain_of, sentences, tokens,
 )
 
 logger = logging.getLogger(__name__)
@@ -331,7 +331,7 @@ async def write_section(llm: LLM, question: str, section: dict, outline: Sequenc
                          max_tokens=max_tokens, timeout=timeout)
         text = re.sub(r"^\s*#{1,2}\s+[^\n]*\n", "", (text or "").strip())
         if cited_ids(text):
-            return text.strip()
+            return cites_inside(text.strip())
         logger.info("Section %r came back with no citations; using its evidence list",
                     section["heading"])
     except Exception as e:
@@ -347,7 +347,7 @@ async def write_frame(llm: LLM, question: str, sections: Sequence[Tuple[str, str
             question=question, sections=body)}], lambda r: parse_json(r, dict), FRAME_SCHEMA,
             temperature=0.3, max_tokens=1536, timeout=timeout)
         data = data or {}
-        return {k: str(data.get(k) or "").strip() for k in ("title", "summary", "conclusion")}
+        return {k: cites_inside(str(data.get(k) or "").strip()) for k in ("title", "summary", "conclusion")}
     except Exception as e:
         logger.warning("Report frame failed: %s", e)
         return {"title": "", "summary": "", "conclusion": ""}
@@ -357,7 +357,15 @@ async def write_frame(llm: LLM, question: str, sections: Sequence[Tuple[str, str
 # Verification
 # ---------------------------------------------------------------------------
 
-def _cited_sentences(text: str) -> List[str]:
+def _put(text: str, sentence: str, instead: str) -> str:
+    """``sentence`` replaced wherever ``text`` has it, however its lines wrap:
+    `sentences` reads it on one line, and looked for as such a sentence the
+    writer had wrapped was found unsupported and left in the report."""
+    found = re.compile(r"\s+".join(re.escape(w) for w in sentence.split()))
+    return found.sub(lambda _m: instead, text)
+
+
+def cited_sentences(text: str) -> List[str]:
     out = []
     for s in sentences(text):
         if cited_ids(s) and s not in out:
@@ -370,7 +378,7 @@ async def verify_section(llm: LLM, text: str, ledger: EvidenceLedger, *,
     """Check each cited sentence of ``text`` against the quotes it cites.
     Returns the text with unsupported sentences rewritten or cut, how many
     sentences were checked and how many held as written."""
-    cited = _cited_sentences(text)
+    cited = cited_sentences(text)
     if not cited:
         return text, 0, 0
     items = []
@@ -411,9 +419,9 @@ async def verify_section(llm: LLM, text: str, ledger: EvidenceLedger, *,
         fix = str(v.get("fix") or "").strip()
         # A rewrite may only lean on evidence the original cited.
         if fix and set(cited_ids(fix)) and set(cited_ids(fix)) <= set(cited_ids(original)):
-            text = text.replace(original, fix, 1)
+            text = _put(text, original, fix)
         else:
-            text = text.replace(original, "", 1)
+            text = _put(text, original, "")
     text = re.sub(r"(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]*$\n?", "", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)

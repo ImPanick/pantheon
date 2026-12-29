@@ -262,12 +262,14 @@ def test_a_person_the_workstation_would_not_answer_is_told_why(tmp_path, monkeyp
 
 # ── offered to the turn exactly when the workstation would answer ────────────
 
-def _offered(monkeypatch, *, model="gpt-4o", owner=PERMITTED, delegated=False):
+def _offered(monkeypatch, *, model="gpt-4o", owner=PERMITTED, delegated=False, offer=None):
     """What round one of the real agent loop offers the model: the function
     schemas it sends, and the system prompt."""
     monkeypatch.setattr(agent_loop, "get_setting", lambda key, default=None: default,
                         raising=False)
     monkeypatch.setattr(agent_loop, "get_mcp_manager", lambda: None, raising=False)
+    if offer:       # what the endpoint's row says of its tool calls
+        monkeypatch.setattr(agent_loop, "_agent_route_schema_offer", lambda *a, **k: offer)
     seen = {}
 
     async def fake_stream(candidates, messages, **kwargs):
@@ -295,9 +297,20 @@ def test_a_person_the_workstation_answers_is_offered_the_tool(station, monkeypat
 
 
 def test_a_model_without_native_tools_is_shown_the_fenced_form(station, monkeypatch):
-    offered = _offered(monkeypatch, model="small-local-model")
+    offered = _offered(monkeypatch, model="small-local-model", offer="fenced")
+    assert not offered["tools"]
     assert "```computer" in offered["prompt"]
     assert f"{P.SCREEN_WIDTH}×{P.SCREEN_HEIGHT}" in offered["prompt"]
+
+
+def test_a_model_nobody_has_said_that_of_can_call_the_tool_either_way(station, monkeypatch):
+    """Its window is not known either, so the long form with both does not fit:
+    the schema describes the tool and the prompt says a written call runs too."""
+    offered = _offered(monkeypatch, model="small-local-model")
+    assert "computer" in offered["tools"]
+    assert "`computer`" in offered["prompt"] and "<tool_call>" in offered["prompt"]
+    schema = next(t for t in agent_loop.FUNCTION_TOOL_SCHEMAS if t["function"]["name"] == "computer")
+    assert f"{P.SCREEN_WIDTH}×{P.SCREEN_HEIGHT}" in schema["function"]["description"]
 
 
 @pytest.mark.parametrize("case", ["off", "not_permitted", "token"])
@@ -310,7 +323,7 @@ def test_a_turn_the_workstation_would_not_answer_is_not_offered_it(
         assert "computer" not in offered["tools"], offered["tools"]
         assert "web_search" in offered["tools"], "the rest of the turn's tools are untouched"
         fenced = _offered(monkeypatch, model="small-local-model", owner=owner,
-                          delegated=case == "token")
+                          delegated=case == "token", offer="fenced")
         assert "```computer" not in fenced["prompt"]
 
 

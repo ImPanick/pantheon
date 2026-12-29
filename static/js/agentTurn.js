@@ -161,8 +161,18 @@ export function drawToolProgress(currentToolBubble, json, opts = {}) {
       currentToolBubble._startTime = Date.now() - _serverElapsed * 1000;
     }
   }
+  // `B3063`. A job on a host: how it goes and its Stop, over the fold, so it is seen without a press.
+  if (currentToolBubble && json.job) {
+    let jobs = currentToolBubble.querySelector('.host-jobs');
+    if (!jobs) {
+      jobs = document.createElement('div');
+      jobs.className = 'host-jobs';
+      currentToolBubble.insertBefore(jobs, currentToolBubble.querySelector('.agent-thread-content'));
+    }
+    import('./hostJob.js').then(({ drawJobs }) => drawJobs(jobs, [{ ...json.job, said: json.tail || '' }]));
+  }
   // Below: the live output tail.
-  const tailStr = (json.tail || '').trim();
+  const tailStr = json.job ? '' : (json.tail || '').trim();
   if (tailStr) {
     let tailEl = currentToolBubble.querySelector('.agent-thread-tail');
     if (!tailEl) {

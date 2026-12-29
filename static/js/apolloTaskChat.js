@@ -33,6 +33,8 @@ import uiModule from './ui.js';
 import * as M from './apolloPaneModel.js';
 import { renderText } from './apolloText.js';
 import { isPlan, planCard } from './infraPlan.js';   // `B2727`
+import { passbackNode } from './agentStops.js';      // `B3011`
+import { accessAsk, givenFirst } from './accessAsk.js';   // `B3040`
 
 const POLL_MS = 8000;
 const FLOAT_PREFIX = 'apollo-chat-';
@@ -148,6 +150,9 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
   let gen = 0;
   let live = null;          // the lead's answer as it streams
   let held = null;          // an approval from a stream, until answered
+  let handedOn = false;     // `B3011`: the turn just sent went to Apollo whole
+  const heard = () => refresh();
+  document.addEventListener('pantheon:passback', heard);
 
   function _atBottom() {
     return log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -168,6 +173,7 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
       if (e.role === 'user') row.appendChild(_el('p', 'apo-msg-t', e.text));
       else row.appendChild(renderText(_el('div', 'apo-msg-t'), e.text));
       log.appendChild(row);
+      if (e.passback) log.appendChild(passbackNode(document, e.passback));
     }
     if (live) log.appendChild(live);
     if (stick) log.scrollTop = log.scrollHeight;
@@ -175,14 +181,21 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
 
   function _drawAsk(approval) {
     held = approval || null;
+    // The same card stays as it is: this runs every few seconds, and someone may be typing in it.
+    if (approval && !asked(held) && asking.dataset.card === String(approval.id) && asking.firstChild) return;
     asking.textContent = '';
     if (asked(held) || !approval) return;
+    asking.dataset.card = String(approval.id);
     const box = _el('div', 'apo-need');
     box.appendChild(_el('p', 'apo-q', approval.question));
     if (isPlan(approval.summary)) box.appendChild(planCard({ card: approval.summary }));
+    const more = accessAsk(approval.id, approval.summary);
+    if (more) box.appendChild(more.el);
     const acts = _el('div', 'apo-acts');
     for (const o of approval.options) {
-      acts.appendChild(_btn(o.decision === 'deny' ? '' : 'apo-primary', o.label, () => _answer(approval, o)));
+      acts.appendChild(_btn(o.decision === 'deny' ? '' : 'apo-primary', o.label, async () => {
+        if (!more || await givenFirst(more, o.decision)) _answer(approval, o);
+      }));
     }
     box.appendChild(acts);
     asking.appendChild(box);
@@ -221,6 +234,7 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
   }
 
   async function _stream(fd) {
+    handedOn = false;
     live = _el('div', 'apo-msg apo-msg-lead apo-msg-live');
     live.appendChild(_el('span', 'apo-msg-who', lead));
     const words = _el('p', 'apo-msg-t', 'Working…');
@@ -243,6 +257,7 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
         buf = rest;
         for (const ev of events) {
           if (typeof ev.delta === 'string') { text += ev.delta; words.textContent = text; }
+          if (ev.type === 'apollo_passback') { handedOn = ev.round !== 0 && ev.side === 'agent'; live.after(passbackNode(document, ev)); }
           approval = M.approvalOf(ev) || approval;
         }
       }
@@ -292,6 +307,7 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
       });
       if (res.ok) {
         const out = await res.json().catch(() => ({}));
+        if (out && out.handed && out.handed.gone) return 'handed';
         if (out && out.accepted) return 'steered';
       }
     } catch (_) { /* no live run: a turn of its own below */ }
@@ -299,7 +315,7 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
     if (agentId) fd.append('agent', agentId);
     const approval = await _stream(fd);
     _drawAsk(approval);
-    return 'answered';
+    return handedOn ? 'handed' : 'answered';
   }
 
   form.addEventListener('submit', (e) => {
@@ -324,7 +340,8 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
     try {
       const how = await _send(wording(words), leadAgent);
       if (how === 'steered') _say(`${lead} takes that at its next step.`);
-      said(words);
+      // `B3011`: passed on whole, Apollo has the words themselves, not a line about them.
+      if (how !== 'handed') said(words);
     } catch (err) {
       _say(err.message || 'That did not reach the lead.');
       input.value = words;
@@ -348,6 +365,7 @@ export function createSideChat({ find, who, heading, aria, empty, note, onTitle,
 
   function destroy() {
     alive = false;
+    document.removeEventListener('pantheon:passback', heard);
     ++gen;
     if (timer) { clearTimeout(timer); timer = null; }
     if (el.parentNode) el.parentNode.removeChild(el);

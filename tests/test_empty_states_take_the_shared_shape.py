@@ -49,7 +49,6 @@ NOT_LIST_STATES = {
     "serve-empty-auto-wp": "the spinner's slot in that loading state",
     "context-meter-empty": "the context meter with nothing in it — a gauge",
     "gallery-editor-draft-thumb-empty": "a thumbnail placeholder",
-    "research-job-thumb-empty": "a thumbnail placeholder",
     "memory-empty": "the Brain's loading row, import suggestion box and chat-extraction box",
     "model-switch-empty": "the model picker, a popover that already says its three states "
                           "(not answering + Retry, Add a model, No matching models; P23-04)",

@@ -196,6 +196,10 @@ def digest(db, owner: str, *, since: Optional[datetime] = None,
             "working": working, "offers": offers, "loops": loops, "news": news, "reported": keep}
 
 
+#: The section when there is nothing to say in it.
+NOTHING_OPEN = "Nothing of Apollo's needs them, and nothing finished."
+
+
 def section(d: Dict[str, Any]) -> str:
     """The digest as the briefing's Apollo section, for the model to fold in."""
     parts = []
@@ -206,7 +210,7 @@ def section(d: Dict[str, Any]) -> str:
                        ("Open loops they owe or were promised", "loops")):
         if d.get(key):
             parts.append(f"{title}:\n" + "\n".join(f"- {x}" for x in d[key]))
-    return "\n\n".join(parts) if parts else "Nothing of Apollo's needs them, and nothing finished."
+    return "\n\n".join(parts) if parts else NOTHING_OPEN
 
 
 def checkin_words(news: List[str]) -> str:

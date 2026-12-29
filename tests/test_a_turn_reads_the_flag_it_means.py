@@ -92,7 +92,7 @@ def _post_turn(monkeypatch, policy):
     import routes.chat_helpers as chat_helpers
 
     spawned = []
-    monkeypatch.setattr(chat_helpers, "_spawn_bg", lambda coro: (spawned.append(coro), coro.close()))
+    monkeypatch.setattr(chat_helpers, "_spawn_bg", lambda coro, **_: (spawned.append(coro), coro.close()))
     monkeypatch.setattr(chat_helpers, "needs_auto_name", lambda name: False)
     hook = _Hook()
     sess = SimpleNamespace(history=[object()] * 4, endpoint_url="http://127.0.0.1:1/v1",

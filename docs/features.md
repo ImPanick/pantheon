@@ -57,8 +57,16 @@ How each one is controlled, and by whom, is in the [capabilities reference](capa
   they are ready; Agile fills short sprints from a backlog; Waterfall opens one phase after another.
   Epics hold stories, a plan and a calendar show what falls when, and Apollo breaks a goal into stories
   for your yes. Each word says what it means where you meet it
+- Say it to whoever is in front of you: a message typed to an agent that was for Apollo is passed on to
+  Apollo, says so, and can be taken back ([how it is told apart](apollo-passback.md))
 
 ## Code
+
+The Design tab keeps the shared file's live status and revision controls while
+the palette or properties has focus.
+
+![Design beside its shared source with live status, Undo mine and Save](screenshots/design-shared-context-desktop.png)
+
 - The Code window: a CodeMirror 6 editor on a project in your workstation, with its terminal,
   language servers, Git, Run and Debug, and Testing
 - The agent beside it, in Plan or Build, with a checkpoint before each message so any message can be

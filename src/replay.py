@@ -245,6 +245,8 @@ async def replay(run_id: str, *, model: Optional[str] = None) -> Dict[str, Any]:
             url, chosen_model, plan["messages"],
             temperature=sampling.get("temperature", 0.2),
             max_tokens=sampling.get("max_tokens", 1024),
+            # The recorded length, not one raised for a side call (`B2941`).
+            max_tokens_floor=sampling.get("max_tokens", 1024),
             headers=headers,
             session_id=plan.get("session_id"),
         )

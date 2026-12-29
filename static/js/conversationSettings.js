@@ -175,7 +175,7 @@ async function _preview() {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: PREVIEW, format: 'audio', engine: (choice && choice.engine) || '',
+      body: JSON.stringify({ text: PREVIEW, format: 'audio', preview: true, engine: (choice && choice.engine) || '',
                              voice: (choice && choice.voice) || '', speed: choice ? choice.speed : null }),
     });
   } catch (_) {

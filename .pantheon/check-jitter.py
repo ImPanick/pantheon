@@ -148,6 +148,10 @@ INDEXING_ALLOWED = {
         "research sidecars. Moved out of `rename_user` so the rename and the "
         "B2450 erasure share it. Human-triggered, once, and the person is "
         "watching it.",
+    ("src/named_stores.py", "_staged_for_mail"):
+        "Finds the files one person staged for a mail by the username kept "
+        "beside each, a line of a few bytes. Runs on an account's deletion or "
+        "rename, once.",
     ("src/account_data.py", "_research_files"):
         "B2450: finds one person's research runs by reading each run's small "
         "JSON sidecar for its `owner`. Runs on an account's deletion, export or "

@@ -27,6 +27,7 @@ import { forkIcon } from './icons.js';
 import replyQuotes from './replyQuotes.js';   // `B2262` reply-to quotes
 import reactionsModule from './reactions.js';   // `B1736`
 import { isPlan, planCard } from './infraPlan.js';   // `B2727`
+import { accessAsk, asksOf, givenFirst } from './accessAsk.js';   // `B3040`
 import { buildReplyError } from './chatStreamErrors.js';   // `B1200`
 import { memoryConfidencePill } from './memoryFacts.js';
 import { applyAgentThreadNode, verifierCardOptions, approvalOutcome,
@@ -716,12 +717,23 @@ const TOOL_NARRATION_RE = /(?:The (?:result|output) shows?:?\s*)?-?\s*(?:stdout|
 // Model pricing table — per million tokens
 // Model info: pricing (per 1M tokens) + context window length
 const MODEL_INFO = {
-  // --- Anthropic ---
+  // --- Anthropic --- (`B2941`: 1M from 4.6 on, Anthropic's price page, Dec 2026)
+  'claude-fable-5-2':     { input: 8.00,  output: 40.00, ctx: 1000000 },
+  'claude-fable-5':       { input: 10.00, output: 50.00, ctx: 1000000 },
+  'claude-opus-5-6':      { input: 4.00,  output: 20.00, ctx: 1000000 },
+  'claude-opus-5-5':      { input: 4.00,  output: 20.00, ctx: 1000000 },
+  'claude-opus-5':        { input: 5.00,  output: 25.00, ctx: 1000000 },
+  'claude-sonnet-5':      { input: 2.00,  output: 10.00, ctx: 1000000 },
+  'claude-haiku-5-5':     { input: 0.10,  output: 0.50,  ctx: 1000000 },
   'claude-sonnet-4-5':    { input: 3.00,  output: 15.00, ctx: 200000 },
-  'claude-sonnet-4-6':    { input: 3.00,  output: 15.00, ctx: 200000 },
+  'claude-sonnet-4-6':    { input: 3.00,  output: 15.00, ctx: 1000000 },
   'claude-sonnet-4':      { input: 3.00,  output: 15.00, ctx: 200000 },
   'claude-opus-4':        { input: 15.00, output: 75.00, ctx: 200000 },
-  'claude-opus-4-6':      { input: 15.00, output: 75.00, ctx: 200000 },
+  'claude-opus-4-5':      { input: 5.00,  output: 25.00, ctx: 200000 },
+  'claude-opus-4-6':      { input: 5.00,  output: 25.00, ctx: 1000000 },
+  'claude-opus-4-7':      { input: 5.00,  output: 25.00, ctx: 1000000 },
+  'claude-opus-4-8':      { input: 5.00,  output: 25.00, ctx: 1000000 },
+  'claude-haiku-4-5':     { input: 1.00,  output: 5.00,  ctx: 200000 },
   'claude-haiku-4':       { input: 0.80,  output: 4.00,  ctx: 200000 },
   'claude-haiku-3-5':     { input: 0.80,  output: 4.00,  ctx: 200000 },
   'claude-3-5-sonnet':    { input: 3.00,  output: 15.00, ctx: 200000 },
@@ -3741,7 +3753,7 @@ export function approvalExpiryLine(expiresAt) {
 export function approvalTitle(aq) {
   const q = aq || {};
   const lead = typeof q.effect_label === 'string' ? q.effect_label.trim() : '';
-  if (q.kind !== 'tool_approval' || !lead) return String(q.question || '');
+  if (q.kind !== 'tool_approval' || !lead || q.asks_for) return String(q.question || '');
   const words = lead.split(/\s+/);
   let verb = words[0];
   if (/^can$/i.test(verb) && words.length > 1) { words.shift(); verb = words[0]; }
@@ -3910,7 +3922,7 @@ export function renderAskUserCard(payload, options) {
   const multi = !!aq.multi;
   const isToolApproval = aq.kind === 'tool_approval' && !!aq.approval_id;
   card.dataset.askUserKind = isToolApproval ? 'tool_approval' : 'question';
-  if (isToolApproval && renderOptions.brief) {
+  if (isToolApproval && renderOptions.brief && !asksOf(aq.summary).length) {       // what is asked for is read whole
     return mountQuestionCard(fillBriefApproval(card, aq, onSubmit), chatBox,
       { ...renderOptions, scroll: false });
   }
@@ -4023,8 +4035,10 @@ export function renderAskUserCard(payload, options) {
   // they press one. `null` on every build that has no rule store — see
   // `buildAllowRuleChooser`.
   // A host fix and a plan offer no standing rule: each is its own card (`B2672`).
-  const allowRule = isToolApproval && aq.action && !fix && !plan ? buildAllowRuleChooser(aq) : null;
+  const allowRule = isToolApproval && aq.action && !fix && !plan && !aq.asks_for ? buildAllowRuleChooser(aq) : null;
   if (allowRule) card.appendChild(allowRule);
+  const more = isToolApproval ? accessAsk(aq.approval_id, aq.summary) : null;
+  if (more) card.appendChild(more.el);
 
   const list = document.createElement('div');
   list.className = 'ask-user-options';
@@ -4077,7 +4091,14 @@ export function renderAskUserCard(payload, options) {
     if (!multi) {
       row.type = 'button';
       if (isToolApproval) row.dataset.decision = String((opt && opt.value) || '').toLowerCase();
-      row.addEventListener('click', () => {
+      row.addEventListener('click', async () => {
+        if (isToolApproval && more) {      // `B3040`: the access first; a no to it keeps the card
+          const all = card.querySelectorAll('.ask-user-options button');
+          all.forEach((b) => { b.disabled = true; });
+          const ok = await givenFirst(more, String((opt && opt.value) || '').toLowerCase());
+          all.forEach((b) => { b.disabled = false; });
+          if (!ok) return;
+        }
         if (isToolApproval) {
           const detail = {
             approval_id: aq.approval_id,
@@ -4153,10 +4174,11 @@ export function renderAskUserCard(payload, options) {
     scope.className = 'ask-user-scope-note';
     scope.textContent = 'Runs exactly these commands, once. The next fix asks again.';
     card.appendChild(scope);
-  } else if (isToolApproval) {
+  } else if (isToolApproval && aq.asks_for !== 'switch') {      // that one says how long under its question (`B3044`)
     const scope = document.createElement('div');
     scope.className = 'ask-user-scope-note';
-    scope.textContent = 'This task stops at the end of this request; this chat stops asking here again.';
+    scope.textContent = (aq.summary && aq.summary.kind === 'infra_plan') ? 'Runs this plan, once. The next one asks again.'
+      : 'This task stops at the end of this request; this chat stops asking here again.';
     card.appendChild(scope);
   }
 

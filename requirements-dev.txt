@@ -18,7 +18,7 @@ pytest==9.2.0
 pytest-asyncio==1.5.0
 # Imported by the tests that read the compose files and workflows as YAML;
 # caldav brings it at runtime, which is not a promise a test may lean on.
-PyYAML==6.0.4
+PyYAML==6.0.5
 # Imported by the tests that compare versions and specifiers
 # (`test_mcp_dependency_compatibility.py`, `test_kokoro_optional_requirements.py`,
 # `test_speech_to_text_keeps_up_with_a_conversation.py`), and by

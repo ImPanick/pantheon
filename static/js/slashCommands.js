@@ -2235,7 +2235,7 @@ async function _cmdTts(args, ctx) {
       method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       // `B2097`: in Nobody, spoken and not kept in the speech cache.
-      body: JSON.stringify(Object.assign({ text, format: 'base64' },
+      body: JSON.stringify(Object.assign({ text, format: 'base64', session_id: sessionModule.getCurrentSessionId() || null },
         document.getElementById('incognito-toggle')?.checked ? { incognito: true } : {}))
     });
     if (res.ok) {

@@ -175,6 +175,7 @@ def _drive(r, monkeypatch, rounds_with_findings=2):
         return False
 
     monkeypatch.setattr(r, "_start_meter", nothing)
+    monkeypatch.setattr(r, "_first_look", nothing)   # `B3080`: no engine in a test
     monkeypatch.setattr(r, "_create_plan", plan)
     monkeypatch.setattr(r, "_classify_category", nothing)
     monkeypatch.setattr(r, "_plan_team", nothing)

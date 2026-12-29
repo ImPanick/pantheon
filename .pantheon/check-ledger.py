@@ -121,7 +121,7 @@ def _upstream_gap_problems() -> list:
     # `-` (we have an equivalent) and only genuinely absent work counts as `+`.
     try:
         proc = subprocess.run(
-            ["git", "cherry", "main", C.UPSTREAM_REF],
+            ["git", "cherry", "HEAD", C.UPSTREAM_REF],
             cwd=str(ROOT), capture_output=True, text=True, timeout=60,
         )
     except (OSError, subprocess.SubprocessError):
@@ -135,7 +135,7 @@ def _upstream_gap_problems() -> list:
         return ["behind-upstream: the `after` no longer starts with a count"]
     if stated.group(1) != live:
         return [
-            f"behind-upstream says {stated.group(1)} and `git cherry main "
+            f"behind-upstream says {stated.group(1)} and `git cherry HEAD "
             f"{C.UPSTREAM_REF}` says {live} — upstream moved"
         ]
     return []
@@ -858,10 +858,10 @@ def render() -> str:
     a("   this repository is. Building one takes an operator's own memories and probes")
     a("   they wrote themselves: `.pantheon/retrieval_eval.py --generate`.")
     a(f"2. **{f['behind']} upstream commits have no patch-equivalent here**{f['behind_detail']}.")
-    a("   The documentation restructuring and dependency bumps were deliberately")
-    a("   declined. The real fixes were cherry-picked (`P19-06`), the two that were a")
-    a("   security advisory were backported ahead of them (`B70`), and one was taken")
-    a("   by hand (`P19-08`). Measuring this gap is what")
+    a("   This tree doesn't follow upstream. It has been read three times for fixes and")
+    a("   ideas, in September, November and December 2026, and what fitted was cherry-picked")
+    a("   (`P19-06`), backported (`B70`) or written fresh here, which leaves no matching")
+    a("   patch. Measuring this gap is what")
     a("   found them: a bearer API token had inherited its minting admin's tool")
     a("   authority, and an approval grant was readable out of caller-writable message")
     a("   metadata. **A fork that stops taking upstream's fixes does not merely go")

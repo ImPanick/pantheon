@@ -37,6 +37,19 @@ def _record_retrieval(store: str, asked: int, got: int, *,
         pass
 
 
+_installed: Optional["MemoryVectorStore"] = None
+
+
+def install(store: Optional["MemoryVectorStore"]) -> None:
+    """The app's own index, for the erasers that are handed nothing."""
+    global _installed
+    _installed = store
+
+
+def get_memory_vector_store() -> Optional["MemoryVectorStore"]:
+    return _installed
+
+
 class MemoryVectorStore:
     """Vector index over memory entries for semantic retrieval."""
 
@@ -291,6 +304,10 @@ class MemoryVectorStore:
                         logger.warning("memory rebuild failed in %s lane: %s", lane.name, e)
 
         logger.info(f"MemoryVectorStore rebuilt with {len(ids)} entries across {len(self._lanes)} lanes")
+
+    def clear(self) -> None:
+        """Empty the index: every memory was wiped."""
+        self.rebuild([])
 
     def get_stats(self) -> Dict:
         return {

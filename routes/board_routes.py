@@ -536,10 +536,36 @@ def setup_board_routes() -> APIRouter:
     @router.post("/cards/{card_id}/answer")
     async def answer_card(request: Request, card_id: str, body: AnswerIn):
         actor = _actor(request)
+        # `B3010`. The box asks for the card's lead, and what is typed in it
+        # may be for Apollo: then the card keeps its question.
+        from src.apollo import passback
+        door = None
+        if passback.may_be_for_apollo(body.answer):
+            goal = await _call(lambda db: G.asking_goal(db, actor, card_id))
+            if isinstance(goal, str):
+                door = await passback.typed(request, actor.person, body.answer, task_id=goal,
+                                            how={"door": "card", "card_id": card_id})
+        if door is not None and door.gone:
+            out = await _call(lambda db: S.card_view(db, actor, card_id))
+            return {**out, "started": False, "handed": passback.handed(door)} if isinstance(out, dict) else out
+        out = await _answer_card(request, actor, card_id, body.answer, beside=door.line if door else "")
+        if door is not None and door.note and isinstance(out, dict):
+            out["handed"] = passback.handed(door)
+        return out
+
+    async def _card_door(request: Request, *, words: str, how: Dict[str, Any]) -> None:
+        out = await _answer_card(request, _actor(request), str(how.get("card_id") or ""), words)
+        if isinstance(out, JSONResponse):
+            raise ApolloRefused("That card isn't waiting on an answer any more.")
+
+    from src.apollo.passback import DOORS as _passback_doors
+    _passback_doors["card"] = _card_door
+
+    async def _answer_card(request: Request, actor, card_id: str, words: str, beside: str = ""):
         holder: Dict[str, Any] = {}
 
         def write(db):
-            got = G.answer(db, actor, card_id, body.answer,
+            got = G.answer(db, actor, card_id, words, beside=beside,
                            auth_manager=getattr(request.app.state, "auth_manager", None))
             holder["runs"] = got["runs"]
             return got["card"].id

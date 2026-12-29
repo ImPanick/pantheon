@@ -9,7 +9,7 @@ Type=simple
 # CHANGE THESE to match your user and install path:
 User=YOURUSER
 WorkingDirectory=/home/YOURUSER/pantheon-ui
-ExecStart=/home/YOURUSER/pantheon-ui/venv/bin/uvicorn app:app --port 7000 --host 0.0.0.0
+ExecStart=/home/YOURUSER/pantheon-ui/venv/bin/uvicorn app:app --port 7000 --host 0.0.0.0 --timeout-graceful-shutdown 10
 # B444: `Type=simple` calls the unit started the instant uvicorn is forked, so
 # `systemctl start` returned and `status` read `active (running)` while port 7000
 # still refused connections. The unit now stays `activating` until the app

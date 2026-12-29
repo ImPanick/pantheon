@@ -143,7 +143,7 @@ export function askPayload(ask, agentName) {
  * `onState(state)` when it starts or stops working.
  * Answers `{ node, use(agentId), send(text), cancel(), stop(), busy(), active() }`.
  */
-export function acpView({ api, project, status, filesChanged, drawCard, onState = () => {} }) {
+export function acpView({ api, project, status, filesChanged, drawCard, onState = () => {}, handed = () => {} }) {
   const node = _el('div', 'cde-acp');
   node.hidden = true;
   node.setAttribute('role', 'log');
@@ -251,7 +251,9 @@ export function acpView({ api, project, status, filesChanged, drawCard, onState 
       if (ready && ready.name) _name = ready.name;
       // `B2441`: the files it wrote, so the tree, Watch and the pending list follow them.
       const wrote = events.filter((e) => e.type === 'wrote' && e.path).map((e) => e.path);
-      if (events.some((e) => e.type === 'wrote')) filesChanged(wrote.length ? wrote : null);
+      // `changed` (`B2943`): it changed files with its own tools that were on the list already.
+      const more = events.some((e) => e.type === 'changed');
+      if (more || events.some((e) => e.type === 'wrote')) filesChanged(!more && wrote.length ? wrote : null);
       if (events.length) paint();
       if (_state === 'ended') { _sid = ''; _said(''); return; }
     }
@@ -292,7 +294,9 @@ export function acpView({ api, project, status, filesChanged, drawCard, onState 
       status(`No checkpoint for this message (${e.message}), so it cannot be undone from here.`, 'warn');
     }
     try {
-      await api('/api/code/acp/prompt', { method: 'POST', body: { session: _sid, text } });
+      const got = await api('/api/code/acp/prompt', { method: 'POST', body: { session: _sid, text } });
+      if (got && got.handed) handed(text, got.handed);     // `B3011`
+      if (got && got.handed && got.handed.gone) return true;
       _state = 'working';
       _said(_state);
     } catch (e) {

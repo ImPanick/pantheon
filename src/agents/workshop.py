@@ -292,7 +292,7 @@ SEED_CHARS_MAX = 8_000
 NUDGE_AFTER = 6
 
 _INTERVIEW = """You help a person design an agent for Pantheon: a job a small local model does end to end
-on a schedule or a trigger, following a runbook, with a fixed set of tools. Talk with the person, briefly
+on a schedule or a trigger, following a playbook, with a fixed set of tools. Talk with the person, briefly
 and warmly, one question at a time, until you know: the job and what a good result looks like; when it
 runs (a time, a day, an event, or only when asked); what it reads or uses (from the palette's tools only);
 what it delivers (an answer, a document, an email draft, a file); and what it must ask before doing or

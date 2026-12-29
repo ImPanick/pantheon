@@ -1428,7 +1428,9 @@ class UploadHandler:
                 updated[new_key] = new_info
 
             if renamed:
-                self._atomic_write_json(uploads_db_path, updated)
+                # The backup too: recovered from, it would file them under a
+                # name that may be somebody else's by then.
+                self._atomic_write_json(uploads_db_path, updated, sync_backup=True)
             return renamed
 
     @staticmethod

@@ -2364,6 +2364,12 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       try { queuePanel.refresh(); } catch (_) {}
       let sent = false;
       try { sent = await chatStream.submitSteer(it.message, { queued: true }); } catch (_) { sent = false; }
+      if (sent === 'handed') {
+        // `B3011`: Apollo has it, so nothing is left to send.
+        _removeQueuedRequest(it.id);
+        try { queuePanel.refresh(); } catch (_) {}
+        return true;
+      }
       if (sent !== 'steered') {
         it.steering = false;
         try { queuePanel.refresh(); } catch (_) {}
@@ -2405,6 +2411,22 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     });
   } catch (_) {}
 
+
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    // `B3011`. A word to a working agent that was for Apollo: the person's
+    // words, who has them now and the way back, as a reload draws them. One
+    // that may have been is the steer it was, with the offer under it.
+    document.addEventListener('pantheon:handed', (ev) => {
+      const { words, handed, session } = (ev && ev.detail) || {};
+      if (!handed || (sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId() !== session)) return;
+      if (handed.line) {
+        chatRenderer.addMessage('user', words);
+        chatRenderer.addMessage('assistant', handed.line);
+      }
+      renderAgentNote(document.getElementById('chat-history'), handed);
+      uiModule.scrollHistory();
+    });
+  }
 
   /**
    * `P23-04` (CHAT-M-1). The explicit Stop: what the send button does while a
@@ -3022,6 +3044,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     
     let abortCtrl = null;
     let streamingTTS = false;
+    let streamingTTSContext = null;
     try {
       // Re-enable auto-scroll when user sends a message
       uiModule.setAutoScroll(true);
@@ -3790,7 +3813,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       // the read-aloud button (`available`), which is a switch of its own.
       streamingTTS = !!(window.aiTTSManager && window.aiTTSManager.autoPlay && window.aiTTSManager.speaks
                         && !window.__pantheonVoiceCall);
-      if (streamingTTS) window.aiTTSManager.streamingStart();
+      if (streamingTTS) streamingTTSContext = window.aiTTSManager.streamingStart({ sessionId: streamSessionId });
       _announceReply('start', streamSessionId);
       // Multi-bubble agent tracking
       let roundHolder = holder;       // Current AI text bubble (changes per round)
@@ -4596,7 +4619,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                       _announceReply('text', streamSessionId, _roundDisplayProjector.current());
                     }
                     _scheduleThinkingSpinner();
-                    if (streamingTTS) window.aiTTSManager.streamingUpdate(roundText);
+                    if (streamingTTS) window.aiTTSManager.streamingUpdate(roundText, streamingTTSContext);
                   }
                   continue;
                 }
@@ -4722,7 +4745,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                   }
                   _scheduleThinkingSpinner();
                   // Feed streaming TTS with accumulated text
-                  if (streamingTTS) window.aiTTSManager.streamingUpdate(roundText);
+                  if (streamingTTS) window.aiTTSManager.streamingUpdate(roundText, streamingTTSContext);
                 }
               } else if (json.type === 'research_progress') {
                 if (_isBg) continue; // Skip DOM updates in background
@@ -5553,7 +5576,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                 if (!_researchingStreamIds.has(streamSessionId)) {
                   spinner = _openRoundSpinner(newBody, _meter);   // `P4-23`: it carries the meter
                 }
-                if (streamingTTS) window.aiTTSManager._streamSentencesSent = 0;
+                if (streamingTTS && window.aiTTSManager._streamContext === streamingTTSContext) window.aiTTSManager._streamSentencesSent = 0;
                 _announceReply('round', streamSessionId);
                 uiModule.scrollHistory();
               } else if (json.type === 'budget_exceeded') {
@@ -5638,6 +5661,16 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                 const _rcBox = document.getElementById('chat-history');
                 const _rcNote = renderAgentNote(_rcBox, json);
                 if (_rcNote && holder && holder.parentNode === _rcBox) _rcBox.insertBefore(_rcNote, holder);
+                uiModule.scrollHistory();
+
+              } else if (json.type === 'apollo_passback') {
+                if (_isBg) continue;
+                // `B3011`. Who has the message: above what is said about it, or
+                // under the agent's one line when Apollo has it whole.
+                const _pbBox = document.getElementById('chat-history');
+                const _pbNote = renderAgentNote(_pbBox, json);
+                const _pbStep = [roundHolder, holder].find((h) => h && h.parentNode === _pbBox);
+                if (_pbNote && _pbStep && json.round === 0) _pbBox.insertBefore(_pbNote, _pbStep);
                 uiModule.scrollHistory();
 
               } else if (json.type === 'vm_work') {
@@ -5946,7 +5979,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
 		          }
 		        } catch (_) {}
 	        if (addAITTSButton && accumulated && window.aiTTSManager?._provider !== 'disabled' && window.aiTTSManager?.available) {
-	          addAITTSButton(footerTarget, accumulated);
+	          addAITTSButton(footerTarget, accumulated, streamSessionId);
 	        }
         _announceReply('end', streamSessionId,
                        _streamDisplayText(roundReplyText !== null ? roundReplyText : roundText));
@@ -5968,8 +6001,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
             };
             if (streamingTTS) {
               // Flush remaining partial sentence and attach the real button
-              window.aiTTSManager.streamingEnd(accumulated);
-              window.aiTTSManager.streamingAttachButton(ttsBtn, resetFn);
+              window.aiTTSManager.streamingEnd(accumulated, streamingTTSContext);
+              window.aiTTSManager.streamingAttachButton(ttsBtn, resetFn, streamingTTSContext);
               // If still playing sentences from the stream, show stop icon
               if (window.aiTTSManager.isPlaying || window.aiTTSManager._processing) {
                 ttsBtn.innerHTML = ICON_STOP_TTS;
@@ -5979,7 +6012,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
               }
             } else {
               // Non-streaming fallback (autoPlay toggled mid-stream, etc.)
-              window.aiTTSManager.enqueue(accumulated, ttsBtn, resetFn);
+              window.aiTTSManager.enqueue(accumulated, ttsBtn, resetFn, { sessionId: streamSessionId });
             }
           }
         }
@@ -7419,6 +7452,13 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
             // `B917`: the skill notes, by the live stream's builder.
             rich = true;
             if (renderAgentNote(box, json)) uiModule.scrollHistory();
+          } else if (json.type === 'apollo_passback') {
+            // `B3011`: as the live arm draws it.
+            rich = true;
+            const pbNote = renderAgentNote(box, json);
+            const pbStep = [roundHolder, holder].find((h) => h && h.parentNode === box);
+            if (pbNote && pbStep && json.round === 0) box.insertBefore(pbNote, pbStep);
+            uiModule.scrollHistory();
           } else if (json.type === 'vm_work') {
             // `B2760`: as the live arm draws it, above its step. The window is
             // not opened again: a person who came back may have closed it.

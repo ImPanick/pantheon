@@ -44,6 +44,11 @@ _FOLLOWUP_MAX_ROUNDS = 12
 _FOLLOWUP_BACKOFF_BASE_S = 30.0
 _FOLLOWUP_BACKOFF_MAX_S = 1800.0
 _FOLLOWUP_GIVE_UP_AFTER = 12
+
+#: How long a shared Code project can outlast its share in a workstation that
+#: nobody asks anything of.
+SHARES_EVERY_S = 30.0
+
 _followup_failures: dict = {}
 
 
@@ -176,7 +181,8 @@ async def _run_followup(rec: dict) -> bool:
     context = sess.get_context_messages()
     context.append(_background_result_message(rec))
 
-    with agent_runs.running_while(sess.id):
+    from src.nobody_mode import session_policy, turn_scope      # `B2954`: as a turn of that chat's runs
+    with agent_runs.running_while(sess.id), turn_scope(session_policy(sess)):
         full, tool_events = await _drain_agent(sess, context)
 
     # Persist ONLY the assistant continuation so it renders as a normal agent
@@ -200,11 +206,16 @@ async def _run_followup(rec: dict) -> bool:
 
 
 async def _loop():
+    shares_due = 0.0
     while True:
         try:
             now = time.monotonic()
             # `B2323`: jobs in a workstation are followed there first.
             await bg_jobs.sync_workstation()
+            if now >= shares_due:
+                shares_due = now + SHARES_EVERY_S
+                from src.workstation_access import keep_shares
+                await keep_shares()
             for rec in bg_jobs.pending_followups():
                 job_id = rec.get("id")
                 if not _followup_ready(job_id, now):

@@ -948,7 +948,7 @@ async function initReasoningCachePanel() {
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       say(modeSel.value === 'off' ? 'The reasoning cache is off for you.'
-        : modeSel.value === 'auto' ? 'The cache picks what to keep by itself, and runs whenever its models are all local.'
+        : modeSel.value === 'auto' ? 'The cache learns and checks by itself while its models are all local; the model still answers every turn.'
         : modeSel.value === 'shadow' ? 'Entries are built and checked; the model still answers every turn.'
         : 'An entry that has agreed with the model enough times answers in its place.');
       _rcRenderEntries();
@@ -1752,7 +1752,7 @@ async function initTtsSettings() {
             headers: { 'Content-Type': 'application/json' },
             // `B1730`: `engine: ''` is the server's voice, which this card
             // sets, never the one this admin chose for themselves.
-            body: JSON.stringify({ text: _VOICE_PREVIEW, format: 'audio', engine: '' })
+            body: JSON.stringify({ text: _VOICE_PREVIEW, format: 'audio', engine: '', preview: true })
           });
           if (!res.ok) {
             var err = await res.json().catch(function() { return {}; });
@@ -2128,7 +2128,64 @@ async function initSearchSettings() {
   var cxRow = el('set-searchCxRow');
   var hint = el('set-searchHint');
   var msg = el('set-searchMsg');
+  var enginesRow = el('set-searchEnginesRow');
   var _settings = {};
+
+  // `B3080`. The engines SearXNG passes a search to: who sees it, and what each
+  // one said last. An engine that upstream dropped, or that is refusing, was
+  // invisible here, and every search it lost read as "nothing found".
+  async function renderSearchEngines() {
+    var list = el('set-searchEngines');
+    var note = el('set-searchEnginesNote');
+    if (!list || !note) return;
+    var d;
+    try {
+      var r = await fetch('/api/search/engines', { credentials: 'same-origin' });
+      if (!r.ok) throw new Error(String(r.status));
+      d = await r.json();
+    } catch (e) {
+      list.textContent = '';
+      note.textContent = 'The engine list could not be read.';
+      return;
+    }
+    list.textContent = '';
+    (d.engines || []).forEach(function(en) {
+      var row = document.createElement('label');
+      row.className = 'search-engine-row' + (en.state === 'blocked' || en.state === 'gone' ? ' is-off' : '');
+      var box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = !!en.chosen;
+      box.value = en.name;
+      box.addEventListener('change', saveSearchEngines);
+      var name = document.createElement('span');
+      name.className = 'search-engine-name';
+      name.textContent = en.label;
+      var said = document.createElement('span');
+      said.className = 'search-engine-said';
+      said.textContent = en.words || (en.chosen ? 'not asked yet, press Test' : '');
+      row.append(box, name, said);
+      list.appendChild(row);
+    });
+    note.textContent = d.reachable
+      ? 'SearXNG has no index of its own. The engines ticked here see your searches, without your name or address on them.'
+      : 'SearXNG did not say which engines it has, so only the chosen ones are listed.';
+  }
+
+  async function saveSearchEngines() {
+    var picked = Array.prototype.map.call(
+      document.querySelectorAll('#set-searchEngines input:checked'), function(b) { return b.value; });
+    if (!picked.length) {
+      msg.textContent = 'Keep at least one engine, or pick Disabled above to switch search off.';
+      msg.style.color = 'var(--red)';
+      renderSearchEngines();
+      return;
+    }
+    try {
+      await _postSettings({ searxng_engines: picked.join(',') });
+      msg.textContent = 'Saved'; msg.style.color = 'var(--fg)';
+    } catch (e) { msg.textContent = _notSaved(e); msg.style.color = 'var(--red)'; }
+    renderSearchEngines();
+  }
 
   function keyFieldFor(prov) { return _searchKeyFields[prov] || ''; }
 
@@ -2140,6 +2197,7 @@ async function initSearchSettings() {
   function updateVisibility() {
     var prov = provSel.value;
     urlRow.style.display = prov === 'searxng' ? 'flex' : 'none';
+    if (enginesRow) enginesRow.style.display = prov === 'searxng' ? 'flex' : 'none';
     keyRow.style.display = _searchNeedsKey[prov] ? 'flex' : 'none';
     cxRow.style.display = prov === 'google_pse' ? 'flex' : 'none';
     hint.innerHTML = _searchProviderHints[prov] || '';
@@ -2184,6 +2242,7 @@ async function initSearchSettings() {
   });
 
   updateVisibility();
+  renderSearchEngines();
 
   async function refreshStatus() {
     try {
@@ -2423,7 +2482,7 @@ async function initSearchSettings() {
       var t0 = performance.now();
       try {
         var fd = new FormData();
-        fd.append('query', 'hello world');
+        fd.append('query', 'solar system planets');
         fd.append('provider', prov);
         fd.append('count', '3');
         var r = await fetch('/api/search/query', { method: 'POST', body: fd, credentials: 'same-origin' });
@@ -2446,6 +2505,7 @@ async function initSearchSettings() {
       } finally {
         if (wp) { try { wp.destroy(); } catch (_) {} }
         testBtn.disabled = false; testBtn.innerHTML = origHtml;
+        if (prov === 'searxng') renderSearchEngines();   // `B3080`: what each engine just said
       }
     });
   }

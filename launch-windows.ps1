@@ -232,7 +232,7 @@ Write-Step ("Starting Pantheon at http://{0}:{1}" -f $BindHost, $Port)
 Write-Host "Press Ctrl+C to stop."
 Write-Host ""
 try {
-    & $venvPy -m uvicorn app:app --host $BindHost --port $Port
+    & $venvPy -m uvicorn app:app --host $BindHost --port $Port --timeout-graceful-shutdown 10
 } finally {
     if ($androidUp) { & $venvPy -m workstation.native_android.bootstrap down }
 }

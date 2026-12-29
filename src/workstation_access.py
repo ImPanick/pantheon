@@ -45,9 +45,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import time
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from src import workstation_client as wc
@@ -176,9 +177,48 @@ def workstation_owner(owner: Optional[str]) -> Optional[str]:
     return name
 
 
+#: The accounts as a process beside the app last read them, and what the file
+#: was then.
+_READ_HERE: Dict[Any, Any] = {}
+
+
+def _accounts() -> Any:
+    """The app's accounts, or the ones on disk where this is another process (a
+    server's relay, a script), which has to name a person's machine as the app
+    does. None before anybody has an account."""
+    from core import auth
+    shared = getattr(auth, "_SHARED_AUTH_MANAGER", None)
+    if shared is not None:
+        return shared
+    path = getattr(auth, "DEFAULT_AUTH_PATH", None)
+    try:
+        file = os.stat(path) if path else None
+    except FileNotFoundError:
+        file = None
+    if file is None:
+        return None
+    was = (auth.AuthManager, path, file.st_mtime_ns, file.st_ino, file.st_size)
+    read = _READ_HERE.get(was)
+    if read is None:
+        read = auth.AuthManager(path)
+        _READ_HERE.clear()
+        _READ_HERE[was] = read
+    return read
+
+
+def machine_owner(owner: Optional[str]) -> Optional[str]:
+    """The word this person's workstation account, machine, phone and folders
+    are named from: their username, or the one their account was given because
+    the username had named another person's (`core.auth.AuthManager.machine_of`)."""
+    name = workstation_owner(owner)
+    named = getattr(_accounts(), "machine_of", None) if name else None
+    word = named(name) if callable(named) else name
+    return name if word is None or word == name.lower() else word
+
+
 def account_of(owner: Optional[str]) -> str:
     """The Unix account this person works as (`protocol.account_name`)."""
-    return wc.account_for(workstation_owner(owner))
+    return wc.account_for(machine_owner(owner))
 
 
 def admin_accounts(auth_manager: Any = None) -> List[str]:
@@ -711,6 +751,52 @@ def _own_image_people(value: Any) -> Dict[str, str]:
 
 # ── the daemon, made ready ────────────────────────────────────────────────────
 
+#: The addresses whose workstation was last told of no shared project.
+_NOTHING_SHARED_AT: Set[str] = set()
+
+
+async def _push_shares(client: WorkstationClient, daemon: Dict[str, Any]) -> Dict[str, Any]:
+    """What the daemon answered when it was told who edits which shared Code
+    project; {} when it knew. It ends the terminals of whoever lost one."""
+    from src.code_projects import wanted as shared_wanted
+    shared = await asyncio.to_thread(shared_wanted)   # `B1223`: off the loop
+    if shared is None:
+        return {}    # the database can't say, so the workstation keeps what it has
+    held = daemon.get("shared_projects")
+    if (held is None and not shared) or {s: sorted(a) for s, a in (held or {}).items()} \
+            == {s: sorted(a) for s, a in shared.items()}:
+        return {}
+    return await client.config(shared_projects=shared)
+
+
+async def sync_shares(client: WorkstationClient) -> Dict[str, Any]:
+    """`health`, with who edits which shared project as it is now: for a caller
+    that judges a folder by it."""
+    daemon = await client.health()
+    daemon.update(await _push_shares(client, daemon))
+    return daemon
+
+
+async def keep_shares() -> None:
+    """Every workstation the stack runs, told of a project that stopped being
+    shared though nobody works there now: a share taken back or run out, a
+    person who left a group, a group archived. Asks nothing of one that was
+    last told of none, while there is none."""
+    if not wc.enabled():
+        return
+    from src.code_projects import wanted as shared_wanted
+    shared = await asyncio.to_thread(shared_wanted)
+    for system in dict.fromkeys([P.DEFAULT_SYSTEM, *wc.systems_offered()]):
+        client = wc.from_settings(system) if system != P.DEFAULT_SYSTEM else wc.from_settings()
+        if client is None or (not shared and client.base in _NOTHING_SHARED_AT):
+            continue
+        try:
+            told = await sync_shares(client)
+            (_NOTHING_SHARED_AT.discard if told.get("shared_projects") else _NOTHING_SHARED_AT.add)(client.base)
+        except WorkstationError as e:
+            logger.debug("%s was not told who edits the shared projects: %s", client.base, e.message)
+
+
 async def sync_config(client: WorkstationClient) -> Dict[str, Any]:
     """The daemon's health, with its effective settings, after the admin's
     `sudo` has been pushed if it differed.
@@ -754,10 +840,7 @@ async def sync_config(client: WorkstationClient) -> Dict[str, Any]:
     # `B2564`. Every shared Code project and who edits it (`src.code_projects`),
     # the same way. A daemon older than the field reports none and is told
     # only once there is a shared project to tell it.
-    from src.code_projects import wanted as shared_wanted
-    shared = await asyncio.to_thread(shared_wanted)   # `B1223`: off the loop
-    if ("shared_projects" in daemon or shared) and daemon.get("shared_projects") != shared:
-        daemon.update(await client.config(shared_projects=shared))
+    daemon.update(await _push_shares(client, daemon))
     # The VM host's memory for each machine. Only a host that reports one has
     # it (`memory_choice` in its answer); any other would refuse the size.
     if "memory_choice" in daemon:

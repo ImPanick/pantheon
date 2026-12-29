@@ -841,6 +841,10 @@ DEFAULT_SETTINGS = {
     # Adding a fallback is one line in Settings and it is the user's line to add.
     "search_fallback_chain": [],
     "search_url": "",
+    # Which outside engines SearXNG passes a search to (`B3080`): names as its
+    # own /config lists them, comma-separated. Blank is SEARXNG_GENERAL_ENGINES,
+    # then the shipped list. Settings → Search ticks them.
+    "searxng_engines": "",
     "search_result_count": 5,
     # SafeSearch level applied to every provider that exposes one.
     # "strict"   — apply the provider's strongest filtering level (default;

@@ -223,9 +223,9 @@ def test_a_checkpoint_and_the_file_lists_run_none_of_them(box):
         (box.repo / "a.txt").write_text("again\n")
         (box.repo / "inner" / "i.txt").write_text("again\n")
         await C.diff(Client(), "ann", home, repo, first["id"])
-        await PD.note_agent_writes(Client(), "ann", home, repo, agent="Rex", session="s", written=[repo + "/a.txt"])
-        second = await C.checkpoint(Client(), "ann", home, repo, when="after")
-        assert second and second["id"] != first["id"]
+        second = await C.checkpoint(Client(), "ann", home, repo, when="after",
+                                    writes=C.Writes("Rex", "s", [repo + "/a.txt"]))
+        assert second and second["id"] != first["id"] and "a.txt" in second["added"]
         await C.restore(Client(), "ann", home, repo, first["id"])
         assert (box.repo / "a.txt").read_text() == "ONE\n"
     asyncio.run(go())

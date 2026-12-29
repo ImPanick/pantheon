@@ -7,9 +7,9 @@ run or an Apollo goal run. What happens depends on the person's mode
 (`roles.effective_mode`) and on the closest entry in the run's scope:
 
   * **off**, no request, or no embedding client: the stream goes by untouched.
-    **auto**, the default, is Live while every model the cache uses is
-    unbilled and off otherwise, so nobody has to turn the cache on or pay for
-    it unasked.
+    **auto**, the default, is Shadow while every model the cache uses is
+    unbilled and off otherwise: it learns and checks by itself, and answers
+    in the model's place only for a person who chose Live.
   * **a model swap**: an entry embedded by another embedding model is
     re-embedded from its own request before it is compared, and an entry that
     earned Live under another target model goes back to Shadow to earn it
@@ -99,6 +99,30 @@ def worth_learning(t: builder.Transcript, messages: List[Dict[str, Any]]) -> Opt
     return None
 
 
+def earlier_words(messages: List[Dict[str, Any]]) -> str:
+    """`B2942`. The last two things said before the newest user message, for the
+    entry's own condition: "and the second one?" is a request only beside them."""
+    from src.prompt_security import is_framed_context_content
+    said: List[str] = []
+    newest_seen = False
+    for msg in reversed(messages or []):
+        role = msg.get("role")
+        if role not in ("user", "assistant"):
+            continue
+        if not newest_seen:
+            newest_seen = role == "user"
+            continue
+        content = msg.get("content")
+        if is_framed_context_content(content):
+            continue
+        text = latest_request([{"role": "user", "content": content}])
+        if text:
+            said.append(f"{'Person' if role == 'user' else 'Assistant'}: {text[:600]}")
+        if len(said) == 2:
+            break
+    return "\n".join(reversed(said))
+
+
 def _sse(payload: Any) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
@@ -150,7 +174,7 @@ def run_scope(db, owner: str, task_id: Optional[str],
 
 async def _shadow(owner: str, entry: Dict[str, Any], request: str, model_reply: str,
                   session_id: Optional[str], disabled_tools: Optional[Set[str]],
-                  untrusted_seen: bool) -> None:
+                  untrusted_seen: bool, earlier: str = "") -> None:
     """Run the entry beside a reply the model already gave, and record the verdict."""
     try:
         from src.interactive_gate import wait_for_interactive_quiet
@@ -158,10 +182,10 @@ async def _shadow(owner: str, entry: Dict[str, Any], request: str, model_reply: 
         try:
             result = await invoke.answer(entry, request, owner, workload="background",
                                          session_id=session_id, disabled_tools=disabled_tools,
-                                         untrusted_seen=untrusted_seen)
+                                         untrusted_seen=untrusted_seen, earlier=earlier)
             agreed = await builder.judges_agree(owner, request, model_reply, result.reply)
         except invoke.Miss:
-            return   # the request did not carry the entry's values: no verdict
+            return   # not a request the entry answers: no verdict
         except CodeRefused as exc:
             await asyncio.to_thread(_db_call, store.retire, owner, entry["id"],
                                     f"Its code no longer passes the sandbox: {exc}")
@@ -216,8 +240,10 @@ async def around(run: AsyncGenerator[str, None], *, owner: Optional[str], scope:
                 mode = "off"
         except Exception:
             mode = "off"
+    earlier = ""
     if mode != "off" and request is None:
         request = latest_request(messages)
+        earlier = earlier_words(messages)
     request = (request or "").strip()
     if mode == "off" or not request or not owner:
         async for chunk in run:
@@ -258,7 +284,7 @@ async def around(run: AsyncGenerator[str, None], *, owner: Optional[str], scope:
         try:
             result = await invoke.answer(entry, request, owner, workload=workload,
                                          session_id=session_id, disabled_tools=disabled_tools,
-                                         untrusted_seen=untrusted_seen)
+                                         untrusted_seen=untrusted_seen, earlier=earlier)
         except CodeRefused as exc:
             await asyncio.to_thread(_db_call, store.retire, owner, entry["id"],
                                     f"Its code no longer passes the sandbox: {exc}")
@@ -319,7 +345,7 @@ async def around(run: AsyncGenerator[str, None], *, owner: Optional[str], scope:
         return
     if entry is not None:
         _later(_shadow(owner, entry, request, answer, session_id, disabled_tools,
-                       untrusted_seen))
+                       untrusted_seen, earlier))
     elif build_from:
         transcript = builder.Transcript(
             request=request, answer=answer, tools=steps, finished_cleanly=True,

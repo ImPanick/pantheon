@@ -17,6 +17,8 @@
 // `B2668`. A runner host has no address: its owner presses Enroll, copies
 // the file shown once to the host, and starts `python3 -m netagent.runner`
 // there. Its row says whether the runner is connected now.
+import { drawJobs } from './hostJob.js';
+
 let _runner = null;   // GET /api/hosts/runner: the listener's port and library
 
 const $ = (id) => document.getElementById(id);
@@ -712,6 +714,19 @@ async function _caImport() {
   await _caAction(body, 'Imported. Re-run each SSH host\u2019s setup script so it trusts this CA.');
 }
 
+/** `B3063`. The jobs that run on hosts now, with their Stop, for as long as this is on the page. */
+let _jobsNext = 0;
+async function _loadJobs() {
+  const box = $('hosts-jobs');
+  if (!box) return;
+  clearTimeout(_jobsNext);
+  const r = await _call('GET', '/api/hosts/jobs');
+  const jobs = (r.ok && r.data.jobs) || [];
+  if (r.ok) drawJobs(box, jobs);
+  box.hidden = !box.childElementCount;
+  _jobsNext = setTimeout(() => { if (box.closest('[data-settings-panel]')?.offsetParent) _loadJobs(); }, jobs.length ? 2000 : 15000);
+}
+
 export async function open() {
   if (!_wired) {
     _wired = true;
@@ -739,6 +754,7 @@ export async function open() {
   }
   await _load();
   if (!$('hosts-body').hidden) {
+    _loadJobs();
     await _loadCa();
     await _loadRunner();
   }

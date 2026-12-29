@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import asyncio
 import functools
+import json
 import os
 import re
 import logging
@@ -603,6 +604,25 @@ class EncryptedText(TypeDecorator):
         return decrypt(value)
 
 
+class EncryptedJSON(EncryptedText):
+    """`B2955`. A JSON object sealed as `EncryptedText` seals a string, so a key
+    rotation and the "is everything sealed" checks cover it with the rest. An
+    empty one holds no secret and is kept as it is."""
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if not value:
+            return None if value is None else "{}"
+        return super().process_bind_param(json.dumps(value), dialect)
+
+    def process_result_value(self, value, dialect):
+        opened = super().process_result_value(value, dialect)
+        try:
+            return opened if opened is None else json.loads(opened)
+        except ValueError:
+            return {}   # a key that is not here opens nothing; the endpoint's own is asked again
+
+
 class Session(TimestampMixin, Base):
     """
     SQLAlchemy model for Session table.
@@ -628,7 +648,12 @@ class Session(TimestampMixin, Base):
     folder = Column(String, nullable=True, default=None)
     
     # Headers stored as JSON
-    headers = Column(JSON, default=dict)
+    # The provider's key goes with the model the chat is on (`B2955`: sealed).
+    headers = Column("headers_sealed", EncryptedJSON, default=dict)
+    # Where it stood before, always empty now. It stays because an older
+    # Pantheon started on this database reads it: such a chat asks for its model
+    # again, where a sealed value there would keep every chat from opening.
+    headers_in_plain = Column("headers", JSON, default=dict)
     
     # Timestamps are provided by TimestampMixin
     last_accessed = Column(DateTime, default=func.now(), onupdate=func.now())
@@ -659,6 +684,9 @@ class Session(TimestampMixin, Base):
     # another chat and never what a chat starts at.
     approval_mode = Column(String, nullable=True)
     crew_member_id = Column(String, nullable=True)  # links to crew_members.id
+    # `B2954`. The Apollo space the chat was held in, kept when the space starts
+    # a new conversation and when the chat is forked. NULL: none, or the top layer.
+    apollo_space_id = Column(String, nullable=True, index=True)
     # `B2411`. The chat's sensitivity labels as one canonical key, sorted and
     # joined with "+" (`health`, `financial+health`); NULL is an unlabeled
     # chat. A cache of `session_labels`, written in the same transaction.
@@ -1644,6 +1672,44 @@ class HostJob(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
                         nullable=False)
     finished_at = Column(DateTime, nullable=True)
+
+
+class HostLongJob(Base):
+    """`B3060`. An approved command that runs on a host as a job of its own
+    (`src/host_jobs.py`): written before it is sent, so a Pantheon that is
+    restarted finds it again and it never runs twice. `spoken_at` is how
+    lately something here waited for it; `settled` says its end is written
+    where it belongs. What it said is kept without the secrets that name
+    themselves. New table: `create_all` is its migration."""
+    __tablename__ = "host_long_jobs"
+
+    id = Column(String, primary_key=True)                  # the name the host knows it by
+    host_id = Column(String, nullable=False, index=True)
+    host_name = Column(String, nullable=False, default="")
+    command = Column(Text, nullable=False)
+    root = Column(Boolean, nullable=False, default=False)
+    lent = Column(String, nullable=False, default="")      # what it runs as root on, where a person lent one plan that (`B3040`)
+    account = Column(String, nullable=False, default="", index=True)
+    session_id = Column(String, nullable=True)
+    agent_id = Column(String, nullable=False, default="")
+    plan_id = Column(String, nullable=True, index=True)    # infra_plans.id, when it is a plan's step
+    step = Column(Integer, nullable=False, default=0)
+    back = Column(Boolean, nullable=False, default=False)  # the way back of that step
+    undo = Column(Text, nullable=False, default="")        # what the plan does when it is stopped
+    state = Column(String, nullable=False, default="sent", index=True)   # sent, running, ended, lost, never
+    said = Column(Text, nullable=False, default="")        # the end of what it said
+    asks = Column(Text, nullable=False, default="")        # a question it seems to stand at
+    result = Column(Text, nullable=False, default="{}")    # JSON, once it is over
+    stopped_by = Column(String, nullable=False, default="")
+    stopping = Column(Boolean, nullable=False, default=False)
+    cant_stop = Column(Boolean, nullable=False, default=False)
+    settled = Column(Boolean, nullable=False, default=False, index=True)
+    cleared = Column(Boolean, nullable=False, default=False)    # what the host kept of it is gone
+    began_at = Column(DateTime, nullable=False)
+    spoken_at = Column(DateTime, nullable=False)
+    quiet_since = Column(DateTime, nullable=True)
+    silent_since = Column(DateTime, nullable=True)
+    ended_at = Column(DateTime, nullable=True)
 
 
 class HostRunnerLink(Base):
@@ -2979,6 +3045,38 @@ class ApolloNote(TimestampMixin, Base):
     )
 
 
+class ApolloPassback(TimestampMixin, Base):
+    """`B3010`. A message the person typed to an agent that was for Apollo:
+    where it was typed, where it went and what became of it
+    (`src/apollo/passback.py`). The words are the chats' own; they are kept
+    here only while a message that has no row in a chat waits to be sent.
+    A new table (`create_all` is its migration)."""
+    __tablename__ = "apollo_passbacks"
+
+    id              = Column(String, primary_key=True)
+    owner           = Column(String, nullable=False, index=True)
+    from_session    = Column(String, nullable=True, index=True)
+    from_message_id = Column(String, nullable=True)
+    agent_id        = Column(String, nullable=True)
+    agent_name      = Column(String, nullable=False, default="")
+    task_id         = Column(String, nullable=True)
+    space_id        = Column(String, nullable=True)
+    to_session      = Column(String, nullable=True)
+    to_message_id   = Column(String, nullable=True)
+    #: `whole`, or `part` when the agent does its own part of it.
+    part            = Column(String, nullable=False, default="whole")
+    #: `passback.STATES`.
+    state           = Column(String, nullable=False)
+    why             = Column(Text, nullable=True)
+    #: How it was typed (which door, which switches were on), as JSON, so it
+    #: can be given back to the agent the same way.
+    how             = Column(Text, nullable=True)
+    words           = Column(Text, nullable=True)
+    run_id          = Column(String, nullable=True)
+    #: The goals Apollo started for it, as a JSON list of ids.
+    goals           = Column(Text, nullable=True)
+
+
 class ApolloSpace(TimestampMixin, Base):
     """One of a person's spaces: an area of work or life under Apollo's top layer.
 
@@ -3925,6 +4023,48 @@ class Memory(Base):
         Index('ix_memories_lookup', 'category', 'timestamp'),  # Composite for category-based queries
         Index('ix_memories_session', 'session_id', 'timestamp'),  # Composite for session-based queries
     )
+
+def _migrate_add_session_apollo_space(bind=None):
+    """`B2954`. Say on each chat which Apollo space it was held in: the space's
+    own chat, its tasks' chats, and its earlier conversations, which nothing
+    tied to it but their name (`src/apollo/conversations._file_as_earlier`:
+    "Apollo · <space>, Dec 3, 2026"). On any database, once: when the column
+    is not there yet."""
+    bind = bind or engine
+    log = logging.getLogger(__name__)
+    try:
+        with bind.begin() as conn:
+            tables = set(inspect(conn).get_table_names())
+            if "sessions" not in tables or "apollo_space_id" in {c["name"] for c in inspect(conn).get_columns("sessions")}:
+                return
+            conn.execute(text("ALTER TABLE sessions ADD COLUMN apollo_space_id VARCHAR"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_sessions_apollo_space_id ON sessions (apollo_space_id)"))
+            links = []
+            if "apollo_spaces" in tables:
+                spaces = conn.execute(text("SELECT id, owner, name, session_id, airgapped FROM apollo_spaces")).fetchall()
+                links += [(chat, space) for space, _, _, chat, _ in spaces]
+                for chat, owner, name in conn.execute(text(
+                        "SELECT id, owner, name FROM sessions WHERE folder = 'Apollo · earlier'")).fetchall():
+                    if " · " in (name or ""):
+                        hers = [s for s in spaces if s[1] == owner]
+                        # One whose space was renamed since says no space there is. It
+                        # may be an airgapped one's, so with one it is held inside.
+                        links += [(chat, s[0]) for s in ([s for s in hers if f" · {s[2]}, " in name]
+                                                         or [s for s in hers if s[4]])[:1]]
+            if "apollo_tasks" in tables:
+                links += conn.execute(text("SELECT session_id, space_id FROM apollo_tasks")).fetchall()
+                if {"agent_hire_tasks", "scheduled_tasks"} <= tables:   # the chat a goal's lead writes its runs into
+                    links += conn.execute(text(
+                        "SELECT r.session_id, t.space_id FROM apollo_tasks t JOIN agent_hire_tasks h ON h.hire_id = t.hire_id "
+                        "JOIN scheduled_tasks r ON r.id = h.task_id")).fetchall()
+            for chat, space in links:
+                if chat and space:
+                    conn.execute(text("UPDATE sessions SET apollo_space_id = :s WHERE id = :c AND apollo_space_id IS NULL"),
+                                 {"s": space, "c": chat})
+        log.info("Migrated: added 'apollo_space_id' to sessions")
+    except Exception as e:
+        log.warning(f"sessions.apollo_space_id migration failed: {e}")
+
 
 def _migrate_add_apollo_space_columns():
     """Add `space_id` to `apollo_tasks` and `apollo_notes` (Apollo phase 3,
@@ -5726,6 +5866,9 @@ class CalendarEvent(TimestampMixin, Base):
     remote_href = Column(String, nullable=True)        # CalDAV object URL for updates/deletes
     remote_etag = Column(String, nullable=True)        # Last seen CalDAV ETag, when available
     caldav_sync_pending = Column(String, nullable=True) # create | update | delete retry marker
+    # `B2953`. JSON of what the server's copy said when it and this row last
+    # agreed, so a push writes what was changed here since and nothing else.
+    remote_seen = Column(Text, nullable=True)
 
     calendar = relationship("CalendarCal", back_populates="events")
 
@@ -6005,6 +6148,7 @@ def init_db():
     """
     _migrate_model_endpoints()
     Base.metadata.create_all(bind=engine)
+    _migrate_add_session_apollo_space()          # `B2954`: before the next adds the column bare
     _migrate_add_missing_columns()               # `B2458`: Postgres, before any read
     # `B2411`. First, before anything below reads a session through the ORM,
     # whose SELECT names these columns.
@@ -6123,6 +6267,7 @@ def init_db():
     _migrate_encrypt_email_passwords()
     _migrate_encrypt_signatures()
     _migrate_encrypt_endpoint_keys()
+    _migrate_seal_chat_keys()          # `B2955`
     _migrate_encrypt_mcp_env()
     _migrate_backfill_task_folders()
     _migrate_reclassify_admin_refusals()
@@ -6137,7 +6282,8 @@ def _migrate_add_label_columns(bind=None):
     log = logging.getLogger(__name__)
     wanted = {
         "sessions": (("label_set", "VARCHAR"), ("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),
-                     ("compartment", "VARCHAR")),                          # `B2427`
+                     ("compartment", "VARCHAR"),                           # `B2427`
+                     ("headers_sealed", "TEXT")),                          # `B2955`
         "chat_messages": (("sealed", "BOOLEAN NOT NULL DEFAULT FALSE"),),
         "chat_tags": (("sealed_display", "TEXT"),),
         "chat_tag_events": (("sealed_detail", "TEXT"),),
@@ -6771,6 +6917,34 @@ def _migrate_encrypt_endpoint_keys():
         logger.warning(f"Endpoint-key encryption migration skipped: {e}")
 
 
+def _migrate_seal_chat_keys(bind=None):
+    """`B2955`. Move the provider keys the chats' rows hold in plain text to the
+    sealed column. Asked at every start, since an older Pantheon run on the same
+    database in between writes the plain one. On SQLite the pages the keys stood
+    on are wiped too, and so is the write-ahead log, or the file would go on
+    holding them."""
+    bind = bind or engine
+    try:
+        from src.secret_storage import encrypt
+        with bind.connect() as conn:
+            sqlite = conn.dialect.name == "sqlite"
+            if sqlite:
+                conn.execute(text("PRAGMA secure_delete=ON"))
+            rows = conn.execute(text("SELECT id, CAST(headers AS TEXT) FROM sessions WHERE headers IS NOT NULL "
+                                     "AND CAST(headers AS TEXT) NOT IN ('{}', 'null', '')")).fetchall()
+            for sid, headers in rows:
+                conn.execute(text("UPDATE sessions SET headers_sealed = :h, headers = '{}' "
+                                  "WHERE id = :id AND CAST(headers AS TEXT) = :was"),
+                             {"h": encrypt(headers), "id": sid, "was": headers})
+            conn.commit()
+            if rows:
+                if sqlite:
+                    conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)")).fetchall()
+                logger.info(f"Sealed the provider key kept with {len(rows)} chat(s)")
+    except Exception as e:
+        logger.warning(f"Sealing the chats' provider keys was skipped: {e.__class__.__name__}")
+
+
 def _migrate_encrypt_mcp_env():
     """Encrypt any plaintext `mcp_servers.env` blobs still in the table.
 
@@ -6972,6 +7146,8 @@ def _migrate_add_caldav_sync_columns():
             conn.execute("ALTER TABLE calendar_events ADD COLUMN remote_etag TEXT")
         if ev_columns and "caldav_sync_pending" not in ev_columns:
             conn.execute("ALTER TABLE calendar_events ADD COLUMN caldav_sync_pending TEXT")
+        if ev_columns and "remote_seen" not in ev_columns:
+            conn.execute("ALTER TABLE calendar_events ADD COLUMN remote_seen TEXT")
 
         cal_columns = [row[1] for row in conn.execute("PRAGMA table_info(calendars)").fetchall()]
         if cal_columns and "caldav_base_url" not in cal_columns:

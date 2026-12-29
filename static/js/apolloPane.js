@@ -33,9 +33,11 @@ import uiModule from './ui.js';
 import * as M from './apolloPaneModel.js';
 import { approvalWords, fixWords, planTicks, pressOnce, runWords, runningNow, tokensUsed } from './apolloDeckModel.js';
 import { isPlan, planCard } from './infraPlan.js';   // `B2727`
+import { accessAsk, givenFirst } from './accessAsk.js';   // `B3040`
 import * as Sp from './apolloSpaces.js';
 import * as Orb from './apolloOrb.js';
 import { labelBadges } from './chatLabels.js';   // `B2429`
+import { passbackAfter } from './agentStops.js';   // `B3011`
 
 export const MODAL_ID = 'apollo-pane-modal';
 const REFRESH_MS = 8000;
@@ -218,8 +220,10 @@ function _answerBox(task, after) {
     send.disabled = true;
     try {
       const out = await _api(`/api/apollo/tasks/${encodeURIComponent(task.id)}/answer`, { method: 'POST', body: { answer: words } });
-      _say(out && out.started ? 'Sent. The lead is back on it.' : 'Sent.');
       input.value = '';
+      passbackAfter(form, out && out.handed);          // `B3011`
+      if (out && out.handed && out.handed.gone) { _say(out.handed.line); return; }
+      _say(out && out.started ? 'Sent. The lead is back on it.' : 'Sent.');
       if (after) after();
     } catch (err) {
       _say(err.message);
@@ -253,10 +257,13 @@ function _fixRow(a) {
   });
   row.appendChild(list);
   if (f.check) row.appendChild(_el('p', 'apo-card-line', f.check));
+  const more = accessAsk(a.approval_id, a.summary, 'pane');
+  if (more) row.appendChild(more.el);
   const acts = _el('div', 'apo-acts');
   const pair = [];
   const answer = (decision, said) => () => pressOnce(pair, async () => {
     try {
+      if (more && !await givenFirst(more, decision)) return;
       await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
         method: 'POST', body: { approval_id: a.approval_id, decision },
       });
@@ -276,7 +283,7 @@ function _fixRow(a) {
         await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
           method: 'POST', body: { approval_id: a.approval_id, decision: 'deny' },
         });
-        await _api(`/api/apollo/tasks/${encodeURIComponent(a.task_id)}/answer`, { method: 'POST', body: { answer: box.value.trim() } });
+        await _api(`/api/apollo/tasks/${encodeURIComponent(a.task_id)}/answer`, { method: 'POST', body: { answer: box.value.trim(), for_lead: true } });
         _say('Sent. The lead proposes it again as a new card.');
       } catch (err) { _say(err.message); }
       await _refresh();
@@ -303,11 +310,14 @@ function _approvalRow(a) {
   if (plan) row.appendChild(planCard({ card: a.summary }));
   else if (w.detail) row.appendChild(_el('pre', 'apo-need-what', w.detail));
   if (w.why) row.appendChild(_el('p', 'apo-card-line', w.why));
+  const more = accessAsk(a.approval_id, a.summary, 'pane');
+  if (more) row.appendChild(more.el);
   const acts = _el('div', 'apo-acts');
   // One answer per card: Allow and Deny both wait while either is on its way.
   const pair = [];
   const answer = (decision, said) => () => pressOnce(pair, async () => {
     try {
+      if (more && !await givenFirst(more, decision)) return;
       await _api(`/api/tasks/${encodeURIComponent(a.run_task_id)}/runs/${encodeURIComponent(a.run_id)}/answer`, {
         method: 'POST', body: { approval_id: a.approval_id, decision },
       });
@@ -1616,6 +1626,32 @@ async function _drawRhythm(gen) {
   const body = _win.body;
   body.textContent = '';
   body.appendChild(_back());
+  _rhythmForm(body, r, _refresh);
+}
+
+/**
+ * `B3021`. Apollo's briefings, check-ins and quiet hours, drawn into any host:
+ * the Tasks form shows them as a kind of its own (`tasks/scheduleKinds.js`).
+ * The pane draws the same form, so there is one.
+ */
+export function mountRhythm(host) {
+  let alive = true;
+  const draw = async () => {
+    let r;
+    try { r = await _api('/api/apollo/rhythm'); } catch (err) {
+      if (alive) host.replaceChildren(_el('p', 'apo-error', err.message));
+      return;
+    }
+    if (!alive) return;
+    host.replaceChildren();
+    host.classList.add('apo-rhythm');
+    _rhythmForm(host, r, draw);
+  };
+  const ready = draw();
+  return { ready, destroy() { alive = false; } };
+}
+
+function _rhythmForm(body, r, again) {
   body.appendChild(_el('h5', 'apo-task-t', 'When Apollo speaks'));
   const zone = r.timezone ? ` Times are in ${r.timezone}.` : '';
   body.appendChild(_el('p', 'apo-empty',
@@ -1629,7 +1665,7 @@ async function _drawRhythm(gen) {
       await _api('/api/apollo/rhythm', { method: 'PUT', body: fields });
       if (said) _say(said);
     } catch (err) { _say(err.message); }
-    _refresh();
+    again();
   };
   const list = (r.briefings || []).map((b) => ({ id: b.id, time: b.time, enabled: b.enabled }));
 

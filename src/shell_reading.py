@@ -754,6 +754,7 @@ _DELETERS = {
     "lvremove": "lvremove deletes a volume", "vgremove": "vgremove deletes a volume group",
     "pvremove": "pvremove wipes a volume", "userdel": "userdel deletes an account",
     "deluser": "deluser deletes an account", "groupdel": "groupdel deletes a group",
+    "delgroup": "delgroup deletes a group",
 }
 #: A subcommand anywhere among the plain words removes what was installed.
 _REMOVERS = {
@@ -766,17 +767,23 @@ _REMOVERS = {
     "cargo": {"uninstall"}, "conda": {"remove", "uninstall"}, "helm": {"uninstall", "delete"},
     "kubectl": {"delete"}, "zfs": {"destroy", "rollback"},
     # `B2924`: a machine, a container, a disk or a pool, which no package manager brings back.
-    "zpool": {"destroy", "labelclear", "create"}, "btrfs": {"delete", "remove"},
+    "zpool": {"destroy", "labelclear", "create"}, "btrfs": {"delete", "del", "remove"},
     "virsh": {"undefine", "destroy", "vol-delete", "vol-wipe", "pool-delete", "snapshot-delete", "snapshot-revert"},
     "qm": {"destroy", "delsnapshot", "rollback", "unlink"}, "pct": {"destroy", "delsnapshot", "rollback"},
-    "pvesm": {"remove", "free"}, "pvesh": {"delete"}, "pvecm": {"delnode"}, "ha-manager": {"remove"},
+    "pvesm": {"remove", "free", "prune-backups"}, "pvesh": {"delete"}, "pvecm": {"delnode"}, "ha-manager": {"remove"},
     "ceph": {"purge", "destroy", "rm", "remove", "delete"}, "ceph-volume": {"zap"}, "rbd": {"rm", "remove", "purge"},
     "rados": {"rm", "rmpool", "purge"}, "gluster": {"delete", "remove-brick", "detach"},
     "lxc": {"delete"}, "incus": {"delete"}, "vagrant": {"destroy"}, "terraform": {"destroy"}, "tofu": {"destroy"},
     "cryptsetup": {"luksformat", "erase", "lukserase", "lukskillslot", "luksremovekey"}, "nvme": {"format", "sanitize", "delete-ns"},
     "restic": {"forget", "prune"}, "borg": {"delete", "prune"}, "proxmox-backup-client": {"forget", "prune"},
     "vim-cmd": {"vmsvc/destroy", "vmsvc/snapshot.removeall"},
+    "pveceph": {"destroy", "purge"}, "pulumi": {"destroy"}, "etcdctl": {"del"}, "vault": {"delete", "destroy"},   # `B2951`
 }
+#: The command lines of clouds and of what is kept there, which name an act the same way.
+_CLOUDS = frozenset("aws gcloud gsutil az gh glab doctl hcloud linode-cli oci ibmcloud flyctl fly heroku vercel netlify "
+                    "wrangler rclone s3cmd mc b2 eksctl".split())
+_CLOUD_REMOVES = re.compile(r"(?:delete|destroy|remove|rm|rb|purge|terminate|del|deletefile|cleanup)|"
+                            r"(?:delete|terminate|destroy|purge|remove|deregister)-[a-z0-9-]+|[a-z-]+:(?:destroy|delete|remove)")
 #: Options that do the same, where no word of the command says it.
 _REMOVING_FLAGS = {"mdadm": ("--zero-superblock", "--remove", "--fail"), "bhyvectl": ("--destroy",),
                    "hdparm": ("--security-erase", "--security-erase-enhanced", "--trim-sector-ranges"), "sg_format": ("--format",)}
@@ -1983,6 +1990,25 @@ def _plain_words(words: Sequence[_Word]) -> List[str]:
     return [w.text for w in words if not w.text.startswith("-")]
 
 
+#: `docker run` and `docker compose run`: the options that take no value. Every
+#: other one takes the word after it.
+_RUN_SWITCHES = frozenset(
+    "--detach --interactive --tty --rm --privileged --init --read-only --publish-all --no-healthcheck --quiet "
+    "--oom-kill-disable --sig-proxy --disable-content-trust --no-deps --service-ports --use-aliases --build "
+    "--remove-orphans --no-TTY --quiet-pull --quiet-build --replace --no-tty".split())
+
+
+def _run_options(words: Sequence[_Word]) -> Tuple[List[_Word], List[_Word]]:
+    """`(the options of a run, the image or service and what it runs)`."""
+    i = 0
+    while i < len(words) and words[i].text.startswith("-") and words[i].text != "-":
+        t = words[i].text
+        i += 1 if t == "--" or "=" in t or t in _RUN_SWITCHES or re.fullmatch(r"-[ditPqT]+|-[a-zA-Z].+", t) else 2
+        if t == "--":
+            break
+    return list(words[:i]), list(words[i:])
+
+
 def _past_options(words: Sequence[_Word], with_value: set) -> List[_Word]:
     i = 0
     while i < len(words):
@@ -2187,6 +2213,12 @@ class _Judge:
         reach = _reach_of(name, args)
         if reach:
             self.reaches(reach)
+        if name in _WEB_CLIENTS:
+            said = [w.text for w in args]
+            if any(re.fullmatch(r"(?:-X|--request=|--method=)DELETE", t, re.I) or (
+                    t.upper() == "DELETE" and (not n or re.fullmatch(r"-[A-Za-z]*X|--request|--method", said[n - 1])))
+                    for n, t in enumerate(said)):
+                self.destroys(f"{name} asks a server to delete something")
         reader = _OUTPUT_READERS.get(name) or ("_office" if _OFFICE_RE.match(name) else None)
         if reader:
             # `B1680`: the file its own words tell it to write over.
@@ -2283,6 +2315,26 @@ class _Judge:
             if hit:
                 self.destroys(f"{name} {hit.split('=')[0]} takes away what is there")
             return
+        if name == "ip" and [p for p in _plain_words(args)][:2] == ["netns", "exec"]:
+            at = next(j for j, w in enumerate(args) if w.text == "exec")
+            if len(args) > at + 2:
+                self.command(args[at + 2:], simple)     # in another network, on these files
+            return
+        if name in _CLOUDS:
+            first = next((n for n, w in enumerate(args) if not w.text.startswith("-")), 0)
+            until = next((n for n, w in enumerate(args) if n > first and w.text.startswith("-")), len(args))
+            hit = next((w.text for w in args[:until] if _CLOUD_REMOVES.fullmatch(w.text)), None)
+            if hit:
+                self.destroys(f"{name} {hit} removes what is there")
+            return
+        if name in ("pct", "qm", "lxc", "incus"):
+            # A command run inside a guest is read as one run here.
+            at = next((j for j, w in enumerate(args) if w.text == "exec"), None)
+            if at is not None:
+                rest = args[at + 1:]
+                dashes = next((j for j, w in enumerate(rest) if w.text == "--"), None)
+                self._remote(rest[dashes + 1:] if dashes is not None else rest[1:])
+                return
         if name in _REMOVERS:
             plain = [p.lower() for p in _plain_words(args)]
             hit = next((p for p in plain if p in _REMOVERS[name]), None)
@@ -3453,6 +3505,14 @@ class _Judge:
                                                  "--env-file", "--detach-keys"})
             self._remote(rest[1:])
             return
+        if plain[0] == "run" and name != "docker-compose":
+            # `B2952`. What it runs is read where the host's own files are in it;
+            # what it does to its own copy of the image goes when it ends.
+            at = next(j for j, w in enumerate(args) if w.text == "run")
+            options, rest = _run_options(args[at + 1:])
+            if any(re.match(r"-v|--(volume|mount|volumes-from|device|privileged)\b", w.text) for w in options):
+                self._remote(rest[1:])
+            return
         ends = {"rm", "rmi", "kill", "prune"}
         objects = ("container", "image", "volume", "network", "system", "builder", "buildx",
                    "context", "plugin", "secret", "config", "service", "stack", "node")
@@ -3461,7 +3521,12 @@ class _Judge:
             return
         compose = plain[1:] if plain[0] == "compose" else (plain if name == "docker-compose" else None)
         if compose:
-            flags = _flags(args)
+            flags = [f.split("=")[0] for f in _flags(args) if not f.endswith("=false")]
+            step = next((c for c in compose if c in ("exec", "run")), None)
+            if step and not {"down", "rm"} & set(compose[:1]):
+                at = next(j for j, w in enumerate(args) if w.text == step)
+                self._remote(_run_options(args[at + 1:])[1][1:])        # past the service
+                return
             if compose[:1] == ["rm"] or (compose[:1] == ["down"] and (
                     _short(flags, "v") or {"--volumes", "--rmi"} & set(flags))):
                 self.destroys(f"{name} compose deletes containers or volumes")

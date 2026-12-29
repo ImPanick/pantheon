@@ -396,6 +396,12 @@ class Procs:
             self._table.pop(proc.id, None)
         proc.kill()
 
+    def close_under(self, account: str, folder: Path) -> None:
+        """The account's processes that were started in *folder*, ended."""
+        for proc in self._mine(account):
+            if proc.cwd == folder or folder in Path(proc.cwd).parents:
+                self._forget(proc)
+
     def close_account(self, account: str) -> None:
         """Every process of one account, ended (its workstation reset)."""
         for proc in self._mine(account):

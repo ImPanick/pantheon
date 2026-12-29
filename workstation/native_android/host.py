@@ -14,6 +14,7 @@ import os
 import platform
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -177,6 +178,16 @@ class Host:
 
     def free(self, account):
         with self.lock: self.claims.pop(account,None)
+
+    def reset(self, account):
+        """Everything this account's phone kept, gone: it is stopped and the
+        next one starts new. A profile an operator registered stays theirs."""
+        with self.lock:phone=self.phones.pop(account,None)
+        if phone is not None:
+            phone.retire();phone.stop()
+        if 'home' not in self.config.get('profiles',{}).get(account,{}):
+            kept=self.home(account).parent
+            if kept.exists():shutil.rmtree(kept)
 
     def stop_all(self):
         with self.lock:

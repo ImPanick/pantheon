@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 # a client inside and takes no `mounts=`, so `B1014`'s rule could not reach it.
 from src import paced_http
 from src.local_hosts import LOCAL_ENDPOINT_NAMES
+from src.model_request_rules import claude_window, is_claude_name
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,12 @@ def _normalize_base_for_compare(url: str) -> str:
     for suffix in ("/chat/completions", "/models", "/completions", "/v1/messages"):
         if url.endswith(suffix):
             url = url[: -len(suffix)].rstrip("/")
+    # `B2941`. An Anthropic endpoint is stored with or without its `/v1` and
+    # called at `/v1/messages`, which loses it above: stored with it, no call
+    # ever matched its own row, so its key, its kind and the window an admin
+    # gave it were not found.
+    if url.endswith("/v1") and ("." + (urlparse(url).hostname or "")).rstrip(".").endswith(".anthropic.com"):
+        url = url[: -len("/v1")]
     return url
 
 
@@ -128,7 +135,14 @@ def _endpoint_auth_headers(url: str) -> Dict[str, str]:
                 _b, api_key = resolve_endpoint_runtime(ep, owner=getattr(ep, "owner", None))
             except Exception:
                 api_key = getattr(ep, "api_key", None)
-            return {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            if not api_key:
+                return {}
+            # `B2941`. Anthropic's list reads `x-api-key`; sent a bearer it
+            # answered 401 and the window it states was never seen.
+            from src.endpoint_resolver import _detect_provider, build_headers
+            if _detect_provider(url) == "anthropic":
+                return build_headers(api_key, url)
+            return {"Authorization": f"Bearer {api_key}"}
     except Exception:
         return {}
     return {}
@@ -269,8 +283,9 @@ CONTEXT_BASES = (BASIS_REPORTED, BASIS_ADMIN_SET, BASIS_KNOWN_TABLE, BASIS_FALLB
 # Substring matching — use the shortest unique prefix so variants get caught.
 KNOWN_CONTEXT_WINDOWS = {
     # --- Anthropic ---
+    # A model named Claude is read by its version (`claude_window`, `B2941`):
+    # 1M from 4.6 on. These are for a name that only contains one.
     'claude-sonnet-4-5': 200000,
-    'claude-sonnet-4-6': 200000,
     'claude-sonnet-4': 200000,
     'claude-opus-4': 200000,
     'claude-haiku-4': 200000,
@@ -282,6 +297,12 @@ KNOWN_CONTEXT_WINDOWS = {
     'claude-3-haiku': 200000,
 
     # --- OpenAI ---
+    'gpt-6': 1050000,
+    'gpt-5.6': 1050000,
+    'gpt-5.5': 1050000,
+    'gpt-5.4': 1050000,
+    'gpt-5.4-mini': 400000,
+    'gpt-5.4-nano': 400000,
     'gpt-5': 400000,
     'gpt-4.1': 1047576,
     'gpt-4.1-mini': 1047576,
@@ -299,6 +320,8 @@ KNOWN_CONTEXT_WINDOWS = {
     'o4-mini': 200000,
 
     # --- DeepSeek ---
+    'deepseek-v4': 1000000,
+    'deepseek-flash': 1000000,
     'deepseek-chat': 64000,
     'deepseek-coder': 64000,
     'deepseek-reasoner': 64000,
@@ -327,6 +350,7 @@ KNOWN_CONTEXT_WINDOWS = {
     'pixtral': 128000,
 
     # --- xAI ---
+    'grok-4.3': 1000000,
     'grok-4': 131072,
     'grok-3': 131072,
     'grok-2': 131072,
@@ -358,6 +382,9 @@ KNOWN_CONTEXT_WINDOWS = {
 
     # --- Moonshot / Kimi ---
     'moonshot': 128000,
+    'kimi-k3': 1000000,
+    'kimi-k2.7': 256000,
+    'kimi-k2.6': 256000,
     'kimi': 128000,
 
     # --- Microsoft ---
@@ -536,6 +563,9 @@ def _lookup_known(model: str) -> Optional[int]:
     one. Without this, 'o1' (200k) precedes 'o1-mini' (128k) in the table and a
     first-match return would report o1-mini's window as 200k.
     """
+    claude = claude_window(model)
+    if claude:
+        return claude
     name = model.lower()
     basename = name.split("/")[-1] if "/" in name else name
     basename = basename.split(":")[0]  # strip :free, :extended etc.
@@ -562,6 +592,7 @@ def _model_ctx_from_entry(m: dict) -> Optional[int]:
         "max_model_len",
         "max_context_length",
         "max_seq_len",
+        "max_input_tokens",   # Anthropic's Models API (`B2941`)
     ):
         val = m.get(field)
         if val and isinstance(val, (int, float)) and val > 0:
@@ -719,6 +750,9 @@ def _query_context_length(endpoint_url: str, model: str) -> Tuple[int, bool, str
     from src.copilot import is_copilot_base
     if is_copilot_base(endpoint_url):
         if known:
+            # `B2941`. The table says what the maker serves; Copilot serves the
+            # same models in smaller windows than their makers' newest.
+            known = min(known, 200_000 if is_claude_name(model) else 400_000)
             logger.info(f"Using known context window for {model}: {known}")
             return known, True, BASIS_KNOWN_TABLE
         return DEFAULT_CONTEXT, False, BASIS_FALLBACK

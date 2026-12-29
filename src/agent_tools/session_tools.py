@@ -17,6 +17,7 @@ import logging
 import uuid
 from typing import Dict, Optional
 
+from src.apollo.spaces import SEALED_CHAT, edge_of_chat
 from src.ai_interaction import get_session_manager, _resolve_model, AI_CHAT_TIMEOUT
 from src.utc_clock import utcnow_naive  # `B2196`: not the deprecated datetime.utcnow()
 
@@ -117,6 +118,9 @@ async def list_sessions(content: str, session_id: Optional[str] = None, owner: O
         try:
             db_rows = {r.id: r for r in db.query(DbSession).filter(
                 DbSession.id.in_(list(sessions))).all()} if sessions else {}
+            from src.apollo.spaces import sealed_chats
+            for sealed in sealed_chats(db, owner):   # `B2954`: an airgapped space's chats are not listed
+                sessions.pop(sealed, None)
             label_names = {}
             if apollo_reach:
                 from src.chat_labels import describe_many
@@ -212,7 +216,10 @@ async def send_to_session(content: str, session_id: Optional[str] = None, owner:
     target_sid = lines[0].strip()
     message = lines[1].strip()
 
-    sess = _session_manager.get_session(target_sid)
+    try:
+        sess = _session_manager.get_session(target_sid, owner=owner)
+    except KeyError:
+        return {"error": f"Session '{target_sid}' not found"}
     if not sess:
         return {"error": f"Session '{target_sid}' not found"}
 
@@ -227,6 +234,8 @@ async def send_to_session(content: str, session_id: Optional[str] = None, owner:
         return {"error": f"Session '{target_sid}' not found"}
     if _is_labeled(sess):
         return {"error": LABELED_CHAT}
+    if _is_airgapped(sess):
+        return {"error": SEALED_CHAT}
 
     # `B994`. Never into the chat this call runs in. A message sent there is
     # persisted as that chat's newest *user* message — the place a plan reads
@@ -367,6 +376,8 @@ async def manage_session(content: str, session_id: Optional[str] = None, owner: 
                                            DbSession.label_set.is_(None))   # `B2413`
         if owner is not None:
             query = query.filter(_owned(DbSession, owner))
+        if edge_of_chat(db, owner, target_sid):   # `B2954`
+            query = query.filter(DbSession.id.is_(None))
         return query
 
     if action in ("switch", "open", "select", "view"):
@@ -481,6 +492,8 @@ async def manage_session(content: str, session_id: Optional[str] = None, owner: 
                 return {"error": f"Session '{target_sid}' not found"}
             if _is_labeled(source):
                 return {"error": LABELED_CHAT}
+            if _is_airgapped(source):
+                return {"error": SEALED_CHAT}
 
             new_sid = str(uuid.uuid4())[:8]
             _session_manager.create_session(
@@ -561,6 +574,12 @@ def _is_labeled(sess) -> bool:
     return session_policy(sess).seals_history
 
 
+def _is_airgapped(sess) -> bool:
+    """`B2954`. Whether a chat is inside an airgapped Apollo space."""
+    from src.nobody_mode import inside_an_airgap
+    return inside_an_airgap(getattr(sess, "id", None), getattr(sess, "owner", None))
+
+
 NOT_YOUR_CHAT = ("There is no chat with that id among yours. Call list_sessions or search_chats "
                  "and pass the id they give.")
 NO_OWNER = ("Reading a chat needs to know whose chats it may read, and this call does not say, "
@@ -605,6 +624,8 @@ def _read_chat_page(owner: str, target: str, start: int) -> Dict:
                .filter(DbSession.id == target, _owned(DbSession, owner)).first())
         if row is None:
             return {"error": NOT_YOUR_CHAT, "exit_code": 1}
+        if edge_of_chat(db, owner, target):
+            return {"error": SEALED_CHAT, "exit_code": 1}
         name = row.name or "Untitled"
         if row.label_set:
             # `B2429`. Apollo, and only Apollo, reads a labeled chat: under its

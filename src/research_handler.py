@@ -7,7 +7,7 @@
 # the removal of an unused `generate_plan` (`B1470`), one reading of a research
 # run's numbers for the panel and the scheduler (`B1796`), thinking off on the
 # query rewrite and the reachability probe (`B2129`), no legacy research_engine
-# fallback (`B2150`) and the SPDX line above (`P0-18`).
+# fallback (`B2150`), why a run stopped as a sentence (`B3080`) and the SPDX line above (`P0-18`).
 #
 # Upstream licence text (Tongyi DeepResearch): licenses/DeepResearch-Apache-2.0.txt
 # Attribution: CREDITS.md
@@ -626,18 +626,25 @@ class ResearchHandler:
                 pass
         return None
 
+    def get_stopped_why(self, session_id: str) -> str:
+        """`B3080`: the same, as a sentence with the engine's own reason."""
+        return self._stopped_field(session_id, "stopped_why")
+
     def get_stopped(self, session_id: str) -> str:
         """`BRAIN-M-6` (P23-02). Why a run that found nothing stopped — the
         researcher's `stopped` while it is in memory, else the saved one."""
+        return self._stopped_field(session_id, "stopped")
+
+    def _stopped_field(self, session_id: str, field: str) -> str:
         entry = self._active_tasks.get(session_id)
         researcher = entry.get("researcher") if entry else None
         if researcher is not None:
-            return getattr(researcher, "stopped", "") or ""
+            return str(getattr(researcher, field, "") or "")
         path = _research_json_path(session_id)
         if path is None or not path.exists():
             return ""
         try:
-            return str(json.loads(path.read_text(encoding="utf-8")).get("stopped") or "")
+            return str(json.loads(path.read_text(encoding="utf-8")).get(field) or "")
         except Exception:
             return ""
 
@@ -817,6 +824,7 @@ class ResearchHandler:
                 "category": entry.get("category"),
                 # `BRAIN-M-6` (P23-02): why a run with nothing in it stopped.
                 "stopped": getattr(researcher, "stopped", "") or "",
+                "stopped_why": getattr(researcher, "stopped_why", "") or "",   # `B3080`
                 "started_at": entry["started_at"],
                 "completed_at": time.time(),
                 # SECURITY: stamp owner so route handlers can filter by user.

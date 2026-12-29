@@ -6,12 +6,13 @@ import logging
 import os
 from email.utils import formatdate
 from html.parser import HTMLParser
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 from fastapi import HTTPException
 from fastapi.responses import HTMLResponse
 from starlette.datastructures import Headers
 from starlette.responses import Response
+from starlette.routing import Match, get_route_path
 from starlette.requests import Request
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
 
@@ -430,4 +431,55 @@ def build_routes(app) -> int:
         low = getattr(route, "effective_low_priority_routes", None)
         if callable(low):
             low()
+        _pass_by_quickly(route)
     return walked
+
+
+def _path_beginnings(candidates) -> Optional[set]:
+    """What a path has to begin with to be answered by one of these routes:
+    each route's own path up to its first parameter. None when one of them
+    does not say, or answers anything."""
+    out: set = set()
+    for route in candidates:
+        inner = getattr(route, "effective_candidates", None)
+        if callable(inner):
+            more = _path_beginnings(inner())
+            if more is None:
+                return None
+            out |= more
+            continue
+        path = getattr(route, "path_format", None)
+        if not path:
+            at = getattr(route, "starlette_route", None) or route
+            path = getattr(at, "path_format", None) or getattr(at, "path", None)
+        beginning = path.split("{", 1)[0] if isinstance(path, str) else ""
+        if not beginning.strip("/"):
+            return None
+        out.add(beginning.rstrip("/"))
+    return out
+
+
+def _pass_by_quickly(route) -> None:
+    """Let a request walk past an included router with one look at its path.
+
+    FastAPI finds a route by trying every route of every router in turn, a
+    pattern at a time: with some seventy routers that was about half of what a
+    small request cost the server, and it is spent on the event loop, before
+    everybody else's. A router none of whose routes begins as the path does
+    says no at once; any other answers as it always did, so what a path finds
+    is unchanged. A router given another route later goes back to trying."""
+    matches, version = getattr(route, "matches", None), getattr(route, "_effective_candidates_version", None)
+    beginnings = _path_beginnings(route.effective_candidates())
+    count = getattr(getattr(route, "original_router", None), "_get_routes_version", None)
+    if not callable(matches) or not callable(count) or version is None or beginnings is None:
+        return
+    begins = tuple(beginnings)
+
+    def quickly(scope):
+        if not get_route_path(scope).startswith(begins) and count() == version:
+            return Match.NONE, {}
+        return matches(scope)
+    try:
+        route.matches = quickly
+    except AttributeError:
+        return   # a FastAPI whose routers take no attributes: it tries them all

@@ -32,4 +32,4 @@ def test_anthropic_payload_clamps_negative():
 
 def test_anthropic_payload_none_temperature_does_not_crash():
     payload = _anthropic_payload(None)
-    assert payload["temperature"] is None
+    assert "temperature" not in payload   # `B2941`: no field, not `null`

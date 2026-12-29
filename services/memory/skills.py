@@ -837,6 +837,12 @@ class SkillsManager:
         still happens (it is how a new or deleted skill is noticed); what is
         skipped is re-parsing a file whose bytes are the ones already parsed.
         """
+        d = self._parsed_skill(path)
+        return _copy_skill_dict(d) if d else None
+
+    def _parsed_skill(self, path: str) -> Optional[Dict]:
+        """`_read_skill_dict`'s answer without the copy: the kept parse itself,
+        to look at and never to change or hand on."""
         try:
             st = os.stat(path)
         except OSError:
@@ -844,7 +850,7 @@ class SkillsManager:
         stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
         hit = _PARSE_CACHE.get(path)
         if hit is not None and hit[0] == stamp:
-            return _copy_skill_dict(hit[1])
+            return hit[1]
         sk = self._read_skill(path)
         if sk is None:
             return None
@@ -852,7 +858,7 @@ class SkillsManager:
         if len(_PARSE_CACHE) >= _PARSE_CACHE_MAX:
             _PARSE_CACHE.clear()
         _PARSE_CACHE[path] = (stamp, d)
-        return _copy_skill_dict(d)
+        return d
 
     def _find_skill_path(self, name: str, owner: Optional[str] = None) -> Optional[str]:
         """The file backing one of the user's own skills, or None.
@@ -863,7 +869,7 @@ class SkillsManager:
         invocation and every audit step.
         """
         for path in self._iter_skill_files():
-            d = self._read_skill_dict(path)
+            d = self._parsed_skill(path)
             if not d or d.get("name") != name:
                 continue
             if (d.get("owner") or "") != (owner or ""):
@@ -1139,16 +1145,24 @@ class SkillsManager:
     # Public API — keeps the old method names so callers don't break
     # ----------------------------------------------------------------------
 
-    def load_all(self) -> List[Dict]:
-        """Return every skill as a plain dict, plus any legacy JSON entries."""
+    def load_all(self, *, only_of: Optional[str] = None) -> List[Dict]:
+        """Return every skill as a plain dict, plus any legacy JSON entries.
+
+        `only_of` is `load`'s: that person's own and nobody else's. Theirs were
+        picked out of a copy of everyone's and of the whole bundled library,
+        made anew for each list, each `/` menu and each turn."""
         usage = self._load_usage()
         out: List[Dict] = []
         seen_names: set[str] = set()
         for path in self._iter_skill_files():
-            d = self._read_skill_dict(path)
+            d = self._parsed_skill(path)
             if not d:
                 continue
             name, owner_of = d.get("name"), d.get("owner")
+            if only_of is not None and owner_of != only_of:
+                seen_names.add(name)
+                continue
+            d = _copy_skill_dict(d)
             u = self._usage_entry(usage, name, owner_of)
             d["uses"] = int(u.get("uses", 0))
             d["last_used"] = u.get("last_used")
@@ -1167,7 +1181,12 @@ class SkillsManager:
         # The bundled library, second so a user's own skill of the same name
         # shadows it. That shadowing *is* the fork mechanism: save a skill under
         # a bundled name and yours wins, with no merge and nothing to undo.
-        out.extend(self._library_entries(usage, seen_names))
+        # Nobody owns a bundled skill, so one person's own are none of them;
+        # its names still decide which legacy rows below are shadowed.
+        if only_of is None:
+            out.extend(self._library_entries(usage, seen_names))
+        elif os.path.exists(self.legacy_file):
+            self._library_entries(usage, seen_names)
 
         # Legacy JSON entries — surfaced as draft, not editable from new flow
         if os.path.exists(self.legacy_file):
@@ -1217,9 +1236,10 @@ class SkillsManager:
         for lib, path in self._iter_library_layers():
             if not include_vendored and lib == VENDORED_LIBRARY:
                 continue
-            d = self._read_skill_dict(path)
+            d = self._parsed_skill(path)
             if not d or d.get("name") in shadowed:
                 continue
+            d = _copy_skill_dict(d)
             u = self._usage_entry(usage, d.get("name"), None)
             d["uses"] = int(u.get("uses", 0))
             d["last_used"] = u.get("last_used")
@@ -1235,7 +1255,7 @@ class SkillsManager:
         return out
 
     def load(self, owner: Optional[str] = None) -> List[Dict]:
-        entries = self.load_all()
+        entries = self.load_all(only_of=owner)
         if owner is None:
             return entries
         # SECURITY: strict ownership filter. The previous predicate also

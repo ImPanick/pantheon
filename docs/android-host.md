@@ -17,8 +17,9 @@ stops the previous VM. It never wipes or imports personal SDK data.
 The worker runs where the Android Emulator can use the host hypervisor, outside
 Docker Desktop's Linux VM. It probes `emulator -accel-check`; the adapters use
 Hypervisor.Framework on macOS, WHPX on Windows, and KVM on Linux. Package/ABI and
-actual accelerator availability decide readiness. Apple Silicon is tested here;
-Windows and Linux adapters still require real-host acceptance. This does not
+actual accelerator availability decide readiness. Apple Silicon is tested here.
+This worker on Windows and on Linux still requires real-host acceptance; on both, the
+`android-vm` service is the normal path, and it's tested on Windows with Docker Desktop. This does not
 promise that Google publishes an emulator for every CPU, or that unsupported
 hardware acquires acceleration through Docker.
 

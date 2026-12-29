@@ -302,11 +302,14 @@ class Handler(BaseHTTPRequestHandler):
                 elevated=bool(body.get("elevated")),
                 timeout=most or body.get("timeout"),
                 cwd=(str(body.get("cwd")) if body.get("cwd") else None),
-                ceiling=max(host_exec.MAX_TIMEOUT, most or 0),      # a long job (`@long`) runs to its own end
             )
+
+        def _prepare(line: str) -> Dict:
+            return host_exec.prepared(line, policy=self.exec_policy, elevated=bool(body.get("elevated")),
+                                      cwd=str(body.get("cwd")) if body.get("cwd") else None)
         # `B2728`. A change with a timer, and the word to keep it: each command
         # in it runs as any other does here, by the same policy.
-        result = (host_change.guarded(command, _execute, detach=False) if command.startswith("@")
+        result = (host_change.guarded(command, _execute, detach=False, prepare=_prepare) if command.startswith("@")
                   else _execute(command))
         if not result.get("allowed"):
             # 403 for a refusal, so it reads the same way an allowlist refusal

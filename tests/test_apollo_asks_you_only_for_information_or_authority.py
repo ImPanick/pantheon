@@ -80,7 +80,7 @@ async def test_a_lead_that_runs_out_of_its_own_time_carries_on_from_its_plan(goa
     w = goal_world
     w.says("Ops lead",
            [plan("Check the disk", "Check the packages", done=1), hold("Still reading the packages.")],
-           [plan("Check the disk", "Check the packages", done=2), report("The workstation is ready.")])
+           [bash("dpkg -l"), plan("Check the disk", "Check the packages", done=2), report("The workstation is ready.")])
     tid = await w.go("Run the server prep-checks")
     await w.until(lambda: len({h["run"] for h in w.heard if h["who"] == "Ops lead"}) > 1)
     w.release()

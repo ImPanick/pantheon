@@ -28,7 +28,8 @@ from src.events import record_auth_event
 # `webhook_routes.py` and made `P11-02b`'s count wrong in both directions.
 from src.auth_helpers import (get_current_user, only_a_person_can, request_is_a_person,
                                require_user)
-from src.account_data import erase_owner, export_owner, held_or_owned, name_has_data
+from src import account_work
+from src.account_data import mail_accounts_of, erase_owner, export_owner, held_or_owned, name_has_data
 from src import sso
 from src import paced_http  # `B1014`: NO_PROXY ranges, read for every client
 from src.roles import RoleError, describe as describe_role
@@ -565,8 +566,12 @@ def move_owner_files(app_state, old_username: str, new_username: str) -> None:
 
     # Service connections, notification devices, mail, skill groups, agents,
     # goal leads and projects.
-    from src.named_stores import rename as rename_named
+    from src.named_stores import move_mail_folders, rename as rename_named
     rename_named(old_username, new_username)
+    try:
+        move_mail_folders(old_username, new_username, mail_accounts_of(new_username))
+    except Exception as e:
+        logger.warning("Failed to move the files of %s's mail to %s: %s", old_username, new_username, e)
 
 
 def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
@@ -1277,6 +1282,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         # succeeding — doing it last meant a rejected rename (e.g. reserved
         # username) left file-backed owner fields already rewritten with no
         # way to roll them back.
+        machine = auth_manager.machine_of(old_username)
         ok = auth_manager.rename_user(old_username, new_username, user)
         if not ok:
             raise HTTPException(400, "Cannot rename user")
@@ -1313,10 +1319,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         # The old name is not handed out while anything of this person's is
         # still under it. A workstation's home and projects stay with the name
         # they were made for, so where there is one the old name is held.
+        account_work.renamed(request.app.state, old_username, new_username)
         auth_manager.release_name(new_username)
         left = name_has_data(old_username, app_state=request.app.state)
         from src.workstation_client import enabled as workstation_enabled
-        if workstation_enabled():
+        if workstation_enabled() and auth_manager.machine_of(new_username) != machine:
             left.append(f"the workstation home {new_username} had under this name")
         if left:
             auth_manager.hold_name(old_username, account_id=account_id, left=left)
@@ -1375,6 +1382,18 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         require_admin(request)
         auth_manager.signup_enabled = body.enabled
         return {"ok": True,"signup_enabled": auth_manager.signup_enabled}
+
+    async def _end_account(username: str, account_id, app_state) -> dict:
+        """The account is closed: what runs for it stops, then everything it
+        owned is erased, then whatever began in between stops too and what is
+        held in memory under its names goes."""
+        names = [username] + [n for n, row in auth_manager.held_names.items()
+                              if account_id and row.get("id") == account_id]
+        chats, tasks = await account_work.stop(app_state, names)
+        report = await asyncio.to_thread(_erase_deleted, username, account_id, app_state)
+        await account_work.stop(app_state, names, chats=chats, tasks=tasks)
+        account_work.forget(app_state, names)
+        return report
 
     def _erase_deleted(username: str, account_id, app_state) -> dict:
         """`B2450`. Erase what a just-deleted account owned, hold its name
@@ -1486,7 +1505,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         # restart clears the cache. Mirror what the token routes do.
         _invalidate_api_token_cache()
         # `B2450`: and everything they owned goes with them.
-        report = await asyncio.to_thread(_erase_deleted, target, account_id, request.app.state)
+        report = await _end_account(target, account_id, request.app.state)
         await _audit("user_delete", actor=user, subject=body.username,
                      detail={"id": account_id, "erased": report["erased"], "left": report["left"]})
         return {"ok": True, "erased": report["erased"], "left": report["left"]}
@@ -1532,7 +1551,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         invalidator = getattr(request.app.state, "invalidate_token_cache", None)
         if callable(invalidator):
             invalidator()
-        report = await asyncio.to_thread(_erase_deleted, user, account_id, request.app.state)
+        report = await _end_account(user, account_id, request.app.state)
         await _audit("user_delete", actor=user, subject=user,
                      detail={"via": "self", "id": account_id, "erased": report["erased"],
                              "left": report["left"]})
@@ -1566,6 +1585,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                                      f"before. It is erased when {living}'s account is removed.")
         report = await asyncio.to_thread(erase_owner, request.app.state, [name],
                                          workstation_owner=name)
+        account_work.forget(request.app.state, [name])
         if not report["left"]:
             auth_manager.release_name(name)
             auth_manager.record_deleted_account(name, held.get("id"), erased=True, left=[])

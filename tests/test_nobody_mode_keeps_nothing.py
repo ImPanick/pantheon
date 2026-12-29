@@ -453,7 +453,7 @@ async def test_a_photo_sent_in_nobody_is_not_put_in_the_gallery(tmp_path, monkey
     engine.dispose()
 
 
-def test_a_reply_read_aloud_in_nobody_is_not_kept_in_the_speech_cache(tmp_path):
+def test_a_reply_read_aloud_in_nobody_is_not_kept_in_the_speech_cache(tmp_path, store, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routes.tts_routes import setup_tts_routes
@@ -475,14 +475,22 @@ def test_a_reply_read_aloud_in_nobody_is_not_kept_in_the_speech_cache(tmp_path):
         def _synthesize_api(self, text, endpoint_id, model, voice, speed):
             return b"ID3" + b"\x00" * 64
 
+    from tests.helpers.signed_in import signed_in, as_person
+    auth = signed_in(monkeypatch, tmp_path / "speech-accounts", admin="alice")
+    with store.db() as db:
+        db.add(cdb.ModelEndpoint(id="e1", name="Fixture speech", base_url="http://127.0.0.1:9999/v1",
+                                 endpoint_kind="local", is_enabled=True))
+        db.add(DbSession(id="speech", owner="alice", name="Fixture",
+                         endpoint_url="http://127.0.0.1:9/v1", model="fixture"))
+        db.commit()
     cache = tmp_path / "tts"
-    app = FastAPI()
+    app = as_person(FastAPI(), "alice", auth_manager=auth)
     app.include_router(setup_tts_routes(_Speaker(cache_dir=str(cache))))
     with TestClient(app) as client:
-        said = client.post("/api/tts/synthesize", json={"text": PROMPT, "incognito": True})
+        said = client.post("/api/tts/synthesize", json={"text": PROMPT, "incognito": True, "session_id": "speech"})
         assert said.status_code == 200 and said.content.startswith(b"ID3")
         assert not list(cache.iterdir()), "a Nobody reply was kept as sound"
-        client.post("/api/tts/synthesize", json={"text": PROMPT})
+        client.post("/api/tts/synthesize", json={"text": PROMPT, "session_id": "speech"})
         assert len(list(cache.iterdir())) == 1, "the control: an ordinary reply is cached"
 
 

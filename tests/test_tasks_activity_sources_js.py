@@ -121,6 +121,10 @@ def sandbox(tmp_path_factory):
     # real one loads here exactly as the one the browser loads.
     shutil.copy(ROOT / "static" / "js" / "tasks" / "taskFields.js",
                 d / "tasks" / "taskFields.js")
+    # `B3020`/`B3021`: the doors' words and the form's other kinds, real for the
+    # same reason; the tool table they ask is a leaf too.
+    for name in ("doors.js", "ui_visibility.js", "tasks/scheduleKinds.js"):
+        shutil.copy(ROOT / "static" / "js" / name, d / name)
     return d
 
 

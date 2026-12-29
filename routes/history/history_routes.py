@@ -556,6 +556,17 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
             db.close()
         return parse_set(row[0]) if row and row[0] else []
 
+    def _keep_the_space_of(source_id: str, fork_id: str, owner) -> None:
+        """`B2954`. A fork of a chat in an Apollo space is in that space: a copy
+        outside an airgap would be a way out. Off the event loop."""
+        from src.apollo.spaces import keep_chat_in, space_of_chat
+        db = SessionLocal()
+        try:
+            keep_chat_in(db, fork_id, space_of_chat(db, owner, source_id))
+            db.commit()
+        finally:
+            db.close()
+
     def _audit_labeled_open(request: Request, session_id: str) -> None:
         """`B2414`. Opening a labeled chat is an access the label audit
         records: who, which chat, which labels; never a word of it. A page
@@ -1233,6 +1244,8 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                 )
             except LabelRefused as e:
                 raise HTTPException(400, f"This chat cannot be forked now: {e}")
+
+            await asyncio.to_thread(_keep_the_space_of, session_id, new_id, getattr(source, "owner", None))
 
             # Copy messages up to keep_count
             msgs_to_copy = source.history[:keep_count]

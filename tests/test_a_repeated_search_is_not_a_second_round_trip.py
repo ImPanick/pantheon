@@ -63,7 +63,7 @@ from tests.test_a_search_sends_the_persons_words import (
 )
 
 
-REFERENCE_QUERY = "python asyncio tutorial"
+REFERENCE_QUERY = "Fractured Archive raid"
 NEWS_QUERY = "latest OSRS news"
 
 
@@ -255,11 +255,11 @@ def test_the_key_is_derived_in_one_place(cached, monkeypatch):
 # set the ranker moves, "the cache holds what the provider said" and "the cache
 # holds what the ranker said" are the same assertion.
 REORDERED = [
-    {"title": "unrelated shop page", "url": "https://shop.example.com/x",
-     "snippet": "buy things"},
-    {"title": "python asyncio tutorial reference",
-     "url": "https://docs.python.gov/asyncio",
-     "snippet": "A full python asyncio tutorial reference with examples and detail."},
+    {"title": "A shop page", "url": "https://shop.example.com/x",
+     "snippet": "buy a poster of the fractured archive"},
+    {"title": "Fractured Archive raid reference",
+     "url": "https://docs.example.gov/fractured-archive",
+     "snippet": "A full Fractured Archive raid reference with examples and detail."},
 ]
 
 
@@ -478,7 +478,7 @@ def test_the_relevance_verdict_is_recorded(cached, monkeypatch):
     core.comprehensive_web_search(OWNER_QUERY, max_pages=2)
 
     verdicts = analytics.get_search_stats()["verdicts"]
-    assert verdicts.get("weak") == 1, verdicts
+    assert verdicts.get("none") == 1, verdicts   # `B3081`: none of the five is about it
 
 
 def test_an_analytics_file_from_an_older_schema_still_records(cached, monkeypatch):

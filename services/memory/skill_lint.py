@@ -42,6 +42,7 @@ has already been read in both directions at once (`Law 10`).
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Dict, List, Optional, Sequence
 
 from .skill_format import slugify
@@ -116,10 +117,10 @@ BROAD_TAGS = frozenset({
 # The pure predicates the audit already ran, now reachable from anywhere
 # ---------------------------------------------------------------------------
 
-def skill_tokens(sk: Dict) -> set:
+def skill_tokens(sk: Dict) -> frozenset:
     """Comparison tokens for one skill. The audit's `_tokens`, unmoved in spirit."""
     if not isinstance(sk, dict):
-        return set()
+        return frozenset()
     text = " ".join([
         str(sk.get("name") or ""),
         str(sk.get("description") or ""),
@@ -127,14 +128,24 @@ def skill_tokens(sk: Dict) -> set:
         " ".join(sk.get("procedure") or []),
         " ".join(sk.get("tags") or []),
     ]).lower()
+    return _text_tokens(text)
+
+
+# Both kept by what was compared, never by whose it is or what it is called: the
+# shipped skills are the same for everybody, and every page that opened compared
+# all of them with each other again. A skill that changes is a different text.
+@lru_cache(maxsize=4096)
+def _text_tokens(text: str) -> frozenset:
     text = _TRAILING_INDEX_RE.sub("", text)
-    return {t for t in _TOKEN_SPLIT_RE.split(text) if len(t) > 2 and t not in _STOPWORDS}
+    return frozenset(t for t in _TOKEN_SPLIT_RE.split(text) if len(t) > 2 and t not in _STOPWORDS)
 
 
-def _token_jaccard(A: set, B: set) -> float:
+@lru_cache(maxsize=65536)
+def _token_jaccard(A: frozenset, B: frozenset) -> float:
     if not A or not B:
         return 0.0
-    return len(A & B) / max(1, len(A | B))
+    shared = len(A & B)
+    return shared / (len(A) + len(B) - shared)
 
 
 def skill_similarity(a: Dict, b: Dict) -> float:
@@ -142,6 +153,7 @@ def skill_similarity(a: Dict, b: Dict) -> float:
     return _token_jaccard(skill_tokens(a), skill_tokens(b))
 
 
+@lru_cache(maxsize=4096)
 def base_name(n) -> str:
     """`open-pr-2` → `open-pr`. The dedup suffix `add_skill` appends is not identity."""
     return _NAME_SUFFIX_RE.sub("", str(n or ""))
@@ -150,7 +162,7 @@ def base_name(n) -> str:
 def skill_overlaps(skill: Optional[Dict], siblings: Optional[Sequence[Dict]] = None,
                    *, floor: float = DUPLICATE_SIMILARITY,
                    limit: int = MAX_OVERLAPS_REPORTED,
-                   _tokens: Optional[Dict[int, set]] = None) -> List[Dict]:
+                   _tokens: Optional[Dict[int, frozenset]] = None) -> List[Dict]:
     """Every sibling `skill` overlaps, strongest first. `P8-15`.
 
     The one comparison loop in the product. The author-facing lint, the nightly
@@ -171,7 +183,7 @@ def skill_overlaps(skill: Optional[Dict], siblings: Optional[Sequence[Dict]] = N
     if not isinstance(skill, dict):
         return []
 
-    def toks(sk: Dict) -> set:
+    def toks(sk: Dict) -> frozenset:
         # `B793`. `overlap_map` compares a whole list pairwise and hands in one
         # cache, so each skill is tokenised once rather than once per pair. The
         # comparison is still `skill_similarity`'s: the same tokens, the same
@@ -220,7 +232,7 @@ def overlap_map(skills: Optional[Sequence[Dict]],
     draws is exactly the pairs this reports.
     """
     rows = [s for s in (skills or []) if isinstance(s, dict)]
-    cache: Dict[int, set] = {}
+    cache: Dict[int, frozenset] = {}
     out: Dict[str, List[Dict]] = {}
     for sk in rows:
         name = str(sk.get("name") or sk.get("id") or "").strip()

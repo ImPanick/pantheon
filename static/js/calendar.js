@@ -18,7 +18,8 @@ import {
   _trashIcon, _moreIcon, _bellIcon,
   _isCalBgImage, _calBgImageUrl, _calBgCss, _cssColor, _cssUrlEscape,
   _calReadableTextColor,
-  _ds, _addDays, _shiftDT, _tzOffset, _localDateOf, _firstOccurrenceKey,
+  _ds, _addDays, _shiftDT, whenFields, _localDateOf, _firstOccurrenceKey,
+  ownRuleOption,   // `B2953`
 } from './calendar/utils.js';
 import { BOARDS_CAL, boardHash, createBoardDates } from './calendar/boardDates.js';   // `B2713`
 
@@ -318,8 +319,11 @@ async function _updateEvent(uid, data) {
   fetch(`${API_BASE}/api/calendar/events/${encodeURIComponent(uid)}`, {
     method: 'PUT', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
-  }).then(r => {
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+  }).then(async r => {
+    if (!r.ok) {
+      const why = (await r.json().catch(() => null))?.detail;
+      throw new Error(typeof why === 'string' ? why : 'HTTP ' + r.status);
+    }
     if (isRecurring) {
       _fetchedRanges = [];
       localStorage.removeItem(LS_KEY);
@@ -3032,6 +3036,7 @@ function _showEventForm(existing, defaultDate, defaultEndDate) {
         <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" ${existing?.rrule === 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' ? 'selected' : ''}>Weekdays</option>
         <option value="FREQ=MONTHLY" ${existing?.rrule === 'FREQ=MONTHLY' ? 'selected' : ''}>Monthly</option>
         <option value="FREQ=YEARLY" ${existing?.rrule === 'FREQ=YEARLY' ? 'selected' : ''}>Yearly</option>
+        ${ownRuleOption(existing?.rrule, _e)}
       </select>
       <textarea id="cal-f-desc" placeholder="Description" class="cal-input" rows="2">${_e(existing?.description || '')}</textarea>
       ${(() => {
@@ -3319,11 +3324,6 @@ function _showEventForm(existing, defaultDate, defaultEndDate) {
     }
     const activeDot = document.querySelector('#cal-f-colors .note-color-dot.active');
     const colorVal = activeDot?.dataset.color || '';
-    // Append the user's current UTC offset so the backend stores events as
-    // proper UTC instants (is_utc=True). Without this, naive "10:00" gets
-    // re-interpreted as local elsewhere — the timezone-misfire bug.
-    const _tz = _tzOffset();
-    
     if (!isAD) {
       const startVal = document.getElementById('cal-f-start').value;
       const endVal = document.getElementById('cal-f-end').value;
@@ -3337,11 +3337,16 @@ function _showEventForm(existing, defaultDate, defaultEndDate) {
       }
     }
 
+    const field = (id) => document.getElementById(id);
+    const said = (key) => ({
+      date: field('cal-f-date')[key], dateEnd: field('cal-f-date-end')[key] || field('cal-f-date')[key],
+      start: field('cal-f-start')[key], end: field('cal-f-end')[key],
+      allDay: field('cal-f-allday')[key === 'value' ? 'checked' : 'defaultChecked'],
+    });
+    const when = whenFields(said('value'), isEdit ? said('defaultValue') : null);
     const payload = {
       summary,
-      dtstart: isAD ? dv : `${dv}T${document.getElementById('cal-f-start').value}:00${_tz}`,
-      dtend: isAD ? dvEnd : `${dvEnd}T${document.getElementById('cal-f-end').value}:00${_tz}`,
-      all_day: isAD,
+      ...when,
       description: document.getElementById('cal-f-desc').value,
       location: document.getElementById('cal-f-loc').value,
       rrule: document.getElementById('cal-f-rrule').value || '',
@@ -3363,7 +3368,7 @@ function _showEventForm(existing, defaultDate, defaultEndDate) {
           remindAt = new Date(eventStart.getTime() - parseInt(remindVal) * 60 * 1000);
         }
         if (remindAt && remindAt > new Date()) {
-          await _createEventReminder({ summary, dtstart: payload.dtstart, all_day: isAD, location: payload.location }, remindAt);
+          await _createEventReminder({ summary, dtstart: payload.dtstart || existing.dtstart, all_day: isAD, location: payload.location }, remindAt);
         }
       }
       _selectedDay = dv; _render();

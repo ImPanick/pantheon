@@ -88,18 +88,24 @@ DIAG_USER = "pantheon-diag"
 DIAG_COMMAND = "/usr/local/bin/pantheon-diag"
 CHANGE_USER = "pantheon-change"
 CHANGE_COMMAND = "/usr/local/bin/pantheon-change"
+ONCE_END = "/usr/local/sbin/pantheon-once-end"
 #: `B2731`. On a host whose owner lets approved plans run anything as root, and
 #: only there: an account of its own, which only a certificate of the `root`
 #: tier signs in to, so what the change account may do is as narrow as before.
 ROOT_USER = "pantheon-root"
-TIERS = ("diag", "change", "root")
-USERS = {"diag": DIAG_USER, "change": CHANGE_USER, "root": ROOT_USER}
+#: `B3040`. On a host whose owner lets ONE plan act as root: an account that is there only
+#: while it runs, and only for the very commands of that plan (`netagent/change.py`, `--once`).
+ONCE_USER = "pantheon-once"
+#: How long a setup with a login used once may take.
+SETUP_SECONDS = 180
+TIERS = ("diag", "change", "root", "once")
+USERS = {"diag": DIAG_USER, "change": CHANGE_USER, "root": ROOT_USER, "once": ONCE_USER}
 
 
 def forced(tier: str) -> str:
     """The one command a certificate of ``tier`` may run, read when it is
     signed so the account table stays the single place it is named."""
-    return DIAG_COMMAND if tier == "diag" else CHANGE_COMMAND
+    return DIAG_COMMAND if tier == "diag" else f"{CHANGE_COMMAND} --once" if tier == "once" else CHANGE_COMMAND
 
 
 # `B2672`. A command the change account may run as root through `sudo -n`,
@@ -691,6 +697,11 @@ def _argv(host: Dict[str, Any], tier: str, tmp: Path, line: str, kex: List[str])
     ] + ([line] if line else [])
 
 
+#: What `ssh` says of a connection that broke after it was open, and only then. It says
+#: nothing at all when what it ran there was ended by a signal.
+_CUT = re.compile(r"client_loop|connection to \S+ closed by remote host|read from remote host|not responding|packet_write|\A\s*\Z", re.I)
+
+
 def _say_failure(code: int, stderr: str, host: Dict[str, Any], tier: str = "diag") -> str:
     said = stderr.strip()
     low = said.lower()
@@ -705,6 +716,8 @@ def _say_failure(code: int, stderr: str, host: Dict[str, Any], tier: str = "diag
                 "need to accept tag:pantheon as that account on this host, with \"action\": \"accept\".")
     if "could not be reached" in low and "tailnet proxy" in low:
         return said.splitlines()[-1]
+    if "permission denied" in low and tier == "once":
+        return f"What “{host['name']}” allowed for this is over, or was taken back. Ask for it again."
     if "permission denied" in low:
         return (f"“{host['name']}” refused the certificate. Run its setup script there (Settings → Host "
                 "access), and check the install's source addresses match where Pantheon connects from.")
@@ -750,6 +763,10 @@ async def run(host: Dict[str, Any], tier: str, line: str, *, timeout: float = RU
     call. Never raises: an `error` says why in words."""
     if tier == "root" and not any_root(host):
         return {"error": f"“{host.get('name')}” does not let a plan run any command as root.", "refused": True, "exit_code": 1}
+    if tier == "once":
+        if host.get("backend") != "ssh" or not host.get("lent"):
+            return {"error": f"Nobody let a plan act as root on “{host.get('name')}”.", "refused": True, "exit_code": 1}
+        line = f"@plan {host['lent']} {line}"       # the machine holds it to what this plan was lent
     try:
         kex = await asyncio.to_thread(offered_kex)
         known = _known_hosts_line(host)
@@ -788,7 +805,9 @@ async def run(host: Dict[str, Any], tier: str, line: str, *, timeout: float = RU
     stderr = err.decode(errors="replace")
     code = proc.returncode
     if code == 255:
-        return {"error": _say_failure(code, stderr, host, tier), "exit_code": 1}
+        # Cut off once it was signed in, the line may have run there.
+        return {"error": _say_failure(code, stderr, host, tier), "exit_code": 1,
+                **({"unknown": True} if tier != "diag" and _CUT.search(stderr) else {})}
     if tier in TIERS:
         try:
             answer = json.loads(stdout.strip().splitlines()[-1]) if stdout.strip() else {}
@@ -801,7 +820,8 @@ async def run(host: Dict[str, Any], tier: str, line: str, *, timeout: float = RU
             return answer
         what = "the diagnose table" if tier == "diag" else "the change gate"
         return {"error": f"“{host['name']}” did not answer as {what} does; run its setup script there "
-                         "again.", "exit_code": 1}
+                         "again.", "exit_code": 1,
+                **({"unknown": True} if tier != "diag" and code > 128 else {})}       # its gate was ended while it worked
     return {"exit_code": code, "output": _truncate(stdout), "stderr": _truncate(stderr)}
 
 
@@ -853,16 +873,94 @@ def _source(name: str) -> str:
     return (Path(__file__).resolve().parents[1] / "netagent" / name).read_text(encoding="utf-8")
 
 
+#: What a host runs as each change account when it starts: a timer that waited to put a
+#: change back ended with the machine, and what it was for is still in its file. The
+#: clock may be wrong this early, so none waits longer than the longest there is.
+RESUME = f"""import importlib.machinery, importlib.util, json, threading, time
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader("pantheon_change", "{CHANGE_COMMAND}")
+gate = importlib.util.module_from_spec(importlib.util.spec_from_loader("pantheon_change", loader))
+loader.exec_module(gate)
+for armed in (Path.home() / gate.GUARD_DIR).glob("*.armed"):
+    try:
+        ask = json.loads(armed.read_text())
+        if ask["until"] > time.time() + gate.GUARD_SECONDS[1]:
+            armed.write_text(json.dumps({{**ask, "until": time.time() + gate.GUARD_SECONDS[1]}}))
+    except (OSError, ValueError, KeyError, TypeError):
+        continue        # half written: its change never ran
+gate.resume()
+for waiting in threading.enumerate():
+    if waiting is not threading.current_thread():
+        waiting.join()
+"""
+
+
+def _resume_lines(accounts: Tuple[str, ...]) -> str:
+    """The way back of a change survives a restart of the machine in the middle of it."""
+    return f"""cat > /usr/local/lib/pantheon/resume.py <<'PANTHEON_LIB_END'
+{RESUME}PANTHEON_LIB_END
+chmod 0644 /usr/local/lib/pantheon/resume.py
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  cat > /etc/systemd/system/pantheon-resume@.service <<'PANTHEON_UNIT_END'
+[Unit]
+Description=Put back a change Pantheon (%i) could not confirm before this machine restarted
+After=network.target
+[Service]
+User=%i
+ExecStart=/usr/bin/env python3 -I /usr/local/lib/pantheon/resume.py
+[Install]
+WantedBy=multi-user.target
+PANTHEON_UNIT_END
+  systemctl daemon-reload
+  systemctl enable {' '.join(f'pantheon-resume@{who}.service' for who in accounts)}
+else
+  install -d -m 0755 /etc/cron.d
+  printf '%s\\n' {' '.join(f"'@reboot {who} /usr/bin/env python3 -I /usr/local/lib/pantheon/resume.py'" for who in accounts)} > /etc/cron.d/pantheon-resume
+fi
+"""
+
+
+def _jobs_stay(users: Sequence[str]) -> str:
+    """`B3060`. An approved command goes on when its connection ends. Where systemd's logind is
+    set to end whatever a login started once it closes, these accounts are left out of that,
+    beside those that were already."""
+    ask = "busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager"
+    return f"""if [ "$({ask} KillUserProcesses 2>/dev/null)" = "b true" ]; then
+  kept=$({ask} KillExcludeUsers | cut -d' ' -f3- | tr -d '"')
+  for who in {' '.join(users)}; do case " $kept " in *" $who "*) ;; *) kept="$kept $who";; esac; done
+  install -d -m 0755 /etc/systemd/logind.conf.d
+  printf '[Login]\nKillExcludeUsers=%s\n' "$kept" > /etc/systemd/logind.conf.d/60-pantheon.conf
+  systemctl kill -s HUP systemd-logind
+fi
+"""
+
+
+def _gate_lines() -> str:
+    """The change gate and its guard, as this Pantheon has them."""
+    guard_src, change_src = _source("guard.py"), _source("change.py")
+    for text in (guard_src, change_src):
+        if "PANTHEON_LIB_END" in text:
+            raise SSHError("The change gate cannot be embedded as written.")
+    return f"""install -d -m 0755 /etc/pantheon /usr/local/lib/pantheon
+cat > /usr/local/lib/pantheon/guard.py <<'PANTHEON_LIB_END'
+{guard_src}
+PANTHEON_LIB_END
+cat > {CHANGE_COMMAND}.new <<'PANTHEON_LIB_END'
+#!/usr/bin/env python3
+{change_src}
+PANTHEON_LIB_END
+chmod 0644 /usr/local/lib/pantheon/guard.py
+chmod 0755 {CHANGE_COMMAND}.new
+mv {CHANGE_COMMAND}.new {CHANGE_COMMAND}
+"""
+
+
 def _change_lines(user: str, elevate: List[str], root: bool = False) -> str:
     """`B2672`. The change account, its gate and what it may run as root:
     shared by both setups. The gate refuses everything while
     /etc/pantheon/hold exists. `root` (`B2731`): the account for approved plans
     too, which may run anything as root; without it, a setup run again takes
     that right away."""
-    guard_src, change_src = _source("guard.py"), _source("change.py")
-    for text in (guard_src, change_src):
-        if "PANTHEON_LIB_END" in text:
-            raise SSHError("The change gate cannot be embedded as written.")
     if elevate:
         rules = ", ".join(e.replace(",", "\\,") for e in elevate)
         sudoers = f"{user} ALL=(root) NOPASSWD: {rules}"
@@ -874,23 +972,94 @@ def _change_lines(user: str, elevate: List[str], root: bool = False) -> str:
   useradd --system --create-home --home-dir /var/lib/{who} --shell /bin/sh {who}
 fi
 """ for who in ((user, ROOT_USER) if root else (user,)))
-    return f"""{accounts}install -d -m 0755 /etc/pantheon /usr/local/lib/pantheon
-cat > /usr/local/lib/pantheon/guard.py <<'PANTHEON_LIB_END'
-{guard_src}
-PANTHEON_LIB_END
-cat > {CHANGE_COMMAND} <<'PANTHEON_LIB_END'
-#!/usr/bin/env python3
-{change_src}
-PANTHEON_LIB_END
-chmod 0644 /usr/local/lib/pantheon/guard.py
-chmod 0755 {CHANGE_COMMAND}
-cat > /etc/sudoers.d/pantheon-change.tmp <<'PANTHEON_SUDO_END'
+    return f"""{accounts}{_gate_lines()}cat > /etc/sudoers.d/pantheon-change.tmp <<'PANTHEON_SUDO_END'
 # Pantheon host access (B2672): what its accounts may run as root, and nothing else.
 {sudoers}
 PANTHEON_SUDO_END
 chmod 0440 /etc/sudoers.d/pantheon-change.tmp
 if command -v visudo >/dev/null 2>&1; then visudo -cf /etc/sudoers.d/pantheon-change.tmp; fi
 mv /etc/sudoers.d/pantheon-change.tmp /etc/sudoers.d/pantheon-change
+{_jobs_stay((user, ROOT_USER) if root else (user,))}{_resume_lines((user, ROOT_USER) if root else (user,))}rm -f /etc/pantheon/once/*.json /etc/sudoers.d/{ONCE_USER} /etc/ssh/pantheon/principals/{ONCE_USER}
+"""
+
+
+def gate_script(host: Dict[str, Any], plan: str = "", commands: Optional[List[List[str]]] = None, minutes: int = 0) -> str:
+    """What runs on a host already set up when a person says yes to more on a plan's card.
+    It always brings the change gate there up to date (`B3041`). With `commands` (`B3040`) it
+    also lets the account `pantheon-once` run them as root for `minutes`, and nothing else: they
+    are written where only root writes, the way in is held to the gate and to that time by the
+    host's own `sshd`, and `pantheon-once-end` takes all of it away again."""
+    who = [login(host, 'change')] + ([ROOT_USER] if any_root(host) else []) + ([ONCE_USER] if commands else [])
+    head = f"""#!/bin/sh
+# Pantheon host access: {host['name']}. Generated by Pantheon (B3040), run once as root
+# after a person said yes to it on a plan's card.
+set -eu
+umask 022
+if [ -e /etc/pantheon/hold ]; then
+  echo "This host is held by its owner (/etc/pantheon/hold exists), so nothing was let in or changed." >&2
+  exit 96
+fi
+
+{_gate_lines()}{_jobs_stay(who)}{_resume_lines(tuple(who))}"""
+    if not commands:
+        return head
+    if not re.fullmatch(r"[0-9a-f]{32}", plan):
+        raise SSHError("That is not a plan's name.")
+    who, principals = ONCE_USER, "/etc/ssh/pantheon/principals"
+    lent = json.dumps({"plan": plan, "until": "UNTIL", "commands": commands}).replace('"UNTIL"', "@UNTIL@")
+    return head + f"""if ! id {who} >/dev/null 2>&1; then
+  useradd --system --create-home --home-dir /var/lib/{who} --shell /bin/sh {who}
+fi
+began=$(date +%s)
+until=$(( began + {int(minutes) * 60} ))
+# How a job of it ended is asked by the change account, after all of this is gone.
+install -d -m 0711 -o {who} -g "$(id -g {who})" /var/lib/{who}
+install -d -m 2750 -o {who} -g "$(id -g {login(host, 'change')})" /var/lib/{who}/.pantheon-guard
+install -d -m 0755 /etc/pantheon/once
+cat > /etc/pantheon/once/{plan}.tmp <<'PANTHEON_ONCE_END'
+{lent}
+PANTHEON_ONCE_END
+sed "1,1s/@UNTIL@/$until/" /etc/pantheon/once/{plan}.tmp > /etc/pantheon/once/{plan}.new
+chown "root:$(id -g {who})" /etc/pantheon/once/{plan}.new
+chmod 0640 /etc/pantheon/once/{plan}.new
+rm -f /etc/pantheon/once/{plan}.tmp
+cat > {ONCE_END} <<'PANTHEON_LIB_END'
+#!/bin/sh
+# Take back what a person lent one plan (Pantheon, B3040). The last one gone takes the account's way in and its rights with it.
+set -eu
+case "$1" in *[!0-9a-f]*|"") exit 1;; esac
+rm -f "/etc/pantheon/once/$1.json"
+if ! ls /etc/pantheon/once/*.json >/dev/null 2>&1; then
+  rm -f {principals}/{who} /etc/sudoers.d/{who}
+fi
+PANTHEON_LIB_END
+chmod 0700 {ONCE_END}
+latest=$until
+for f in /etc/pantheon/once/*.json; do
+  [ -f "$f" ] || continue
+  t=$(sed -n 's/.*"until": \\([0-9][0-9]*\\).*/\\1/p' "$f")
+  if [ "${{t:-0}}" -le "$(date +%s)" ]; then rm -f "$f"; elif [ "$t" -gt "$latest" ]; then latest=$t; fi
+done
+cat > /etc/sudoers.d/{who}.tmp <<PANTHEON_SUDO_END
+# Pantheon host access (B3040): there only while a plan a person let act as root runs.
+# What it may run is held by {CHANGE_COMMAND} to the lines in /etc/pantheon/once.
+{who} ALL=(ALL) NOTAFTER=$(date -u -d "@$latest" +%Y%m%d%H%M%SZ) NOPASSWD: ALL
+PANTHEON_SUDO_END
+chmod 0440 /etc/sudoers.d/{who}.tmp
+if command -v visudo >/dev/null 2>&1 && ! visudo -cqf /etc/sudoers.d/{who}.tmp >/dev/null 2>&1; then
+  sed -i 's/ NOTAFTER=[0-9]*Z//' /etc/sudoers.d/{who}.tmp     # a sudo from before 2017: the way in still ends by then
+  visudo -cf /etc/sudoers.d/{who}.tmp
+fi
+if [ $(( $(date +%s) - began )) -gt {SETUP_SECONDS - 30} ]; then
+  rm -f /etc/pantheon/once/{plan}.new /etc/sudoers.d/{who}.tmp
+  echo "It took too long, and Pantheon has stopped waiting, so nothing was let in." >&2
+  exit 97
+fi
+mv /etc/sudoers.d/{who}.tmp /etc/sudoers.d/{who}
+mv /etc/pantheon/once/{plan}.new /etc/pantheon/once/{plan}.json
+cat > {principals}/{who} <<PANTHEON_ONCE_END
+command="{forced('once')}",restrict,expiry-time="$(date -d "@$latest" +%Y%m%d%H%M%S)" {principal(host, 'once')}
+PANTHEON_ONCE_END
 """
 
 
@@ -918,7 +1087,7 @@ def tailscale_setup_script(host: Dict[str, Any]) -> str:
     user = login(host, "diag")
     change_user = login(host, "change")
     for who in (user, change_user):
-        if not _ACCOUNT.match(who) or who in ("root", ROOT_USER):
+        if not _ACCOUNT.match(who) or who in ("root", ROOT_USER, ONCE_USER):
             raise SSHError("The login should be an unprivileged account name, like pantheon-diag.")
     diag = _diag_source()
     return f"""#!/bin/sh
@@ -930,6 +1099,9 @@ def tailscale_setup_script(host: Dict[str, Any]) -> str:
 #  - makes the account {change_user} for approved changes, its gate
 #    {CHANGE_COMMAND} (refuses all while /etc/pantheon/hold exists), and the
 #    sudoers drop-in listing what it may run as root{_root_words(host)}
+#  - after a restart, puts back a change that Pantheon had not confirmed
+#  - where this machine ends what a login started once it closes (logind), leaves
+#    the jobs of these accounts to run to their end
 #  - the tailnet policy decides that Pantheon (tag:pantheon) may log in as
 #    {user} here; this script does not touch sshd or Tailscale
 set -eu
@@ -972,6 +1144,9 @@ def setup_script(host: Dict[str, Any], origin: str) -> str:
 #    certificate forces {CHANGE_COMMAND}: it refuses everything while
 #    /etc/pantheon/hold exists, asks the compiled guard, and may run as root
 #    only what /etc/sudoers.d/pantheon-change lists{_root_words(host)}
+#  - after a restart, puts back a change that Pantheon had not confirmed
+#  - where this machine ends what a login started once it closes (logind), leaves
+#    the jobs of these accounts to run to their end
 #  - installs the revocation list, and a timer that fetches it every 5 minutes
 set -eu
 umask 022
@@ -1010,7 +1185,7 @@ else
 fi
 PANTHEON_KRL_END
 chmod 0700 /usr/local/sbin/pantheon-krl
-if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   cat > /etc/systemd/system/pantheon-krl.service <<'PANTHEON_UNIT_END'
 [Unit]
 Description=Fetch Pantheon's SSH revocation list
@@ -1030,6 +1205,7 @@ PANTHEON_TIMER_END
   systemctl daemon-reload
   systemctl enable --now pantheon-krl.timer
 else
+  install -d -m 0755 /etc/cron.d
   echo '*/5 * * * * root /usr/local/sbin/pantheon-krl' > /etc/cron.d/pantheon-krl
 fi
 

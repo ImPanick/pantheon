@@ -88,13 +88,13 @@ def test_archiving_the_open_chat_leaves_it(sandbox, open_chat, expect_left):
         globalThis.chatModule = { detachCurrentStream: (id) => calls.detached.push(id), showWelcomeScreen: () => { calls.welcome += 1; } };
         const _forceSidebarOpen = () => {};
         const paintLabelChrome = () => {};   // `B2415`: no labeled chat here
+        const _writeNoChatUrl = () => {};
         const loadSessions = async () => { calls.loads += 1; };
         %s
         const handler = %s;
         await handler();
         console.log(JSON.stringify(Object.assign(calls, { current: currentSessionId, history: box.innerHTML })));
-    """ % (json.dumps(open_chat), _cut(JS / "sessions.js", "function _besideCode(") + "\n" +
-           _cut(JS / "sessions.js", "function _deselectCurrentSession("), _archive_listener()))
+    """ % (json.dumps(open_chat), _cut(JS / "sessions.js", "function _deselectCurrentSession("), _archive_listener()))
     assert out["toasts"] == ["Chat archived"]
     assert out["loads"] == 1
     if expect_left:

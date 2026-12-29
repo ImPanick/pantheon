@@ -202,8 +202,8 @@ def test_the_page_hides_the_chat_and_the_chats_router_leaves_its_address_alone()
     css = (ROOT / "static" / "cockpit.css").read_text()
     assert "html.boards-paged #chat-container" in css and "html.boards-paged #boards-page" in css
     sessions = (JS / "sessions.js").read_text()
-    assert sessions.count("(code|boards)") == 3
-    assert "(code|boards)" in (JS / "init.js").read_text()
+    assert sessions.count("backStack.isPageHash('#' + hashId)") == 2, "one list of the pages (`B3000`)"
+    assert "isPageHash(hash)" in (JS / "init.js").read_text()
     app = (ROOT / "static" / "app.js").read_text()
     assert "import('./js/boardsPage.js')" in app and "deck.openBoard(board ? board.id : deck.openBoardId())" in app
 
