@@ -16,6 +16,8 @@ with no workstation, and every other run, keep it.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 
 from src.model_context import estimate_tokens
@@ -36,8 +38,19 @@ def _system(messages):
     return "\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "system")
 
 
+class _LongestDay(datetime):
+    """The prompt names today and tomorrow, so its length follows the calendar.
+    Measured on the day whose words are longest: a Wednesday in September."""
+
+    @classmethod
+    def now(cls, tz=None):
+        at = datetime(2026, 9, 23, 22, 30, tzinfo=timezone.utc)
+        return at.astimezone(tz) if tz else at.replace(tzinfo=None)
+
+
 @pytest.mark.asyncio
-async def test_a_lead_on_the_workstation_is_not_told_to_work_in_the_servers_folder(goal_world):
+async def test_a_lead_on_the_workstation_is_not_told_to_work_in_the_servers_folder(goal_world, monkeypatch):
+    monkeypatch.setattr("src.user_time.datetime", _LongestDay)
     w = goal_world
     w.says("Ops lead", [plan("Update apt", done=1), report("Updated.")])
     await w.go(VM)
@@ -55,7 +68,9 @@ async def test_a_lead_on_the_workstation_is_not_told_to_work_in_the_servers_fold
     # owner's "graphs as well"): about 100 more, 4,984 measured.
     # A lead researching for itself (`DR-4`, 2026-12-10, the owner's ask):
     # about 80 more, 5,064 measured.
-    assert estimate_tokens(sent) < 5_130, estimate_tokens(sent)
+    # A report that opens with what isn't done, and a search that names its
+    # subject in full (2026-12-27, PR 350): 20 more, 5,131 on the longest day.
+    assert estimate_tokens(sent) < 5_150, estimate_tokens(sent)
 
 
 @pytest.mark.asyncio
