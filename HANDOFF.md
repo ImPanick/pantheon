@@ -29,6 +29,8 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
+- **2026-12-29 21:19Z, data-protection and library compatibility lane — Codex specialist:** preparing a separate private candidate; queued behind current integration, with no independent publication.
+- **2026-12-29 21:19Z, Admin deployment/service routing and measured performance lane — Codex Admin specialist:** separate private candidate, coordinated with existing UI/Network owners; queued behind current integration, no production actions.
 - **2026-12-29 20:13Z, provisional B3312, `codex/idle-session-warning`:** narrow `admin.js` feedback topic prepared and tested locally with existing idle-session tests; candidate preserved awaiting coordinated integration. Shared UI retains all other Settings scope; #360 stays frozen. No code push or new PR.
 - **2026-12-29 10:35Z, prompt assembly/provider parity topic:** v2 repair candidates replayed and preserved locally for `src/context_compactor.py`, `src/context_budget.py`, `src/agent_loop.py` and provider adapters. Apollo integration and coordinated CI remain pending; publication awaits coordination.
 - **2026-12-29 20:43Z, B3310/B3312, #360:** owner declined the current head. Preparing a private forward-only Save/idle combined candidate and comprehensive lint/routing/browser checks; published `35c847d4` stays frozen until its run is terminal. No merge; a new validated head needs fresh CI and owner review.
