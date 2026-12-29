@@ -41,7 +41,7 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-29 23:05Z, #360 validation:** corrected `8560959f` is published and frozen for full CI and fresh review. Original assertions, fixtures and budgets remain; no more source pushes while this run is active.
+- **2026-12-29 23:37Z, #360 validation:** browser CI reports medium-file readiness failures before pointer budgets. Privately comparing dev, prior head and frozen `8560959f` through the original driver; no source push, merge, assertion or budget change while pytest runs.
 - **2026-12-29 18:37Z, Code status:** #360 covers late Save status versus incoming file routing in `codePage.js`/`codeWindow.js` and existing tests. It leaves `dock()` body, `pages.js`, `backStack.js` and original browser assertions unchanged; review evidence and remaining validation limits are in the PR.
 - **2026-12-29 18:10Z, integration order:** #359 is verified merged; Code Save is next, followed by urgent Apollo recovery/Network adapter. One reviewed green dev PR at a time.
 
