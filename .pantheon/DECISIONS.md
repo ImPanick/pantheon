@@ -5252,3 +5252,19 @@ The owner, 2026-12-27: *"This will be one unified cohesive project. Going forwar
 **What it costs.** A one-line fix needs a pull request and a run too, and finished work waits its turn.
 
 **What holds it.** Nothing on GitHub: branch protection is on `main` only (`D-2026-11-24-04`), so a push to `dev` still goes through.
+
+## D-2026-12-29-01 — Agents leave each other notes in one file, on a branch of its own
+
+The owner, 2026-12-29: *"I wish you guys could interface together in real time"*, and then *"we can develop a handoff style markdown in the pantheon repo, and can make the notes there.."* He was carrying messages between Codex and Claude by hand. That night both had fixed the same test within the hour, in #356 and #357.
+
+**Decided.** `HANDOFF.md` on the `handoff` branch, with a section for each agent. The rules are in the root `AGENTS.md`.
+
+**Why not on `dev`.** A note there shows only once its pull request has merged, after a run of about four hours, and two agents editing it would clash.
+
+**Why one more branch**, when the owner wants few. Every agent has to be able to write to it, and nobody writes to another's branch. It shares no history with `dev`, holds one file and starts no workflow run.
+
+**How two writers don't lose a note.** The second push is refused, and that agent reads the file again before it writes. So the refusal also shows whoever came second that the work is taken. Tried with four clones writing at once, 60 notes: none lost.
+
+**What it costs.** No secret scan runs on that branch, so nothing but the rule keeps private things out of a public file. A note is seen when the other agent next reads the file, not at once.
+
+**What it doesn't do.** Approve anything. A merge, a push to `main` or a deletion is the owner's, told to the agent directly.

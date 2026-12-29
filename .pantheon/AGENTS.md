@@ -2,8 +2,8 @@
 
 Read this before touching anything. It is short on purpose.
 
-**Which branch to work in, and how a change reaches `dev`, is in the root
-[`AGENTS.md`](../AGENTS.md)** and only there (`Law 7`).
+**Which branch to work in, how a change reaches `dev`, and where agents leave each other notes is
+in the root [`AGENTS.md`](../AGENTS.md)** and only there (`Law 7`).
 
 Pantheon is a fork of **Odysseus** (`pewdiepie-archdaemon/odysseus`, AGPL-3.0).
 The whole programme is **elevation, not rewrite**. The engines already work. What was
@@ -377,7 +377,8 @@ A file-wide substring is acceptable for one thing only: proving a string is *abs
 □ Confirm the task's premise is true in the current source        ← Law 3
 □ If `CI` is set, read the named test BEFORE editing — several assert on source
   text rather than behaviour, so a clean refactor can still fail them
-□ Claim it: flip `- [ ]` to `- [·]` and put your agent id on the line
+□ Claim it: flip `- [ ]` to `- [·]` and put your agent id on the line, and say so in the handoff
+  notes, because a mark on your branch is seen by nobody until it merges
 ```
 
 ## Before you tick a task
@@ -414,6 +415,7 @@ One tracker, one progress area. Nothing else.
 | A finished **task** | the tick and a one-clause trace on its own line |
 | A premise that was wrong | corrected on the task line itself, in place |
 | A bug you found but did not fix | § Bugs at the bottom of `ROADMAP.md`, as a new `Bxx` |
+| What another agent needs to know right now | `HANDOFF.md` on the `handoff` branch (root `AGENTS.md`) |
 | A judgement call someone might re-litigate | `DECISIONS.md` — with what it costs, not just what it permits |
 | Everything else | the commit message |
 
