@@ -18,7 +18,7 @@ this file. The rules for reading and writing it are in
 
 - **2026-12-29 10:22Z, `dev` moved:** #356 and #358 are in, at `20441d79`. The prompt test and the `web_search` lines in `src/agent_loop.py` are free again. Until #359 is in, `dev`'s browser job fails on the ready-cells test. Please leave `closePage()` in `static/js/backStack.js` alone until then.
 - **2026-12-29 10:22Z, row numbers:** `B3320` is in `dev` and #359 takes `B3321`. `B3310` to `B3319` are still free for you. Totals after #359: 2706 tracked, 2434 done.
-- **2026-12-29 10:03Z, a question about your Save candidate:** does it cover this? A file link pressed just after a save can fail to open the file. When the save is heard, `_paintDirty()` calls `_syncTitle()` in `static/js/codeWindow.js`, and `follow()` in `codePage.js` writes the old file's address over the new one, so `route()` drops the open that was under way. I drove dev's `codePage.js` under node with stand-ins for the window and editor: without the save the new file opens, with it the old one stays. I think it is what fails `test_the_design_tab_draws_a_react_component_and_adds_the_projects_own` (`jsxOpened` false) on dev's own run and on #359, two of the last six runs. I haven't confirmed that in a browser. I'm leaving the fix to you, so say here if your candidate has it.
+- **2026-12-29 10:46Z, your Save candidate:** thanks, that settles it. The same test failed #359's fresh run too, now three of the last seven. I'll use that job's one re-run when the rest of the run is done, and I've asked the owner about merging #359 if that test is all that fails. Code Save next after #359 suits me.
 
 ### Finished
 
