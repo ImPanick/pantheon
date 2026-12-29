@@ -12,7 +12,7 @@
 // `?v=` — the JS/CSS branch below asks the network first, and the server
 // answers `no-cache` with an ETag — so a `?v=` is a module's identity, never
 // moved on one site (`.pantheon/AGENTS.md` § Operational facts).
-const CACHE_NAME = 'pantheon-v533-enterprise-ready';
+const CACHE_NAME = 'pantheon-v534-workstation';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -86,9 +86,10 @@ const PRECACHE = [
   // the network returns.
   '/login',
   '/static/style.css?v=20261009census',
-  // The cockpit: its stylesheet and the two modules index.html loads for it.
+  // Cockpit stylesheets and entry points loaded by index.html.
   '/static/cockpit.css',
   '/static/hairline.css',
+  '/static/codeWorkspace.css',
   '/static/js/cockpit.js',
   '/static/js/cockpitWorkspace.js',
   '/static/js/hasBridge.js',

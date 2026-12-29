@@ -61,6 +61,12 @@ How each one is controlled, and by whom, is in the [capabilities reference](capa
   Apollo, says so, and can be taken back ([how it is told apart](apollo-passback.md))
 
 ## Code
+
+The Design tab keeps the shared file's live status and revision controls while
+the palette or properties has focus.
+
+![Design beside its shared source with live status, Undo mine and Save](screenshots/design-shared-context-desktop.png)
+
 - The Code window: a CodeMirror 6 editor on a project in your workstation, with its terminal,
   language servers, Git, Run and Debug, and Testing
 - The agent beside it, in Plan or Build, with a checkpoint before each message so any message can be
@@ -70,6 +76,15 @@ How each one is controlled, and by whom, is in the [capabilities reference](capa
 - A reviewer reads every change before it counts as done, and sends "changes" back to the agent
 - Try the app: the project's dev server opens in the workstation's browser for the agent to check,
   and an Android build installs on your phone for the agent to tap through
+
+The conversation and shared-file discussion stay beside the editor on a wide screen.
+This example project shows two views working in the same file:
+
+![Code editor beside the conversation and shared-file discussion](screenshots/code-idle-desktop.png)
+
+On a phone, use the chat control to switch between the file and the conversation:
+
+![The same shared file in Code on a phone](screenshots/code-idle-mobile.png)
 
 ## Voice
 - Voice chat like a call, dictation that says *Listening . . .* and *Transcribing . . .*, and a

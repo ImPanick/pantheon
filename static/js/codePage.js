@@ -110,11 +110,15 @@ export function createCodePage({ doc = document, win = window, load, goTo = null
       host.appendChild(node);
     }
     host.hidden = false;
-    if (!isShown()) {
+    const opening = !isShown();
+    if (opening) {
       doc.documentElement.classList.add('code-paged');   // the literal, so the root-class census sees it (= HTML_CLASS)
-      _say(true);
     }
+    // Commit the conversation layout before the page event's listeners can
+    // measure the old dock layout under code-paged's fullscreen rules.
+    // The route is already active, so placed() still restores its file URL.
     if (m.placed) m.placed('page');
+    if (opening) _say(true);
     if (path) await m.open({ path });
     return true;
   }

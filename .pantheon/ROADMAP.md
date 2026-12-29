@@ -63,11 +63,11 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P0 | Fork identity & licence | 33 | 1 | 0 | **32** |
 | P1 | Token layer — the free wins | 15 | 0 | 0 | **15** |
 | P2 | Un-nerf | 26 | 0 | 0 | **26** |
-| P3 | Mechanical hygiene | 27 | 0 | **2** | **25** |
+| P3 | Mechanical hygiene | 27 | 0 | 2 | **25** |
 | P4 | The wire — the real glass box | 28 | 0 | 0 | **28** |
 | P5 | Trace & composer restyle | 17 | 2 | 0 | **15** |
 | P6 | Queue & Plan | 18 | 0 | 0 | **18** |
-| P7 | Trust ladder & control plane | 14 | 0 | **1** | **13** |
+| P7 | Trust ladder & control plane | 14 | 0 | 1 | **13** |
 | P8 | The Workshop | 53 | 1 | 0 | **52** |
 | P9 | Feature surfaces | 18 | 1 | 0 | **17** |
 | P10 | Accessibility & release | 12 | 1 | 0 | **11** |
@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2206 | 79 | 0 | **1956** |
-| **Total** | | **2701** | **96** | **3** | **2431** |
+| Backlog | Bugs and hardening found in flight | 2208 | 79 | 0 | **1957** |
+| **Total** | | **2703** | **96** | **3** | **2432** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,14 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Joined dev consolidation (2026-12-29)
+
+**2703 tracked, 2432 done.** Current dev with #353 and the published #354/#355 repairs join #352 forward, preserving every task row and all features. Focused checks, the single frozen-head full CI run and required review remain pending.
+
+### Code and Design integration (2026-12-29)
+
+**2636 tracked, 2369 done.** `B3306` is verified and owner-merged through #353 at `75d18a38`. `B3309` now incorporates that actual dev base; fresh integrated-head checks and owner review remain pending.
 
 ### Dev consolidation and speech privacy (2026-12-27)
 
@@ -25558,3 +25566,6 @@ this is the same thing happening to the row that corrected the store.
 - [x] **B3240** **The repository told agents to open pull requests against `main`, "the only branch", and Codex found no instructions at the root.** `AGENTS.md` and `CLAUDE.md` are new; `CONTRIBUTING.md`, the pull request template, the bug form and `.pantheon/AGENTS.md` agree with them (`D-2026-12-27-30`). `Verify:` `grep -rnE "only branch" CONTRIBUTING.md .github/pull_request_template.md .github/ISSUE_TEMPLATE` finds only the notes on what was corrected.
 
 - [·] **B3303** **A refused cross-chat tool call must not move another person’s chat up its recency list.** `send_to_session` loaded and touched its target before checking the owner. The session manager now accepts an owner scope and checks the persisted account before hydration or a timestamp write; the tool uses it. `Verify:` `tests/test_session_tools_registry.py`, `tests/test_everyone_reaches_only_their_own.py`. Final integrated CI pending. — agent:`codex`
+
+- [x] **B3306** **Code opening replays welcome animations and its idle probe can sample opening work or skip Apollo after `287c8717`.** Keep the conversation visible through layout changes, await the real opened surface, and measure idle frames even without hover targets. The 60-frame cap and all features remain. `Verify:` repeated real-browser Code/Apollo traces, `tests/test_the_shell_keeps_up_in_a_browser.py`, adversarial comparison and tracker checks. At `4daccc78`: Code 0/0/0 and standalone Apollo 40/40/40; no-hover samples 16/40. Unchanged-source control reproduced one hidden conversation frame; fixed transitions hide none. Full menu checks passed; a separate continuity drive captured desktop/mobile fixture screenshots in `docs/screenshots/`. The local broader Code drag/cursor/10 MB run had three timing failures (28 passed, three failed); the later CI browser job passed on 381bb744. Documentation follow-up: both screenshots now illustrate the existing Code section in `docs/features.md`; verify the orphan-image, tracker and ledger checks. Repeat CI at `8782e7c4` failed with 61 Code frames and repeated `ck-in` on six preflight cells. Tracing confirmed same-value model-label warmup triggers the observer and replaces all six buttons. A controlled 250 ms refresh during the unchanged three-second sample reproduced 157 frames on that application; retain keyed cells and update their values in place, preserving real entry animations and current click actions. Fixed source: 15 targeted checks passed (Python 3.14.10, all 41 core pins, Playwright 1.66.1/Chromium 1260). Three fresh contexts measured Code 0/0/0 and standalone Apollo 42/41/41; no-hover 2/40. Controlled refresh measured 11/36 with zero removed cells/replayed entrances; all six initial entrances, a real workspace value update and the model-button action still passed. Adversarial source review found no blocking issue. CI at `086e64c7` confirmed Code 0/0/0, standalone Apollo 42/41/42, no-hover 2/42; its sole browser failure was the new action fixture expecting Settings after an earlier test configured a model. Both actual fixture states now pass: unset model opens Settings and its own Close control dismisses it (11/42 frames); a configured loopback model opens/closes the model picker (11/40). Both retain six nodes, all six initial entrances and zero replayed starts/replacements. Full exact-head CI and the owner review passed for #353; merged into dev at `75d18a38` on 2026-12-29. — owner 2026-12-27, agent:`codex`
+- [·] **B3309** **Focusing the Design palette loses the shared source file and moves the drop target.** Resolve only a Design tab’s visible text source for workspace collaboration; preserve global editor/LSP focus and missing-source guards. PR #354 and dev have identical Design source/tests. A fresh #354 browser fixture reproduced its CI drag miss: canvas top moved 285→252 px as the two 33 px shared-file bars disappeared; all hit-test replies arrived before release. Unchanged dev also hides both bars in the scoped drive. Keep palette drag, properties, shared revisions, Save and Undo. `Verify:` primary Design driver with live/revision controls before/after palette focus, repeated isolated app/workstation/browser fixtures, source counterfactual, adversarial review and tracker/ledger checks. Three fresh fixed fixtures passed with both 33 px bars retained and the canvas at y285 through focus; card insertion, drawn card, source selection, stylesheet and class edit all pass. The same primary driver rejects unchanged dev’s missing bars. Adversarial review found no application defect in the fix; make source-live readiness explicit before Design, then repeat against immutable final source. Direct Save addressed page.html; GUI Undo exposed a duplicate unchanged property commit on Enter then blur. Direct editor undo removed the real class edit, while the button first removed the no-op. Deduplicated accepted field commits; rejected XAML grid definitions return false so identical rejected input remains retryable. Three fresh complete fixtures pass including real GUI Undo (hero removed), Save to page.html, stable bars/geometry and every original Design assertion. The final frozen fixture also passes after the XAML validation return correction; 172 targeted docs, ledger, routing, offline and web/XAML model checks pass. Screenshot linked in docs/features.md; exact-head full CI and required review remain pending. Integrated the actual owner-approved #353 dev base `75d18a38` forward into #355. Preserve the 60-frame cap, explicit Code/Apollo probes and all collaboration/Design assertions; fresh exact-head CI and owner review remain pending. Exact-head CI and required review remain pending. — owner 2026-12-27, agent:`codex`

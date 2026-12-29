@@ -829,6 +829,10 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
       const designBtn = page.locator('[data-focus="design"]').first();
       out.designButton = await designBtn.count() > 0;
       if (out.designButton) {
+        // Joining the shared source is asynchronous. Establish that state
+        // before testing that opening/focusing Design preserves it.
+        await page.locator('.cde-live-strip:not([hidden])').waitFor({ state: 'visible', timeout: 20000 });
+        await page.locator('.cde-live-foot:not([hidden])').waitFor({ state: 'visible', timeout: 20000 });
         await designBtn.click();
         const canvas = page.frameLocator('.cde-design-frame');
         out.canvasDrawn = await canvas.locator('h1').waitFor({ timeout: 20000 }).then(() => true, () => false);
@@ -846,9 +850,18 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
           await page.locator('.cde-design-item[data-item="card"]').scrollIntoViewIfNeeded();
           const item = await page.locator('.cde-design-item[data-item="card"]').boundingBox();
           const para = await canvas.locator('p').boundingBox();
+          const sharedFileControls = () => page.evaluate(() => ({
+            live: !!document.querySelector('.cde-live-strip:not([hidden])'),
+            revisions: !!document.querySelector('.cde-live-foot:not([hidden])'),
+          }));
+          out.designSharedBefore = await sharedFileControls();
           if (item && para) {
             await page.mouse.move(item.x + item.width / 2, item.y + item.height / 2);
             await page.mouse.down();
+            // Let the focus-triggered workspace paint run: Design must keep
+            // its source file's controls, rather than move the canvas here.
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            out.designSharedAfter = await sharedFileControls();
             await page.mouse.move(para.x + para.width / 2, para.y + para.height - 2, { steps: 12 });
             await page.waitForTimeout(150);
             await page.mouse.move(para.x + para.width / 2, para.y + para.height - 1, { steps: 2 });
@@ -867,6 +880,15 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
             await classes.press('Enter');
           }
           out.classWritten = await editorWith('<h1 id="top" class="hero">', 5000);
+          await page.waitForFunction(() => document.querySelector('.cde-snapshot')?.textContent.includes('Shared'));
+          await page.locator('.cde-undo-mine').click();
+          out.designUndoWorked = await editorWith('<h1 id="top">', 5000);
+          // Save from Design must address the same shared source file too.
+          await page.locator('.cde-design-item[data-item="card"]').focus();
+          const saved = page.waitForResponse(r => r.url().endsWith('/api/code/live/save') && r.request().method() === 'POST');
+          await page.locator('.cde-live-save').click();
+          const response = await saved;
+          out.designSaveWorked = response.ok() && response.request().postDataJSON().path === 'page.html';
           out.designErrors = errors.slice();
         }
       }
@@ -1042,7 +1064,11 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
     // A previously restored live tab can be visible before the requested
     // file. Only type into the actual file under test.
     const editor = '.cde-host .cm-content:visible';
-    const sharedEditor = p => p.locator(editor).filter({ hasText: "station = 'OSL'" }).first();
+    // Inlay hints can render `station: str = ...`; the active file, not its
+    // decorated text, identifies the editor throughout the shared session.
+    const sharedEditor = p => p.locator('.cde-group').filter({
+      has: p.locator('[role="tab"][aria-selected="true"][data-focus="tab:together.py"]'),
+    }).locator(editor).filter({ hasText: 'OSL' }).first();
     const join = async p => {
       await p.goto(route('together.py'), { waitUntil: 'load', timeout: 60000 });
       await sharedEditor(p).waitFor({ timeout: 90000 });
@@ -1232,9 +1258,13 @@ def test_the_design_tab_draws_the_page_and_edits_its_file(run):
     assert run.get("canvasDrawn") is True, json.dumps(run.get("designMiss"))
     assert run.get("canvasStyled") == "rgb(102, 51, 153)", "the project's stylesheet is drawn inline"
     assert (run.get("pickedSource") or {}).get("tag") == "<h1>", run.get("pickedSource")
+    assert run.get("designSharedBefore") == {"live": True, "revisions": True}, run.get("designSharedBefore")
+    assert run.get("designSharedAfter") == {"live": True, "revisions": True}, run.get("designSharedAfter")
     assert run.get("dropped") is True, json.dumps(run.get("dropMiss"))
     assert run.get("droppedDrawn") is True, "and on the canvas"
     assert run.get("classWritten") is True, "the class set in the panel is written into the tag"
+    assert run.get("designUndoWorked") is True, "Undo mine reverses the real property edit after Enter and blur"
+    assert run.get("designSaveWorked") is True, "Design saves its own shared source file"
     assert not run.get("designErrors"), run.get("designErrors")
 
 
