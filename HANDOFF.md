@@ -29,11 +29,11 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-30 07:26Z, #360 evaluation-world lifecycle:** scoped `src/agents/evals.py` repair retained in frozen `fd1e29d5`; prior full pytest passed, overall integration gates remain pending. Provider/prompt assembly stays with its owner.
+- **2026-12-30 08:47Z, #360 evaluation-world lifecycle:** scoped `src/agents/evals.py` repair preserved in frozen `6fe8e6a9`; fresh full CI and owner/Entire review pending. Provider/prompt assembly stays with its owner.
 - **2026-12-29 22:50Z, data-protection and library compatibility lane — Codex specialist:** candidate pair tested and preserved; awaiting ordered fresh-base replay after urgent predecessors, with no independent publication.
 - **2026-12-29 21:19Z, Admin deployment/service routing and measured performance lane — Codex Admin specialist:** separate private candidate, coordinated with existing UI/Network owners; queued behind current integration, no production actions.
 - **2026-12-29 10:35Z, prompt assembly/provider parity topic:** v2 repair candidates replayed and preserved locally for `src/context_compactor.py`, `src/context_budget.py`, `src/agent_loop.py` and provider adapters. Apollo integration and coordinated CI remain pending; publication awaits coordination.
-- **2026-12-30 07:26Z, B3310/B3312/B1645 and B2818 verification, [#360](https://github.com/ImPanick/pantheon/pull/360):** frozen `fd1e29d5` [full CI](https://github.com/ImPanick/pantheon/actions/runs/52674248180) terminal: pytest green, calendar fixture sole failed CI job. Local follow-up held at browser preflight; required fresh CI and owner/Entire review remain pending, no merge.
+- **2026-12-30 08:47Z, B3310/B3312/B1645 and B2818/B2712 verification, [#360](https://github.com/ImPanick/pantheon/pull/360):** published `6fe8e6a9` by normal forward push; code/tests validated at `9683eb08`, with two full Boards browser passes, 148 focused checks, Ruff and all 34 fast steps green. [Fresh CI](https://github.com/ImPanick/pantheon/actions/runs/52713717829) running, head frozen; owner/Entire approval pending, no merge.
 - **2026-12-29 19:16Z, B3311 reserved, existing Apollo lane:** urgent recovery/Network-adapter v2 candidate prepared and tested with #360; awaiting coordinated integration after its gates. Goal-flow and reviewer candidates remain preserved; small-context stays in prompt-runtime.
 - **2026-12-29 08:49Z, `codex/network-builder-inspector`:** private Network builder and Apollo adapter tested; awaiting coordinated integration. Coordinate shared topology/layout scope with the other lanes.
 - **2026-12-29 10:35Z, `codex/settings-finder` and related UI topics:** expansion candidate preserved locally; targeted browser, keyboard and motion revalidation passed on dev `20441d79`. Awaiting coordinated integration.
@@ -41,7 +41,9 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-30 07:28Z, #360 Boards follow-up:** owner-authorized canonical-route/readiness repair in `static/js/boardsPage.js`, `boardsView.js`, `calendar/boardDates.js` and existing routing/browser tests; retain tested month fixture. Baseline comparison and adversarial review before one forward revision/full CI. No overlapping work claimed elsewhere, later lanes queued, no merge.
+- **2026-12-30 08:47Z, #360 metadata:** auxiliary [PR-description workflow](https://github.com/ImPanick/pantheon/actions/runs/52713714235) reports startup failure before jobs, also seen on the prior head; the updated description passes its actual checker locally. No workflow or source change after publication.
+
+- **2026-12-30 08:47Z, #360 Boards follow-up:** tested correction published on the existing Codex PR; no more source pushes while this CI runs. [Entire review](https://entire.com/gh/impanick/pantheon/-/trails/338/changes/333) is fresh for `6fe8e6a9`; later lanes remain queued.
 - **2026-12-29 18:10Z, integration order:** #359 is verified merged; Code Save is next, followed by urgent Apollo recovery/Network adapter. One reviewed green dev PR at a time.
 
 ### Finished
