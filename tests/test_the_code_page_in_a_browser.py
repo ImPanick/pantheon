@@ -307,7 +307,10 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   const editorWith = async (needle, timeout = 60000) => page.waitForFunction((n) => {
     const els = [...document.querySelectorAll('.cm-content')];
     return els.some((el) => el.textContent.includes(n));
-  }, needle, { timeout }).then(() => true, () => false);
+  }, needle, { timeout }).then(() => true, (error) => {
+    (out.readinessFailures ||= []).push({ needle, timeout, name: error.name, message: error.message });
+    return false;
+  });
 
   // Times the keys with the browser's own Event Timing (\`PerformanceObserver\`,
   // type 'event'): for each key event that took 16 ms or more from the key to
@@ -587,6 +590,26 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
 
   await page.goto(route('medium.py'), { waitUntil: 'load' });
   out.mediumOpened = await editorWith('class Shape0', 60000);
+  if (!out.mediumOpened) {
+    const waitFailure = out.readinessFailures?.at(-1);
+    let timer;
+    try {
+      const snapshot = await Promise.race([
+        page.evaluate(() => ({
+          hash: location.hash, root: document.documentElement.className,
+          status: document.querySelector('.cde-status')?.textContent || '',
+          selected: [...document.querySelectorAll('.cde-tab-name[aria-selected="true"]')].map(e => e.textContent),
+          editors: [...document.querySelectorAll('.cm-content')].map(e => ({text: e.textContent.slice(0, 300), scroll: e.closest('.cm-scroller')?.scrollTop}))
+        })),
+        new Promise(resolve => { timer = setTimeout(() => resolve({ diagnosticTimedOutMs: 3000 }), 3000); }),
+      ]);
+      out.mediumMiss = { url: page.url(), waitFailure, snapshot };
+    } catch (error) {
+      out.mediumMiss = { url: page.url(), waitFailure, diagnosticError: { name: error.name, message: error.message } };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   if (out.mediumOpened) {
     out.focusedMedium = await focusEditor('class Shape0', 'Control+Home');
     // The language server's colours and hints are on screen first.
@@ -1236,7 +1259,7 @@ def test_selecting_and_moving_in_a_file_keeps_up(run, what):
     the text, clicking, triple-clicking and moving with the arrows, in an
     ordinary file with a language server: the page's main thread holds each
     run to its line in `POINTER`."""
-    assert run["mediumOpened"] is True
+    assert run["mediumOpened"] is True, run.get("mediumMiss")
     assert run["focusedMedium"] is True
     assert run["mediumLines"] >= 12, run["mediumLines"]
     got = run[what]
@@ -1322,3 +1345,154 @@ def test_a_10mb_file_opens_and_keeps_up_with_typing(run):
     got = run["huge"]
     assert got["slowWork"] <= got["keys"] * SLOW_SHARE, f"{got}; profile: {run.get('hugeProfile')}"
     assert got["worstWork"] < CAP_MS, f"{got}; profile: {run.get('hugeProfile')}"
+
+
+@pytest.fixture
+def navigation_served(tmp_path_factory):
+    """A fresh app/workstation for the ordered Save and incoming-link race."""
+    yield from served.__wrapped__(tmp_path_factory)
+
+
+_SAVE_NAVIGATION_SCRIPT = r"""
+const { chromium } = require('playwright');
+const [BASE, PROJECT, USER, PASSWORD] = process.argv.slice(2);
+(async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  const page = await context.newPage();
+  const out = {};
+  const route = path => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + path;
+  // Hold consumption of the real Save result, not the server's write or its
+  // response headers. This puts the late callback at a known incoming link.
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    window.fetch = async function(...args) {
+      const response = await Reflect.apply(original, this, args);
+      if (String(args[0]).endsWith('/api/code/live/save')) {
+        const json = response.json.bind(response);
+        response.json = async () => {
+          const data = await json();
+          await new Promise(resolve => { window.__releaseSaveResult = resolve; });
+          return data;
+        };
+      }
+      return response;
+    };
+  });
+  const creds = { username: USER, password: PASSWORD };
+  await page.request.post(BASE + '/api/auth/setup', { data: creds });
+  await page.request.post(BASE + '/api/auth/login', { data: { ...creds, remember: true } });
+  await page.goto(route('page.html'), { waitUntil: 'load' });
+  const html = page.locator('.cm-content', { hasText: 'Welcome to the shop' });
+  await html.waitFor();
+  await html.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('\n<!-- saved before following another file -->');
+  await page.waitForFunction(() => document.querySelector('.cde-snapshot')?.textContent.includes('Shared'));
+  await page.locator('[data-focus="design"]').first().click();
+  await page.frameLocator('.cde-design-frame').locator('h1').waitFor();
+  await page.locator('.cde-design-item[data-item="card"]').focus();
+  const saving = page.waitForResponse(r => r.url().endsWith('/api/code/live/save') && r.request().method() === 'POST');
+  await page.locator('.cde-live-save').click();
+  const saved = await saving;
+  out.savedHTML = saved.ok() && saved.request().postDataJSON().path === 'page.html';
+  await page.waitForFunction(() => typeof window.__releaseSaveResult === 'function');
+  // Let the incoming route begin, but keep its source pending while the old
+  // Save completes. A status repaint must not replace that incoming address.
+  let releaseFile;
+  const fileReady = new Promise(resolve => { releaseFile = resolve; });
+  const fileRequested = page.waitForRequest(r => r.url().includes('/api/code/file?') && new URL(r.url()).searchParams.get('path') === 'src/App.jsx');
+  await page.route('**/api/code/file?**', async r => {
+    if (new URL(r.request().url()).searchParams.get('path') === 'src/App.jsx') {
+      await fileReady;
+    }
+    await r.continue();
+  });
+  await page.goto(route('src/App.jsx'), { waitUntil: 'load' });
+  await fileRequested;
+  out.incomingRequested = true;
+  await page.evaluate(() => window.__releaseSaveResult());
+  await page.waitForFunction(() => document.querySelector('.cde-status')?.textContent.includes('Saved page.html'));
+  out.incomingRetained = page.url() === route('src/App.jsx');
+  releaseFile();
+  const jsx = page.locator('.cm-content', { hasText: 'Hello from React' });
+  await jsx.waitFor();
+  out.jsxOpened = true;
+  // Clicking another already-visible editor and editing it must still make
+  // its file the address. Async status paint and user edits are distinct.
+  await html.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('\n<!-- edited in the other split -->');
+  out.splitHTML = await page.waitForFunction(() => location.hash.endsWith('/page.html')).then(() => true, () => false);
+  const appSource = page.locator('.cm-content', { hasText: 'Hello from React' });
+  await appSource.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('\n// edited in the React split');
+  out.splitJSX = await page.waitForFunction(() => location.hash.endsWith('/src/App.jsx')).then(() => true, () => false);
+  const group = page.locator('.cde-group', { has: jsx });
+  await group.locator('[data-focus="design"]').click();
+  const heading = page.frameLocator('.cde-design-frame').locator('main h2');
+  await heading.waitFor();
+  out.jsxDrawn = await heading.textContent() === 'Hello from React';
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def test_a_late_save_preserves_an_incoming_file_and_split_edits_follow(navigation_served, tmp_path):
+    script = tmp_path / 'save_navigation.js'
+    script.write_text(_SAVE_NAVIGATION_SCRIPT, encoding='utf-8')
+    done = subprocess.run(
+        [NODE, str(script), navigation_served.url, str(navigation_served.project), USER, PASSWORD],
+        capture_output=True, text=True, timeout=180, cwd=ROOT,
+        env=dict(os.environ, NODE_PATH=str(ROOT / 'node_modules')))
+    assert done.returncode == 0, done.stderr[-3000:] + navigation_served.log.read_text()[-3000:]
+    report = json.loads(done.stdout.strip().splitlines()[-1])
+    print('SAVE_NAVIGATION', json.dumps(report))
+    assert report['savedHTML'] and report['incomingRequested'], report
+    assert report['incomingRetained'], report
+    assert report['jsxOpened'] and report['jsxDrawn'], report
+    assert report['splitHTML'] and report['splitJSX'], report
+
+
+# A real collaborative update must not choose the file during navigation.
+_REMOTE_NAVIGATION_SCRIPT=r"""
+const {chromium}=require('playwright');
+const [BASE,PROJECT,USER,PASSWORD]=process.argv.slice(2);
+(async()=>{
+ const browser=await chromium.launch({args:['--no-sandbox']});
+ const ctx=await browser.newContext({viewport:{width:1400,height:900}});
+ const page=await ctx.newPage(),peer=await ctx.newPage();
+ const route=p=>BASE+'/#/code/'+encodeURIComponent(PROJECT)+'/'+p;
+ await page.addInitScript(()=>{window.__writes=[];for(const k of ['replaceState','pushState']){const f=history[k];history[k]=function(...a){window.__writes.push({k,url:a[2],stack:new Error().stack});return f.apply(this,a);};}});
+ const creds={username:USER,password:PASSWORD};
+ await page.request.post(BASE+'/api/auth/setup',{data:creds});
+ await page.request.post(BASE+'/api/auth/login',{data:{...creds,remember:true}});
+ for(const p of [page,peer]) {
+  await p.goto(route('small.py'),{waitUntil:'load'});
+  await p.locator('.cm-content',{hasText:'return w * h'}).waitFor();
+  await p.waitForFunction(()=>document.querySelector('.cde-snapshot')?.textContent.includes('Shared'));
+ }
+ let release; const pending=new Promise(r=>release=r);
+ await page.route('**/api/code/file?**',async r=>{if(new URL(r.request().url()).searchParams.get('path')==='medium.py')await pending;await r.continue();});
+ const requested=page.waitForRequest(r=>r.url().includes('/api/code/file?')&&new URL(r.url()).searchParams.get('path')==='medium.py');
+ await page.goto(route('medium.py'),{waitUntil:'load'});await requested;
+ const source=peer.locator('.cm-content',{hasText:'return w * h'});
+ await source.click();await peer.keyboard.press('Control+End');await peer.keyboard.type('\n# real peer update while medium is pending');
+ await page.waitForFunction(()=>[...document.querySelectorAll('.cm-content')].some(e=>e.textContent.includes('real peer update while medium is pending')));
+ const out={incomingRequested:true,remoteApplied:true,retained:page.url()===route('medium.py'),address:page.url().split('/#/')[1]};
+ out.writes=await page.evaluate(()=>window.__writes.slice(-12));
+ release();
+ out.opened=await page.waitForFunction(()=>[...document.querySelectorAll('.cm-content')].some(e=>e.textContent.includes('class Shape0')),null,{timeout:60000}).then(()=>true,()=>false);
+ await browser.close();console.log(JSON.stringify(out));
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+
+def test_a_real_remote_edit_retains_the_incoming_medium_route(navigation_served,tmp_path):
+    p=tmp_path/'remote-route.cjs';p.write_text(_REMOTE_NAVIGATION_SCRIPT)
+    r=subprocess.run([NODE,str(p),navigation_served.url,str(navigation_served.project),USER,PASSWORD],cwd=ROOT,env=dict(os.environ,NODE_PATH=str(ROOT/'node_modules')),text=True,capture_output=True,timeout=180)
+    assert r.returncode==0,r.stderr[-3000:]
+    out=json.loads(r.stdout.strip().splitlines()[-1]);print('REMOTE_MEDIUM '+json.dumps(out))
+    assert out['retained'] is True,out
+    assert out['opened'] is True,out

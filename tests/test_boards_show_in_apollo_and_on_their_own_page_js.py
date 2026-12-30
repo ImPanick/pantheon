@@ -265,3 +265,258 @@ def test_each_module_parses(name):
     out = subprocess.run(["node", "--input-type=module", "--check"], input=(JS / name).read_text(),
                          cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
+
+
+@needs_node
+@pytest.mark.parametrize("mode", ["same", "card", "load-fails", "card-fails", "leave-load", "leave-card", "newer-route", "user-card", "ready-card"])
+def test_a_resolved_warm_route_keeps_its_card_and_never_follows_a_failed_or_old_request(mode):
+    script = r"""
+    import { createBoardsPage } from './static/js/boardsPage.js';
+    const mode = MODE;
+    const names = new Set(), writes = [], calls = [];
+    const doc = {getElementById:()=>({hidden:false}), documentElement:{classList:{
+      contains:c=>names.has(c), add:c=>names.add(c), remove:c=>names.delete(c)}}};
+    const win = {location:{hash:'#/boards/SHOP'}, history:{state:{marker:1},replaceState(s,_t,to){
+      if(s.marker!==1) throw Error('history state lost'); writes.push(to); win.location.hash=to;
+    }}};
+    let id='shop-id', selected=mode==='ready-card'?'new-card':'old-card', release, followUser;
+    const barrier=new Promise(r=>release=r); let entered;
+    const started=new Promise(r=>entered=r);
+    const page=createBoardsPage({doc,win,loadView:async()=>({createBoardView:(_h,o)=>{
+      followUser=o.onRoute; o.onRoute({board:id});
+      return {boardId:()=>id,cardId:()=>selected,cardReady:c=>mode==='ready-card'&&c===selected,destroy(){calls.push(['destroy']);},
+        async load(b,opts){calls.push(['load',b,opts]);
+          if(mode==='load-fails')return undefined;
+          if((mode==='leave-load'||mode==='newer-route'||mode==='user-card')&&b==='SHOP'){entered();await barrier;}
+          id=b==='MOVE'?'move-id':'shop-id'; return {id};
+        },
+        closeCard(opts){calls.push(['close',opts]);selected='';},
+        async openCard(c,opts){calls.push(['card',c,opts]);selected=c;
+          if(mode==='card-fails')return undefined;
+          if(mode==='leave-card'){entered();await barrier;}
+          return {id:c};
+        }};
+    }})});
+    await page.route(); writes.length=0;
+    const wantsCard=['card','card-fails','leave-card','ready-card'].includes(mode);
+    const incoming='#/boards/SHOP'+(wantsCard?'/new-card':'');
+    win.location.hash=incoming; const pending=page.route();
+    if(['leave-load','leave-card','newer-route','user-card'].includes(mode)){
+      await started;
+      if(mode==='user-card') {followUser({board:id,card:'user-card'});release();await pending;}
+      else {win.location.hash=mode==='newer-route'?'#/boards/MOVE':'#/network';
+        const next=page.route(); release(); await pending; await next;}
+    }else await pending;
+    console.log(JSON.stringify({hash:win.location.hash,writes,calls}));
+    """.replace("MODE", json.dumps(mode))
+    got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    out = json.loads(got.stdout)
+    expected = {"same": "#/boards/shop-id", "card": "#/boards/shop-id/new-card",
+                "load-fails": "#/boards/SHOP", "card-fails": "#/boards/SHOP/new-card",
+                "leave-load": "#/network", "leave-card": "#/network", "newer-route": "#/boards/move-id", "user-card": "#/boards/shop-id/user-card", "ready-card": "#/boards/shop-id/new-card"}[mode]
+    assert out["hash"] == expected
+    assert all(c[2] == ({"follow": False, "join": True} if c[0] == "card" else {"follow": False})
+               for c in out["calls"] if c[0] in ("load", "card"))
+    assert all("old-card" not in w for w in out["writes"])
+    if mode in ("load-fails", "card-fails", "leave-load", "leave-card"):
+        assert out["writes"] == []
+    if mode == "ready-card":
+        assert not [c for c in out["calls"] if c[0] == "card"], "a verified open drawer retains in-progress edits"
+    if mode == "same":
+        assert [c for c in out["calls"] if c[0] == "close"] == [["close", {"follow": False}]]
+    if mode == "user-card":
+        assert out["writes"] == ["#/boards/shop-id/user-card"], "a newer click wins even before its route event runs"
+    if mode == "newer-route":
+        assert out["writes"] == ["#/boards/move-id"], "the old load never replaces the newer route"
+
+
+@needs_node
+@pytest.mark.parametrize("follow,status,switched", [(False,200,False),(False,200,True),(True,200,True),(False,500,False),(False,404,False)])
+def test_the_real_view_load_reports_success_and_defers_routes_to_its_page(follow, status, switched):
+    source = (JS / "boardsView.js").read_text()
+    load = source[source.index("  async function load("):source.index("  async function reload(")]
+    script = r"""
+    const follow=FOLLOW, responseStatus=STATUS, switched=SWITCHED;
+    const status={textContent:''}, boards=[{id:'first',key:'SHOP'}], viewBefore={id:switched?'old':'first'};
+    let view=viewBefore, lastSig='old', dead=false, openCardId='old-card', routes=0, watches=0, opened=0, attempts=0;
+    const toast=()=>{}, drawNone=()=>{}, drawHead=()=>{}, drawLanes=()=>{}, _route=()=>routes++, watch=()=>watches++;
+    const openCard=()=>opened++, readBoards=async()=>boards;
+    const api=async()=>{attempts++;if(responseStatus!==200&&attempts===1){const e=Error('read failed');e.status=responseStatus;throw e;}return {id:'first'};};
+    LOAD
+    const got=await load(responseStatus===404?'missing':'SHOP',{follow});
+    console.log(JSON.stringify({success:!!got,routes,watches,opened,attempts,status:status.textContent,id:view?.id}));
+    """.replace("FOLLOW", json.dumps(follow)).replace("STATUS", str(status)).replace("SWITCHED", json.dumps(switched)).replace("LOAD", load)
+    got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    out = json.loads(got.stdout)
+    assert out["success"] is (status != 500)
+    assert out["routes"] == int(follow and switched)
+    assert out["opened"] == int(follow)
+    if status == 500:
+        assert out["status"] == "read failed" and out["id"] == "first"
+    if status == 404:
+        assert out["attempts"] == 2 and out["routes"] == 0, "fallback preserves page-owned routing"
+
+
+@needs_node
+@pytest.mark.parametrize("follow", [False, True])
+def test_a_delayed_close_for_the_old_drawer_never_closes_a_new_card(follow):
+    source = (JS / "boardsView.js").read_text()
+    start = source.index("  function closeCard(")
+    close = source[start:source.index("  /** Raise or lower", start)]
+    start = source.index("  drawer.addEventListener('close',")
+    listener = source[start:source.index("  drawer.addEventListener('click',", start)]
+    script = r"""
+      let dead=false, openCardId='old-card', pendingSilentCloses=0, cardRequest=0, cardRead=null, routes=0, onClose;
+      const _route=()=>routes++;
+      const drawer={open:true,addEventListener(_type,fn){onClose=fn;},close(){this.open=false;}};
+      LISTENER
+      CLOSE
+      closeCard({follow:FOLLOW});
+      openCardId='new-card'; onClose();
+      const kept={card:openCardId,routes,pending:pendingSilentCloses};
+      drawer.open=true;drawer.close();onClose();
+      console.log(JSON.stringify({kept,normal:{card:openCardId,routes}}));
+    """.replace("LISTENER", listener).replace("CLOSE", close).replace("FOLLOW", json.dumps(follow))
+    got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == {"kept": {"card": "new-card", "routes": int(follow), "pending": 0},
+                                     "normal": {"card": "", "routes": int(follow) + 1}}
+
+
+@needs_node
+def test_only_the_resolved_open_drawer_is_ready_not_a_pending_or_other_boards_card():
+    source = (JS / "boardsView.js").read_text()
+    start = source.index("  function cardReady(")
+    ready = source[start:source.index("  /** A board-only address", start)]
+    script = r"""
+      let dead=false, openCardId='c1', card=null, view={id:'b1'};
+      const drawer={open:true};
+      READY
+      const pending=cardReady('c1'); card={id:'c1',ref:'PAN-1',board:{id:'b1'}};
+      const settled=cardReady('c1');openCardId='PAN-1';const reference=cardReady('PAN-1');
+      card.board.id='b2';const wrongBoard=cardReady('PAN-1');card.board.id='b1';
+      drawer.open=false;const closed=cardReady('PAN-1');drawer.open=true;dead=true;
+      console.log(JSON.stringify({pending,settled,reference,wrongBoard,closed,dead:cardReady('PAN-1')}));
+    """.replace("READY", ready)
+    got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == {"pending": False, "settled": True, "reference": True,
+                                     "wrongBoard": False, "closed": False, "dead": False}
+
+
+@needs_node
+@pytest.mark.parametrize("mode", ["echo", "refresh", "refresh-fails", "retry", "closed"])
+def test_a_canonical_echo_joins_the_pending_card_read_and_latest_refresh(mode):
+    source = (JS / "boardsView.js").read_text()
+    start = source.index("  async function openCard(")
+    functions = source[start:source.index("  /** Pending intent", start)]
+    script = r"""
+      const mode=MODE;
+      let dead=false, openCardId='', card=null, view={id:'b1'}, cardRequest=0, cardRead=null;
+      let paints=0, text='', routes=0; const requests=[];
+      const api=()=>new Promise((resolve,reject)=>requests.push({resolve,reject}));
+      const _fail=()=>{}, _route=()=>routes++, drawCard=()=>{paints++;text=card.title;};
+      const load=async()=>view, root={querySelectorAll:()=>[],querySelector:()=>null}, CSS={escape:s=>s};
+      const drawer={open:false,showModal(){this.open=true;},setAttribute(){this.open=true;},close(){this.open=false;}};
+      const closeCard=()=>{openCardId='';cardRequest++;cardRead=null;drawer.close();};
+      FUNCTIONS
+      const reply=title=>({id:'c1',title,board:{id:'b1'}});
+      const fail=()=>Object.assign(Error('unavailable'),{status:500});
+      const initial=openCard('c1',{quiet:true});
+      const page=openCard('c1',{follow:false,join:true});
+      const joinedCount=requests.length;
+      let second, pageResult, oldResult;
+      if(mode==='refresh'||mode==='refresh-fails'){
+        second=openCard('c1',{quiet:true});
+        if(mode==='refresh-fails')requests[1].reject(fail());else requests[1].resolve(reply('fresh'));
+        await second; text='user edit'; requests[0].resolve(reply('old'));
+        oldResult=await initial;pageResult=await page;
+      }else if(mode==='retry'){
+        requests[0].reject(fail());await initial;const failed=await page;
+        if(failed)throw Error('failed read claimed success');
+        second=openCard('c1',{follow:false,join:true});requests[1].resolve(reply('retry'));
+        pageResult=await second;
+      }else if(mode==='closed'){
+        closeCard();requests[0].resolve(reply('old'));await initial;pageResult=await page;
+      }else{
+        requests[0].resolve(reply('first'));await initial;text='user edit';
+        if(requests[1])requests[1].resolve(reply('late duplicate'));
+        pageResult=await page;
+      }
+      console.log(JSON.stringify({joinedCount,requests:requests.length,paints,text,routes,
+        result:pageResult?.title??null,old:oldResult?.title??null}));
+    """.replace("MODE", json.dumps(mode)).replace("FUNCTIONS", functions)
+    got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    out = json.loads(got.stdout)
+    assert out["joinedCount"] == 1 and out["routes"] == 0
+    assert out["old"] is None
+    if mode == "echo":
+        assert (out["requests"], out["paints"], out["text"], out["result"]) == (1, 1, "user edit", "first")
+    elif mode == "refresh":
+        assert (out["requests"], out["paints"], out["text"], out["result"]) == (2, 1, "user edit", "fresh")
+    elif mode == "refresh-fails":
+        assert out["requests"] == 2 and out["paints"] == 0 and out["result"] is None
+    elif mode == "retry":
+        assert (out["requests"], out["paints"], out["result"]) == (2, 1, "retry")
+    else:
+        assert out["paints"] == 0 and out["result"] is None
+
+
+@needs_node
+def test_a_destroyed_drawers_delayed_close_never_follows_over_its_replacement():
+    source = (JS / "boardsView.js").read_text()
+    start = source.index("  drawer.addEventListener('close',")
+    listener = source[start:source.index("  drawer.addEventListener('click',", start)]
+    script = r"""
+      let dead=true, openCardId='old-card', pendingSilentCloses=0, cardRequest=0, cardRead=null;
+      let hash='#/boards/replacement'; const _route=()=>hash='#/boards/old';let onClose;
+      const drawer={addEventListener(_type,fn){onClose=fn;}};
+      LISTENER
+      onClose();console.log(JSON.stringify({hash}));
+    """.replace("LISTENER", listener)
+    got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == {"hash": "#/boards/replacement"}
+
+
+@needs_node
+def test_a_cross_board_card_read_uses_the_real_loader_without_superseding_itself():
+    source = (JS / "boardsView.js").read_text()
+    start = source.index("  async function load(")
+    load = source[start:source.index("  async function reload(", start)]
+    start = source.index("  async function openCard(")
+    cards = source[start:source.index("  /** Pending intent", start)]
+    script = r"""
+      let dead=false, openCardId='', card=null, view={id:'old'}, cardRequest=0, cardRead=null;
+      let lastSig='', paints=0, cardReads=0, routes=0, text='previous card';
+      const status={textContent:''}, boards=[{id:'old',key:'OLD'},{id:'new',key:'NEW'}];
+      const toast=()=>{}, drawNone=()=>{}, drawHead=()=>{}, drawLanes=()=>{}, watch=()=>{}, readBoards=async()=>boards;
+      const _fail=()=>{}, _route=()=>routes++, drawCard=()=>{paints++;text=card.title;};
+      const root={querySelectorAll:()=>[],querySelector:()=>null}, CSS={escape:s=>s};
+      const drawer={open:true,showModal(){this.open=true;},setAttribute(){this.open=true;},close(){this.open=false;}};
+      const closeCard=()=>{openCardId='';cardRequest++;cardRead=null;drawer.close();};
+      const api=async path=>{
+        if(path.includes('/cards/')){cardReads++;if(cardReads>1)throw Object.assign(Error('redundant refresh failed'),{status:500});
+          return {id:'c1',title:'requested card',board:{id:'new'}};}
+        if(path==='/api/boards/new')return {id:'new'};
+        throw Error('unexpected path '+path);
+      };
+      LOAD
+      CARDS
+      const got=await openCard('c1');
+      console.log(JSON.stringify({success:got?.id,paints,cardReads,routes,text,board:view.id}));
+    """.replace("LOAD", load).replace("CARDS", cards)
+    got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == {"success": "c1", "paints": 1, "cardReads": 1,
+                                     "routes": 2, "text": "requested card", "board": "new"}

@@ -163,7 +163,8 @@ def fill(api: Api, db: Path) -> dict:
     con.commit()
     con.close()
     return {"shop": sid, "move": move["id"], "home": old["id"], "epic": epic["id"], "loose": loose["id"],
-            "second": second["id"], "due": _day(2), "to": _day(3)}
+            "second": second["id"], "due": _day(2), "to": _day(3),
+            "calendar_day": done[-1]["starts"][:10]}
 
 
 _SCRIPT = r"""
@@ -215,6 +216,17 @@ const IDS = JSON.parse(IDS_JSON);
     await page.waitForTimeout(400);
   };
   const layout = async (label, sel) => { await page.getByRole('radio', { name: label }).click(); await page.waitForSelector(sel); };
+  // The ranged story can be in the next month, beyond today's trailing week.
+  // Choose its actual seeded date, rather than taking another clock reading.
+  const showDatedMonth = async (day) => {
+    const expected = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+      .format(new Date(`${day.slice(0, 10)}T12:00:00Z`));
+    const calendar = page.locator('#boards-page .bd-calendar');
+    const title = calendar.locator('.bd-cal-h .bd-plan-t');
+    const initial = await title.innerText();
+    if (initial !== expected) await calendar.getByRole('button', { name: 'The month after', exact: true }).click();
+    return { initial, expected, shown: await title.innerText() };
+  };
   const api = async (path) => (await page.request.get(BASE + path)).json();
   // A hand on the mouse, as the browser's own drag needs it.
   const drag = async (from, to, dy = 0) => {
@@ -256,6 +268,7 @@ const IDS = JSON.parse(IDS_JSON);
   out.moved = (await api(`/api/boards/cards/${IDS.loose}`)).stage_id;
   await page.setViewportSize({ width: 1440, height: 940 });
   await layout('Calendar: what falls on which day', '.bd-cal');
+  out.calendarMonth = await showDatedMonth(IDS.calendar_day);
   out.bars = await text('.bd-cal-b');
   await look('agile calendar');
   await shot('3-agile-calendar');
@@ -304,6 +317,12 @@ const IDS = JSON.parse(IDS_JSON);
     await page.locator('.cal-multiday[data-uid^="board:sprint:"]').first().click();
     await page.waitForTimeout(600);
     out.wentTo = await page.evaluate(() => location.hash);
+    // URL identity is checked at the original sample; also prove the board loads.
+    out.calendarBoardReady = await page.waitForFunction((id) => {
+      const h = document.querySelector('#boards-page .bd-name');
+      const pick = document.querySelector('#boards-page .bd-pick');
+      return h && h.textContent.includes('Corner shop app') && pick && pick.value === id;
+    }, IDS.shop, { timeout: 60000 }).then(() => true, () => false);
   }
 
   // A phone.
@@ -337,7 +356,9 @@ def ran(tmp_path_factory):
         got = subprocess.run([NODE, str(script), url, USER, PASSWORD, SHOTS, json.dumps(ids)], capture_output=True,
                              text=True, timeout=300, cwd=str(ROOT), env={**os.environ, "NODE_PATH": str(ROOT / "node_modules")})
         assert got.returncode == 0, got.stderr[-4000:]
-        yield json.loads(got.stdout.strip().splitlines()[-1]), ids
+        out = json.loads(got.stdout.strip().splitlines()[-1])
+        out["_fixture_url"] = url
+        yield out, ids
     finally:
         try:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -370,6 +391,8 @@ def test_the_plan_holds_the_epics_and_the_sprints_and_says_what_a_word_means(ran
 
 
 def test_the_calendar_shows_what_is_dated(ran):
+    month = ran[0]["calendarMonth"]
+    assert month["shown"] == month["expected"], month
     assert any("Sprint 1" in b for b in ran[0]["bars"]) and any("Sign out everywhere" in b for b in ran[0]["bars"])
 
 
@@ -394,6 +417,7 @@ def test_the_main_calendar_shows_them_and_a_press_opens_the_board(ran):
     out, ids = ran
     assert out["inCalendar"] and out["draggable"] == 0
     assert out["wentTo"] == f"#/boards/{ids['shop']}", "the page writes the board's id into its address"
+    assert out["calendarBoardReady"], "the Calendar press itself opens the correct board"
 
 
 def test_nothing_overlaps_runs_off_the_page_or_is_squeezed_away(ran):
@@ -402,3 +426,80 @@ def test_nothing_overlaps_runs_off_the_page_or_is_squeezed_away(ran):
 
 def test_the_plan_fits_a_phone(ran):
     assert ran[0]["wide"] == []
+
+
+_ROUTES_SCRIPT = r"""
+const {chromium}=require('playwright');
+const [BASE,USER,PASSWORD,IDS_JSON]=process.argv.slice(2);const IDS=JSON.parse(IDS_JSON);let browser;
+(async()=>{
+ browser=await chromium.launch({args:['--no-sandbox']});const context=await browser.newContext({viewport:{width:1440,height:940},timezoneId:'UTC'});const page=await context.newPage();const out={errors:[],steps:[]};
+ page.on('pageerror',e=>out.errors.push(String(e)));
+ await page.request.post(BASE+'/api/auth/login',{data:{username:USER,password:PASSWORD,remember:true}});
+ const ready=async(id,name,card='')=>{
+  await page.waitForFunction(({id,name,card})=>{
+   const h=document.querySelector('#boards-page .bd-name'),p=document.querySelector('#boards-page .bd-pick');
+   return location.hash==='#/boards/'+id+(card?'/'+card:'')&&h?.textContent.includes(name)&&p?.value===id;
+  },{id,name,card},{timeout:60000});
+  out.steps.push({hash:await page.evaluate(()=>location.hash),name:await page.locator('#boards-page .bd-name').innerText()});
+ };
+ // Hold the constructor's cold card read while the canonical router echoes.
+ let releaseCard;const heldCard=new Promise(r=>releaseCard=r);let coldReads=0;
+ const cardURL=BASE+'/api/boards/cards/'+IDS.loose;
+ await page.route(cardURL,async route=>{coldReads++;await heldCard;await route.continue();});
+ try {
+  const seen=page.waitForRequest(r=>r.url()===cardURL&&r.method()==='GET',{timeout:60000});
+  await page.goto(BASE+'/#/boards/SHOP/'+IDS.loose);await seen;
+  await page.waitForFunction(({board,card})=>location.hash==='#/boards/'+board+'/'+card,{board:IDS.shop,card:IDS.loose},{timeout:60000});
+  await page.evaluate(()=>{window._coldRoute=import('/static/js/boardsPage.js').then(m=>m.boardsPage().route());return true;});
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  releaseCard();await page.evaluate(()=>window._coldRoute);await ready(IDS.shop,'Corner shop app',IDS.loose);
+  const title=page.locator('.bd-drawer[open]').getByRole('textbox',{name:'Title',exact:true});await title.waitFor();
+  const original=await title.inputValue();await title.fill('Unsubmitted route regression edit');
+  await page.evaluate(()=>{window._draftNode=document.querySelector('.bd-drawer[open] textarea[aria-label="Title"]');});
+  await page.evaluate(()=>import('/static/js/boardsPage.js').then(m=>m.boardsPage().route()));
+  out.coldEchoKeepsEdits=await page.evaluate(()=>window._draftNode?.isConnected&&window._draftNode.value==='Unsubmitted route regression edit');
+  out.coldCardReads=coldReads;await title.fill(original);
+ } finally {releaseCard();await page.unroute(cardURL);}
+ await page.goto(BASE+'/#/boards/SHOP');await ready(IDS.shop,'Corner shop app');
+ await page.goto(BASE+'/#/boards/'+IDS.shop);await ready(IDS.shop,'Corner shop app');
+ const card=await (await page.request.get(BASE+'/api/boards/cards/'+IDS.loose)).json();
+ await page.evaluate(hash=>location.hash=hash,'#/boards/SHOP/'+IDS.loose);
+ await ready(IDS.shop,'Corner shop app',IDS.loose);await page.waitForFunction(title=>document.querySelector('.bd-drawer[open] textarea[aria-label="Title"]')?.value===title,card.title,{timeout:30000});out.cardOpened=true;
+ // A board-only link on the already-open board must also leave the old drawer.
+ await page.evaluate(()=>location.hash='#/boards/SHOP');
+ await ready(IDS.shop,'Corner shop app');out.oldDrawerClosed=await page.locator('.bd-drawer[open]').count()===0;
+ await page.evaluate(()=>import('/static/js/calendar.js').then(m=>m.openCalendar()));
+ await page.locator('.cal-multiday[data-uid^="board:sprint:"]').first().click();
+ await ready(IDS.shop,'Corner shop app');out.warmCalendar=true;
+ await page.evaluate(hash=>location.hash=hash,'#/boards/SHOP/'+IDS.loose);await ready(IDS.shop,'Corner shop app',IDS.loose);
+ await page.evaluate(hash=>location.hash=hash,'#/boards/MOVE');await ready(IDS.move,'New office');out.crossBoardDrawerClosed=await page.locator('.bd-drawer[open]').count()===0;
+ await page.goBack();await ready(IDS.shop,'Corner shop app',IDS.loose);out.back=true;
+ await page.goForward();await ready(IDS.move,'New office');out.forward=true;
+ const boards=(await (await page.request.get(BASE+'/api/boards')).json()).boards;
+ await page.evaluate(()=>location.hash='#/boards/missing-board');await ready(boards[0].id,boards[0].name);out.unknownFallback=true;
+ const anon=await browser.newContext();out.unsignedStatus=(await anon.request.get(BASE+'/api/boards/'+IDS.shop)).status();await anon.close();
+ console.log(JSON.stringify(out));await browser.close();
+})().catch(async e=>{console.error(e);if(browser)await browser.close().catch(()=>{});process.exitCode=1});
+
+"""
+
+@pytest.fixture(scope="module")
+def board_routes(ran, tmp_path_factory):
+    out, ids = ran
+    script = tmp_path_factory.mktemp("boards-routes") / "drive.cjs"
+    script.write_text(_ROUTES_SCRIPT, encoding="utf-8")
+    got = subprocess.run([NODE, str(script), out["_fixture_url"], USER, PASSWORD, json.dumps(ids)],
+                         capture_output=True, text=True, timeout=240, cwd=str(ROOT),
+                         env={**os.environ, "NODE_PATH": str(ROOT / "node_modules")})
+    assert got.returncode == 0, got.stderr[-4000:]
+    return json.loads(got.stdout.strip().splitlines()[-1])
+
+
+def test_board_deep_links_calendar_and_history_keep_their_resolved_targets(board_routes):
+    assert board_routes["errors"] == []
+    assert board_routes["coldCardReads"] == 1 and board_routes["coldEchoKeepsEdits"]
+    assert board_routes["cardOpened"]
+    assert board_routes["oldDrawerClosed"] and board_routes["crossBoardDrawerClosed"]
+    assert board_routes["warmCalendar"]
+    assert board_routes["back"] and board_routes["forward"] and board_routes["unknownFallback"]
+    assert board_routes["unsignedStatus"] == 401

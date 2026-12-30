@@ -8,6 +8,7 @@ run under node; the view's half is checked to be wired to it and to the routes.
 """
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -197,3 +198,55 @@ def test_the_way_of_working_and_the_kinds_are_the_servers():
     from src.boards import planning, service
     assert [m[0] for m in _run("P.METHODS")] == list(planning.METHODS)
     assert _run("B.KINDS") == list(service.CARD_KINDS)
+
+
+def _fixture_month_probe(today, *, navigates=True):
+    tree = ast.parse((ROOT / "tests/test_a_board_plans_in_a_browser.py").read_text())
+    script = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == "_SCRIPT" for t in n.targets))
+    start = script.index("  const showDatedMonth =")
+    helper = script[start:script.index("  const api =", start)]
+    return _run("(await (async () => {" + f"const anchor = {_j(today)}; const navigates = {_j(navigates)};" + r"""
+      const now = Date.parse(anchor + 'T12:00:00Z');
+      const day = n => P.ymd(now + n * 86400000);
+      let month = P.monthOf(anchor), clicks = 0;
+      const title = { innerText: async () => P.monthWords(month) };
+      const calendar = {
+        locator: selector => { if (selector !== '.bd-cal-h .bd-plan-t') throw Error(selector); return title; },
+        getByRole: (role, opts) => {
+          if (role !== 'button' || opts.name !== 'The month after' || opts.exact !== true) throw Error('wrong control');
+          return {click: async () => { clicks++; if (navigates) month = P.stepMonth(month, 1); }};
+        },
+      };
+      const page = {locator: selector => { if (selector !== '#boards-page .bd-calendar') throw Error(selector); return calendar; }};
+      const items = [
+        {id:'s1', kind:'sprint', title:'Sprint 1', from:day(-6), to:day(7), state:'active'},
+        {id:'c1', kind:'card', title:'Sign out everywhere', from:day(5), to:day(7), state:'open'},
+      ];
+      const bars = m => [...new Set(P.weeks(items, m, {sunday:false, now}).flatMap(w => w.bars.map(b => b.title)))];
+      const before = bars(month);
+""" + helper + r"""
+      const focus = await showDatedMonth(day(5));
+      return {focus, clicks, before, after:bars(month)};
+    })())""")
+
+
+@pytest.mark.parametrize("today, initially_visible", [
+    ("2026-12-24", True), ("2026-12-29", True), ("2026-12-30", False),
+    ("2027-01-31", False), ("2028-02-28", True),
+])
+@pytest.mark.parametrize("zone", ["UTC", "Pacific/Kiritimati", "America/Anchorage"])
+def test_the_browser_fixture_selects_its_actual_dated_month(today, initially_visible, zone, monkeypatch):
+    monkeypatch.setenv("TZ", zone)
+    got = _fixture_month_probe(today)
+    assert ("Sign out everywhere" in got["before"]) is initially_visible
+    assert got["focus"]["shown"] == got["focus"]["expected"]
+    assert got["clicks"] == (0 if got["focus"]["initial"] == got["focus"]["expected"] else 1)
+    assert set(got["after"]) == {"Sprint 1", "Sign out everywhere"}
+
+
+def test_the_fixture_does_not_claim_a_month_control_moved_when_it_did_not():
+    got = _fixture_month_probe("2026-12-30", navigates=False)
+    assert got["clicks"] == 1
+    assert got["focus"]["shown"] != got["focus"]["expected"]
+    assert "Sign out everywhere" not in got["after"]

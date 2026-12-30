@@ -1160,10 +1160,15 @@ function _changed(doc, gi, u) {
     // `B2579`: typing in a preview tab keeps it.
     if (u.transactions.some((tr) => tr.isUserEvent('input') || tr.isUserEvent('delete') || tr.isUserEvent('move'))) _pin(doc.path);
   }
-  _paintDirty(doc);
+  // A real remote change updates the editor without choosing its address.
+  // Synced user edits in another split are still ordinary user actions.
+  const remote = u.transactions.length > 0 && u.transactions.every((tr) => tr.annotation(_cm.state.Transaction.remote));
+  _paintDirty(doc, { statusOnly: remote });
 }
 
-function _paintDirty(doc) {
+// Save and collaborative status can finish after a new file was requested.
+// Status follows only a settled address; selection and edits follow normally.
+function _paintDirty(doc, { statusOnly = false } = {}) {
   for (const g of _groups) {
     if (!g.paths.includes(doc.path)) continue;
     const i = g.paths.indexOf(doc.path);
@@ -1174,7 +1179,7 @@ function _paintDirty(doc) {
     const sv = g.active === doc.path ? g.tabs.querySelector('.cde-tab-save') : null;
     if (sv) _paintSave(sv, doc);
   }
-  _syncTitle();
+  _syncTitle({ statusOnly });
 }
 
 function _show(gi, path) {
@@ -1537,7 +1542,7 @@ async function _save(doc) {
     _pin(doc.path);   // `B2579`: a saved preview is kept
     if (_scm) _scm.changed();
     if (_lspFor(doc.path)) _api('/api/code/lsp/saved', { method: 'POST', body: { project: _project, path: doc.path } }).catch(() => {});
-    _paintDirty(doc);
+    _paintDirty(doc, { statusOnly: true });
     _refreshPreviews(doc.path);
     for (const g of _groups) if (g.paths.includes(doc.path)) _renderTabs(g);
     return true;
@@ -2018,7 +2023,7 @@ async function _goLive(doc) {
     shown: _groups.some((g) => g.active === doc.path),   // `B2539`
     // `B2443`: the server writes on its own only when autosave after typing is on.
     autosave: () => _settings.autosave === 'delay',
-    onSaved: () => { if (doc.live === live) _paintDirty(doc); },
+    onSaved: () => { if (doc.live === live) _paintDirty(doc, { statusOnly: true }); },
     onActivity: (activity) => {
       if (doc.live !== live) return;
       const hint = activity?.proposals?.[0] || activity?.drafts?.[0] || null;
@@ -2040,7 +2045,7 @@ async function _goLive(doc) {
       const ann = [_sync.of(true), T.remote.of(true), T.addToHistory.of(false)];
       if (agents.length) ann.push(PD.kit(_cm).notTyped.of(true));
       _toEveryGroup(doc, { changes, annotations: ann });
-      _paintDirty(doc);
+      _paintDirty(doc, { statusOnly: true });
       clearTimeout(doc.previewTimer);
       doc.previewTimer = setTimeout(() => _refreshPreviews(doc.path), 300);
       if (agents.length) _pendingSoon();
@@ -2080,7 +2085,7 @@ async function _goLive(doc) {
       const T = _cm.state.Transaction;
       if (st) _toEveryGroup(doc, { changes: { from: 0, to: st.doc.length, insert: text },
         annotations: [_sync.of(true), T.remote.of(true), T.addToHistory.of(false), PD.kit(_cm).notTyped.of(true)] });
-      _paintDirty(doc);
+      _paintDirty(doc, { statusOnly: true });
     },
     onLost: () => {
       if (doc.live !== live) return;
@@ -2091,7 +2096,7 @@ async function _goLive(doc) {
       _win?.workspace?.schedule();
       const st = _textState(doc);
       if (st) doc.saved = st.doc;   // the server wrote what it had
-      _paintDirty(doc);
+      _paintDirty(doc, { statusOnly: true });
       _status(`${_base(doc.path)} is no longer shared live; saving works as before.`, 'warn');
     },
   });
@@ -2128,7 +2133,7 @@ async function _goLive(doc) {
   // against what the file holds, not taken for saved.
   const disk = got.unsaved && typeof got.disk === 'string' ? got.disk : shared;
   doc.saved = _cm.state.Text.of(disk.split('\n'));
-  _paintDirty(doc);
+  _paintDirty(doc, { statusOnly: true });
   const cursor = _textState(doc)?.selection.main;
   if (cursor && _activeDoc()?.doc === doc) live.select(cursor.anchor, cursor.head);
   _win?.workspace?.schedule();
@@ -2179,7 +2184,7 @@ async function _saveLive(doc) {
     _pin(doc.path);   // `B2579`: a saved preview is kept
     if (_scm) _scm.changed();
     if (_lspFor(doc.path)) _api('/api/code/lsp/saved', { method: 'POST', body: { project: _project, path: doc.path } }).catch(() => {});
-    _paintDirty(doc);
+    _paintDirty(doc, { statusOnly: true });
     _refreshPreviews(doc.path);
     return true;
   } catch (e) {
@@ -5060,7 +5065,7 @@ function _paintBarProblems() {
   _attr(el, 'aria-label', `${count.label || 'No problems'}. Open Problems`);
 }
 
-function _syncTitle() {
+function _syncTitle({ statusOnly = false } = {}) {
   if (!_win) return;
   const g = _groups[_focus];
   const doc = g && _docs.get(g.active);
@@ -5069,7 +5074,7 @@ function _syncTitle() {
   _prop(_win.projectName, 'title', _project ? `${_project}: switch project` : 'Open a project');
   _prop(_win.backBtn, 'hidden', !_project);
   _put(_win.projectBtn.querySelector('.cde-project-label'), _project ? _base(_project) : 'Open project');
-  codePage().follow({ project: _project, path: g && g.active && !_pseudo(g.active) ? g.active : '' });
+  codePage().follow({ project: _project, path: g && g.active && !_pseudo(g.active) ? g.active : '', statusOnly });
   const dirty = [..._docs.values()].filter(_dirty).length;
   if (dirty && !_win.status.classList.contains('cde-tone-error') && !_win.status.classList.contains('cde-tone-warn')) {
     _status(`${dirty} ${dirty === 1 ? 'file has' : 'files have'} unsaved changes`);

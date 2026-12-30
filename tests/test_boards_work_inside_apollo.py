@@ -338,3 +338,36 @@ def test_delegating_from_the_board_starts_the_goals_run(boards_db, tmp_path, mon
     out = c.post("/api/boards/cards/OPS-1/delegate", json={}).json()
     assert out["goal"]["id"] and out["column"] == "in_progress"
     assert started == ["sched-1"] and out["started"] is True
+
+
+def test_shared_boards_with_the_same_key_keep_their_card_identities_and_access(boards_db, monkeypatch, tmp_path):
+    signed_in(monkeypatch, tmp_path / "auth")
+    db = boards_db()
+    bob = S.Actor(MEMBER)
+    mine = _board(db, ADA, name="My plan", key="PLAN")
+    theirs = _board(db, bob, name="Shared plan", key="PLAN")
+    assert mine.key == theirs.key == "PLAN"
+    first = S.add_card(db, ADA, mine.id, title="My dated card", starts="2027-01-01", due="2027-01-02")
+    second = S.add_card(db, bob, theirs.id, title="Their dated card", starts="2027-01-01", due="2027-01-02")
+    db.commit()
+    with pytest.raises(BoardRefused) as refused:
+        S.card_for(db, ADA, second.id)
+    assert refused.value.status == 404
+    S.update_board(db, bob, theirs.id, {"members": [{"name": ADMIN, "role": "viewer"}]})
+    db.commit()
+    from src.boards.planning import dates_for
+    dates = dates_for(db, ADMIN, "2027-01-01", "2027-01-03")
+    assert {(d["id"], d["board_id"], d["ref"]) for d in dates} == {
+        (first.id, mine.id, "PLAN-1"), (second.id, theirs.id, "PLAN-1")}
+    for card, board in [(first, mine), (second, theirs)]:
+        got, got_board = S.card_for(db, ADA, card.id)
+        assert got.id == card.id and got_board.id == board.id
+    with pytest.raises(BoardRefused) as refused:
+        S.add_card(db, ADA, theirs.id, title="Still only a viewer")
+    assert refused.value.status == 403
+    S.update_board(db, bob, theirs.id, {"members": []})
+    db.commit()
+    with pytest.raises(BoardRefused) as refused:
+        S.card_for(db, ADA, second.id)
+    assert refused.value.status == 404
+    db.close()

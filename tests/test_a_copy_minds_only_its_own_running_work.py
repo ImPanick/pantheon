@@ -10,6 +10,9 @@ has stopped leaves behind is looked after by the copy that leads.
 """
 import json
 import os
+import shlex
+import sys
+from pathlib import Path
 from datetime import timedelta
 
 import pytest
@@ -54,13 +57,47 @@ def _a_job_of(name, *, pid):
 ELSEWHERE = 2 ** 22 + 12345
 
 
-def test_a_job_names_the_copy_that_started_it(copies, tmp_path):
+@pytest.mark.parametrize("finished_before_return", [False, True], ids=["running", "already-reaped"])
+def test_a_job_names_the_copy_that_started_it(copies, tmp_path, monkeypatch, finished_before_return):
     copies("copy-a")
-    rec = bg_jobs.launch("true", "chat", cwd=str(tmp_path))
+    # Keep the real process owner: its destructor/poll may already have reaped
+    # a quick child, so a second raw waitpid is not valid cleanup.
+    popen = bg_jobs.subprocess.Popen
+    processes = []
+
+    def spawn(*args, **kwargs):
+        proc = popen(*args, **kwargs)
+        processes.append(proc)
+        return proc
+
+    monkeypatch.setattr(bg_jobs.subprocess, "Popen", spawn)
+    release = tmp_path / "release-child"
+    command = "true"
+    if finished_before_return:
+        save = bg_jobs._save
+
+        def save_after_exit(jobs):
+            assert processes[0].wait(timeout=10) == 0
+            save(jobs)
+
+        monkeypatch.setattr(bg_jobs, "_save", save_after_exit)
+    else:
+        # A file gate, not scheduling luck, keeps the child alive until cleanup.
+        code = ("import pathlib,sys,time; p=pathlib.Path(sys.argv[1]); "
+                "deadline=time.monotonic()+10\n"
+                "while not p.exists() and time.monotonic()<deadline: time.sleep(.005)\n"
+                "sys.exit(0 if p.exists() else 2)")
+        command = f"{shlex.quote(sys.executable)} -c {shlex.quote(code)} {shlex.quote(str(release))}"
+    rec = bg_jobs.launch(command, "chat", cwd=str(tmp_path))
+    [proc] = processes
     try:
+        assert rec["pid"] == proc.pid
+        assert proc.poll() == (0 if finished_before_return else None)
         assert bg_jobs._load()[rec["id"]]["copy"] == "copy-a"
     finally:
-        os.waitpid(rec["pid"], 0)
+        release.touch()
+        assert proc.wait(timeout=10) == 0
+    assert Path(rec["exit_path"]).read_text().strip() == "0"
 
 
 def test_another_copys_running_job_is_not_called_dead(copies):

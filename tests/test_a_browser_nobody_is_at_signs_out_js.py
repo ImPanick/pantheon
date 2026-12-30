@@ -211,7 +211,7 @@ def test_the_admins_menu_asks_for_the_password_and_shows_what_was_kept(tmp_path)
         "  if (body.password !== 'right') return { ok: false, status: 403, json: async () => ({ detail: \"That password isn't right\" }) };",
         "  kept = body.minutes; return { ok: true, json: async () => ({ ok: true, minutes: kept }) };",
         "};",
-        "let sessionIdleNow = '';",
+        "let sessionIdleNow = ''; let signInPolicyTurn = 0; let require2faStateTurn = 0;",
         "function showSessionIdle(minutes) " + js_function(src, "function showSessionIdle"),
         "async function loadSessionIdle() " + js_function(src, "async function loadSessionIdle"),
         "function initSessionIdle() " + js_function(src, "function initSessionIdle"),
@@ -237,3 +237,93 @@ def test_the_admins_menu_asks_for_the_password_and_shows_what_was_kept(tmp_path)
     assert out["right"][0] == "15" and out["right"][1].startswith("Saved") and out["right"][2] == ""
     assert out["put"] == ["/api/auth/session-idle", "PUT", {"minutes": 15, "password": "right"}]
     assert out["never"][0] == "0" and out["other"] == ["45", "After 45 minutes"]
+
+
+@pytest.mark.parametrize("reply_first", [True, False], ids=["read-before-change", "read-after-change"])
+@pytest.mark.parametrize("action", ["idle-empty", "idle-wrong", "idle-saved", "2fa-empty"])
+@pytest.mark.parametrize("required", [False, True], ids=["2fa-off", "2fa-on"])
+def test_a_policy_read_keeps_newer_password_feedback(tmp_path, reply_first, action, required):
+    src = ADMIN_JS.read_text(encoding="utf-8")
+    (tmp_path / "dom.js").write_text(_DOM)
+    setup = "\n".join([
+        "import { installDom, installHtmlParsing } from './dom.js';",
+        "const document = installDom(); installHtmlParsing();",
+        f"document.body.innerHTML = {json.dumps(_registration_card())};",
+        "const el = (id) => document.getElementById(id);",
+        "let sessionIdleNow = ''; let signInPolicyTurn = 0; let require2faStateTurn = 0;",
+        "const uiModule = { styledConfirm: async () => true };",
+        "async function readRefusal(res, fb) { const d = await res.json(); return { sentence: d.detail || fb }; }",
+        "const put = []; let release; let hold = true;",
+        "globalThis.fetch = async (url, opts = {}) => {",
+        "  if (url === '/api/auth/policy') return { ok: true, json: async () => ({ session_idle_minutes: 1440 }) };",
+        "  if (!opts.method) return { ok: true, json: async () => { if (hold) await new Promise(r => { release = r; }); return { enabled: required, without_2fa: ['ada'] }; } };",
+        "  const body = JSON.parse(opts.body); put.push([url, body]);",
+        "  return body.password === 'right' ? { ok: true, json: async () => ({ minutes: body.minutes }) } : { ok: false, json: async () => ({ detail: \"That password isn't right\" }) };",
+        "};",
+        "async function loadRequire2fa() " + js_function(src, "async function loadRequire2fa"),
+        "function initRequire2fa() " + js_function(src, "function initRequire2fa"),
+        "function showSessionIdle(minutes) " + js_function(src, "function showSessionIdle"),
+        "async function loadSessionIdle() " + js_function(src, "async function loadSessionIdle"),
+        "function initSessionIdle() " + js_function(src, "function initSessionIdle"),
+        "const tick = () => new Promise(r => setTimeout(r, 0));",
+        "initRequire2fa(); initSessionIdle(); await loadSessionIdle();",
+    ])
+    script = f"const replyFirst = {json.dumps(reply_first)}, action = {json.dumps(action)}, required = {json.dumps(required)};" + r"""
+        const pending = loadRequire2fa(); await tick();
+        if (replyFirst) { release(); await pending; }
+        const pw = el('adm-require2faPassword'), menu = el('adm-sessionIdle'), msg = el('adm-require2faMsg');
+        pw.value = action === 'idle-wrong' ? 'wrong' : action === 'idle-saved' ? 'right' : '';
+        if (action === '2fa-empty') { const t=el('adm-require2faToggle'); t.checked=!t.checked; t.dispatchEvent({type:'change'}); }
+        else { menu.value='15'; menu.dispatchEvent({type:'change'}); }
+        await tick(); await tick();
+        const feedback = msg.textContent;
+        if (!replyFirst) { release(); await pending; }
+        const result = { feedback, after:msg.textContent, value:menu.value, toggle:el('adm-require2faToggle').checked, puts:put.length, password:pw.value };
+        hold=false; await loadRequire2fa(); result.fresh=msg.textContent;
+        console.log(JSON.stringify(result));
+    """
+    out = _run(tmp_path, setup, script)
+    expected = "That password isn't right" if action == "idle-wrong" else "Saved. Everyone starts from now." if action == "idle-saved" else "Type your password first."
+    assert out["feedback"] == expected
+    assert out["after"] == expected
+    assert out["value"] == ("15" if action == "idle-saved" else "1440")
+    assert out["puts"] == (1 if action in {"idle-wrong", "idle-saved"} else 0)
+    assert out["toggle"] is required
+    assert out["password"] == ("wrong" if action == "idle-wrong" else "")
+    assert "second factor" in out["fresh"], "a new passive read still updates its own status"
+
+
+@pytest.mark.parametrize("during_save", [False, True], ids=["read-before-save", "read-during-save"])
+def test_a_late_read_keeps_a_successful_second_factor_change(tmp_path, during_save):
+    src = ADMIN_JS.read_text(encoding='utf-8')
+    (tmp_path / 'dom.js').write_text(_DOM)
+    setup = '\n'.join([
+        "import { installDom, installHtmlParsing } from './dom.js';",
+        "const document = installDom(); installHtmlParsing();",
+        f"document.body.innerHTML = {json.dumps(_registration_card())};",
+        "const el = id => document.getElementById(id); let signInPolicyTurn = 0; let require2faStateTurn = 0;",
+        "const uiModule = { styledConfirm: async () => true };",
+        "async function readRefusal() { return { sentence: 'Refused' }; }",
+        f"const during={json.dumps(during_save)}; let reads=0, release, finishPut; const put=[];",
+        "globalThis.fetch = async (url, opts={}) => {",
+        "  if (opts.method) { put.push(JSON.parse(opts.body)); return {ok:true,json:async()=>{if(during)await new Promise(r=>{finishPut=r;});return {enabled:true,sessions_ended:2};}}; }",
+        "  if (++reads === 1) return {ok:true,json:async()=>{ await new Promise(r=>{release=r;}); return {enabled:false,without_2fa:['ada']}; }};",
+        "  return {ok:true,json:async()=>({enabled:true,without_2fa:[]})};",
+        "};",
+        "async function loadRequire2fa() " + js_function(src, 'async function loadRequire2fa'),
+        "function initRequire2fa() " + js_function(src, 'function initRequire2fa'),
+        "const tick=()=>new Promise(r=>setTimeout(r,0));",
+    ])
+    out = _run(tmp_path, setup, """
+        initRequire2fa(); let old; if(!during){old=loadRequire2fa(); await tick();}
+        const toggle=el('adm-require2faToggle'), pw=el('adm-require2faPassword'), msg=el('adm-require2faMsg');
+        pw.value='right'; toggle.checked=true; toggle.dispatchEvent({type:'change'});
+        await tick(); if(during){old=loadRequire2fa(); await tick(); finishPut();}
+        await tick(); await tick(); const saved=msg.textContent;
+        release(); await old;
+        console.log(JSON.stringify({saved,after:msg.textContent,enabled:toggle.checked,password:pw.value,put}));
+    """)
+    assert out['saved'] == 'Everyone has a second factor. 2 sessions ended.'
+    assert out['after'] == out['saved']
+    assert out['enabled'] is True and out['password'] == ''
+    assert out['put'] == [{'enabled': True, 'password': 'right'}]

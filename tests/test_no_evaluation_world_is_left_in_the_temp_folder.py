@@ -131,6 +131,101 @@ def test_a_world_still_open_when_its_process_exits_is_removed(temp):
     assert proc.returncode == 0, proc.stderr[-2000:]
     assert Path(proc.stdout.strip()).parent == temp
     assert _worlds(temp) == [], proc.stderr[-2000:]
+    assert "Exception ignored" not in proc.stderr
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_worlds_end_before_modules_are_taken_apart(temp, count):
+    """Keep worlds alive past the exit handlers, then clear the exact cleanup
+    callable CI found cleared during generator shutdown. A world's normal exit
+    must already have restored the install and removed its owned folder.
+
+    With two worlds, the inner install is the outer world: exit cleanup must
+    finish them in that order, rather than restoring the first world's state.
+    Only this child process's shutil is changed, after its exit callbacks.
+    """
+    script = '''
+import atexit, json, os, shutil
+from src.agents import evals as E
+import core.database as cdb
+import src.constants as constants
+before = (cdb.SessionLocal, constants.DATA_DIR)
+remove = shutil.rmtree
+shutil_os = shutil.os
+worlds = []
+
+def modules_go_away():
+    report = {"error": None}
+    shutil.rmtree = None
+    # Capturing only rmtree does not suffice when the callable survives but
+    # the module globals it needs have already gone.
+    shutil.os = None
+    try:
+        for world in reversed(worlds):
+            world.__exit__(None, None, None)
+    except Exception as exc:
+        report["error"] = type(exc).__name__ + ": " + str(exc)
+    finally:
+        shutil.rmtree = remove
+        shutil.os = shutil_os
+    report["restored"] = (cdb.SessionLocal, constants.DATA_DIR) == before
+    print("EXIT_REPORT " + json.dumps(report), flush=True)
+
+# Registered first, so this models module teardown after the worlds' own
+# exit callbacks. Holding them on json also prevents early refcount cleanup.
+atexit.register(modules_go_away)
+for _ in range(COUNT):
+    world = E.isolated()
+    _factory, data = world.__enter__()
+    worlds.append(world)
+    print(os.path.dirname(data), flush=True)
+json._held_worlds = worlds
+'''.replace("COUNT", str(count))
+    proc = subprocess.run([sys.executable, "-c", script], cwd=str(ROOT),
+                          env=_env(temp), capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    lines = proc.stdout.splitlines()
+    roots = [Path(line) for line in lines if not line.startswith("EXIT_REPORT ")]
+    assert len(roots) == count and all(root.parent == temp for root in roots)
+    reports = [line.removeprefix("EXIT_REPORT ") for line in lines if line.startswith("EXIT_REPORT ")]
+    import json
+    assert len(reports) == 1, (proc.stdout, proc.stderr)
+    assert json.loads(reports[0]) == {"error": None, "restored": True}
+    assert _worlds(temp) == [], proc.stderr[-2000:]
+    assert "Exception ignored" not in proc.stderr
+
+
+def test_a_root_given_by_the_caller_survives_the_world(temp):
+    root = temp / "caller-owned"
+    root.mkdir()
+    keep = root / "keep.txt"
+    keep.write_text("the caller keeps this", encoding="utf-8")
+    import core.database as cdb
+    import src.constants as constants
+    before = (cdb.SessionLocal, constants.DATA_DIR)
+    with E.isolated(str(root)) as (_factory, data):
+        assert Path(data).parent == root
+        assert constants.DATA_DIR == data
+    assert (cdb.SessionLocal, constants.DATA_DIR) == before
+    assert keep.read_text(encoding="utf-8") == "the caller keeps this"
+
+
+def test_a_failed_restore_still_removes_the_world_and_reports_the_error(temp, monkeypatch):
+    import core.database as cdb
+    import src.constants as constants
+    before = (cdb.SessionLocal, constants.DATA_DIR)
+    undo = E._Patches.undo
+
+    def restore_then_fail(patches):
+        undo(patches)
+        raise RuntimeError("the restore reported an error")
+
+    monkeypatch.setattr(E._Patches, "undo", restore_then_fail)
+    with pytest.raises(RuntimeError, match="the restore reported an error"):
+        with E.isolated():
+            pass
+    assert (cdb.SessionLocal, constants.DATA_DIR) == before
+    assert _worlds(temp) == []
 
 
 def _a_pid_that_is_gone() -> int:

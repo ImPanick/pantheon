@@ -20,6 +20,8 @@ function _after(day) {
 export function asEvent(d) {
   return {
     uid: `board:${d.kind}:${d.id}`, board: d.board, ref: d.ref || '', kind: d.kind,
+    // Keys and card references are display names, unique only within an owner.
+    board_id: d.board_id || '', card_id: d.board_id && d.kind === 'card' ? d.id : '',
     summary: d.title, dtstart: d.from, dtend: _after(d.to), last: d.to, all_day: true,
     calendar: 'Boards', calendar_href: BOARDS_CAL, importance: 'normal',
   };
@@ -27,7 +29,9 @@ export function asEvent(d) {
 
 /** Where a press on one goes. */
 export function boardHash(ev) {
-  return `#/boards/${encodeURIComponent(ev.board)}${ev.ref ? `/${encodeURIComponent(ev.ref)}` : ''}`;
+  const board = ev.board_id || ev.board;
+  const card = ev.card_id || ev.ref;
+  return `#/boards/${encodeURIComponent(board)}${card ? `/${encodeURIComponent(card)}` : ''}`;
 }
 
 /** What has been read, by range. `read(start, end)` answers the dates; a board

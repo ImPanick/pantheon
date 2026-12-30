@@ -215,6 +215,9 @@ export function createBoardView(host, opts = {}) {
   let show = _stored('show', 'all', BM.SHOWS.map((x) => x[0]));
   let layout = _stored('layout', 'columns', BM.LAYOUTS);
   let openCardId = opts.card || '';
+  let pendingSilentCloses = 0;
+  let cardRequest = 0;
+  let cardRead = null;
   let watchStop = null;
   let fails = 0;
   let reloadTimer = null;
@@ -336,7 +339,9 @@ export function createBoardView(host, opts = {}) {
   document.body.appendChild(drawer);
   document.body.appendChild(dialog);
   drawer.addEventListener('close', () => {
-    if (openCardId) { openCardId = ''; _route(); }
+    if (dead) return;
+    if (pendingSilentCloses) { pendingSilentCloses--; return; }
+    if (openCardId) { openCardId = ''; cardRequest++; cardRead = null; _route(); }
   });
   drawer.addEventListener('click', (e) => { if (e.target === drawer) drawer.close(); });
   drawer.addEventListener('focusout', () => {
@@ -390,7 +395,7 @@ export function createBoardView(host, opts = {}) {
   }
 
   /** Open a board (id or key); none opens the first. */
-  async function load(which) {
+  async function load(which, { follow = true, reopenCard = true } = {}) {
     status.textContent = '';
     try {
       if (!boards.length) await readBoards();
@@ -411,7 +416,7 @@ export function createBoardView(host, opts = {}) {
         if (want) toast(err.message);
         view = null;
         await readBoards().catch(() => {});
-        if (boards[0] && boards[0].id !== id) return load(boards[0].id);
+        if (boards[0] && boards[0].id !== id) return load(boards[0].id, { follow, reopenCard });
         drawNone();
         return;
       }
@@ -422,10 +427,12 @@ export function createBoardView(host, opts = {}) {
     const switched = !view || view.id !== got.id;
     view = got;
     lastSig = '';
-    if (switched) { _route(); watch(); }
+    if (switched) { if (follow) _route(); watch(); }
     drawHead();
     drawLanes();
-    if (openCardId) openCard(openCardId, { quiet: true });
+    // A page following an incoming address opens that address's card itself.
+    if (openCardId && follow && reopenCard) openCard(openCardId, { quiet: true });
+    return view;
   }
 
   async function reload() {
@@ -926,24 +933,71 @@ export function createBoardView(host, opts = {}) {
 
   let card = null;
 
-  async function openCard(id, { quiet = false } = {}) {
+  async function openCard(id, { quiet = false, follow = true, join = false } = {}) {
     if (!id) return;
+    // A canonical route echo waits for the constructor's read, rather than
+    // repainting the same drawer when a second answer arrives after typing.
+    if (join && cardRead?.id === id && !cardRead.settled) return joinCard(id, cardRead);
+    const mine = ++cardRequest;
+    const pending = { id, mine, promise: null, settled: false };
+    cardRead = pending;
+    pending.promise = (async () => {
+      try { return await readCard(id, { quiet, follow }, mine); }
+      finally { pending.settled = true; }
+    })();
+    return join ? joinCard(id, pending) : pending.promise;
+  }
+
+  async function joinCard(id, pending) {
+    for (;;) {
+      const result = await pending.promise;
+      if (cardRead === pending) return pending.mine === cardRequest ? result : undefined;
+      // A quiet refresh may replace the constructor's read before it settles.
+      // Follow that read's actual outcome, even if it has already completed.
+      if (cardRead?.id !== id) return;
+      pending = cardRead;
+    }
+  }
+
+  async function readCard(id, { quiet, follow }, mine) {
     openCardId = id;
+    let got;
     try {
-      card = await api(`/api/boards/cards/${encodeURIComponent(id)}`);
+      got = await api(`/api/boards/cards/${encodeURIComponent(id)}`);
     } catch (err) {
+      if (dead || mine !== cardRequest || openCardId !== id) return;
       if (!quiet) _fail(err);
-      if (err.status === 404 || err.status === 403) { openCardId = ''; if (drawer.open) drawer.close(); }
+      if (err.status === 404 || err.status === 403) closeCard({ follow: false });
       return;
     }
-    if (dead || openCardId !== id) return;
-    if (view && card.board && card.board.id !== view.id) { await load(card.board.id); }
+    if (dead || openCardId !== id || mine !== cardRequest) return;
+    card = got;
+    if (view && card.board && card.board.id !== view.id) {
+      if (!await load(card.board.id, { follow, reopenCard: false })) return;
+      if (dead || openCardId !== id || mine !== cardRequest) return;
+    }
     drawCard();
     if (!drawer.open) { try { drawer.showModal(); } catch (_) { drawer.setAttribute('open', ''); } }
     for (const n of root.querySelectorAll('.bd-card.is-open')) n.classList.remove('is-open');
     const tile = root.querySelector(`.bd-card[data-card-id="${CSS.escape(id)}"]`);
     if (tile) tile.classList.add('is-open');
-    if (!quiet) _route();
+    if (!quiet && follow) _route();
+    return card;
+  }
+
+  /** Pending intent is not a loaded drawer; settled cards need no redraw. */
+  function cardReady(id) {
+    return !!id && !dead && drawer.open && openCardId === id && !!card && !!view
+      && card.board?.id === view.id && (card.id === id || card.ref === id);
+  }
+
+  /** A board-only address leaves no earlier card presented over that board. */
+  function closeCard({ follow = true } = {}) {
+    openCardId = '';
+    cardRequest++;
+    cardRead = null;
+    if (drawer.open) { pendingSilentCloses++; drawer.close(); }
+    if (follow) _route();
   }
 
   /** Raise or lower a card's priority from its tile: the edge lights at
@@ -1686,6 +1740,8 @@ export function createBoardView(host, opts = {}) {
     root,
     load,
     openCard,
+    cardReady,
+    closeCard,
     reload,
     newBoard: openNewBoard,
     destroy,
