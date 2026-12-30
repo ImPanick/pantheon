@@ -163,7 +163,8 @@ def fill(api: Api, db: Path) -> dict:
     con.commit()
     con.close()
     return {"shop": sid, "move": move["id"], "home": old["id"], "epic": epic["id"], "loose": loose["id"],
-            "second": second["id"], "due": _day(2), "to": _day(3)}
+            "second": second["id"], "due": _day(2), "to": _day(3),
+            "calendar_day": done[-1]["starts"][:10]}
 
 
 _SCRIPT = r"""
@@ -215,6 +216,17 @@ const IDS = JSON.parse(IDS_JSON);
     await page.waitForTimeout(400);
   };
   const layout = async (label, sel) => { await page.getByRole('radio', { name: label }).click(); await page.waitForSelector(sel); };
+  // The ranged story can be in the next month, beyond today's trailing week.
+  // Choose its actual seeded date, rather than taking another clock reading.
+  const showDatedMonth = async (day) => {
+    const expected = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+      .format(new Date(`${day.slice(0, 10)}T12:00:00Z`));
+    const calendar = page.locator('#boards-page .bd-calendar');
+    const title = calendar.locator('.bd-cal-h .bd-plan-t');
+    const initial = await title.innerText();
+    if (initial !== expected) await calendar.getByRole('button', { name: 'The month after', exact: true }).click();
+    return { initial, expected, shown: await title.innerText() };
+  };
   const api = async (path) => (await page.request.get(BASE + path)).json();
   // A hand on the mouse, as the browser's own drag needs it.
   const drag = async (from, to, dy = 0) => {
@@ -256,6 +268,7 @@ const IDS = JSON.parse(IDS_JSON);
   out.moved = (await api(`/api/boards/cards/${IDS.loose}`)).stage_id;
   await page.setViewportSize({ width: 1440, height: 940 });
   await layout('Calendar: what falls on which day', '.bd-cal');
+  out.calendarMonth = await showDatedMonth(IDS.calendar_day);
   out.bars = await text('.bd-cal-b');
   await look('agile calendar');
   await shot('3-agile-calendar');
@@ -370,6 +383,8 @@ def test_the_plan_holds_the_epics_and_the_sprints_and_says_what_a_word_means(ran
 
 
 def test_the_calendar_shows_what_is_dated(ran):
+    month = ran[0]["calendarMonth"]
+    assert month["shown"] == month["expected"], month
     assert any("Sprint 1" in b for b in ran[0]["bars"]) and any("Sign out everywhere" in b for b in ran[0]["bars"])
 
 
