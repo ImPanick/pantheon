@@ -41,7 +41,7 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-30 04:36Z, #360 validation:** original Code/Shell block passed35 checks on frozen `fd1e29d5`; privately investigating the later Boards calendar browser-fixture date range in `tests/test_a_board_plans_in_a_browser.py`. No Boards runtime claim, source push or merge while full pytest runs; later lanes remain queued.
+- **2026-12-30 04:53Z, #360 validation:** frozen `fd1e29d5` passed all 35 Code/Shell checks; private Boards fixture month-selection candidate passed all 11 original browser checks and 30 planning checks. Calendar runtime unchanged; full pytest and coordinated publication/review remain pending. No source push or merge; later lanes queued.
 - **2026-12-29 18:10Z, integration order:** #359 is verified merged; Code Save is next, followed by urgent Apollo recovery/Network adapter. One reviewed green dev PR at a time.
 
 ### Finished
