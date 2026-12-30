@@ -307,7 +307,10 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
   const editorWith = async (needle, timeout = 60000) => page.waitForFunction((n) => {
     const els = [...document.querySelectorAll('.cm-content')];
     return els.some((el) => el.textContent.includes(n));
-  }, needle, { timeout }).then(() => true, () => false);
+  }, needle, { timeout }).then(() => true, (error) => {
+    (out.readinessFailures ||= []).push({ needle, timeout, name: error.name, message: error.message });
+    return false;
+  });
 
   // Times the keys with the browser's own Event Timing (\`PerformanceObserver\`,
   // type 'event'): for each key event that took 16 ms or more from the key to
@@ -587,12 +590,26 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
 
   await page.goto(route('medium.py'), { waitUntil: 'load' });
   out.mediumOpened = await editorWith('class Shape0', 60000);
-  if (!out.mediumOpened) out.mediumMiss = await page.evaluate(() => ({
-    hash: location.hash, root: document.documentElement.className,
-    status: document.querySelector('.cde-status')?.textContent || '',
-    selected: [...document.querySelectorAll('.cde-tab-name[aria-selected=\"true\"]')].map(e => e.textContent),
-    editors: [...document.querySelectorAll('.cm-content')].map(e => ({text: e.textContent.slice(0, 300), scroll: e.closest('.cm-scroller')?.scrollTop}))
-  }));
+  if (!out.mediumOpened) {
+    const waitFailure = out.readinessFailures?.at(-1);
+    let timer;
+    try {
+      const snapshot = await Promise.race([
+        page.evaluate(() => ({
+          hash: location.hash, root: document.documentElement.className,
+          status: document.querySelector('.cde-status')?.textContent || '',
+          selected: [...document.querySelectorAll('.cde-tab-name[aria-selected="true"]')].map(e => e.textContent),
+          editors: [...document.querySelectorAll('.cm-content')].map(e => ({text: e.textContent.slice(0, 300), scroll: e.closest('.cm-scroller')?.scrollTop}))
+        })),
+        new Promise(resolve => { timer = setTimeout(() => resolve({ diagnosticTimedOutMs: 3000 }), 3000); }),
+      ]);
+      out.mediumMiss = { url: page.url(), waitFailure, snapshot };
+    } catch (error) {
+      out.mediumMiss = { url: page.url(), waitFailure, diagnosticError: { name: error.name, message: error.message } };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   if (out.mediumOpened) {
     out.focusedMedium = await focusEditor('class Shape0', 'Control+Home');
     // The language server's colours and hints are on screen first.

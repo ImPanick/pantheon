@@ -16,6 +16,7 @@ The plan's tests, each driven rather than read where it can be:
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import pathlib
@@ -433,3 +434,64 @@ console.log(JSON.stringify({settled,beforeRoute,stillIncoming,pendingSameHash,af
                    "pendingSameHash": True, "afterRoute": True, "projectOnly": True,
                    "fileFailureProtected": True,
                    "failed": True, "failedProtected": True, "recovered": True}
+
+
+def test_browser_readiness_diagnostics_keep_the_original_failure():
+    tree = ast.parse((ROOT / "tests/test_the_code_page_in_a_browser.py").read_text())
+    script = next(ast.literal_eval(node.value) for node in tree.body
+                  if isinstance(node, ast.Assign)
+                  and any(isinstance(target, ast.Name) and target.id == "_SCRIPT"
+                          for target in node.targets))
+    helper = script[script.index("  const editorWith ="):script.index("\n\n  // Times the keys")]
+    start = script.index("  if (!out.mediumOpened) {")
+    failure = script[start:script.index("  if (out.mediumOpened) {", start)]
+    got = _node("""
+const runDiagnostic = async (mode) => {
+  const out = {};
+  const calls = [];
+  globalThis.document = {querySelectorAll(selector) {
+    calls.push({selector});
+    return [{textContent: mode === 'success' ? 'class Shape0' : 'not ready'}];
+  }};
+  const page = {
+    url: () => 'http://fixture/#/code/project/medium.py',
+    waitForFunction: async (predicate, needle, options) => {
+      calls.push({needle, timeout:options.timeout, predicate:predicate(needle)});
+      if (mode === 'success') return {};
+      const error = new Error(mode === 'context-loss' ? 'Execution context was destroyed' : 'original readiness timed out');
+      error.name = mode === 'context-loss' ? 'Error' : 'TimeoutError';
+      throw error;
+    },
+    evaluate: () => mode === 'snapshot-error' ? Promise.reject(new Error('snapshot context lost'))
+      : mode === 'snapshot-stall' ? new Promise(() => {}) : Promise.resolve({state:'snapshot'}),
+  };
+""" + helper + """
+  out.mediumOpened = await editorWith('class Shape0', 60000);
+""" + failure + """
+  return {out, calls};
+};
+const results = {};
+for (const mode of ['success','timeout','context-loss','snapshot-error','snapshot-stall']) results[mode] = await runDiagnostic(mode);
+console.log(JSON.stringify(results));
+""")
+    for mode, result in got.items():
+        assert result["calls"][0] == {"selector": ".cm-content"}
+        assert result["calls"][1] == {"needle": "class Shape0", "timeout": 60000,
+                                      "predicate": mode == "success"}
+        out = result["out"]
+        assert out["mediumOpened"] is (mode == "success"), result
+        if mode == "success":
+            assert "readinessFailures" not in out and "mediumMiss" not in out
+            continue
+        failure = out["mediumMiss"]["waitFailure"]
+        assert failure == out["readinessFailures"][-1]
+        assert failure["needle"] == "class Shape0" and failure["timeout"] == 60000
+        assert failure["name"] == ("Error" if mode == "context-loss" else "TimeoutError")
+        assert failure["message"] == ("Execution context was destroyed" if mode == "context-loss"
+                                      else "original readiness timed out")
+        if mode == "snapshot-error":
+            assert out["mediumMiss"]["diagnosticError"]["message"] == "snapshot context lost"
+        elif mode == "snapshot-stall":
+            assert out["mediumMiss"]["snapshot"] == {"diagnosticTimedOutMs": 3000}
+        else:
+            assert out["mediumMiss"]["snapshot"] == {"state": "snapshot"}
