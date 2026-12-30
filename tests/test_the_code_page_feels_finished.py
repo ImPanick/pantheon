@@ -212,13 +212,43 @@ def test_one_press_of_the_tree_opens_a_preview_tab():
     assert "_dropDoc(was)" in peek
 
 
-def test_typing_saving_or_a_second_press_keeps_it():
+def test_typing_saving_or_a_second_press_keeps_it(tmp_path):
     w = _src("codeWindow.js")
     assert w.count("_pin(doc.path);   // `B2579`: a saved preview is kept") == 2
-    assert "tr.isUserEvent('input')" in w and "_pin(doc.path);\n  }\n  _paintDirty(doc);" in w
     assert "row.addEventListener('dblclick', () => _pin(path))" in w
     assert "name.addEventListener('dblclick', () => _pin(path))" in w
     assert ".cde-tab.is-peek .cde-tab-label { font-style: italic; }" in _css()
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is needed to drive the editor change callback")
+    changed = "function _changed(doc, gi, u) {" + w.split("function _changed(doc, gi, u) {", 1)[1].split("\nfunction _paintDirty", 1)[0]
+    script = r"""
+const _sync={of:()=>({})}, remoteKey=Symbol('remote'), notTyped=Symbol('notTyped');
+const _cm={state:{Transaction:{remote:remoteKey}}}, PD={kit:()=>({notTyped})};
+const _settings={autosave:'off'}, _groups=[{}], _debug=null;
+let pins=[], paints=[], local=0;
+const _pin=p=>pins.push(p), _paintDirty=(d,{statusOnly=false}={})=>paints.push(statusOnly);
+const clearTimeout=()=>{}, setTimeout=()=>0, _refreshPreviews=()=>{};
+""" + changed + r"""
+const result={};
+for(const [name,sync,remote,event] of [['typing',false,false,'input'],['delete',false,false,'delete'],['move',false,false,'move'],['remote',true,true,''],['split',true,false,'input'],['takeTheirs',true,false,''],['format',false,false,'']]) {
+ pins=[];paints=[];local=0;
+ const tr={annotation:k=>k===_sync?sync:k===remoteKey?remote:false,isUserEvent:e=>e===event};
+ _changed({path:'small.py',ed:[],live:{local:()=>local++}},0,{transactions:[tr],changes:{}});
+ result[name]={pins:pins.length,statusOnly:paints[0],local};
+}
+console.log(JSON.stringify(result));
+"""
+    path = tmp_path / "editor-changed.cjs"
+    path.write_text(script, encoding="utf-8")
+    done = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout)
+    for name in ("typing", "delete", "move"):
+        assert result[name] == {"pins": 1, "statusOnly": False, "local": 1}
+    assert result["remote"] == {"pins": 0, "statusOnly": True, "local": 0}
+    for name in ("split", "takeTheirs", "format"):
+        assert result[name]["statusOnly"] is False
 
 
 # ── B2581: the status bar ────────────────────────────────────────────────────
