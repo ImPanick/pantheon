@@ -486,3 +486,37 @@ def test_a_destroyed_drawers_delayed_close_never_follows_over_its_replacement():
                          capture_output=True, text=True, timeout=60)
     assert got.returncode == 0, got.stderr
     assert json.loads(got.stdout) == {"hash": "#/boards/replacement"}
+
+
+@needs_node
+def test_a_cross_board_card_read_uses_the_real_loader_without_superseding_itself():
+    source = (JS / "boardsView.js").read_text()
+    start = source.index("  async function load(")
+    load = source[start:source.index("  async function reload(", start)]
+    start = source.index("  async function openCard(")
+    cards = source[start:source.index("  /** Pending intent", start)]
+    script = r"""
+      let dead=false, openCardId='', card=null, view={id:'old'}, cardRequest=0, cardRead=null;
+      let lastSig='', paints=0, cardReads=0, routes=0, text='previous card';
+      const status={textContent:''}, boards=[{id:'old',key:'OLD'},{id:'new',key:'NEW'}];
+      const toast=()=>{}, drawNone=()=>{}, drawHead=()=>{}, drawLanes=()=>{}, watch=()=>{}, readBoards=async()=>boards;
+      const _fail=()=>{}, _route=()=>routes++, drawCard=()=>{paints++;text=card.title;};
+      const root={querySelectorAll:()=>[],querySelector:()=>null}, CSS={escape:s=>s};
+      const drawer={open:true,showModal(){this.open=true;},setAttribute(){this.open=true;},close(){this.open=false;}};
+      const closeCard=()=>{openCardId='';cardRequest++;cardRead=null;drawer.close();};
+      const api=async path=>{
+        if(path.includes('/cards/')){cardReads++;if(cardReads>1)throw Object.assign(Error('redundant refresh failed'),{status:500});
+          return {id:'c1',title:'requested card',board:{id:'new'}};}
+        if(path==='/api/boards/new')return {id:'new'};
+        throw Error('unexpected path '+path);
+      };
+      LOAD
+      CARDS
+      const got=await openCard('c1');
+      console.log(JSON.stringify({success:got?.id,paints,cardReads,routes,text,board:view.id}));
+    """.replace("LOAD", load).replace("CARDS", cards)
+    got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == {"success": "c1", "paints": 1, "cardReads": 1,
+                                     "routes": 2, "text": "requested card", "board": "new"}

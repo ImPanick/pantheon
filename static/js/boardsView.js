@@ -395,7 +395,7 @@ export function createBoardView(host, opts = {}) {
   }
 
   /** Open a board (id or key); none opens the first. */
-  async function load(which, { follow = true } = {}) {
+  async function load(which, { follow = true, reopenCard = true } = {}) {
     status.textContent = '';
     try {
       if (!boards.length) await readBoards();
@@ -416,7 +416,7 @@ export function createBoardView(host, opts = {}) {
         if (want) toast(err.message);
         view = null;
         await readBoards().catch(() => {});
-        if (boards[0] && boards[0].id !== id) return load(boards[0].id, { follow });
+        if (boards[0] && boards[0].id !== id) return load(boards[0].id, { follow, reopenCard });
         drawNone();
         return;
       }
@@ -431,7 +431,7 @@ export function createBoardView(host, opts = {}) {
     drawHead();
     drawLanes();
     // A page following an incoming address opens that address's card itself.
-    if (openCardId && follow) openCard(openCardId, { quiet: true });
+    if (openCardId && follow && reopenCard) openCard(openCardId, { quiet: true });
     return view;
   }
 
@@ -973,7 +973,7 @@ export function createBoardView(host, opts = {}) {
     if (dead || openCardId !== id || mine !== cardRequest) return;
     card = got;
     if (view && card.board && card.board.id !== view.id) {
-      if (!await load(card.board.id, { follow })) return;
+      if (!await load(card.board.id, { follow, reopenCard: false })) return;
       if (dead || openCardId !== id || mine !== cardRequest) return;
     }
     drawCard();
