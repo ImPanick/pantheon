@@ -464,7 +464,7 @@ const [BASE,USER,PASSWORD,IDS_JSON]=process.argv.slice(2);const IDS=JSON.parse(I
  await page.goto(BASE+'/#/boards/'+IDS.shop);await ready(IDS.shop,'Corner shop app');
  const card=await (await page.request.get(BASE+'/api/boards/cards/'+IDS.loose)).json();
  await page.evaluate(hash=>location.hash=hash,'#/boards/SHOP/'+IDS.loose);
- await ready(IDS.shop,'Corner shop app',IDS.loose);await page.locator('.bd-drawer[open]').filter({hasText:card.title}).waitFor();out.cardOpened=true;
+ await ready(IDS.shop,'Corner shop app',IDS.loose);await page.waitForFunction(title=>document.querySelector('.bd-drawer[open] textarea[aria-label="Title"]')?.value===title,card.title,{timeout:30000});out.cardOpened=true;
  // A board-only link on the already-open board must also leave the old drawer.
  await page.evaluate(()=>location.hash='#/boards/SHOP');
  await ready(IDS.shop,'Corner shop app');out.oldDrawerClosed=await page.locator('.bd-drawer[open]').count()===0;
