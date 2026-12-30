@@ -41,7 +41,7 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-30 04:53Z, #360 validation:** frozen `fd1e29d5` passed all 35 Code/Shell checks; private Boards fixture month-selection candidate passed all 11 original browser checks and 30 planning checks. Calendar runtime unchanged; full pytest and coordinated publication/review remain pending. No source push or merge; later lanes queued.
+- **2026-12-30 07:01Z, #360 validation:** prior `fd1e29d5` full CI terminal, pytest green and Boards calendar fixture sole CI-job failure. Integrating only the tested month-selection fixture correction in the existing Codex PR; focused browser and fast/routing gates before one forward push, then fresh full CI/review and freeze. Later lanes remain queued; no merge.
 - **2026-12-29 18:10Z, integration order:** #359 is verified merged; Code Save is next, followed by urgent Apollo recovery/Network adapter. One reviewed green dev PR at a time.
 
 ### Finished
