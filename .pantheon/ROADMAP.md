@@ -242,7 +242,7 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ### Code Save, idle-session and world cleanup integration — in progress (2026-12-29)
 
-`B3310`, `B3312`, reopened `B1645`, `B2818` verification and `B2712` follow-up: Code navigation/collaboration, idle feedback and evaluation cleanup retained; Boards Calendar and warm page routes keep their resolved identities and incoming intent, with pending-card/drawer regressions covered. Original assertions, timeouts and the 60-frame cap remain intact.
+**2708 tracked, 2433 done.** `B3310`, `B3312`, reopened `B1645`, `B2818` verification and `B2712` follow-up: Code navigation/collaboration, idle feedback and evaluation cleanup retained; Boards Calendar and warm page routes keep their resolved identities and incoming intent, with pending-card/drawer regressions covered. Original assertions, timeouts and the 60-frame cap remain intact.
 Immutable code/test head `9683eb08`: two fresh full Boards browser runs pass 12 checks each; 148 focused checks, 3,775-file Ruff and all 34 fast-gate steps pass, including routing/wiring/specifiers and 430 JS modules. Independent technical source review has no remaining must-fix; fresh full CI and owner/Entire approval remain required on [#360](https://github.com/ImPanick/pantheon/pull/360), with no merge yet.
 
 ### Idle-session feedback ordering — in progress (2026-12-29)
