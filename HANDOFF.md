@@ -41,7 +41,7 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-30 07:26Z, #360 validation:** calendar fixture follow-up passed focused planning and all fast/routing gates; original browser repeated a separate Boards route assertion, so publication is held for coordinated diagnosis. Existing `fd1e29d5` stays frozen, no new full CI or merge; later lanes queued.
+- **2026-12-30 07:28Z, #360 Boards follow-up:** owner-authorized canonical-route/readiness repair in `static/js/boardsPage.js`, `boardsView.js`, `calendar/boardDates.js` and existing routing/browser tests; retain tested month fixture. Baseline comparison and adversarial review before one forward revision/full CI. No overlapping work claimed elsewhere, later lanes queued, no merge.
 - **2026-12-29 18:10Z, integration order:** #359 is verified merged; Code Save is next, followed by urgent Apollo recovery/Network adapter. One reviewed green dev PR at a time.
 
 ### Finished
