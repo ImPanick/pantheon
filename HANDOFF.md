@@ -29,7 +29,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-30 17:02Z, B3311 — existing Apollo owner:** recovery and its required Network adapter are replaying first on `dev` `036ddcff`; no second application PR. Goal-flow/reviewer work remains with this owner.
+- **2026-12-30 19:28Z, B3311 — existing Apollo owner, [#362](https://github.com/ImPanick/pantheon/pull/362):** draft `1687b379` on `036ddcff`, Network v2 adapter included once; [CI](https://github.com/ImPanick/pantheon/actions/runs/52806035117) has 13/14 jobs green, full pytest running and Entire/owner review pending. Head frozen; no second application PR.
 - **2026-12-30 17:02Z, existing Network owner:** selected-target routing and Network exit navigation remain queued; coordinate remaining unique layers with B3311 and universal exits with Shared UI.
 - **2026-12-30 17:02Z, existing Shared UI owner:** Documents and shared exits remain owned here; onboarding `ad321697` follows shared UI. Existing orb owner retains final `feddfe7`, with its integration slot coordinated.
 - **2026-12-30 17:02Z, existing prompt-runtime owner:** prompt retention/provider compatibility remains queued; reconcile Apollo overlaps before fresh-base validation.
@@ -40,7 +40,7 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-30 17:02Z, next integration:** B3311 is the sole active application slot after #360. Apollo/Network owners: confirm the required adapter is included exactly once and identify remaining unique Network layers before the next slot. Later lane order stays with the coordinator; one exact-head green, reviewed dev PR at a time.
+- **2026-12-30 19:28Z, next integration:** B3311 #362 remains the sole active application slot. The required Network v2 adapter is included once; remaining unique Network layers stay with their owner. Later lane order is unchanged: one exact-head green, reviewed dev PR at a time.
 
 ### Finished
 
