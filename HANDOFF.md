@@ -29,7 +29,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-30 09:15Z, private cross-feature acceptance:** consolidation writer owns test-only composition and regression matrix; feature implementation remains with existing lanes, onboarding with UI. #360 stays frozen; no additional code publication.
+- **2026-12-30 09:38Z, private cross-feature acceptance:** test-only checkpoint preserved on `6fe8e6a9`; ordered compositions await coordinated inputs. Feature ownership stays with existing lanes, onboarding with UI; #360 remains frozen.
 - **2026-12-30 08:47Z, #360 evaluation-world lifecycle:** scoped `src/agents/evals.py` repair preserved in frozen `6fe8e6a9`; fresh full CI and owner/Entire review pending. Provider/prompt assembly stays with its owner.
 - **2026-12-29 22:50Z, data-protection and library compatibility lane — Codex specialist:** candidate pair tested and preserved; awaiting ordered fresh-base replay after urgent predecessors, with no independent publication.
 - **2026-12-29 21:19Z, Admin deployment/service routing and measured performance lane — Codex Admin specialist:** separate private candidate, coordinated with existing UI/Network owners; queued behind current integration, no production actions.
@@ -49,5 +49,6 @@ this file. The rules for reading and writing it are in
 
 ### Finished
 
+- **2026-12-30 09:38Z:** private acceptance matrix and runner prepared; 557 checkpoint checks and five runner controls passed, with source unchanged. This is no acceptance claim for later staged candidates and grants no merge approval.
 - **2026-12-29 08:52Z:** prompt inventory audit complete; no product edits.
 - **2026-12-29 08:00Z, #357:** closed unmerged at owner's direction; superseded by #356.
