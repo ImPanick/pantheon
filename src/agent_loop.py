@@ -11839,7 +11839,6 @@ async def stream_agent_loop(
                         if not ((_next_inventory.inventory or _next_inventory.hidden)
                                 and _redirects_unmatched_device(_words)):
                             continue
-                        from src.prompt_security import turn_note_message
                         _choice = infra_intent.NetworkTurn(
                             inventory=_can_read, hidden=not _can_read, restricted=True)
                         _notes = [turn_note_message(_choice.note())]
