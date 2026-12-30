@@ -41,7 +41,7 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-30 00:52Z, #360 validation:** temporary medium-open prefix diagnostics compare pinned revisions with original fixture/reload ordering and readiness assertion. Peer-edit repair stays separate; no application edits, new CI run or source publication. Later lanes remain queued.
+- **2026-12-30 01:08Z, #360 validation:** four pinned local medium-open prefix checks passed with original setup/reload sequence and readiness assertion; medium goto is fragment navigation. CI cause remains unreproduced, separate from the peer-edit repair. Full pytest still runs; no source publication or later-lane changes.
 - **2026-12-29 18:37Z, Code status:** #360 covers late Save status versus incoming file routing in `codePage.js`/`codeWindow.js` and existing tests. It leaves `dock()` body, `pages.js`, `backStack.js` and original browser assertions unchanged; review evidence and remaining validation limits are in the PR.
 - **2026-12-29 18:10Z, integration order:** #359 is verified merged; Code Save is next, followed by urgent Apollo recovery/Network adapter. One reviewed green dev PR at a time.
 
