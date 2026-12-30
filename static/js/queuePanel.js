@@ -294,12 +294,20 @@ function buildRow(entry) {
     row.dataset.steering = '1';
     const note = document.createElement('span');
     note.className = 'queue-row-steering';
-    note.textContent = 'Steering…';
+    note.textContent = entry.steerLabel || 'Steering…';
+    note.setAttribute('role', 'status');
     note.title = 'The run picks these words up at its next step';
     right.appendChild(note);
     head.appendChild(right);
     row.appendChild(head);
     return row;
+  }
+  if (entry.held) {
+    row.dataset.held = '1';
+    const held = document.createElement('span');
+    held.setAttribute('role', 'status');
+    held.textContent = entry.steerLabel;
+    right.appendChild(held);
   }
   if (!entry.editable) {
     const label = document.createElement('span');
@@ -316,7 +324,7 @@ function buildRow(entry) {
     }
   }
 
-  if (entry.editable) {
+  if (entry.editable && !entry.held) {
     const edit = document.createElement('button');
     edit.type = 'button';
     edit.className = 'task-log-force-run queue-row-edit';
@@ -335,8 +343,9 @@ function buildRow(entry) {
       force.innerHTML = `${ICON_PLAY}<span>Steer now</span>`;
     } else {
       force.className = 'task-log-force-run queue-force-run';
-      force.title = 'Send this one now, ahead of the rest';
-      force.innerHTML = `${ICON_PLAY}<span>Send now</span>`;
+      force.title = entry.held ? 'Review before sending as a new message' : 'Send this one now, ahead of the rest';
+      if (entry.held) force.textContent = 'Review';
+      else force.innerHTML = `${ICON_PLAY}<span>Send now</span>`;
     }
     right.appendChild(force);
   }
@@ -446,7 +455,7 @@ function entries() {
   const steerKey = _steerKeyLabel();
   for (const r of live) {
     if (!r || typeof r !== 'object') continue;
-    r.steerable = canSteer && !!r.editable && r.sendable !== false && !r.attachmentCount && !r.steering;
+    r.steerable = canSteer && !r.held && !!r.editable && r.sendable !== false && !r.attachmentCount && !r.steering;
     r.steerKey = steerKey;
   }
   const sid = safeSessionId();
@@ -505,12 +514,14 @@ export function render() {
   // A row on its way to the run (`B1741`, *Steering…*) is not waiting to be
   // sent: the count, the state line and "Send all N now" leave it out.
   const steering = queued.filter(r => r.steering).length;
-  const waiting = queued.filter(r => r.sendable !== false && !r.steering).length;
-  const preparing = queued.length - waiting - steering;
+  const held = queued.filter(r => r.held).length;
+  const waiting = queued.filter(r => r.sendable !== false && !r.steering && !r.held).length;
+  const preparing = queued.length - waiting - steering - held;
   const running = rows.filter(r => r.status === 'running').length;
 
   if (!rows.length) {
     _els.root.hidden = true;
+    _els.list.textContent = '';
     stopTimer();
     return;
   }
@@ -518,6 +529,7 @@ export function render() {
 
   _els.count.textContent = waiting
     ? `${waiting} waiting`
+    : held ? `${held} held` : steering ? `${steering} pending`
     : (running ? `${running} sending` : (preparing ? `${preparing} uploading` : ''));
 
   const paused = !!(_driver && _driver.isPaused && _driver.isPaused());
@@ -525,6 +537,8 @@ export function render() {
   let state;
   if (paused) state = 'Paused — nothing sends until you press Resume';
   else if (running) state = 'Running now';
+  else if (!waiting && held) state = 'Review before sending again';
+  else if (!waiting && steering) state = 'Waiting for the next step';
   else if (!waiting && preparing) state = 'Attaching files — sends once the upload finishes';
   else if (_driver && _driver.isBusy && _driver.isBusy()) state = 'Sends when this reply finishes';
   else state = 'Sends on the next free moment';
@@ -745,7 +759,7 @@ function wire() {
     }
     // Clicks inside the editor must not toggle the row shut under the caret.
     if (t.closest('.queue-row-editor') || t.closest('.queue-row-field') || t.closest('.queue-row-grip')) return;
-    if (row.dataset.steering === '1') return;   // `B1741`: on its way; nothing to change
+    if (row.dataset.steering === '1' || row.dataset.held === '1') return;   // `B1741`: on its way; nothing to change
     const open = row.classList.toggle('expanded');
     if (open) {
       _editingId = id;

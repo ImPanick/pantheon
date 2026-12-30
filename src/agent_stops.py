@@ -92,6 +92,173 @@ _MAY_HOLD_CREDENTIAL = re.compile(
 )
 
 
+# A provider can repeat a proposed action for hours inside ONE round.
+# Match the action and its objects, keeping numbers and names. An evolving
+# table, a tool heartbeat, or even a long prefill has no such cycle.
+_ACTION = re.compile(
+    r"\b(?:(?:i|we)(?:['’]ll|\s+(?:will|shall|should|must|can|need to|have to|am going to|are going to))"
+    r"|let(?:['’]s|\s+me))\s+(?:now\s+|just\s+)?"
+    r"(call|invoke|use|run|check|execute|try|query|request|fetch|inspect)\b", re.I)
+# A written tool proposal can repeat with narration in *any* language.
+# Require a structured step and another field, then compare full cycles
+# including operands. Never count isolated keys, table rows or bare prose.
+_STEP = re.compile(r"(?m)^[ \t]{0,16}-[ \t]+(?:do|operation|action|tool)[ \t]*:[ \t]*\S")
+_FIELD = re.compile(r"(?m)^[ \t]{0,16}[\w-]{1,40}[ \t]*:")
+_REPEAT_REQUEST = re.compile(
+    r"\b(?:repeat|reproduce|duplicate)\s+(?:(?:the|this|these|that|a)\s+)?"
+    r"(?:[\d\"'‘“]|sentence|line|text|passage|phrase|words|following|example|message|block)"
+    r"|\b(?:quote|transcribe|recite|print verbatim)\b", re.I)
+
+
+# Some tool templates leak a tail of orphan close tags into prose. Require
+# BOTH an unmatched invocation and an unmatched outer tool wrapper. An XML
+# example, a lone tag or useful text after the tail is not this signature.
+_TOOL_END = re.compile(
+    r"</(?P<name>(?:antml:)?(?:invoke|function_calls)|antml|ant)\s*>", re.I)
+_TOOL_START = re.compile(
+    r"<(?P<name>(?:antml:)?(?:invoke|function_calls)|antml|ant)(?=[\s>])", re.I)
+_END_GAP = re.compile(r"(?:\s|</[\w:.-]{1,50}\s*>|[.,!?…])+\Z")
+
+
+def malformed_tool_output(visible: str, reasoning: str, request: str, *, native: bool) -> bool:
+    """Only an unusable ending. Never evaluate model-written markup here."""
+    text = visible if visible.strip() else reasoning
+    if not text or "</" not in text:
+        return False
+    tail = text[-2048:].rstrip()
+    if not tail.endswith((">", ".", ",", "!", "?", "…")):
+        return False
+    if not native and visible.strip() and _REPEAT_REQUEST.search(request or ""):
+        return False
+    # Bound work even when a provider repeats an arbitrary volume of prose.
+    orphan = []
+    for tag in _TOOL_END.finditer(tail):
+        if not orphan and not tag["name"].lower().endswith("invoke"):
+            continue
+        if orphan and not _END_GAP.fullmatch(tail[orphan[-1].start():tag.end()]):
+            orphan.clear()
+            if not tag["name"].lower().endswith("invoke"):
+                continue
+        orphan.append(tag)
+    if (len(orphan) < 2 or orphan[-1]["name"].lower().endswith("invoke")
+            or not _END_GAP.fullmatch(tail[orphan[0].start():])):
+        return False
+    # Search all text only for a suspicious suffix. A long valid input
+    # can open well before the short tail used for recognizing the ending.
+    names = {tag["name"].lower() for tag in orphan}
+    return not any(tag["name"].lower() in names for tag in _TOOL_START.finditer(text))
+
+
+GENERATION_STOPS = {
+    "malformed_provider_frame": "The provider sent an unreadable response frame. "
+                                "This response was stopped before any action ran.",
+    "provider_transport_error": "The connection to the provider ended during the response. "
+                                "Check the provider log for this attempt before retrying.",
+    "incomplete_provider_stream": "The provider stream ended without a completion marker. "
+                                  "No action from this response ran. Check the streaming format.",
+    "invalid_tool_proposal": "The provider returned an incomplete tool call. "
+                             "No action from this response ran. Check the tool format.",
+    "malformed_tool_output": "The model returned incomplete tool markup. "
+                             "No action from this response ran. Check the local chat template "
+                             "and tool format before trying again.",
+    "repeated_generation": "The model kept proposing the same action without progress. "
+                           "Generation stopped. Review the last result before trying again.",
+    "round_deadline": "The model reached the configured round deadline. "
+                      "Generation stopped before a final answer.",
+}
+
+
+class ProviderStreamStop(str):
+    """An internal, non-retryable stream failure. Never copy raw provider data."""
+
+    def __new__(cls, reason):
+        import json
+        message = GENERATION_STOPS[reason]
+        chunk = super().__new__(cls, "event: error\ndata: " + json.dumps({
+            "error": message, "code": reason, "fallback_eligible": False,
+        }) + "\n\n")
+        chunk.reason = reason
+        return chunk
+
+
+class GenerationWatch:
+    """Recognise seven unchanged action cycles, independent of SSE framing.
+
+    Only compare consecutive complete clauses. A changing value or target,
+    even in otherwise identical wording, breaks the cycle. Keep a short tail,
+    never log it, and never apply a token or duration limit to productive work.
+    """
+
+    def __init__(self, request: str):
+        self._allow_quotes = bool(_REPEAT_REQUEST.search(request or ""))
+        self._channels = [_Channel(), _Channel()]
+        self._thinking = False
+
+    @property
+    def _tail(self):
+        return self._channels[self._thinking].tail
+
+    def repeated(self, delta: str, thinking: bool) -> bool:
+        if not delta:
+            return False
+        # A provider can emit both channels on every frame. Whitespace
+        # or the same side fragment is not progress. New content in either
+        # channel breaks the other channel's run of identical actions.
+        self._thinking = bool(thinking)
+        here, other = self._channels[self._thinking], self._channels[not self._thinking]
+        if delta.strip():
+            if len(delta) > 8192 or delta not in here.previous:
+                other.tail = ""
+                other.unchecked = 0
+            here.previous = (here.previous + [delta[-8192:]])[-2:]
+        if self._allow_quotes and not thinking:
+            return False
+        return here.repeated(delta)
+
+
+class _Channel:
+    def __init__(self):
+        self.tail = ""
+        self.previous = []
+        self.unchecked = 0
+
+    def repeated(self, delta: str) -> bool:
+        # A large provider frame must not jump past an entire cycle.
+        for offset in range(0, len(delta), 128):
+            part = delta[offset:offset + 128]
+            self.tail = (self.tail + part)[-8192:]
+            self.unchecked += len(part)
+            if self.unchecked < 32:
+                continue
+            self.unchecked = 0
+            # Find only new starts in the common case. The full comparison
+            # below also works when a token was split across callbacks.
+            tail = self.tail[-256:]
+            if _STEP.search(tail):
+                marks = [m.start() for m in _STEP.finditer(self.tail)][-15:]
+                for width in (1, 2):
+                    if len(marks) < 7 * width + 1:
+                        continue
+                    cycle = self.tail[marks[-1-width]:marks[-1]]
+                    if _FIELD.search(cycle) and self.tail[:marks[-1]].endswith(cycle * 7):
+                        return True
+            if not _ACTION.search(tail):
+                continue
+            starts = list(_ACTION.finditer(self.tail))[-15:]
+            if len(starts) < 8:
+                continue
+            clauses = [" ".join(self.tail[a.start(1):b.start()].split())
+                       for a, b in zip(starts, starts[1:])]
+            # Some responses alternate an announcement and a second action.
+            # Never erase operands, punctuation inside arguments or numbers.
+            for width in (1, 2):
+                cycle = clauses[-width:]
+                if (sum(map(len, cycle)) >= 12 and clauses[-7 * width:] == cycle * 7
+                        and starts[-1][1].casefold() == starts[-1 - width][1].casefold()):
+                    return True
+        return False
+
+
 def call_signature(tool_type: Any, content: Any) -> str:
     """One call's identity: its tool and a digest of its whole argument text.
 

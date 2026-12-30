@@ -4596,6 +4596,65 @@ function _drawUnansweredReply(box, modelName, metadata) {
   return wrap;
 }
 
+// A single receipt follows this reply through live, resumed and restored views.
+// The detached stream ID used by Stop is a different identity.
+export function bindRunDiagnostics(holder, runId) {
+  if (!holder || (!runId && !document.documentElement?.classList?.contains('apollo-view'))) return;
+  if (holder.querySelector('.apollo-run-details-btn')) return;
+  const bound = typeof runId === 'string' && /^[a-f0-9]{32}$/.test(runId);
+  const button = document.createElement('button');
+  button.className = 'apo-bar-btn apo-bar-btn-text apollo-run-details-btn';
+  button.type = 'button';
+  button.textContent = bound ? 'Download run log · ' + runId.slice(0, 8) : 'Run log unavailable';
+  button.title = bound ? 'Download diagnostics for this turn without chat text' : 'This turn has no recorded run ID';
+  button.setAttribute('aria-label', button.textContent + ' · ' + button.title);
+  if (!bound) button.disabled = true;
+  else {
+    holder.dataset.hasRunReceipt = '1';
+    button.addEventListener('click', () => _downloadRun(button, runId));
+  }
+  // Keep the same control and run binding when the turn hides an empty
+  // first step. Its new holder can be a tool thread or a later reply.
+  holder._placeRunDiagnostics = target => {
+    if (target && target.style.display !== 'none' && button.parentNode !== target) target.appendChild(button);
+  };
+  holder.appendChild(button);
+}
+
+async function _downloadRun(button, runId) {
+  if (button.getAttribute('aria-busy') === 'true') return;
+  button.setAttribute('aria-busy', 'true');
+  const status = (message) => uiModule.showToast(message);
+  try {
+    const S = await import('./sessions.js');
+    const sid = S.getCurrentSessionId?.();
+    if (!sid || !button.isConnected || S.isIncognitoSession?.(sid)) return status('Diagnostics unavailable for this turn');
+    status('Preparing run diagnostics…');
+    const url = '/api/session/' + encodeURIComponent(sid) + '/export?fmt=diagnostics&run_id=' + runId;
+    const response = await fetch(url, {
+      cache: 'no-store', credentials: 'same-origin',
+      ...(globalThis.AbortSignal?.timeout ? { signal: AbortSignal.timeout(10000) } : {}),
+    });
+    if (response.status === 403 || response.status === 404) return status('Diagnostics unavailable for this turn');
+    // An older server may default to a transcript. Never download that here.
+    if (!response.ok || response.headers.get('X-Pantheon-Receipt-Id') !== runId ||
+        !response.headers.get('Content-Type')?.startsWith('application/json')) throw Error();
+    const data = await response.json();
+    if (data.schema !== 'apollo.progress.v1' || data.receipt_prefix !== runId.slice(0, 8) ||
+        !Array.isArray(data.timeline)) throw Error();
+    if (!button.isConnected || S.getCurrentSessionId?.() !== sid) return;
+    const a = document.createElement('a');
+    a.download = 'apollo-' + data.receipt_prefix + '.json';
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    try { a.click(); } finally { setTimeout(() => URL.revokeObjectURL(a.href), 30000); }
+    status('Download started · timings and counts only');
+  } catch (_) {
+    status('Could not download run diagnostics. Try again.');
+  } finally {
+    button.removeAttribute('aria-busy');
+  }
+}
+
 export function addMessage(role, content, modelName, metadata) {
   try {
     hideWelcomeScreen();
@@ -5012,6 +5071,7 @@ export function addMessage(role, content, modelName, metadata) {
         // refresh.  Avoid stealing focus while the history is loading.
         renderAskUserCard(pendingAskUser, { focus: false, scroll: false });
       }
+      bindRunDiagnostics(firstWrap, metadata.diagnostic_run_id);
       return lastWrap;
     }
 
@@ -5344,6 +5404,7 @@ export function addMessage(role, content, modelName, metadata) {
       reactionsModule.drawSavedReactions(wrap, metadata);   // `B1736`
     }
 
+    if (role === 'assistant') bindRunDiagnostics(wrap, metadata?.diagnostic_run_id);
     box.appendChild(wrap);
 
     // TTS is now part of the msg-actions system
@@ -5396,6 +5457,7 @@ const chatRenderer = {
   buildImageBubble,
   hideWelcomeScreen,
   showWelcomeScreen,
+  bindRunDiagnostics,
   createMsgFooter,
   displayMetrics,
   addMessage,

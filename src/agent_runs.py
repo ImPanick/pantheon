@@ -19,6 +19,7 @@ progress a moment to finish and then ends them as the Stop button does, which
 saves each as far as it got (`wind_down`).
 """
 import asyncio
+import contextvars
 import json
 import logging
 import signal
@@ -33,9 +34,21 @@ from src.route_locality import DisclosureRequired, RouteRefused
 logger = logging.getLogger(__name__)
 
 
+# A guard can end its stream cleanly while the work itself has paused.
+# Never let a missed correction silently restart a stopped or limited turn.
+STEER_HOLDS = {
+    "ask_user": "waiting_for_user",
+    "rounds_exhausted": "rounds_exhausted",
+    "budget_exceeded": "budget_exceeded",
+    "loop_breaker_triggered": "loop_breaker_triggered",
+    "intent_nudge_exhausted": "intent_nudge_exhausted",
+}
+
+
 class _Run:
     __slots__ = ("buffer", "subscribers", "status", "task", "evict_task", "run_id",
-                 "steerable")
+                 "steerable", "steer_receipts", "steer_fingerprints", "paused", "failed",
+                 "timeline", "__weakref__")
 
     def __init__(self) -> None:
         self.buffer: list = []          # ordered SSE event strings (replay log)
@@ -51,6 +64,11 @@ class _Run:
         # said it can consume a steer cannot, and a caller that forgets to say
         # so loses steering rather than swallowing the user's words.
         self.steerable: bool = False
+        self.steer_receipts: Dict[str, str] = {}
+        self.steer_fingerprints: Dict[str, bytes] = {}
+        self.paused = False
+        self.failed = False
+        self.timeline = None
 
 
 _RUNS: Dict[str, _Run] = {}
@@ -221,11 +239,36 @@ def get_active_run(session_id: str) -> Optional[_Run]:
     return r if r and r.status == "running" else None
 
 
+# A replacement registers before the previous drain has finished closing.
+# The worker must use its own generation, even while waiting for a provider.
+_draining = contextvars.ContextVar("draining_chat", default=None)
+
+
+def draining_run(session_id: str) -> Optional[_Run]:
+    here = _draining.get()
+    return here[1]() if here and here[0] == session_id else None
+
+
+def steer_receipt(session_id: str, run_id: str, ticket: str) -> str:
+    run = _RUNS.get(session_id)
+    if not run or run.run_id != run_id:
+        return "unknown"
+    state = run.steer_receipts.get(ticket, "unknown")
+    if state == "preparing":
+        return "pending" if run.status == "running" else "held"
+    if state == "pending" and run.status != "running":
+        # Only a clean end can re-arm a missed message. Never auto-submit
+        # after Stop, approval, provider failure, or ambiguous delivery.
+        return "missed" if run.status == "done" and not run.paused else "held"
+    return state
+
+
 async def _drain(session_id: str, run: _Run, agen: AsyncGenerator[str, None],
                  prev_task: Optional[asyncio.Task] = None) -> None:
     """Pull every event from the wrapped generator into the run buffer, fanning
     each out to live subscribers. Runs to completion regardless of subscribers."""
     subscribers_woken = False
+    scope = _draining.set((session_id, weakref.ref(run)))
 
     def _wake_subscribers() -> None:
         nonlocal subscribers_woken
@@ -242,9 +285,14 @@ async def _drain(session_id: str, run: _Run, agen: AsyncGenerator[str, None],
         if prev_task is not None and not prev_task.done():
             await asyncio.wait({prev_task})
         async for ev in agen:
+            # A provider can fail before its first delta, with no partial
+            # answer and therefore no agent_terminal metadata to save.
+            if ev.startswith("event: error"):
+                run.failed = True
+                run.steerable = False
             _publish(run, ev)
         if run.status == "running":
-            run.status = "done"
+            run.status = "error" if run.failed else "done"
     except asyncio.CancelledError:
         run.status = "stopped"
         # Let the wrapped generator's own CancelledError handler run (it saves
@@ -283,6 +331,13 @@ async def _drain(session_id: str, run: _Run, agen: AsyncGenerator[str, None],
         )
         _publish(run, "data: [DONE]\n\n")
     finally:
+        _draining.reset(scope)
+        if run.timeline:
+            try:
+                await run.timeline.finish(run.status)
+            except (asyncio.CancelledError, Exception):
+                # A cancelled diagnostic must never strand the stream.
+                pass
         # Wake every subscriber with the end sentinel so their SSE closes.
         _wake_subscribers()
         # Run is terminal — arm the grace timer so it (and its buffer) is

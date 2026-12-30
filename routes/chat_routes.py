@@ -28,7 +28,7 @@ from src.llm_core import (
 from src.agent_loop import (
     memories_sent,
     pan_qwen_route_temperature,
-    pending_steers,
+    pending_steers, clear_steers,
     STEER_MAX_CHARS,
     stream_agent_loop,
     submit_steer,
@@ -2807,9 +2807,7 @@ def setup_chat_routes(
                 "network",
                 # `B2595`: the linked Prometheus is not the web either.
                 "telemetry",
-                # `B2660`: nor is a host's diagnose answer.
-                "host",
-                "infra",              # `B2722`: nor the person's own machines
+                # host and infra are decided below after the privacy holds.
             } - _asked_for, WITHHELD_BY_LEFT_OUT)
             _withholds.deny({
                 "search_chats", "read_chat", "manage_skills", "use_skill",
@@ -3047,6 +3045,31 @@ def setup_chat_routes(
             from src.tool_security import plan_mode_disabled_tools
             _withholds.deny(plan_mode_disabled_tools(), WITHHELD_BY_PLAN_MODE)
 
+        if _explicit_web_intent:
+            # "Look up my Network" and "current uptime of <saved name>"
+            # refer to local material. Keep the rest of the web restrictions.
+            # Check names only after the privacy, account and tool gates.
+            from src import infra_intent
+            _local = False
+            if (isinstance(message, str) and owner and not _explicit_browser_intent
+                    and not (incognito or plan_mode or summoned_agent or _delegated_credential)
+                    and turn_policy.cross_chat_tools and not pre_context_tool_policy.block_all_tool_calls
+                    and "infra" not in _withholds.names()):
+                _local = infra_intent.local_lookup(message)
+                if not _local and infra_intent.local_lookup(message, matched=True):
+                    from src.agent_loop import _standing_withholds
+                    from src.infra_words import named_in
+
+                    def _named_inventory_entry():
+                        return "infra" not in _standing_withholds(owner).names() and bool(named_in(owner, message))
+
+                    try:
+                        _local = await asyncio.to_thread(_named_inventory_entry)
+                    except Exception:
+                        logger.debug("inventory lookup unavailable for this turn")
+            if not _local:
+                _withholds.deny({"host", "infra"}, WITHHELD_BY_LEFT_OUT)
+
         tool_policy = build_effective_tool_policy(
             disabled_tools=_withholds.names(),
             last_user_message=message,
@@ -3195,6 +3218,8 @@ def setup_chat_routes(
             compare_mode=compare_mode,
         )
 
+        timeline = None
+
         async def stream_with_save() -> AsyncGenerator[str, None]:
             # _effective_mode is read-only here; closure captures it from
             # the outer scope. (Was `nonlocal` but never reassigned.)
@@ -3226,7 +3251,10 @@ def setup_chat_routes(
             # still says "chat", so the bar is withheld from a run that would
             # have taken the steer. Image sessions and compare panes it never
             # knew about at all.
-            yield f"data: {json.dumps({'type': 'stream_steerable', 'steerable': bool(_turn_is_steerable)})}\n\n"
+            offer = {"type": "stream_steerable", "steerable": bool(_turn_is_steerable)}
+            if timeline and timeline.run_id:
+                offer["diagnostic_run_id"] = timeline.run_id
+            yield f"data: {json.dumps(offer)}\n\n"
 
             # `B1507`. The person's row id, for the bubble the composer drew.
             # Only the reply got one (`message_saved`), so deleting a turn
@@ -4133,7 +4161,9 @@ def setup_chat_routes(
 
                 def _reply_record(record):
                     if _teacher_answered and _student_record is not None and record is not _student_record:
-                        return merge_runs(_student_record, record)
+                        record = merge_runs(_student_record, record)
+                    if timeline and timeline.run_id:
+                        return {**record, "diagnostic_run_id": timeline.run_id}
                     return record
                 # `B921`. The compaction this route did before the loop started
                 # (the notice above), kept with the reply as the loop's own is,
@@ -4285,6 +4315,8 @@ def setup_chat_routes(
                         if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                             try:
                                 data = json.loads(chunk[6:])
+                                if timeline:
+                                    await timeline.observe(data)
                                 _agent_notes.observe(data)   # `B915`
                                 # `B1247`: the rows, for a reply the person stops.
                                 _shown = _shown_tool_row(data, _approval_fingerprint(exact_tool_approval))
@@ -4323,6 +4355,11 @@ def setup_chat_routes(
                                     "ask_user",
                                     "plan_update",
                                 ):
+                                    if data.get("type") in agent_runs.STEER_HOLDS:
+                                        current = agent_runs.draining_run(session)
+                                        if current:
+                                            current.paused = True
+                                            current.steerable = False
                                     if data.get("type") == "agent_step":
                                         _event_round = data.get("round", 1)
                                         _agent_rounds = max(_agent_rounds, _event_round)
@@ -4394,11 +4431,27 @@ def setup_chat_routes(
                                         if failure_status is not None
                                         else "Model request failed"
                                     )
-                                    terminal_metadata["failure"] = {
-                                        "status": failure_status,
-                                        "message": failure_message,
-                                    }
+                                    current = agent_runs.draining_run(session)
+                                    if current:
+                                        current.failed = True
+                                        current.steerable = False
+                                    from src.agent_stops import GENERATION_STOPS
+                                    guard = failure.get("code")
+                                    if isinstance(guard, str) and guard in GENERATION_STOPS:
+                                        # Only fixed server messages can enter the saved reply.
+                                        failure_message = GENERATION_STOPS[guard]
+                                        terminal_metadata["failure"] = {"code": guard, "status": None,
+                                                                        "message": failure_message}
+                                    else:
+                                        terminal_metadata["failure"] = {
+                                            "status": failure_status,
+                                            "message": failure_message,
+                                        }
                                     terminal_content = full_response.strip()
+                                    if guard == "malformed_tool_output":
+                                        # Keep the earlier rounds, not the broken tail.
+                                        terminal_content = "\n\n".join(
+                                            terminal_metadata.get("round_texts", [])[:-1]).strip()
                                     failure_note = f"[Agent stopped: {failure_message}]"
                                     if terminal_content:
                                         terminal_content = f"{terminal_content}\n\n{failure_note}"
@@ -4568,9 +4621,10 @@ def setup_chat_routes(
                         # `B1247` (fx2-chat). A reply stopped while a step was
                         # still thinking is kept too — it showed its reasoning and
                         # its rows, and the reload draws them — not only one that
-                        # had written words. (Stopped with neither, the browser
-                        # keeps its own "cancelled" line: `_renderCancelledBubble`.)
-                        if (full_response or any(str(t or "").strip() for t in _round_thinking)) and not incognito:
+                        # had written words. With no tokens, the browser keeps
+                        # its own cancelled line unless this server owns a receipt.
+                        _partial = full_response or any(str(t or "").strip() for t in _round_thinking)
+                        if (_partial or timeline) and not incognito and not _terminal_saved:
                             logger.info("Client disconnected mid-stream for session %s, saving partial response (%d chars)", session, len(full_response))
                             _stopped_content2, _stopped_md2 = clean_thinking_for_save(
                                 full_response,
@@ -4598,6 +4652,10 @@ def setup_chat_routes(
                             )
                             # `P23-04` (CHAT-M-16): the reasoning and the name,
                             # as the chat-mode branch above keeps them.
+                            if timeline and timeline.run_id:
+                                _stopped_md2["diagnostic_run_id"] = timeline.run_id
+                                if not _partial:
+                                    _stopped_md2["cancelled"] = True
                             if not _stopped_md2.get("thinking"):
                                 _stopped_md2.update(_thinking_record(thinking_response, _round_thinking))
                             # `B1247`: its rounds and its rows, so the reload
@@ -4671,6 +4729,14 @@ def setup_chat_routes(
                         _run_now = agent_runs.get_active_run(session)
                         if _run_now is not None and _run_now.task is asyncio.current_task():
                             _run_now.steerable = bool(_turn_is_steerable)
+                    nonlocal timeline
+                    worker = agent_runs.draining_run(session)
+                    if (worker and (_apollo_frame or chat_mode == "agent") and _turn_is_steerable and owner
+                            and not _guest_turn and not incognito and turn_policy == _nobody.OPEN
+                            and request_is_a_person(request)):
+                        from src.agent_timeline import Timeline
+                        worker.timeline = timeline = Timeline(session, owner)
+                        await timeline.save("started")
                     async for chunk in stream_with_save():
                         if _reaction_filter is None:
                             yield chunk
@@ -4681,6 +4747,10 @@ def setup_chat_routes(
                         for _out in _reaction_filter.flush():
                             yield _out
             finally:
+                draining = agent_runs.draining_run(session)
+                if draining:
+                    draining.steerable = False
+                    clear_steers(session)
                 _active_streams.pop(session, None)
                 # `B1653`. The memories this turn sent have their use count
                 # raised here, once, however the turn ended: `ctx.used_memories`
@@ -4870,7 +4940,15 @@ def setup_chat_routes(
         # `probeSteerSupport` branches on `res.status` alone — so it was a
         # liveness answer with no reader (`Law 13`), and it reported
         # `is_active`, which is not the question a steer is gated on anyway.
+        ticket = body.get("steer_id", "")
+        expected = body.get("run_id", "")
+        if "steer_id" in body or "run_id" in body:
+            if not all(isinstance(k, str) and re.fullmatch(r"[0-9a-f]{32}", k) for k in (ticket, expected)):
+                raise HTTPException(400, "Invalid steer identity")
         if body.get("probe") is True:
+            if ticket:
+                return JSONResponse({"supported": True, "state": agent_runs.steer_receipt(
+                    session_id, expected, ticket)})
             return JSONResponse({"supported": True})
 
         # Liveness is agent_runs' question and is deliberately not re-decided
@@ -4896,9 +4974,30 @@ def setup_chat_routes(
                 status_code=_STEER_REFUSAL_STATUS["no_active_run"],
             )
 
-        # `submit_steer` coerces with `str()` rather than typing its argument,
-        # so a JSON object here would reach the model as its repr.
+        target = agent_runs.get_active_run(session_id)
         text = body.get("text")
+        if ticket:
+            import hashlib
+
+            if not target or target.run_id != expected or not target.steerable:
+                return JSONResponse({"accepted": False, "reason": "run_changed", "pending": 0},
+                                    status_code=409)
+            # Reserve before the optional passback decision can yield. A retry
+            # must never hand an action to a second worker, even on a lost ACK.
+            words = text.strip() if isinstance(text, str) else ""
+            if not words or len(words) > STEER_MAX_CHARS:
+                return JSONResponse({"accepted": False, "reason": "empty" if not words else "too_long",
+                                     "pending": len(pending_steers(session_id))}, status_code=400)
+            fingerprint = hashlib.sha256(words.encode("utf-8", "surrogatepass")).digest()
+            if ticket in target.steer_receipts:
+                if target.steer_fingerprints.get(ticket) != fingerprint:
+                    return JSONResponse({"accepted": False, "reason": "ticket_conflict",
+                                         "pending": len(pending_steers(session_id))}, status_code=409)
+                state = agent_runs.steer_receipt(session_id, target.run_id, ticket)
+                return JSONResponse({"accepted": state in {"pending", "applied", "handed"}, "state": state,
+                                     "steer_id": ticket, "pending": len(pending_steers(session_id))})
+            target.steer_receipts[ticket] = "checking"
+            target.steer_fingerprints[ticket] = fingerprint
         # `B3010`. A word to a working agent may be for Apollo too. Passed on,
         # it never reaches the run; the page draws `handed` in place of the
         # steer. Unsure, the run gets it and the page offers to pass it on.
@@ -4906,19 +5005,37 @@ def setup_chat_routes(
         if isinstance(text, str) and len(text) <= STEER_MAX_CHARS and _passback.may_be_for_apollo(text):
             _run = _active_streams.get(session_id) or {}
             _to = _coding_agent(_run.get("surface"), _run.get("agent"))
-            crossed = await _passback.typed(
-                request, effective_user(request), text, session=session_id, agent_id=_run.get("agent_id") or "",
-                name=_to[0], job=_to[1],
-                how={**{k: v for k, v in (_run.get("how") or {}).items() if k != "attachments"}, "door": "steer"},
-                split=False)
+            try:
+                crossed = await _passback.typed(
+                    request, effective_user(request), text, session=session_id, agent_id=_run.get("agent_id") or "",
+                    name=_to[0], job=_to[1],
+                    how={**{k: v for k, v in (_run.get("how") or {}).items() if k != "attachments"}, "door": "steer"},
+                    split=False)
+            except (asyncio.CancelledError, Exception):
+                if ticket:
+                    target.steer_receipts[ticket] = "held"
+                raise
         if crossed is not None and crossed.gone:
+            if ticket:
+                target.steer_receipts[ticket] = "handed"
             return JSONResponse({"accepted": True, "handed": _passback.handed(crossed),
                                  "pending": len(pending_steers(session_id))})
-        if crossed is not None and not agent_runs.is_steerable(session_id):      # it ended while that was asked
+        if (not agent_runs.is_steerable(session_id)
+                or target is not agent_runs.get_active_run(session_id)
+                or (ticket and not target.steerable)):
+            if ticket:
+                target.steer_receipts[ticket] = "held"
             return JSONResponse({"accepted": False, "reason": "no_active_run",
                                  "pending": len(pending_steers(session_id))},
                                 status_code=_STEER_REFUSAL_STATUS["no_active_run"])
-        verdict = submit_steer(session_id, text if isinstance(text, str) else "")
+        verdict = submit_steer(session_id, text if isinstance(text, str) else "", ticket=ticket)
+        if ticket:
+            if verdict.get("accepted"):
+                target.steer_receipts[ticket] = "pending"
+                verdict["steer_id"] = ticket
+            else:
+                target.steer_receipts.pop(ticket, None)
+                target.steer_fingerprints.pop(ticket, None)
         if verdict.get("accepted"):
             if crossed is not None and crossed.note:
                 verdict = {**verdict, "handed": _passback.handed(crossed)}

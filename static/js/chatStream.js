@@ -330,7 +330,7 @@ export function canSteerNow() {
  * where it is — it is queued already — and says why. Answers `'steered'` or
  * `false`.
  */
-export async function submitSteer(text, { spoken = false, queued = false } = {}) {
+export async function submitSteer(text, { spoken = false, queued = false, ticket = null } = {}) {
   const body = String(text || '').trim();
   if (!body) return false;
   const fallBack = (reason) => {
@@ -352,13 +352,17 @@ export async function submitSteer(text, { spoken = false, queued = false } = {})
     _queueInsteadOfSteering("A picture can't steer a running reply");
     return false;
   }
+  if (!queued && window.chatModule?.submitBoundCorrection) {
+    return window.chatModule.submitBoundCorrection(body, sid, spoken);
+  }
   const input = (spoken || queued) ? null : _steerComposer();
   try {
     const res = await fetch(`${STEER_API_BASE}/api/chat/steer/${encodeURIComponent(sid)}`, {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: body }),
+      body: JSON.stringify({ text: body, ...(ticket || {}) }),
+      ...(ticket && globalThis.AbortSignal?.timeout ? { signal: AbortSignal.timeout(15000) } : {}),
     });
     if (res.status === 404 || res.status === 405 || res.status === 501) {
       _steerSupported = false;
@@ -367,6 +371,10 @@ export async function submitSteer(text, { spoken = false, queued = false } = {})
     }
     let data = {};
     try { data = await res.json(); } catch (_) { data = {}; }
+    // No acknowledgement is not evidence of non-delivery. Let the queue
+    // reconcile with this generation's receipt before allowing a second send.
+    if (ticket && (res.status >= 500 || data.accepted == null || data.reason === 'run_changed'
+                   || data.reason === 'no_active_run' || data.state)) return 'unconfirmed';
     if (!res.ok || data.accepted === false) {
       const why = {
         // Covers both causes the server folds into this reason: the run
@@ -380,13 +388,16 @@ export async function submitSteer(text, { spoken = false, queued = false } = {})
       }[data.reason] || 'Could not steer that';
       return fallBack(why);
     }
-    _clearComposerAfterSteer(input);
+    if (input && sid === _steerSessionId() && input.value.trim() === body) _clearComposerAfterSteer(input);
     if (data.handed) {
       // `B3011`. The words were for Apollo, or may have been: chat.js draws it.
       try { document.dispatchEvent(new CustomEvent('pantheon:handed', { detail: { words: body, handed: data.handed, session: sid } })); } catch (_) {}
       // Passed on whole, no run is waiting to pick them up.
       if (data.handed.gone) return (spoken || queued) ? 'handed' : true;
     }
+    // Identified rows own their own pending state. A late HTTP response
+    // must not resurrect a count after its live receipt already arrived.
+    if (ticket) return 'steered';
     _steerPending++;
     if (queued) _steerPendingQueued++;
     try {
@@ -394,6 +405,7 @@ export async function submitSteer(text, { spoken = false, queued = false } = {})
     } catch (_) {}
     return (spoken || queued) ? 'steered' : true;
   } catch (err) {
+    if (ticket) return 'unconfirmed';
     return fallBack('Steering failed: ' + ((err && err.message) || err));
   }
 }
@@ -573,7 +585,9 @@ export function handleSteerApplied(data) {
   // The words the step picked up, as the loop names them. One steered while
   // this event was on its way is not among them: it waits for the next step.
   const steers = data && Array.isArray(data.steers) ? data.steers.map(String) : null;
-  const landed = steers ? Math.min(_steerPending, steers.length) : _steerPending;
+  const ids = Array.isArray(data?.steer_ids) ? data.steer_ids : [];
+  const anonymous = steers ? Math.max(0, steers.length - ids.filter(Boolean).length) : _steerPending;
+  const landed = Math.min(_steerPending, anonymous);
   const fromQueue = Math.min(_steerPendingQueued, landed);
   _steerPending -= landed;
   _steerPendingQueued -= fromQueue;
@@ -582,7 +596,8 @@ export function handleSteerApplied(data) {
   // `B1741`. The queue's rows that were steered leave the queue now, not at
   // acceptance: the ones this step picked up, by their words. chat.js listens.
   try {
-    window.dispatchEvent(new CustomEvent('pantheon:steer-applied', { detail: { count: landed, queued: fromQueue, round, ...(steers ? { steers } : {}) } }));
+    window.dispatchEvent(new CustomEvent('pantheon:steer-applied', { detail: { count: landed, queued: fromQueue, round, ...(steers ? { steers } : {}),
+      ...(ids.length ? { ids, runId: data.runId, sessionId: data.sessionId } : {}) } }));
   } catch (_) {}
   if (!landed) return;
   try {

@@ -589,3 +589,97 @@ def test_chat_js_routes_the_steerability_verdict_to_its_only_consumer():
     steerable = chat_js.index("json.type === 'stream_steerable'")
     ask_user = chat_js.index("json.type === 'ask_user'")
     assert ui_control < steerable < ask_user
+
+
+def test_identified_steers_deduplicate_retries_only_on_the_bound_run(client):
+    with _run_in_flight(ALICE_SID):
+        rid = agent_runs.get_run_id(ALICE_SID)
+        first = {"text": "Use the catalog index", "run_id": rid, "steer_id": "a" * 32}
+        other = dict(first, steer_id="b" * 32)
+        posted = [_steer(client, ALICE_SID, x).json() for x in (first, first, other)]
+        assert [p["pending"] for p in posted] == [1, 1, 2]
+        probe = {**first, "probe": True}
+        assert _steer(client, ALICE_SID, probe).json()["state"] == "pending"
+        assert len(pending_steers(ALICE_SID)) == 2
+    with _run_in_flight(ALICE_SID):
+        assert _steer(client, ALICE_SID, probe).json()["state"] == "unknown"
+        assert _steer(client, ALICE_SID, first).status_code == 409
+
+
+@pytest.mark.parametrize("status,paused,expected", [
+    ("done", False, "missed"), ("done", True, "held"), ("stopped", False, "held"),
+    ("error", False, "held"),
+])
+def test_only_a_clean_finish_can_rearm_an_unapplied_correction(client, status, paused, expected):
+    with _run_in_flight(ALICE_SID):
+        run = agent_runs.get_active_run(ALICE_SID)
+        ident = {"run_id": run.run_id, "steer_id": "c" * 32}
+        assert _steer(client, ALICE_SID, {**ident, "text": "Use sample C"}).json()["accepted"]
+        run.status = status
+        run.paused = paused
+        assert _steer(client, ALICE_SID, {**ident, "probe": True}).json()["state"] == expected
+
+
+@pytest.mark.asyncio
+async def test_early_provider_error_holds_steer_without_terminal_metadata(monkeypatch):
+    async def early_error():
+        yield 'event: error\ndata: {"error":"unavailable"}\n\n'
+
+    monkeypatch.setattr(agent_runs, "_schedule_evict", lambda *_: None)
+    with _run_in_flight(ALICE_SID):
+        run = agent_runs.get_active_run(ALICE_SID)
+        ticket = "d" * 32
+        run.steer_receipts[ticket] = "pending"
+        await agent_runs._drain(ALICE_SID, run, early_error())
+        assert run.status == "error" and not run.steerable
+        assert agent_runs.steer_receipt(ALICE_SID, run.run_id, ticket) == "held"
+
+
+def test_reusing_a_ticket_for_different_words_is_refused(client):
+    with _run_in_flight(ALICE_SID):
+        req = {"text": "Use the blue index", "run_id": agent_runs.get_run_id(ALICE_SID),
+               "steer_id": "d" * 32}
+        assert _steer(client, ALICE_SID, req).json()["accepted"]
+        other = _steer(client, ALICE_SID, {**req, "text": "Use the red index"})
+        assert other.status_code == 409 and other.json()["reason"] == "ticket_conflict"
+        assert pending_steers(ALICE_SID) == [req["text"]]
+
+
+@pytest.mark.asyncio
+async def test_replaced_stream_cleanup_keeps_the_replacements_early_words(monkeypatch):
+    from src.agent_loop import submit_steer
+
+    monkeypatch.setattr(agent_runs, "_schedule_evict", lambda *_: None)
+    with _run_in_flight(ALICE_SID):
+        initial = agent_runs.get_active_run(ALICE_SID)
+        replacement = agent_runs._Run()
+        replacement.steerable = True
+
+        async def earlier():
+            submit_steer(ALICE_SID, "Earlier run")
+            agent_runs._RUNS[ALICE_SID] = replacement
+            submit_steer(ALICE_SID, "Replacement", ticket="e" * 32)
+            assert clear_steers(ALICE_SID) == 1
+            yield "data: [DONE]\n\n"
+
+        async def later():
+            assert clear_steers(ALICE_SID, stale=True) == 0
+            assert consume_steers_for_round(ALICE_SID, []) == ["Replacement"]
+            yield "data: [DONE]\n\n"
+
+        await agent_runs._drain(ALICE_SID, initial, earlier())
+        await agent_runs._drain(ALICE_SID, replacement, later())
+        assert initial.status == replacement.status == "done"
+        assert agent_runs.steer_receipt(ALICE_SID, replacement.run_id, "e" * 32) == "applied"
+
+
+@pytest.mark.parametrize("words,replace", [
+    ("Use a short paragraph.", False), ("Use bullet points instead.", False),
+    ("Please use JSON format.", False), ("Keep the answer short.", False),
+    ("Use gamma", True), ("Please use Demo C instead.", True),
+    ("Switch to the server Gamma.", True), ("Target host beta-02.", True),
+])
+def test_a_correction_can_change_the_format_without_retargeting_a_device(words, replace):
+    from src.agent_loop import _redirects_unmatched_device
+
+    assert _redirects_unmatched_device(words) is replace

@@ -1442,6 +1442,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
           sessionId: it.sessionId,
           message: it.message,
           createdAt: it.createdAt,
+          ...(it.steerTicket ? { steerTicket: it.steerTicket } : {}),
           // P6-04's per-item route. Without these a restored item sent under
           // whatever the composer happened to be set to, which is the opposite
           // of what choosing a per-item model means.
@@ -1501,6 +1502,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         attachments: Array.isArray(row.attachments) ? row.attachments : [],
         pendingUpload: false,
         restored: true,
+        ...(row.steerTicket ? { steerTicket: row.steerTicket, needsReceipt: true } : {}),
         el: null,
       });
     }
@@ -1535,6 +1537,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     const word = runStatusLabel('queued', 'message');
     let label;
     if (item.pendingUpload) label = `<span class="queued-pill">Uploading…</span>`;
+    else if (item.steerTicket) label = `<span class="queued-pill">${_steerLabel(item)}</span>`;
     else if (item.restored) label = `<span class="queued-pill">${play}${word} · click to send</span>`;
     else label = `<span class="queued-pill">${play}${word}</span>`;
     const attach = n ? ` <span class="queued-pill">${clip}${n}</span>` : '';
@@ -1548,6 +1551,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     // retyped — a pill reading "Waiting" over a tooltip reading "Queued" is the
     // two-vocabulary defect again, one hover deep.
     const word = runStatusLabel('queued', 'message');
+    if (item.steerTicket) {
+      item.el.title = _steerLabel(item);
+      return;
+    }
     item.el.title = item.pendingUpload
       ? 'Uploading attachment - this sends when the current response finishes'
       : (item.restored
@@ -1593,6 +1600,12 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     if (!mine.length) return;
     if (!document.getElementById('chat-history')) return;
     for (const it of mine) {
+      // On re-entry a background item can have lost its bubble without a
+      // full reload. Ask the original run before labeling it pending again.
+      if (it.needsReceipt || (!it.el && it.steering && it.steerTicket)) {
+        it.needsReceipt = false;
+        _reconcileSteer(it);
+      }
       if (it.el && it.el.isConnected) continue;
       _createQueuedBubble(it);
     }
@@ -1743,6 +1756,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     const peek = _queuedAgentRequests.find(it => it && it.id === id);
     if (!peek) return;
     if (peek.steering) return;   // `B1741`: already on its way to the run
+    if (peek.steerTicket) {
+      const action = isStreaming || _sendInFlight ? 'Stop the current reply and send' : 'Send';
+      if (!window.confirm(`Delivery could not be confirmed. ${action} this as a new message?\n\n${peek.message}`)) return;
+    }
     if (peek.pendingUpload) {
       try { uiModule.showToast && uiModule.showToast('Still uploading the attachment…'); } catch (_) {}
       return;
@@ -1796,9 +1813,29 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     _createQueuedBubble(item);
     _queuedAgentRequests.push(item);
     _persistQueuedRequests();
+    if (opts.correction) return item;
     const mine = _queuedItemsForSession(sid).length;
     try { uiModule.showToast && uiModule.showToast(mine === 1 ? 'Queued for after this response' : `${mine} requests queued`); } catch (_) {}
     return item;
+  }
+
+  // The shortcut and voice entry points use the same durable item as
+  // Steer now. Never clear a draft in an asynchronous HTTP callback.
+  export async function submitBoundCorrection(text, sid, spoken) {
+    if (!sid || sid !== _currentSessionIdSafe()) return false;
+    const input = spoken ? null : uiModule.el('message');
+    if (!spoken && (!input || input.value.trim() !== text)) return false;
+    const available = _streamRunIds.has(sid) && !!globalThis.crypto?.getRandomValues;
+    const item = _queueAgentRequest(text, { correction: available });
+    if (!item) return false;
+    if (input) _clearComposerAfterQueue(input);
+    if (!available) return spoken ? 'queued' : false;
+    const sent = await _queuePanelDriver.steerNow(item.id, true);
+    if (!spoken) return !!sent;
+    if (sent === 'handed') return 'handed';
+    // Only the bound queue can re-arm a missed correction. The voice
+    // controller must not enqueue a second copy when the reply ends.
+    return sent || item.steerTicket ? 'tracked' : 'queued';
   }
 
   export function queueStreamingComposerRequest() {
@@ -1868,7 +1905,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     if (endedSessionId) {
       let rearmed = false;
       for (const it of _queuedAgentRequests) {
-        if (it && it.restored && it.sessionId === endedSessionId) { it.restored = false; rearmed = true; }
+        if (it && it.restored && !it.steerTicket && it.sessionId === endedSessionId) { it.restored = false; rearmed = true; }
       }
       if (rearmed) {
         _persistQueuedRequests();
@@ -1890,7 +1927,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       const sid = _currentSessionIdSafe();
       if (!sid) return;
       const next = _queuedAgentRequests.find(
-        it => it && it.sessionId === sid && !it.pendingUpload && !it.restored && !it.steering
+        it => it && it.sessionId === sid && !it.pendingUpload && !it.restored && !it.steering && !it.steerTicket
       );
       if (!next) return;
       _removeQueuedRequest(next.id);
@@ -2066,6 +2103,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         // pressed and the server accepted); the row stays until the run
         // picks them up or ends, and offers nothing meanwhile.
         steering: !!it.steering,
+        steerLabel: it.steerTicket ? _steerLabel(it) : '',
+        held: !!it.steerTicket && !it.steering,
         // Distinct from `editable`, which is also false for a launched
         // parallel run. `sendable` means "the drain would actually take this
         // one": `_drainQueuedRequests` filters `!it.pendingUpload`, so a row
@@ -2118,7 +2157,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   /** Edit in place: message text, per-item mode, per-item model. */
   function _updateQueuedRequest(id, patch) {
     const item = _queueItemById(id);
-    if (!item || !patch) return;
+    if (!item || !patch || item.steering || item.steerTicket) return;
     if (typeof patch.message === 'string') {
       const next = patch.message.trim();
       // An emptied row with no attachment is a removal, not an empty prompt.
@@ -2171,7 +2210,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   async function _runQueueParallel() {
     const home = _currentSessionIdSafe();
     if (!home) return;
-    const mine = _queuedItemsForSession(home).filter(it => it && !it.pendingUpload);
+    const mine = _queuedItemsForSession(home).filter(it => it && !it.pendingUpload && !it.steerTicket && !it.steering);
     if (!mine.length) return;
     const wasPaused = _queuePaused;
     // Hold the sequential drain for the duration: it fires into the *current*
@@ -2299,6 +2338,68 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     try { queuePanel.noteLaunchResult(rec, 'aborted', 'Stopped from the queue panel.'); } catch (_) {}
   }
 
+  function _steerLabel(it) {
+    if (!it.steering) return 'Delivery unconfirmed · held for review';
+    return it.sending ? 'Sending correction…' : 'Waiting for the next step';
+  }
+
+  // Reuse the existing owner-checked probe. Asking for a receipt carries
+  // no message, so neither reconnect nor a timeout can replay an action.
+  async function _reconcileSteer(it, attempt = 0) {
+    const ticket = it.steerTicket;
+    if (!ticket) return;
+    let state = 'unknown';
+    try {
+      const response = await fetch(`${API_BASE}/api/chat/steer/${encodeURIComponent(it.sessionId)}`, {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ probe: true, run_id: ticket.run_id, steer_id: ticket.steer_id }),
+        ...(globalThis.AbortSignal?.timeout ? { signal: AbortSignal.timeout(5000) } : {}),
+      });
+      if (response.ok) state = (await response.json()).state;
+    } catch (_) {}
+    if (!_queuedAgentRequests.includes(it) || it.steerTicket !== ticket) return;
+    if (state === 'applied' || state === 'handed') {
+      _removeQueuedRequest(it.id);
+      return;
+    }
+    const same = _streamRunIds.get(it.sessionId) === ticket.run_id;
+    const pending = state === 'pending' || state === 'checking';
+    if (pending && !_isQueueRunLive(it.sessionId) && attempt < 3) {
+      setTimeout(() => _reconcileSteer(it, attempt + 1), 350 * (attempt + 1));
+      return;
+    }
+    it.sending = state === 'checking';
+    it.steering = pending && same && _isQueueRunLive(it.sessionId);
+    if (state === 'missed' && same && !it.restored && it.sessionId === _currentSessionIdSafe()) {
+      delete it.steerTicket;
+      _drainQueuedAgentRequests();
+    }
+    _paintQueuedBubble(it);
+    _persistQueuedRequests();
+    if (it.sessionId === _currentSessionIdSafe()) queuePanel.refresh();
+  }
+
+  // A background reader never produces the foreground idle event. Reconcile
+  // its own generation, without waking an unrelated session's queue.
+  function _settleBackgroundCorrections(sid) {
+    const runId = _streamRunIds.get(sid);
+    if (!runId) return;
+    for (const it of _queuedItemsForSession(sid)) {
+      if (it.steerTicket?.run_id === runId) _reconcileSteer(it);
+    }
+  }
+
+  // Match a replay to one generation, not merely to the same words.
+  function _settleSteers(sid, runId, ids) {
+    const picked = _queuedAgentRequests.filter(it => it && it.sessionId === sid &&
+      it.steerTicket && it.steerTicket.run_id === runId && ids.includes(it.steerTicket.steer_id));
+    for (const it of picked) _removeQueuedRequest(it.id);
+    if (picked.length && sid === _currentSessionIdSafe()) {
+      uiModule.showToast?.(picked.length === 1 ? 'Correction picked up' : `${picked.length} corrections picked up`);
+    }
+  }
+
   const _queuePanelDriver = {
     getEntries: () => getQueueActivityEntries('session'),
     getSessionId: () => _currentSessionIdSafe(),
@@ -2345,10 +2446,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     // saying Steer now on an idle chat.
     canSteer: () => { try { return !!(chatStream.isSteerOffered() && chatStream.canSteerNow()); } catch (_) { return false; } },
     steerKeyLabel: () => chatStream.STEER_KEY_LABEL,
-    steerNow: async (id) => {
+    steerNow: async (id, direct = false) => {
       const it = _queuedAgentRequests.find(x => x && x.id === id);
       if (!it) return false;
-      if (it.steering) return false;   // already on its way: a second press sends nothing twice
+      if (it.steering || it.steerTicket) return false;   // already on its way: a second press sends nothing twice
       if (it.sessionId && it.sessionId !== _currentSessionIdSafe()) return false;
       if (it.pendingUpload || (it.attachments && it.attachments.length)) {
         // `B1280`: a steer is words only; the queue carries the picture.
@@ -2360,15 +2461,38 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       // row leaves the queue only when the run picks the words up
       // (`pantheon:steer-applied` below); a run that ends first un-marks it on
       // the busy edge and the drain sends it next, so nothing is lost.
+      const runId = typeof _streamRunIds !== 'undefined' && _streamRunIds.get(it.sessionId);
+      const options = { queued: true };
+      if (runId && globalThis.crypto?.getRandomValues) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        options.ticket = it.steerTicket = {
+          run_id: runId,
+          steer_id: Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(''),
+        };
+        it.sending = true;
+      }
       it.steering = true;
+      if (it.steerTicket) { _persistQueuedRequests(); _paintQueuedBubble(it); }
       try { queuePanel.refresh(); } catch (_) {}
       let sent = false;
-      try { sent = await chatStream.submitSteer(it.message, { queued: true }); } catch (_) { sent = false; }
+      try { sent = await chatStream.submitSteer(it.message, options); }
+      catch (_) { sent = it.steerTicket ? 'unconfirmed' : false; }
+      if (!_queuedAgentRequests.includes(it)) return true;
+      if (sent === 'unconfirmed') {
+        await _reconcileSteer(it);
+        return false;
+      }
+      if (it.steerTicket) {
+        it.sending = false;
+        if (!sent) delete it.steerTicket;
+        _persistQueuedRequests();
+        _paintQueuedBubble(it);
+      }
       if (sent === 'handed') {
         // `B3011`: Apollo has it, so nothing is left to send.
         _removeQueuedRequest(it.id);
         try { queuePanel.refresh(); } catch (_) {}
-        return true;
+        return direct ? 'handed' : true;
       }
       if (sent !== 'steered') {
         it.steering = false;
@@ -2383,7 +2507,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   // events are, and outside any function the harnesses slice out of this file.
   try {
     window.addEventListener('pantheon:steer-applied', (ev) => {
-      let landed = _queuedAgentRequests.filter(it => it && it.steering);
+      const d = ev && ev.detail;
+      if (d?.ids) _settleSteers(d.sessionId, d.runId, d.ids);
+      let landed = _queuedAgentRequests.filter(it => it && it.steering && !it.steerTicket);
       const steers = ev && ev.detail && ev.detail.steers;
       if (Array.isArray(steers)) {
         // Only the rows whose words this step picked up. One steered since is
@@ -2405,7 +2531,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       if (ev && ev.detail && ev.detail.active) return;
       let any = false;
       for (const it of _queuedAgentRequests) {
-        if (it && it.steering) { it.steering = false; any = true; }
+        if (it && it.steerTicket) {
+          if (it.sessionId === _currentSessionIdSafe()) _reconcileSteer(it);
+        } else if (it && it.steering) { it.steering = false; any = true; }
       }
       if (any) { try { queuePanel.refresh(); } catch (_) {} }
     });
@@ -3913,6 +4041,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         // follows the same rule; this is the live handler's view of it.
         const threadWrap = _threadForNextCard(document.getElementById('chat-history'),
           !!(roundText.trim() && roundHolder && roundHolder.style.display !== 'none'));
+        holder?._placeRunDiagnostics?.(threadWrap);
         lastToolThread = threadWrap;
         return threadWrap;
       }
@@ -5490,6 +5619,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                 // run. `steerable` is at the top level, like `round` is.
                 if (_isBg) continue;
                 chatStream.handleStreamSteerable(json);
+                if (json.diagnostic_run_id) chatRenderer.bindRunDiagnostics(holder, json.diagnostic_run_id);
 
               } else if (json.type === 'steer_applied') {
                 // P6-18. The steer bar lives in the foreground composer, so a
@@ -5498,7 +5628,12 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
                 // from a run the user is not watching. `stream_agent_loop`
                 // emits `round`/`count`/`steers` at the top level, not under
                 // `data`, so the event goes through whole.
-                if (_isBg) continue;
+                if (_isBg) {
+                  _settleSteers(streamSessionId, streamRunId, json.steer_ids || []);
+                  continue;
+                }
+                json.sessionId = streamSessionId;
+                json.runId = streamRunId;
                 chatStream.handleSteerApplied(json);
                 _announceReply('steered', streamSessionId, '', { count: Number(json.count) || 1 });
 
@@ -6376,6 +6511,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       // it here would hand input back mid-stream.
       const _isBgFinally = (sessionModule.getCurrentSessionId() !== streamSessionId) || _backgroundStreams.has(streamSessionId);
       if (_ownsStreamState) _terminalSavedStreams.delete(streamSessionId);
+      if (_ownsStreamState && _isBgFinally) _settleBackgroundCorrections(streamSessionId);
 
       if (!_isBgFinally && _ownsStreamState) {
         // Reset button to idle state
@@ -6660,6 +6796,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     if (typeof createMsgFooter === 'function' && !holder.querySelector('.msg-footer')) {
       holder.appendChild(createMsgFooter(holder));
     }
+    // A bound Apollo turn is saved by its worker, even before first output.
+    // An injected placeholder here would leave two stopped turns on reload.
+    if (holder.dataset.hasRunReceipt === '1') return;
     // Persist as an assistant message with stopped+cancelled metadata so the
     // chat-history loader renders the same indicator after a refresh.
     // Include the model name so the bubble header still shows which model
@@ -6760,6 +6899,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   // the last bubble. The element a footer is made on is handed them first.
   const _TURN_PILL_KEYS = ['_memoriesUsed', '_skillsInjected', '_autoEscalated', '_fallbackChain'];
   function _withTurnPills(target, turnHolder) {
+    turnHolder?._placeRunDiagnostics?.(target);
     if (!target || !turnHolder || target === turnHolder) return target;
     for (const key of _TURN_PILL_KEYS) {
       if (turnHolder[key] != null) target[key] = turnHolder[key];
@@ -6899,6 +7039,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     box.appendChild(newWrap);
     // `B1247`: the step before, if it only thought, is this bubble's now.
     carryTurnReasoning(reasoningAbove(newWrap), newWrap);
+    prevHolder?._placeRunDiagnostics?.(newWrap);
     return newWrap;
   }
 
@@ -7330,6 +7471,20 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
           try { json = JSON.parse(payload); } catch (_) { continue; }
           if (eventIsError) {
             replayError = createTerminalStreamError(json);
+          } else if (json.type === 'stream_steerable') {
+            if (sessionId === _currentSessionIdSafe() && _streamRunIds.get(sessionId) === resumeRunId) {
+              chatStream.handleStreamSteerable(json);
+              if (json.diagnostic_run_id) {
+                holder._diagnosticRunId = json.diagnostic_run_id;
+                chatRenderer.bindRunDiagnostics(holder, json.diagnostic_run_id);
+              }
+            }
+          } else if (json.type === 'steer_applied') {
+            json.sessionId = sessionId;
+            json.runId = resumeRunId;
+            if (sessionId === _currentSessionIdSafe() && _streamRunIds.get(sessionId) === resumeRunId)
+              chatStream.handleSteerApplied(json);
+            else _settleSteers(sessionId, resumeRunId, json.steer_ids || []);
           } else if (json.delta) {
             // Reasoning tokens arrive flagged `thinking`; each run of them is
             // wrapped in <think>…</think>, as the live stream wraps it.
@@ -7388,6 +7543,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
             closeRound();
             toolName = json.tool || '';
             toolThread = _threadForNextCard(box, !!(roundText.trim() && roundHolder.style.display !== 'none'));
+            holder?._placeRunDiagnostics?.(toolThread);
             toolNode = _startToolCard(toolThread, json);
             cards.push(toolNode);
           } else if (json.type === 'tool_progress') {
@@ -7423,6 +7579,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
             } else {
               toolThread = _threadOrBare(toolThread, box);
             }
+            if (json.type === 'tool_blocked') holder?._placeRunDiagnostics?.(toolThread);
             toolThread.appendChild(node);
             if (json.type === 'tool_blocked') toolNode = null;
             uiModule.scrollHistory();
@@ -7591,6 +7748,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       if (holder.parentNode) holder.remove();
       const model = meta && meta.model;
       const meta_ = metricsData ? Object.assign({ model }, metricsData) : { model };
+      if (holder._diagnosticRunId) meta_.diagnostic_run_id = holder._diagnosticRunId;
       chatRenderer.addMessage('assistant', roundText, model, meta_);
       uiModule.scrollHistory();
       return true;
@@ -9543,6 +9701,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     isReplyRunning,
     sendSpokenTurn,
     queueSpokenTurn,
+    submitBoundCorrection,
     detachCurrentStream,
     checkBackgroundStream,
     resumeStream,

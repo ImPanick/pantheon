@@ -387,3 +387,56 @@ def test_the_route_serves_a_receipt():
     assert "/api/diagnostics/receipt/{run_id}" in src
     i = src.index("/api/diagnostics/receipt/{run_id}")
     assert "require_admin(request)" in src[i:i + 1500]
+
+
+@pytest.mark.asyncio
+async def test_apollo_diagnostics_use_the_bound_attempt_even_with_a_newer_run(_db):
+    from src.agent_timeline import Timeline, export_turn
+
+    turns = []
+    for index in (1, 2):
+        ev._turn_started.set(None)
+        ev.mark_turn_start()
+        timeline = Timeline("sample-chat", "alice")
+        turns.append(timeline.run_id)
+        await timeline.save("started")
+        await timeline.request(1, 0, index)
+        await timeline.observe({"delta": "Example response"})
+        if index == 2:
+            await timeline.parsed(1, 1)
+            ev.record_event("tool_call", name="example", session_id="sample-chat",
+                            owner="alice", outcome="ok")
+        await timeline.finish("stopped" if index == 1 else "done")
+
+    with _db() as db:
+        older, newer = [export_turn(db, "sample-chat", "alice", rid) for rid in turns]
+        assert export_turn(db, "sample-chat", "alice", "") is None
+        assert older["receipt_prefix"] == turns[0][:8]
+        assert older["timeline"][-1]["stage"] == "stopped"
+        assert older["timeline"][-1]["tools_offered"] == 1
+        assert all(r["stage"] != "dispatcher_record" for r in older["timeline"])
+        assert newer["timeline"][-1]["stage"] == "stream_ended"
+        assert newer["timeline"][-1]["tools_offered"] == 2
+        assert [r["outcome"] for r in newer["timeline"] if r["stage"] == "dispatcher_record"] == ["ok"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event,stage", [
+    ("ask_user", "waiting_for_user"),
+    ("rounds_exhausted", "rounds_exhausted"),
+    ("budget_exceeded", "budget_exceeded"),
+    ("loop_breaker_triggered", "loop_breaker_triggered"),
+    ("intent_nudge_exhausted", "intent_nudge_exhausted"),
+])
+async def test_run_log_keeps_the_pause_even_when_the_stream_ends_cleanly(_db, event, stage):
+    from src.agent_timeline import Timeline, export_turn
+
+    ev._turn_started.set(None)
+    ev.mark_turn_start()
+    timeline = Timeline("sample-chat", "alice")
+    await timeline.save("started")
+    await timeline.observe({"type": event})
+    await timeline.finish("done")
+    with _db() as db:
+        receipt = export_turn(db, "sample-chat", "alice", timeline.run_id)
+        assert receipt["timeline"][-1]["stage"] == stage

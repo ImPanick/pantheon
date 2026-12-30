@@ -1148,10 +1148,12 @@ def setup_session_routes(
             db.close()
 
     @router.get("/session/{sid}/export")
-    def export_session(request: Request, sid: str, fmt: str = "md", filename: str = ""):
+    def export_session(request: Request, sid: str, fmt: str = "md", filename: str = "",
+                       run_id: str = ""):
         """Export the whole conversation as a downloadable file.
 
         Supported formats: md (markdown), txt (plain text), json, html.
+        With fmt=diagnostics, return counts and stages for one eligible Agent or Apollo run only.
 
         `B1320` / `B1321`. The owner, 2026-10-09: *"I was trying to export
         the chat so you have it as a log with internal thoughts/reasoning from
@@ -1176,13 +1178,32 @@ def setup_session_routes(
         of the history with its own offsets, and an export the caller has to
         stitch back together is an export that can be cut (`Law 14`).
         """
-        _verify_session_owner(request, sid)
+        row = _verify_session_owner(request, sid)
+        if fmt == "diagnostics":
+            from src import nobody_mode
+            from src.auth_helpers import request_is_a_person
+            if (row is None or not request_is_a_person(request)
+                    or nobody_mode.session_policy(row) != nobody_mode.OPEN):
+                raise HTTPException(403, "Run diagnostics unavailable in this chat")
         # `B2427`. A label set that keeps its chats from leaving refuses here,
         # before a byte is read; one that allows export audits it.
         from src.chat_labels import export_refusal
         _db = SessionLocal()
         try:
             refused = export_refusal(_db, sid, effective_user(request))
+            if not refused and fmt == "diagnostics":
+                import json as _json
+                from src.agent_timeline import export_turn
+                report = export_turn(_db, sid, effective_user(request), run_id) if re.fullmatch(
+                    r"[a-f0-9]{32}", run_id) else None
+                if not report:
+                    raise HTTPException(404, "No diagnostics available for that turn")
+                return Response(
+                    content=_json.dumps(report),
+                    media_type="application/json",
+                    headers={"Cache-Control": "no-store",
+                             "X-Pantheon-Receipt-Id": run_id,
+                             "Content-Disposition": f'attachment; filename="apollo-{run_id[:8]}.json"'})
         finally:
             _db.close()
         if refused:
