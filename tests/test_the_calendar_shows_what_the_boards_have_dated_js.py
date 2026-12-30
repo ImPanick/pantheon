@@ -66,3 +66,15 @@ def test_the_calendar_offers_no_way_to_change_one():
 def test_a_running_sprint_is_not_an_event_today():
     body = re.search(r"function _todayCount\(\).*?\n\}", CAL, re.S).group(0)
     assert "e.board ||" in body
+
+
+def test_modern_dates_link_by_board_and_card_identity_when_keys_overlap():
+    got = _run("""
+      const common = {kind:'card', board:'PAN', ref:'PAN-1', from:'2027-01-01', to:'2027-01-02'};
+      const a = D.asEvent({...common, board_id:'board-a', id:'card-a'});
+      const b = D.asEvent({...common, board_id:'board-b', id:'card-b'});
+      return {links:[D.boardHash(a), D.boardHash(b)], refs:[a.ref,b.ref],
+        sprint:D.boardHash(D.asEvent({...common, kind:'sprint', ref:'', board_id:'board-b', id:'s1'}))};
+    """)
+    assert got == {"links": ["#/boards/board-a/card-a", "#/boards/board-b/card-b"],
+                   "refs": ["PAN-1", "PAN-1"], "sprint": "#/boards/board-b"}

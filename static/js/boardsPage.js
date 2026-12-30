@@ -66,8 +66,21 @@ export function createBoardsPage({ doc = document, win = window, loadView, toast
       });
       return true;
     }
-    if (board && board !== _view.boardId()) await _view.load(board);
-    if (card && card !== _view.cardId()) await _view.openCard(card);
+    const view = _view;
+    if (board && board !== view.boardId()) {
+      // Resolve a key without letting the old card replace the incoming one.
+      const result = await view.load(board, { follow: false });
+      if (!result || !still() || _view !== view) return false;
+    }
+    if (!card) view.closeCard({ follow: false });
+    if (card && !view.cardReady(card)) {
+      const result = await view.openCard(card, { follow: false });
+      if (!result || !still() || _view !== view) return false;
+    }
+    if (!still() || _view !== view) return false;
+    // Even a key for the already selected board resolves to its stable id.
+    // Keep the requested card; the previous drawer is not a navigation intent.
+    _follow({ board: view.boardId(), card });
     return true;
   }
 
@@ -94,7 +107,8 @@ export function createBoardsPage({ doc = document, win = window, loadView, toast
     _at = want ? hash : null;
     // Leaving waits for nothing: a slow answer never holds the page up.
     if (!want) { if (isShown()) hide(); return Promise.resolve(false); }
-    const run = async () => (mine === _turn ? show(want, () => mine === _turn) : false);
+    const still = () => mine === _turn && win.location.hash === hash;
+    const run = async () => (still() ? show(want, still) : false);
     _busy = (_busy || Promise.resolve()).then(run, run);
     return _busy;
   }
