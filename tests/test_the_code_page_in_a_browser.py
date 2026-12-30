@@ -587,6 +587,12 @@ const route = (path) => BASE + '/#/code/' + encodeURIComponent(PROJECT) + '/' + 
 
   await page.goto(route('medium.py'), { waitUntil: 'load' });
   out.mediumOpened = await editorWith('class Shape0', 60000);
+  if (!out.mediumOpened) out.mediumMiss = await page.evaluate(() => ({
+    hash: location.hash, root: document.documentElement.className,
+    status: document.querySelector('.cde-status')?.textContent || '',
+    selected: [...document.querySelectorAll('.cde-tab-name[aria-selected=\"true\"]')].map(e => e.textContent),
+    editors: [...document.querySelectorAll('.cm-content')].map(e => ({text: e.textContent.slice(0, 300), scroll: e.closest('.cm-scroller')?.scrollTop}))
+  }));
   if (out.mediumOpened) {
     out.focusedMedium = await focusEditor('class Shape0', 'Control+Home');
     // The language server's colours and hints are on screen first.
@@ -1236,7 +1242,7 @@ def test_selecting_and_moving_in_a_file_keeps_up(run, what):
     the text, clicking, triple-clicking and moving with the arrows, in an
     ordinary file with a language server: the page's main thread holds each
     run to its line in `POINTER`."""
-    assert run["mediumOpened"] is True
+    assert run["mediumOpened"] is True, run.get("mediumMiss")
     assert run["focusedMedium"] is True
     assert run["mediumLines"] >= 12, run["mediumLines"]
     got = run[what]
@@ -1431,3 +1437,45 @@ def test_a_late_save_preserves_an_incoming_file_and_split_edits_follow(navigatio
     assert report['incomingRetained'], report
     assert report['jsxOpened'] and report['jsxDrawn'], report
     assert report['splitHTML'] and report['splitJSX'], report
+
+
+# A real collaborative update must not choose the file during navigation.
+_REMOTE_NAVIGATION_SCRIPT=r"""
+const {chromium}=require('playwright');
+const [BASE,PROJECT,USER,PASSWORD]=process.argv.slice(2);
+(async()=>{
+ const browser=await chromium.launch({args:['--no-sandbox']});
+ const ctx=await browser.newContext({viewport:{width:1400,height:900}});
+ const page=await ctx.newPage(),peer=await ctx.newPage();
+ const route=p=>BASE+'/#/code/'+encodeURIComponent(PROJECT)+'/'+p;
+ await page.addInitScript(()=>{window.__writes=[];for(const k of ['replaceState','pushState']){const f=history[k];history[k]=function(...a){window.__writes.push({k,url:a[2],stack:new Error().stack});return f.apply(this,a);};}});
+ const creds={username:USER,password:PASSWORD};
+ await page.request.post(BASE+'/api/auth/setup',{data:creds});
+ await page.request.post(BASE+'/api/auth/login',{data:{...creds,remember:true}});
+ for(const p of [page,peer]) {
+  await p.goto(route('small.py'),{waitUntil:'load'});
+  await p.locator('.cm-content',{hasText:'return w * h'}).waitFor();
+  await p.waitForFunction(()=>document.querySelector('.cde-snapshot')?.textContent.includes('Shared'));
+ }
+ let release; const pending=new Promise(r=>release=r);
+ await page.route('**/api/code/file?**',async r=>{if(new URL(r.request().url()).searchParams.get('path')==='medium.py')await pending;await r.continue();});
+ const requested=page.waitForRequest(r=>r.url().includes('/api/code/file?')&&new URL(r.url()).searchParams.get('path')==='medium.py');
+ await page.goto(route('medium.py'),{waitUntil:'load'});await requested;
+ const source=peer.locator('.cm-content',{hasText:'return w * h'});
+ await source.click();await peer.keyboard.press('Control+End');await peer.keyboard.type('\n# real peer update while medium is pending');
+ await page.waitForFunction(()=>[...document.querySelectorAll('.cm-content')].some(e=>e.textContent.includes('real peer update while medium is pending')));
+ const out={incomingRequested:true,remoteApplied:true,retained:page.url()===route('medium.py'),address:page.url().split('/#/')[1]};
+ out.writes=await page.evaluate(()=>window.__writes.slice(-12));
+ release();
+ out.opened=await page.waitForFunction(()=>[...document.querySelectorAll('.cm-content')].some(e=>e.textContent.includes('class Shape0')),null,{timeout:60000}).then(()=>true,()=>false);
+ await browser.close();console.log(JSON.stringify(out));
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+
+def test_a_real_remote_edit_retains_the_incoming_medium_route(navigation_served,tmp_path):
+    p=tmp_path/'remote-route.cjs';p.write_text(_REMOTE_NAVIGATION_SCRIPT)
+    r=subprocess.run([NODE,str(p),navigation_served.url,str(navigation_served.project),USER,PASSWORD],cwd=ROOT,env=dict(os.environ,NODE_PATH=str(ROOT/'node_modules')),text=True,capture_output=True,timeout=180)
+    assert r.returncode==0,r.stderr[-3000:]
+    out=json.loads(r.stdout.strip().splitlines()[-1]);print('REMOTE_MEDIUM '+json.dumps(out))
+    assert out['retained'] is True,out
+    assert out['opened'] is True,out
