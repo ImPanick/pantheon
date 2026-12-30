@@ -4143,6 +4143,7 @@ def setup_chat_routes(
                 # ── Agent mode: full agent loop with tools ──
                 _agent_rounds = 0
                 _agent_tool_calls = 0
+                _reply_saved = False
                 _answered_by = None  # set if the selected model failed and a fallback answered
                 _fallback_chain = None  # `P4-05`: every candidate tried, with its status
                 # `B915`: the notes the turn draws beside its reply, kept for the save.
@@ -4586,6 +4587,9 @@ def setup_chat_routes(
                                     incognito=incognito,
                                     agent_notes=_agent_notes.saved(),   # `B915`
                                 )
+                                # A Stop can arrive at message_saved or during
+                                # post-processing. The reply is already in history.
+                                _reply_saved = True
                                 if _saved_id:
                                     yield f'data: {json.dumps({"type": "message_saved", "id": _saved_id})}\n\n'
                                 await run_post_response_tasks(   # `B1618`: awaited, its counting off the loop
@@ -4624,7 +4628,7 @@ def setup_chat_routes(
                         # had written words. With no tokens, the browser keeps
                         # its own cancelled line unless this server owns a receipt.
                         _partial = full_response or any(str(t or "").strip() for t in _round_thinking)
-                        if (_partial or timeline) and not incognito and not _terminal_saved:
+                        if (_partial or timeline) and not incognito and not (_terminal_saved or _reply_saved):
                             logger.info("Client disconnected mid-stream for session %s, saving partial response (%d chars)", session, len(full_response))
                             _stopped_content2, _stopped_md2 = clean_thinking_for_save(
                                 full_response,

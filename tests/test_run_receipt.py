@@ -440,3 +440,71 @@ async def test_run_log_keeps_the_pause_even_when_the_stream_ends_cleanly(_db, ev
     with _db() as db:
         receipt = export_turn(db, "sample-chat", "alice", timeline.run_id)
         assert receipt["timeline"][-1]["stage"] == stage
+
+
+@pytest.mark.parametrize("steps", [False, True])
+def test_continue_keeps_distinct_receipts_for_the_joined_reply(steps):
+    from routes.history.history_routes import _merged_reply_metadata
+
+    first, second, third = ("a" * 32, "b" * 32, "c" * 32)
+
+    def reply(identity):
+        record = {"diagnostic_run_id": identity}
+        if steps:
+            record["round_texts"] = ["Sample"]
+        return record
+
+    combined = _merged_reply_metadata(dict(reply(first), stopped=True), reply(second))
+    assert combined["prior_diagnostic_ids"] == [first]
+    assert combined["diagnostic_run_id"] == second
+    combined = _merged_reply_metadata(combined, reply(third))
+    assert combined["prior_diagnostic_ids"] == [first, second]
+    assert combined["diagnostic_run_id"] == third
+    missing = _merged_reply_metadata(combined, {})
+    assert missing["prior_diagnostic_ids"] == [first, second, third]
+    assert "diagnostic_run_id" not in missing
+
+
+@pytest.mark.asyncio
+async def test_stop_during_post_processing_keeps_one_saved_reply(monkeypatch):
+    import asyncio
+    from routes.chat_helpers import save_assistant_response
+    from src import agent_runs
+    from test_foreground_model_routing import _RouteRequest, _chat_stream_endpoint, chat_routes
+
+    captured = {}
+    endpoint = _chat_stream_endpoint(
+        monkeypatch, "agent", captured,
+        agent_chunks=['data: {"delta":"The sample is blue."}\n\n', "data: [DONE]\n\n"])
+    request = _RouteRequest("agent")
+    request._form.pop("compare_mode")
+    sid = request._form["session"]
+    processing = asyncio.Event()
+    release = asyncio.Event()
+
+    async def after_save(*args, **kwargs):
+        processing.set()
+        await release.wait()
+
+    def save(*args, **kwargs):
+        save_assistant_response(*args, **kwargs)
+        return 123  # the fixture's message id
+
+    monkeypatch.setattr(chat_routes, "run_post_response_tasks", after_save)
+    monkeypatch.setattr(chat_routes, "save_assistant_response", save)
+    monkeypatch.setattr(core_db, "update_session_last_accessed", lambda sid: None)
+    monkeypatch.setattr(agent_runs, "_RUNS", {})
+    monkeypatch.setattr(agent_runs, "_schedule_evict", lambda *_: None)
+    response = await endpoint(request)
+    try:
+        await asyncio.wait_for(processing.wait(), timeout=20)
+        run = agent_runs.get_active_run(sid)
+        assert run and run.timeline and len(captured["added_messages"]) == 1
+        assert agent_runs.stop(sid, run.run_id)
+        async for _ in response.body_iterator:
+            pass
+        assert run.status == "stopped"
+        [saved] = captured["added_messages"]
+        assert saved.metadata["diagnostic_run_id"] == run.timeline.run_id
+    finally:
+        release.set()

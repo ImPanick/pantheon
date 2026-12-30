@@ -199,8 +199,25 @@ def _merged_reply_metadata(meta1: dict, meta2: dict) -> dict:
     note is not kept: Continue ▸ was that offer, and taking it removed the note.
     """
     merged = {**meta1, **meta2}
+    # Continue joins the text, but each attempt still has its own receipt.
+    # A stopped single-round reply can have no tool or round metadata at all.
+    if "diagnostic_run_id" in meta1 or "prior_diagnostic_ids" in meta1:
+        current = meta2.get("diagnostic_run_id")
+        if not current:
+            merged.pop("diagnostic_run_id", None)
+        ids = []
+        for record in (meta1, meta2):
+            earlier = record.get("prior_diagnostic_ids")
+            if isinstance(earlier, list):
+                ids.extend(earlier)
+            ids.append(record.get("diagnostic_run_id"))
+        merged["prior_diagnostic_ids"] = list(dict.fromkeys(
+            rid for rid in ids if isinstance(rid, str) and rid != current and re.fullmatch(r"[0-9a-f]{32}", rid)))
     if _is_agent_record(meta1) and _is_agent_record(meta2):
         first = dict(meta1)
+        # Keep the ordered list once on the reply, outside the metrics.
+        first.pop("prior_diagnostic_ids", None)
+        first.pop("diagnostic_run_id", None)
         first["agent_notes"] = [note for note in meta1.get("agent_notes") or []
                                 if not (isinstance(note, dict) and note.get("type") == "rounds_exhausted")]
         runs = merge_runs(first, meta2)

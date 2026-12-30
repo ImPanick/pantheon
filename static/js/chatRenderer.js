@@ -4596,11 +4596,28 @@ function _drawUnansweredReply(box, modelName, metadata) {
   return wrap;
 }
 
-// A single receipt follows this reply through live, resumed and restored views.
+// Each run keeps its own receipt, even when Continue joins two replies.
 // The detached stream ID used by Stop is a different identity.
-export function bindRunDiagnostics(holder, runId) {
-  if (!holder || (!runId && !document.documentElement?.classList?.contains('apollo-view'))) return;
+export function bindRunDiagnostics(holder, runId, previous = []) {
+  if (!holder) return;
+  const ids = new Set(Array.isArray(previous) ? previous.filter(
+    id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) && id !== runId) : []);
+  if (!runId && !ids.size && !document.documentElement?.classList?.contains('apollo-view')) return;
   if (holder.querySelector('.apollo-run-details-btn')) return;
+  ids.add(runId);
+  const buttons = Array.from(ids, id => _runDiagnosticButton(holder, id));
+  // Keep the controls when a turn hides its empty first step or merges
+  // a continuation into a stopped reply.
+  holder._placeRunDiagnostics = target => {
+    if (!target || target.style.display === 'none') return;
+    for (const button of buttons) {
+      if (button.parentNode !== target) target.appendChild(button);
+    }
+  };
+  for (const button of buttons) holder.appendChild(button);
+}
+
+function _runDiagnosticButton(holder, runId) {
   const bound = typeof runId === 'string' && /^[a-f0-9]{32}$/.test(runId);
   const button = document.createElement('button');
   button.className = 'apo-bar-btn apo-bar-btn-text apollo-run-details-btn';
@@ -4613,12 +4630,7 @@ export function bindRunDiagnostics(holder, runId) {
     holder.dataset.hasRunReceipt = '1';
     button.addEventListener('click', () => _downloadRun(button, runId));
   }
-  // Keep the same control and run binding when the turn hides an empty
-  // first step. Its new holder can be a tool thread or a later reply.
-  holder._placeRunDiagnostics = target => {
-    if (target && target.style.display !== 'none' && button.parentNode !== target) target.appendChild(button);
-  };
-  holder.appendChild(button);
+  return button;
 }
 
 async function _downloadRun(button, runId) {
@@ -5071,7 +5083,7 @@ export function addMessage(role, content, modelName, metadata) {
         // refresh.  Avoid stealing focus while the history is loading.
         renderAskUserCard(pendingAskUser, { focus: false, scroll: false });
       }
-      bindRunDiagnostics(firstWrap, metadata.diagnostic_run_id);
+      bindRunDiagnostics(firstWrap, metadata.diagnostic_run_id, metadata.prior_diagnostic_ids);
       return lastWrap;
     }
 
@@ -5404,7 +5416,7 @@ export function addMessage(role, content, modelName, metadata) {
       reactionsModule.drawSavedReactions(wrap, metadata);   // `B1736`
     }
 
-    if (role === 'assistant') bindRunDiagnostics(wrap, metadata?.diagnostic_run_id);
+    if (role === 'assistant') bindRunDiagnostics(wrap, metadata?.diagnostic_run_id, metadata?.prior_diagnostic_ids);
     box.appendChild(wrap);
 
     // TTS is now part of the msg-actions system

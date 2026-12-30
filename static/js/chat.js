@@ -6196,6 +6196,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
               markdownModule.squashOutsideCode(mergedRaw)
             );
             // Remove the new bubble and re-add footer to the merged one
+            holder?._placeRunDiagnostics?.(prevEl);
             footerTarget.remove();
             const oldFooter = prevEl.querySelector('.msg-footer');
             if (oldFooter) oldFooter.remove();
