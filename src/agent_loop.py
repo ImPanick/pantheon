@@ -9031,9 +9031,7 @@ async def stream_agent_loop(
         # llama.cpp that reported a decode speed read as one that had not.
         direct_timings: dict = {}
 
-        async def _direct_candidate_request(_index, _url, candidate_model, _headers):
-            if _direct_timeline:
-                await _direct_timeline.request(1, _index, 0)
+        def _direct_candidate_request(_index, _url, candidate_model, _headers):
             candidate_is_qwen = _is_pantheon_qwen_model(candidate_model)
             candidate_messages = (
                 _minimal_pantheon_general_messages(messages, include_memory=True)
@@ -9051,6 +9049,12 @@ async def stream_agent_loop(
 
         _direct_run = _agent_runs.draining_run(session_id)
         _direct_timeline = _direct_run.timeline if _direct_run else None
+
+        # The ordinary request factory is synchronous. Only a recorded turn
+        # needs the stream adapter to await an attempt checkpoint.
+        async def _recorded_direct_request(index, url, candidate_model, candidate_headers):
+            await _direct_timeline.request(1, index, 0)
+            return _direct_candidate_request(index, url, candidate_model, candidate_headers)
 
         def _direct_terminal_event(terminal_status, failure_message, code=None):
             """Keep a failed attempt addressable even before the first token."""
@@ -9129,7 +9133,8 @@ async def stream_agent_loop(
                 workload=workload,
                 fallback_statuses=fallback_statuses,
                 fallback_on_empty=fallback_on_empty,
-                candidate_request_factory=_direct_candidate_request,
+                candidate_request_factory=(_recorded_direct_request if _direct_timeline
+                                           else _direct_candidate_request),
                 candidate_route_descriptors=route_descriptors,
             )):
                 if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
