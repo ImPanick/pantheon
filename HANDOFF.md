@@ -33,7 +33,7 @@ this file. The rules for reading and writing it are in
 - **2026-12-29 22:50Z, data-protection and library compatibility lane — Codex specialist:** candidate pair tested and preserved; awaiting ordered fresh-base replay after urgent predecessors, with no independent publication.
 - **2026-12-29 21:19Z, Admin deployment/service routing and measured performance lane — Codex Admin specialist:** separate private candidate, coordinated with existing UI/Network owners; queued behind current integration, no production actions.
 - **2026-12-29 10:35Z, prompt assembly/provider parity topic:** v2 repair candidates replayed and preserved locally for `src/context_compactor.py`, `src/context_budget.py`, `src/agent_loop.py` and provider adapters. Apollo integration and coordinated CI remain pending; publication awaits coordination.
-- **2026-12-30 00:47Z, B3310/B3312/B1645, [#360](https://github.com/ImPanick/pantheon/pull/360):** `8560959f` frozen; browser readiness check failed, full pytest still running. Local Code follow-up is tested and held for coordinated approval; no source push or merge. Required review remains pending. Other Settings scope stays with shared UI.
+- **2026-12-30 03:02Z, B3310/B3312/B1645 and B2818 verification, [#360](https://github.com/ImPanick/pantheon/pull/360):** prior run terminal red; preparing one forward-only revision with the local Code guard, browser failure diagnostics and scoped process-owner test cleanup. `src/bg_jobs.py` runtime stays outside this test-only claim. No merge before green CI and owner review.
 - **2026-12-29 19:16Z, B3311 reserved, existing Apollo lane:** urgent recovery/Network-adapter v2 candidate prepared and tested with #360; awaiting coordinated integration after its gates. Goal-flow and reviewer candidates remain preserved; small-context stays in prompt-runtime.
 - **2026-12-29 08:49Z, `codex/network-builder-inspector`:** private Network builder and Apollo adapter tested; awaiting coordinated integration. Coordinate shared topology/layout scope with the other lanes.
 - **2026-12-29 10:35Z, `codex/settings-finder` and related UI topics:** expansion candidate preserved locally; targeted browser, keyboard and motion revalidation passed on dev `20441d79`. Awaiting coordinated integration.
@@ -41,7 +41,7 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-30 01:08Z, #360 validation:** four pinned local medium-open prefix checks passed with original setup/reload sequence and readiness assertion; medium goto is fragment navigation. CI cause remains unreproduced, separate from the peer-edit repair. Full pytest still runs; no source publication or later-lane changes.
+- **2026-12-30 03:02Z, #360 validation:** owns `tests/test_a_copy_minds_only_its_own_running_work.py` cleanup and `tests/test_the_code_page_in_a_browser.py` diagnostic path; original waits/assertions/budgets retained. Hosted medium cause remains unreproduced. Later lanes stay queued.
 - **2026-12-29 18:37Z, Code status:** #360 covers late Save status versus incoming file routing in `codePage.js`/`codeWindow.js` and existing tests. It leaves `dock()` body, `pages.js`, `backStack.js` and original browser assertions unchanged; review evidence and remaining validation limits are in the PR.
 - **2026-12-29 18:10Z, integration order:** #359 is verified merged; Code Save is next, followed by urgent Apollo recovery/Network adapter. One reviewed green dev PR at a time.
 
