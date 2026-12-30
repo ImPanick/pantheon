@@ -349,6 +349,37 @@ def test_stop_before_response_headers_waits_for_exact_run_identity():
 
 
 @pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_only_an_explicit_bound_stop_hands_an_empty_line_to_the_worker():
+    state = _extract_source(_CHAT, "const _backgroundStreams", "// Sources box builder")
+    rows = _run_node(state + """
+      const posts = [];
+      const fetch = async (url, options) => {
+        posts.push(options.headers['X-Pantheon-Keep-Stop'] || '-');
+        return { ok: false };
+      };
+      const holder = { dataset: { agentRun: 'bound', hasRunReceipt: '1' } };
+      const children = [{ dataset: { agentRun: 'stale', hasRunReceipt: '1' } }];
+      const document = { getElementById: () => ({ children }) };
+      _activeStreams.set('s', { holder });
+      _streamRunIds.set('s', 'bound');
+      _stopExactRun('s');                          // timeout
+      _stopExactRun('s', null, true);              // explicit
+      const earlier = { dataset: { agentRun: 'bound' } };
+      _activeStreams.set('s', { holder: earlier });
+      _stopExactRun('s', null, true);              // first event still pending
+      _resumingStreams.add('s');
+      _stopExactRun('s', null, true);              // ordinary Chat, only a stale receipt
+      const noHandoff = !earlier._workerKeepsStop;
+      children.push(holder);
+      _stopExactRun('s', null, true);              // the resumed view has this receipt
+      _stopExactRun('pending', null, true);        // no headers yet
+      _rememberStreamRunId('pending', 'queued', 0);
+      console.log(JSON.stringify([posts, holder._workerKeepsStop, noHandoff, earlier._workerKeepsStop]));
+    """)
+    assert rows == [["-", "1", "-", "-", "1", "-"], True, True, True]
+
+
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
 def test_timeout_before_response_headers_also_waits_for_exact_run_identity():
     """The automatic timeout must preserve the POST until its run id arrives."""
 

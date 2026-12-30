@@ -32,6 +32,7 @@ class Timeline:
         self.first = True
         self.counts = dict.fromkeys(_FIELDS, 0)
         self.end = None
+        self.keep_empty_stop = False
 
     async def save(self, stage):
         self.last = time.monotonic()

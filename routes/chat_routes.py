@@ -4181,6 +4181,10 @@ def setup_chat_routes(
                 _agent_round_endpoint_ids = {1: _agent_actual_endpoint_id}
                 _agent_round_endpoint_labels = {1: _agent_actual_endpoint_label}
                 try:
+                    # A Stop may arrive while the first checkpoint is still
+                    # writing. Keep it inside the same partial-save handler.
+                    if timeline:
+                        await timeline.save("started")
                     from src.agent_tools import MAX_AGENT_ROUNDS as _DEFAULT_ROUNDS
                     from src.agent_loop import AGENT_METER_EVENT_TYPES   # `P4-08`/`P4-23`
                     from src.run_limits import configured_agent_caps   # `P7-10`
@@ -4626,9 +4630,12 @@ def setup_chat_routes(
                         # still thinking is kept too — it showed its reasoning and
                         # its rows, and the reload draws them — not only one that
                         # had written words. With no tokens, the browser keeps
-                        # its own cancelled line unless this server owns a receipt.
+                        # its own cancelled line unless it explicitly handed
+                        # that job to this run at Stop. A timeline by itself
+                        # does not mean the browser ever saw the receipt.
                         _partial = full_response or any(str(t or "").strip() for t in _round_thinking)
-                        if (_partial or timeline) and not incognito and not (_terminal_saved or _reply_saved):
+                        _keep_empty = timeline and timeline.run_id and timeline.keep_empty_stop
+                        if (_partial or _keep_empty) and not incognito and not (_terminal_saved or _reply_saved):
                             logger.info("Client disconnected mid-stream for session %s, saving partial response (%d chars)", session, len(full_response))
                             _stopped_content2, _stopped_md2 = clean_thinking_for_save(
                                 full_response,
@@ -4740,7 +4747,6 @@ def setup_chat_routes(
                             and request_is_a_person(request)):
                         from src.agent_timeline import Timeline
                         worker.timeline = timeline = Timeline(session, owner)
-                        await timeline.save("started")
                     async for chunk in stream_with_save():
                         if _reaction_filter is None:
                             yield chunk
@@ -4834,10 +4840,15 @@ def setup_chat_routes(
         _active_run = agent_runs.get_active_run(session_id)
         if _active_run is None:
             raise HTTPException(404, "No active run for this session")
+        # Stop becomes available as soon as the resume headers arrive,
+        # before the reader can replay the first event with its receipt.
+        headers = {"X-Pantheon-Run-Id": _active_run.run_id}
+        if _active_run.timeline and _active_run.timeline.run_id:
+            headers["X-Pantheon-Keep-Stop"] = "1"
         return StreamingResponse(
             agent_runs.subscribe(session_id, _active_run),
             media_type="text/event-stream",
-            headers={"X-Pantheon-Run-Id": _active_run.run_id},
+            headers=headers,
         )
 
     # ------------------------------------------------------------------ #
@@ -4852,6 +4863,11 @@ def setup_chat_routes(
         stopped = agent_runs.stop(session_id, _expected_run_id)
         out: Dict[str, Any] = {"stopped": stopped}
         if stopped:
+            # A view with a bound receipt asks this exact run to keep its
+            # cancelled line. Set this before yielding to the cancelled task.
+            # The receipt id always comes from the worker, never the client.
+            if (_run and _run.timeline and request.headers.get("X-Pantheon-Keep-Stop") == "1"):
+                _run.timeline.keep_empty_stop = True
             # `B1205`: what the run saved on its way out, so the bubble the
             # person stopped can say the same words the reload will.
             saved = await _what_the_stop_saved(session_manager, session_id, _run)

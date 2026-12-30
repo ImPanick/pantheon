@@ -102,3 +102,26 @@ def test_same_multiline_proposal_with_non_english_narration(stride):
     watch = GenerationWatch("Consulta este catálogo.")
     for i in range(1000):
         assert not watch.repeated(unit.replace("blue-19", f"blue-{i}"), True)
+
+
+@pytest.mark.asyncio
+async def test_a_quoted_object_on_the_provider_wire_is_still_refused(monkeypatch):
+    import json
+    from src import agent_runs, llm_core
+    from src.agent_stops import ProviderStreamStop
+    from test_llm_core_streaming import _FakeClient
+
+    run = agent_runs._Run()
+    run.steerable = True
+    monkeypatch.setattr(agent_runs, "draining_run", lambda sid: run)
+    wrapped = json.dumps(json.dumps({"plan": "- [ ] check the sample notes"}))
+    delta = {"tool_calls": [{"index": 0, "type": "function",
+                             "function": {"name": "update_plan", "arguments": wrapped}}]}
+    lines = ["data: " + json.dumps({"choices": [{"delta": delta}]}), "data: [DONE]"]
+    monkeypatch.setattr(llm_core, "_client_for", lambda url: _FakeClient(lines))
+    chunks = [part async for part in llm_core._stream_llm_inner(
+        "http://127.0.0.1:8101/v1", "synthetic-local",
+        [{"role": "user", "content": "Plan a review."}], session_id="sample")]
+    assert isinstance(chunks[-1], ProviderStreamStop)
+    assert chunks[-1].reason == "invalid_tool_proposal"
+    assert not any("update_plan" in part for part in chunks)

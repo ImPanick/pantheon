@@ -1015,11 +1015,11 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   let _lastStopAnswer = null;
 
   /** POST the exact Stop for one observed run identity. */
-  function _postExactStop(sessionId, runId) {
+  function _postExactStop(sessionId, runId, keepEmpty = false) {
     const answer = fetch(`/api/chat/stop/${encodeURIComponent(sessionId)}`, {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'X-Pantheon-Run-Id': runId },
+      headers: { 'X-Pantheon-Run-Id': runId, ...(keepEmpty ? { 'X-Pantheon-Keep-Stop': '1' } : {}) },
     }).then((res) => (res && res.ok ? res.json() : null)).catch(() => null);
     _lastStopAnswer = { sessionId, answer };
     return answer;
@@ -1061,7 +1061,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   }
 
   /** Stop only the exact detached run whose identity this browser observed. */
-  function _stopExactRun(sessionId, abortCtrl = null) {
+  function _stopExactRun(sessionId, abortCtrl = null, userStop = false) {
     if (!sessionId) return false;
     const runId = _streamRunIds.get(sessionId);
     if (!runId) {
@@ -1075,7 +1075,16 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       }
       return false;
     }
-    _postExactStop(sessionId, runId);
+    // Only a receipt on this exact run can hand the empty line to the
+    // worker. A resumed ordinary Chat still owns its cancelled placeholder.
+    const holder = _activeStreams.get(sessionId)?.holder;
+    const bound = el => el?.dataset?.agentRun === runId && el.dataset.hasRunReceipt === '1';
+    const keepEmpty = userStop && (bound(holder) || (_resumingStreams.has(sessionId)
+      && Array.from(document.getElementById('chat-history')?.children || []).some(bound)));
+    // A resumed reader and the original reader can have different holders.
+    // Both the synchronous Stop and the later abort catch use this decision.
+    if (keepEmpty && holder?.dataset?.agentRun === runId) holder._workerKeepsStop = true;
+    _postExactStop(sessionId, runId, keepEmpty);
     return true;
   }
 
@@ -6641,7 +6650,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
           // identity yet. Keep the POST alive just long enough to receive that
           // opaque id, then _rememberStreamRunId sends the exact Stop and aborts
           // this reader. Never fall back to a headerless session-wide cancel.
-          abortNow = _stopExactRun(_sid, abortCtrl);
+          abortNow = _stopExactRun(_sid, abortCtrl, true);
         }
       } catch (_) {}
     }
@@ -6797,9 +6806,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     if (typeof createMsgFooter === 'function' && !holder.querySelector('.msg-footer')) {
       holder.appendChild(createMsgFooter(holder));
     }
-    // A bound Apollo turn is saved by its worker, even before first output.
+    // The exact Stop asked this receipt's worker to keep the empty line.
     // An injected placeholder here would leave two stopped turns on reload.
-    if (holder.dataset.hasRunReceipt === '1') return;
+    if (holder._workerKeepsStop || holder.dataset.hasRunReceipt === '1') return;
     // Persist as an assistant message with stopped+cancelled metadata so the
     // chat-history loader renders the same indicator after a refresh.
     // Include the model name so the bubble header still shows which model
@@ -7298,6 +7307,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     const holder = document.createElement('div');
     holder.className = 'msg msg-ai';
     if (resumeRunId) holder.dataset.agentRun = resumeRunId;
+    if (resumeRunId && res.headers.get('X-Pantheon-Keep-Stop') === '1') holder.dataset.hasRunReceipt = '1';
     const meta = sessionModule.getSessions().find(s => s.id === sessionId);
     const roleLabel = _shortModel(meta && meta.model);
     const roleTs = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

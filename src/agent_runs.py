@@ -46,7 +46,7 @@ STEER_HOLDS = {
 
 
 class _Run:
-    __slots__ = ("buffer", "subscribers", "status", "task", "evict_task", "run_id",
+    __slots__ = ("buffer", "subscribers", "status", "task", "evict_timer", "run_id",
                  "steerable", "steer_receipts", "steer_fingerprints", "paused", "failed",
                  "timeline", "__weakref__")
 
@@ -55,7 +55,7 @@ class _Run:
         self.subscribers: set = set()   # one asyncio.Queue per connected client
         self.status: str = "running"    # running | done | error | stopped
         self.task: Optional[asyncio.Task] = None
-        self.evict_task: Optional[asyncio.Task] = None
+        self.evict_timer: Optional[asyncio.TimerHandle] = None
         # Stable across every subscription/replay of this exact detached run.
         # The browser uses it to make local cost accounting replay-idempotent.
         self.run_id: str = uuid.uuid4().hex
@@ -115,19 +115,19 @@ def _schedule_evict(session_id: str, expected_run: Optional[_Run] = None) -> Non
         return
     if expected_run is not None and run is not expected_run:
         return
-    if run.evict_task and not run.evict_task.done():
-        run.evict_task.cancel()
+    if run.evict_timer:
+        run.evict_timer.cancel()
 
-    async def _evict(run_ref: _Run) -> None:
-        try:
-            await asyncio.sleep(_EVICT_GRACE_S)
-        except asyncio.CancelledError:
-            return
+    def _evict(run_ref: _Run) -> None:
+        run_ref.evict_timer = None
         cur = _RUNS.get(session_id)
         if cur is run_ref and cur.status != "running" and not cur.subscribers:
             _RUNS.pop(session_id, None)
 
-    run.evict_task = asyncio.create_task(_evict(run))
+    # A final receipt can finish during loop shutdown, after outstanding
+    # tasks were cancelled. A timer needs no sleeping task to clean up and
+    # can be cancelled safely even after its original loop has closed.
+    run.evict_timer = asyncio.get_running_loop().call_later(_EVICT_GRACE_S, _evict, run)
 
 
 # Whose turn a chat is preparing: the request's own asyncio task, from when it
@@ -371,8 +371,9 @@ def start(session_id: str, agen: AsyncGenerator[str, None],
                 _wake_run_subscribers(prev)
             prev.task.cancel()
             prev_task = prev.task   # new run awaits this before it starts writing
-        if prev.evict_task and not prev.evict_task.done():
-            prev.evict_task.cancel()
+        if prev.evict_timer:
+            prev.evict_timer.cancel()
+            prev.evict_timer = None
     _PREPARING.pop(session_id, None)      # the run says it is busy from here on
     run = _Run()
     run.steerable = bool(steerable)
@@ -400,8 +401,9 @@ async def subscribe(
     run.subscribers.add(q)            # register BEFORE replaying so nothing is missed
     # A live subscriber is connected — don't let a pending grace timer evict
     # the run out from under it mid-replay.
-    if run.evict_task and not run.evict_task.done():
-        run.evict_task.cancel()
+    if run.evict_timer:
+        run.evict_timer.cancel()
+        run.evict_timer = None
     try:
         next_seq = 0
         while next_seq < len(run.buffer):

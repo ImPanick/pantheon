@@ -242,7 +242,8 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ### Apollo keeps a correction with its run — in progress (2026-12-30)
 
-**2709 tracked, 2433 done.** `B3311`. A correction and its receipt now identify the same turn. The next step uses the corrected Network selection. Full validation and review remain open.
+**2709 tracked, 2433 done.** `B3311`. A correction and its receipt now identify the same turn. The next step uses the corrected Network selection.
+The first CI run exposed nine failures across fallback steering, scripted calls, stopped turns and screenshot references. Rechecked on clean `036ddcff` and `1687b379`. Full validation and review remain open.
 
 ### Code Save, idle-session and world cleanup integration — in progress (2026-12-29)
 

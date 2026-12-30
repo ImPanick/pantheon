@@ -8653,7 +8653,12 @@ async def stream_agent_loop(
     # Anything still in the inbox now missed its run, so drop it rather than let
     # it redirect this one — see `clear_steers`.
     if session_id:
-        _stale_steers = clear_steers(session_id, stale=True)
+        # Only a detached worker has a generation to preserve. Standalone
+        # callers (including Compare) still sweep the session as a whole.
+        if _agent_runs.draining_run(session_id) is None:
+            _stale_steers = clear_steers(session_id)
+        else:
+            _stale_steers = clear_steers(session_id, stale=True)
         if _stale_steers:
             logger.info("[agent] dropped %d stale steer(s) for session=%s at run start",
                         _stale_steers, session_id)

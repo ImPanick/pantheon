@@ -508,3 +508,56 @@ async def test_stop_during_post_processing_keeps_one_saved_reply(monkeypatch):
         assert saved.metadata["diagnostic_run_id"] == run.timeline.run_id
     finally:
         release.set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep_empty", [False, True])
+async def test_empty_stop_during_first_checkpoint_has_one_writer(monkeypatch, keep_empty):
+    import asyncio
+    from types import SimpleNamespace
+
+    from src import agent_runs
+    from src.agent_timeline import Timeline
+    from test_a_stopped_reply_shows_what_it_saved import _stop_endpoint
+    from test_foreground_model_routing import _RouteRequest, _chat_stream_endpoint
+
+    captured = {}
+    endpoint = _chat_stream_endpoint(monkeypatch, "agent", captured)
+    stop = _stop_endpoint(monkeypatch, SimpleNamespace(history=[]))
+    request = _RouteRequest("agent")
+    request._form.pop("compare_mode")
+    sid = request._form["session"]
+    writing = asyncio.Event()
+    original = Timeline.save
+
+    async def checkpoint(self, stage):
+        if stage == "started":
+            writing.set()
+            await asyncio.Event().wait()
+        await original(self, stage)
+
+    monkeypatch.setattr(agent_runs, "_RUNS", {})
+    monkeypatch.setattr(Timeline, "save", checkpoint)
+    response = await endpoint(request)
+    run = agent_runs.get_active_run(sid)
+    try:
+        await asyncio.wait_for(writing.wait(), timeout=10)
+        stale = {"X-Pantheon-Run-Id": "previous", "X-Pantheon-Keep-Stop": "1"}
+        assert not (await stop(SimpleNamespace(headers=stale), sid))["stopped"]
+        headers = {"X-Pantheon-Run-Id": response.headers["X-Pantheon-Run-Id"]}
+        if keep_empty:
+            headers["X-Pantheon-Keep-Stop"] = "1"
+        assert (await stop(SimpleNamespace(headers=headers), sid))["stopped"]
+        await asyncio.wait_for(run.task, timeout=10)
+        assert run.status == "stopped" and "agent" not in captured
+        saved = captured.get("added_messages", [])
+        if keep_empty:
+            [row] = saved
+            assert row.content == "" and row.metadata["cancelled"] and row.metadata["stopped"]
+            assert row.metadata["diagnostic_run_id"] == run.timeline.run_id
+        else:
+            assert saved == []
+    finally:
+        if not run.task.done():
+            run.task.cancel()
+            await asyncio.gather(run.task, return_exceptions=True)
