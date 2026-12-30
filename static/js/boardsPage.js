@@ -74,7 +74,7 @@ export function createBoardsPage({ doc = document, win = window, loadView, toast
     }
     if (!card) view.closeCard({ follow: false });
     if (card && !view.cardReady(card)) {
-      const result = await view.openCard(card, { follow: false });
+      const result = await view.openCard(card, { follow: false, join: true });
       if (!result || !still() || _view !== view) return false;
     }
     if (!still() || _view !== view) return false;

@@ -442,6 +442,24 @@ const [BASE,USER,PASSWORD,IDS_JSON]=process.argv.slice(2);const IDS=JSON.parse(I
   },{id,name,card},{timeout:60000});
   out.steps.push({hash:await page.evaluate(()=>location.hash),name:await page.locator('#boards-page .bd-name').innerText()});
  };
+ // Hold the constructor's cold card read while the canonical router echoes.
+ let releaseCard;const heldCard=new Promise(r=>releaseCard=r);let coldReads=0;
+ const cardURL=BASE+'/api/boards/cards/'+IDS.loose;
+ await page.route(cardURL,async route=>{coldReads++;await heldCard;await route.continue();});
+ try {
+  const seen=page.waitForRequest(r=>r.url()===cardURL&&r.method()==='GET',{timeout:60000});
+  await page.goto(BASE+'/#/boards/SHOP/'+IDS.loose);await seen;
+  await page.waitForFunction(({board,card})=>location.hash==='#/boards/'+board+'/'+card,{board:IDS.shop,card:IDS.loose},{timeout:60000});
+  await page.evaluate(()=>{window._coldRoute=import('/static/js/boardsPage.js').then(m=>m.boardsPage().route());return true;});
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  releaseCard();await page.evaluate(()=>window._coldRoute);await ready(IDS.shop,'Corner shop app',IDS.loose);
+  const title=page.locator('.bd-drawer[open]').getByRole('textbox',{name:'Title',exact:true});await title.waitFor();
+  const original=await title.inputValue();await title.fill('Unsubmitted route regression edit');
+  await page.evaluate(()=>{window._draftNode=document.querySelector('.bd-drawer[open] textarea[aria-label="Title"]');});
+  await page.evaluate(()=>import('/static/js/boardsPage.js').then(m=>m.boardsPage().route()));
+  out.coldEchoKeepsEdits=await page.evaluate(()=>window._draftNode?.isConnected&&window._draftNode.value==='Unsubmitted route regression edit');
+  out.coldCardReads=coldReads;await title.fill(original);
+ } finally {releaseCard();await page.unroute(cardURL);}
  await page.goto(BASE+'/#/boards/SHOP');await ready(IDS.shop,'Corner shop app');
  await page.goto(BASE+'/#/boards/'+IDS.shop);await ready(IDS.shop,'Corner shop app');
  const card=await (await page.request.get(BASE+'/api/boards/cards/'+IDS.loose)).json();
@@ -479,6 +497,7 @@ def board_routes(ran, tmp_path_factory):
 
 def test_board_deep_links_calendar_and_history_keep_their_resolved_targets(board_routes):
     assert board_routes["errors"] == []
+    assert board_routes["coldCardReads"] == 1 and board_routes["coldEchoKeepsEdits"]
     assert board_routes["cardOpened"]
     assert board_routes["oldDrawerClosed"] and board_routes["crossBoardDrawerClosed"]
     assert board_routes["warmCalendar"]

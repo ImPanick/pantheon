@@ -317,7 +317,8 @@ def test_a_resolved_warm_route_keeps_its_card_and_never_follows_a_failed_or_old_
                 "load-fails": "#/boards/SHOP", "card-fails": "#/boards/SHOP/new-card",
                 "leave-load": "#/network", "leave-card": "#/network", "newer-route": "#/boards/move-id", "user-card": "#/boards/shop-id/user-card", "ready-card": "#/boards/shop-id/new-card"}[mode]
     assert out["hash"] == expected
-    assert all(c[2] == {"follow": False} for c in out["calls"] if c[0] in ("load", "card"))
+    assert all(c[2] == ({"follow": False, "join": True} if c[0] == "card" else {"follow": False})
+               for c in out["calls"] if c[0] in ("load", "card"))
     assert all("old-card" not in w for w in out["writes"])
     if mode in ("load-fails", "card-fails", "leave-load", "leave-card"):
         assert out["writes"] == []
@@ -369,7 +370,7 @@ def test_a_delayed_close_for_the_old_drawer_never_closes_a_new_card(follow):
     start = source.index("  drawer.addEventListener('close',")
     listener = source[start:source.index("  drawer.addEventListener('click',", start)]
     script = r"""
-      let openCardId='old-card', pendingSilentCloses=0, routes=0, onClose;
+      let dead=false, openCardId='old-card', pendingSilentCloses=0, cardRequest=0, cardRead=null, routes=0, onClose;
       const _route=()=>routes++;
       const drawer={open:true,addEventListener(_type,fn){onClose=fn;},close(){this.open=false;}};
       LISTENER
@@ -407,3 +408,81 @@ def test_only_the_resolved_open_drawer_is_ready_not_a_pending_or_other_boards_ca
     assert got.returncode == 0, got.stderr
     assert json.loads(got.stdout) == {"pending": False, "settled": True, "reference": True,
                                      "wrongBoard": False, "closed": False, "dead": False}
+
+
+@needs_node
+@pytest.mark.parametrize("mode", ["echo", "refresh", "refresh-fails", "retry", "closed"])
+def test_a_canonical_echo_joins_the_pending_card_read_and_latest_refresh(mode):
+    source = (JS / "boardsView.js").read_text()
+    start = source.index("  async function openCard(")
+    functions = source[start:source.index("  /** Pending intent", start)]
+    script = r"""
+      const mode=MODE;
+      let dead=false, openCardId='', card=null, view={id:'b1'}, cardRequest=0, cardRead=null;
+      let paints=0, text='', routes=0; const requests=[];
+      const api=()=>new Promise((resolve,reject)=>requests.push({resolve,reject}));
+      const _fail=()=>{}, _route=()=>routes++, drawCard=()=>{paints++;text=card.title;};
+      const load=async()=>view, root={querySelectorAll:()=>[],querySelector:()=>null}, CSS={escape:s=>s};
+      const drawer={open:false,showModal(){this.open=true;},setAttribute(){this.open=true;},close(){this.open=false;}};
+      const closeCard=()=>{openCardId='';cardRequest++;cardRead=null;drawer.close();};
+      FUNCTIONS
+      const reply=title=>({id:'c1',title,board:{id:'b1'}});
+      const fail=()=>Object.assign(Error('unavailable'),{status:500});
+      const initial=openCard('c1',{quiet:true});
+      const page=openCard('c1',{follow:false,join:true});
+      const joinedCount=requests.length;
+      let second, pageResult, oldResult;
+      if(mode==='refresh'||mode==='refresh-fails'){
+        second=openCard('c1',{quiet:true});
+        if(mode==='refresh-fails')requests[1].reject(fail());else requests[1].resolve(reply('fresh'));
+        await second; text='user edit'; requests[0].resolve(reply('old'));
+        oldResult=await initial;pageResult=await page;
+      }else if(mode==='retry'){
+        requests[0].reject(fail());await initial;const failed=await page;
+        if(failed)throw Error('failed read claimed success');
+        second=openCard('c1',{follow:false,join:true});requests[1].resolve(reply('retry'));
+        pageResult=await second;
+      }else if(mode==='closed'){
+        closeCard();requests[0].resolve(reply('old'));await initial;pageResult=await page;
+      }else{
+        requests[0].resolve(reply('first'));await initial;text='user edit';
+        if(requests[1])requests[1].resolve(reply('late duplicate'));
+        pageResult=await page;
+      }
+      console.log(JSON.stringify({joinedCount,requests:requests.length,paints,text,routes,
+        result:pageResult?.title??null,old:oldResult?.title??null}));
+    """.replace("MODE", json.dumps(mode)).replace("FUNCTIONS", functions)
+    got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    out = json.loads(got.stdout)
+    assert out["joinedCount"] == 1 and out["routes"] == 0
+    assert out["old"] is None
+    if mode == "echo":
+        assert (out["requests"], out["paints"], out["text"], out["result"]) == (1, 1, "user edit", "first")
+    elif mode == "refresh":
+        assert (out["requests"], out["paints"], out["text"], out["result"]) == (2, 1, "user edit", "fresh")
+    elif mode == "refresh-fails":
+        assert out["requests"] == 2 and out["paints"] == 0 and out["result"] is None
+    elif mode == "retry":
+        assert (out["requests"], out["paints"], out["result"]) == (2, 1, "retry")
+    else:
+        assert out["paints"] == 0 and out["result"] is None
+
+
+@needs_node
+def test_a_destroyed_drawers_delayed_close_never_follows_over_its_replacement():
+    source = (JS / "boardsView.js").read_text()
+    start = source.index("  drawer.addEventListener('close',")
+    listener = source[start:source.index("  drawer.addEventListener('click',", start)]
+    script = r"""
+      let dead=true, openCardId='old-card', pendingSilentCloses=0, cardRequest=0, cardRead=null;
+      let hash='#/boards/replacement'; const _route=()=>hash='#/boards/old';let onClose;
+      const drawer={addEventListener(_type,fn){onClose=fn;}};
+      LISTENER
+      onClose();console.log(JSON.stringify({hash}));
+    """.replace("LISTENER", listener)
+    got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == {"hash": "#/boards/replacement"}
