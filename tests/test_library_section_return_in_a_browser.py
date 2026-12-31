@@ -64,6 +64,15 @@ const base = process.argv[2];
     await p.locator('[data-doclib-tab=archive]').tap();
     await show('archive');
     await fit();
+    // One Back must leave the page. One Forward must revisit it,
+    // without stopping on the hidden drawer that launched it.
+    await p.goBack();
+    await p.waitForURL(base+'/');
+    await p.locator('#doclib-modal').waitFor({state:'detached'});
+    await p.locator('#hamburger-btn:focus').waitFor();
+    await p.goForward();
+    await show('archive');
+    await p.locator('#doclib-lib-tabs [data-doclib-tab=archive]:focus').waitFor();
     await p.reload({timeout:60000});
     await ready();await show('archive');
     const current=p.locator('#doclib-lib-tabs [aria-current=page]');

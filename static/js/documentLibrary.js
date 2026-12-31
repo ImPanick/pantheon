@@ -7,7 +7,7 @@
 
 import { topPortalZ } from './toolWindowZOrder.js';
 import uiModule from './ui.js';
-import { prefersReducedMotion } from './motion.js';
+import { prefersReducedMotion, whenShut } from './motion.js';
 import { documentLanguage, ingestKindFromName, INGEST_KIND_BINARY, OFFICE_EXTS } from './attachmentLanguage.js';
 import sessionModule from './sessions.js';
 import spinnerModule from './spinner.js';
@@ -117,6 +117,7 @@ function _safeResearchHref(raw) {
 }
 
 let _libraryEscHandler = null;
+let _libraryReturnFocus = null;
 let _librarySelectMode = false;
 let _librarySelectedIds = new Set();
 let _libraryImportMode = false;
@@ -2450,7 +2451,16 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
         </div>
       </div>
     `;
+    // A drawer launch replaces the drawer on screen. Fold it in this
+    // same turn, after the permission checks. A later timer would leave
+    // a hidden drawer between chat and the Library in browser history.
+    const fromDrawer = backStack.isOpenNow(backStack.DRAWER);
+    const launch = document.activeElement;
+    const returnTo = fromDrawer ? document.getElementById('hamburger-btn')
+      : launch?.closest('#rail-archive, #tool-library-btn, #chats-library-btn, #hamburger-btn, #message');
+    _libraryReturnFocus = opts?.from ? null : returnTo;
     document.body.appendChild(modal);
+    if (fromDrawer) window._odyCloseSidebar?.({ remember: false });
 
     // Make modal draggable (same logic as other modals)
     {
@@ -2572,7 +2582,9 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
         requestAnimationFrame(() => {
           if (!b.isConnected || !b.classList.contains('active') || !b.getClientRects().length) return;
           b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-          if (document.activeElement?.id === 'message' && location.pathname === '/library/' + tab) {
+          const activeElement = document.activeElement;
+          if ((activeElement === document.body || activeElement === launch || activeElement?.id === 'message') &&
+              !opts?.from && !modal.inert && location.pathname === '/library/' + tab) {
             b.focus({ preventScroll: true });
           }
         });
@@ -4559,14 +4571,23 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
     clearTimeout(_librarySearchDebounce);
 
     const modal = document.getElementById('doclib-modal');
+    const returnTo = _libraryReturnFocus;
+    _libraryReturnFocus = null;
     if (modal) {
       const content = modal.querySelector('.modal-content, .doclib-modal-content');
+      const finish = () => {
+        const restore = modal.contains(document.activeElement) || document.activeElement === document.body;
+        modal.remove();
+        if (restore && returnTo?.isConnected && returnTo.getClientRects().length &&
+            !backStack.isPageHash(location.hash) && !document.querySelector('dialog[open], .modal:not(.hidden):not(.modal-minimized)')) {
+          returnTo.focus({ preventScroll: true });
+        }
+      };
       if (content) {
         content.classList.add('modal-closing');
-        content.addEventListener('animationend', () => modal.remove(), { once: true });
-        setTimeout(() => { if (modal.parentElement) modal.remove(); }, 250);
+        whenShut(content, finish);
       } else {
-        modal.remove();
+        finish();
       }
     }
 
