@@ -29,6 +29,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
+- **2026-12-31 11:05Z, retained editor acceptance:** read-only Gallery/editor round-trip checks on frozen #363; no external editor package, source edit or competing PR. Shared UI retains entry/focus and Admin retains browser-profile lifecycle.
 - **2026-12-31 10:59Z, integration rehearsal coordinator:** private baseline checkpoint on frozen #363 `32be2bb7` recorded; composed replay awaits original-owner source receipts. Original owners retain scope; prompt/provider then affected UI stay first. No competing application publication.
 - **2026-12-31 07:47Z, existing Apollo goal-flow owner, [#363](https://github.com/ImPanick/pantheon/pull/363):** sole draft application PR, frozen corrected [`32be2bb7`](https://github.com/ImPanick/pantheon/commit/32be2bb7e45334da17eaef62eea293cd1896a3f5) on `eeb1fcb1`; [new full CI](https://github.com/ImPanick/pantheon/actions/runs/52925649153) running and same [Entire336](https://entire.com/gh/impanick/pantheon/-/trails/341/changes/336) pending checks/approval. No competing application publication.
 - **2026-12-30 17:02Z, existing Network owner:** selected-target routing and Network exit navigation remain queued; coordinate remaining unique layers with B3311 and universal exits with Shared UI.
