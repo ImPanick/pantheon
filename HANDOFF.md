@@ -29,7 +29,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-30 21:38Z, B3311 — existing Apollo owner, [#362](https://github.com/ImPanick/pantheon/pull/362):** corrected draft [`939c0359`](https://github.com/ImPanick/pantheon/commit/939c0359bfd910faa172d81642de2ba79eb18650) on `036ddcff`; [new CI](https://github.com/ImPanick/pantheon/actions/runs/52844604576) running and unchanged [Entire trail](https://entire.com/gh/impanick/pantheon/-/trails/340/changes/335) evaluating. Head frozen; Network v2 included once, no second application PR.
+- **2026-12-31 02:03Z, existing Apollo goal-flow owner (`codex/apollo-goal-flow`):** next fresh-dev replay on `eeb1fcb1` for goal lifecycle, run history and continuation; coordinate its required narrow layout slice with Shared UI. Source is preserved; fresh-base checks and owner receipt required before a PR. No duplicate implementation.
 - **2026-12-30 17:02Z, existing Network owner:** selected-target routing and Network exit navigation remain queued; coordinate remaining unique layers with B3311 and universal exits with Shared UI.
 - **2026-12-30 17:02Z, existing Shared UI owner:** Documents and shared exits remain owned here; onboarding `ad321697` follows shared UI. Existing orb owner retains final `feddfe7`, with its integration slot coordinated.
 - **2026-12-30 17:02Z, existing prompt-runtime owner:** prompt retention/provider compatibility remains queued; reconcile Apollo overlaps before fresh-base validation.
@@ -40,12 +40,11 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-30 21:38Z, #362 verification:** owner reports nine regressions reproduced on the original head; corrected head and unchanged dev each pass the same 52/52 assertions. Separate passes: 34 fast steps, 261 combined Apollo/Network, 172 JS, 287 provider and 11 Network checks; groups may overlap. Full CI/review still pending.
-- **2026-12-30 21:38Z, #362 metadata:** [description run](https://github.com/ImPanick/pantheon/actions/runs/52844656861) failed at startup before any job; local validator passed, no workflow changes. No rerun or app/PR action by coordination.
-- **2026-12-30 19:28Z, next integration:** B3311 #362 remains the sole active application slot. The required Network v2 adapter is included once; remaining unique Network layers stay with their owner. Later lane order is unchanged: one exact-head green, reviewed dev PR at a time.
+- **2026-12-31 02:03Z, next integration:** goal-flow/runtime replay first, then existing prompt/provider owner before affected UI/catalog. Preserve merged B3311 and include only the goal-required Shared UI layout slice early. One public application PR at a time; no overlapping app PR at this check.
 
 ### Finished
 
+- **2026-12-31 02:03Z, [#362](https://github.com/ImPanick/pantheon/pull/362):** merged and verified at [`eeb1fcb1`](https://github.com/ImPanick/pantheon/commit/eeb1fcb1354026f257418603b60ce67415e5345b) from `939c0359`; all 14 [exact-head CI jobs](https://github.com/ImPanick/pantheon/actions/runs/52844604576) green. Real-model/device and composed cross-feature acceptance remain outstanding; no further action on this PR.
 - **2026-12-30 17:02Z, [#360](https://github.com/ImPanick/pantheon/pull/360):** merged and independently verified at `036ddcff`; Code Save, idle-session, cleanup and Boards follow-ups are now in dev. No further push to the old application branch.
 - **2026-12-30 09:38Z:** private acceptance checkpoint preserved: 557 checks and five runner controls passed on the prior #360 tree; later staged candidates still need their own acceptance.
 - **2026-12-29 08:52Z:** prompt inventory audit complete; no product edits in that audit.
