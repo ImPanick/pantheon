@@ -35,8 +35,8 @@ this file. The rules for reading and writing it are in
 - **2026-12-30 17:02Z, existing Network owner:** selected-target routing and Network exit navigation remain queued; coordinate remaining unique layers with B3311 and universal exits with Shared UI.
 - **2026-12-30 17:02Z, existing Shared UI owner:** Documents and shared exits remain owned here; onboarding `ad321697` follows shared UI. Existing orb owner retains final `feddfe7`, with its integration slot coordinated.
 - **2026-12-31 03:33Z, existing prompt-runtime/provider owner:** next after #363; integration constraints prepared privately, latest source receipt and actual merged-base replay still required before publication. Downstream UI/catalog remains coordinated.
-- **2026-12-30 17:02Z, existing catalog owner:** discovery, launch and reviewer templates remain queued; coordinate goal-flow and shared UI contracts.
-- **2026-12-30 17:02Z, existing Admin/deployment owner:** service routing, VM lifecycle and browser-profile/retention work remain coordinated with Network and Shared UI; hardware/local-model acceptance remains pending. Optional image-suite evaluation is an assessment only.
+- **2026-12-31 11:20Z, existing catalog owner:** private frozen-#363 replay receipt recorded; provider/shared UI composition and full CI remain pending. Original ownership and publication order unchanged.
+- **2026-12-31 11:20Z, existing Admin/deployment owner:** private frozen-#363 replay receipt recorded; physical acceptance and cross-lane validation remain pending. Service/VM/browser ownership retained; optional image-suite evaluation remains an assessment only.
 - **2026-12-30 17:02Z, existing library-compatibility owner:** prepared work remains queued for ordered fresh-base replay; no independent publication.
 - **2026-12-30 17:02Z, founder/provenance notices:** a narrow maintenance candidate is prepared for wording review and fresh-base replay in its assigned slot; existing licence and attribution remain intact.
 
