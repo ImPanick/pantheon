@@ -226,6 +226,8 @@ def set_state(task, state: str, *, question: Any = None, next_step: Any = ...,
     if outcome is not ...:
         task.outcome = _line(outcome, LINE_MAX, "An outcome")
     task.state = state
+    if state != "working":
+        task.restart_after_run = task.restart_id = None
     if state == "done":
         # Kept when the task is opened again: what counts as work on it then
         # is what ran since (`runs.goal_steps`).

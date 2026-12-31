@@ -242,7 +242,7 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ### Apollo keeps earlier results when you revise a goal — in progress (2026-12-31)
 
-**2711 tracked, 2433 done.** `B3323` and `B3324`. The browser walkthrough on `eeb1fcb1` first stalled when the resumed lead reported a result without doing the work. The fixture now requires a read of its own sample. The board distinguishes earlier lead runs from a new revision and restores the selected goal. The first CI run caught a missing rule for run history in the default finish. Regenerated it with `scripts/make-hairline-css.py`. Full CI and review remain open.
+**2711 tracked, 2433 done.** `B3323` and `B3324`. The walkthrough requires the lead to read its sample. The board restores selection and keeps revision history. Regenerated the default finish after the first CI failure. On `32be2bb7` a delayed Stop check could undo a restart. The replay now keeps both stopped receipts, honors a newer Stop and accepts only work with evidence. Full CI and review remain open.
 
 ### Apollo keeps a correction with its run — in progress (2026-12-30)
 

@@ -495,7 +495,8 @@ def setup_board_routes() -> APIRouter:
         started = await _start([holder.get("run")]) if holder.get("run") else 0
         if holder.get("run") and not started:
             from src.apollo import runs
-            await asyncio.to_thread(_in_db, lambda db: runs.did_not_start(db, actor.person, holder["goal"]))
+            await asyncio.to_thread(_in_db, lambda db: runs.did_not_start(
+                db, actor.person, holder["goal"], scheduled=[holder["run"]]))
         out = await _call(lambda db: S.card_view(db, actor, cid))
         if isinstance(out, dict):
             out["started"] = bool(started)
@@ -567,12 +568,18 @@ def setup_board_routes() -> APIRouter:
         def write(db):
             got = G.answer(db, actor, card_id, words, beside=beside,
                            auth_manager=getattr(request.app.state, "auth_manager", None))
-            holder["runs"] = got["runs"]
+            goal = got["goal"]
+            holder.update(runs=got["runs"], owner=goal.owner, goal=goal.id, restart_id=goal.restart_id)
             return got["card"].id
         cid = await _call(write)
         if not isinstance(cid, str):
             return cid
         started = await _start(holder.get("runs"))
+        if holder.get("runs") and not started:
+            # An editor can answer the card. Its goal still belongs to its keeper.
+            from src.apollo import runs
+            await asyncio.to_thread(_in_db, lambda db: runs.did_not_start(
+                db, holder["owner"], holder["goal"], scheduled=holder["runs"], restart_id=holder["restart_id"]))
         out = await _call(lambda db: S.card_view(db, actor, cid))
         if isinstance(out, dict):
             out["started"] = bool(started)

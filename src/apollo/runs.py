@@ -24,6 +24,7 @@ from __future__ import annotations
 from src.owner_ids import owned as _owned  # `B2551`: account id first
 import logging
 import re
+import uuid
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -126,29 +127,32 @@ def _on_it(manifest) -> str:
     return f"{manifest.name} is on it."
 
 
-def say_what_unloads(scheduled_task_id: Any) -> None:
+def say_what_unloads(scheduled_task_id: Any) -> Optional[str]:
     """The goal this run leads says what its model has to unload first
     (`swap_line`), just before the run starts (`TaskScheduler.start_apollo_run`).
     Here rather than in `prepare`: the server is asked with no transaction open,
-    so no change of anyone's waits on it."""
+    so no change of anyone's waits on it. Return the restart ID read before
+    lookup so the scheduler can reject a superseded dispatch afterwards."""
     from core.database import ApolloTask, SessionLocal
     from src.agents import hires as H
     from src.agents.catalogue import get_agent
+    restart_id = None
     db = SessionLocal()
     try:
         hire = H.hire_for_task(db, scheduled_task_id)
         task = apollo_task_for_hire(db, getattr(hire, "id", None))
+        restart_id = getattr(task, "restart_id", None)
         manifest = get_agent(task.owner, task.lead_agent) if task is not None and task.lead_agent else None
         if manifest is None or task.state != "working" or task.next_step != _on_it(manifest):
-            return
+            return restart_id
         goal_id, line = task.id, _on_it(manifest)
         url, model, _picked = goal_model(db, task.owner, task)
         db.rollback()
         swap = swap_line(url, model)
         if not swap or len(line) + 1 + len(swap) > T.LINE_MAX:
-            return
+            return restart_id
         (db.query(ApolloTask).filter(ApolloTask.id == goal_id, ApolloTask.state == "working",
-                                     ApolloTask.next_step == line)
+                                     ApolloTask.next_step == line, ApolloTask.restart_id == restart_id)
          .update({ApolloTask.next_step: f"{line} {swap}"}, synchronize_session=False))
         db.commit()
     except Exception:
@@ -156,6 +160,7 @@ def say_what_unloads(scheduled_task_id: Any) -> None:
         logger.debug("Could not say what %s's model unloads", scheduled_task_id, exc_info=True)
     finally:
         db.close()
+    return restart_id
 
 
 def pick_model(db, owner: str, task, endpoint_url: Any, model: Any) -> None:
@@ -379,13 +384,21 @@ def stop_cause(error: Any, model: Any = None) -> str:
 NOT_STARTED = "The lead's run couldn't start. Run it again?"
 
 
-def did_not_start(db, owner: str, task_id: Any):
-    """The lead's run was asked for and the scheduler didn't take it. The goal
-    waits on the person rather than reading Working with no run behind it."""
+def did_not_start(db, owner: str, task_id: Any, *, scheduled=(), restart_id=None):
+    """A refusal belongs only to the dispatch that requested the run.
+    After slow model lookup, a replacement may already be running or parked."""
+    from core.database import ApolloTask
     task = T.get(db, owner, task_id)
-    if task.state == "working":
-        T.set_state(task, "needs_you", question=NOT_STARTED, next_step=None)
-        db.commit()
+    # As in settle, claim the still-current goal and re-read under that lock.
+    current = db.query(ApolloTask).filter(
+        ApolloTask.id == task.id, ApolloTask.owner == task.owner,
+        ApolloTask.state == "working", ApolloTask.restart_id == restart_id,
+    ).update({ApolloTask.updated_at: ApolloTask.updated_at}, synchronize_session=False)
+    db.expire_all()
+    if current and (not scheduled or set(scheduled).intersection(run_task_ids(db, task))):
+        if run_now(db, task)["status"] not in ("going", "queued", "asking", "deferred"):
+            T.set_state(task, "needs_you", question=NOT_STARTED, next_step=None)
+    db.commit()
     return task
 
 
@@ -401,7 +414,7 @@ def run_did_not_start(scheduled_task_id: Any) -> bool:
         task = apollo_task_for_hire(db, getattr(hire, "id", None))
         if task is None:
             return False
-        did_not_start(db, task.owner, task.id)
+        did_not_start(db, task.owner, task.id, scheduled=[scheduled_task_id])
         return True
     except Exception:
         logger.warning("Could not say that run %s didn't start", scheduled_task_id, exc_info=True)
@@ -440,7 +453,7 @@ def _give_lead(db, task, hire, had: Optional[str]) -> None:
 
 
 def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
-            auth_manager: Any = None) -> Tuple[Optional[str], str]:
+            auth_manager: Any = None, by_person: bool = False) -> Tuple[Optional[str], str]:
     """Make (or reuse) the lead's hire for `task` and say which scheduled task
     to run. `(task_id, "")` to start, or `(None, sentence)` when it can't —
     in which case the task already says why (Needs you, with its question)."""
@@ -541,6 +554,13 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
     T.set_state(task, "working", next_step=task.next_step if carrying else _on_it(manifest))
     from src.apollo import progress as P
     P.note(db, task, None)        # a run is being started: nothing is stalled
+    if by_person:
+        # Commit the person's restart with Working. During model lookup the
+        # previous run is still the newest row. It never supplied a report.
+        last = run_now(db, task)
+        if last.get("ended") == "aborted" and last["run_task_id"] == ids[0]:
+            task.restart_after_run = last["run_id"]
+            task.restart_id = str(uuid.uuid4())
     db.flush()
     return ids[0], ""
 
@@ -1463,7 +1483,9 @@ def settle(db, scheduled_task_id: Optional[str], *,
     ran a moment later, with that run's report thrown away. It is asked again
     instead (`START_OWED_AGAIN`), while the caller is `patient`: the scheduler
     is for as long as that start can take, and is not once it knows the start
-    was refused or that the server restarted since.
+    was refused or that the server restarted since. The same wait covers a
+    person restarting a stopped goal, only while the exact aborted attempt
+    they restarted is still the latest run.
 
     Answers `{"start": [scheduled runs to start now], "again": seconds or
     None}`: `again` when it should be asked once more (a run put off for
@@ -1512,7 +1534,8 @@ def _settlement(db, task, patient):
             again = SETTLE_AGAIN_SECONDS
         else:
             owed = (now["status"] == "ended" and bool(now["run_id"])
-                    and now["run_id"] == P.landed_run(db, task))
+                    and (now["run_id"] == P.landed_run(db, task)
+                         or (now.get("ended") == "aborted" and now["run_id"] == task.restart_after_run)))
             P.note(db, task, None)
             if owed and patient:
                 again = START_OWED_AGAIN

@@ -358,7 +358,7 @@ def setup_apollo_routes() -> APIRouter:
         if holder.get("run"):
             from src.apollo.tool import start_run
             if not await start_run(holder["run"]):
-                out = await _not_started(owner, out["id"])
+                out = await _not_started(owner, out["id"], holder)
             elif isinstance(out, dict) and not out.get("parent_id"):
                 # Apollo's one line that it is on it (the outline's step 2). A
                 # goal made from the form only raised a toast, so the chat
@@ -372,10 +372,11 @@ def setup_apollo_routes() -> APIRouter:
                      "state": "working"})
         return out
 
-    async def _not_started(owner: str, task_id: str) -> Dict[str, Any]:
+    async def _not_started(owner: str, task_id: str, holder) -> Dict[str, Any]:
         """A run that was asked for and didn't start leaves the goal asking, not Working."""
         from src.apollo import runs
-        out = await _call(lambda db: _shown(db, owner, runs.did_not_start(db, owner, task_id)))
+        out = await _call(lambda db: _shown(db, owner, runs.did_not_start(
+            db, owner, task_id, scheduled=[holder["run"]], restart_id=holder.get("restart_id"))))
         if isinstance(out, dict):
             out["started"] = False
         return out
@@ -483,7 +484,8 @@ def setup_apollo_routes() -> APIRouter:
                 holder["next"] = runs.prepare_all(db, owner, moved["start"], None)
             if t.lead_agent and (moved is None or moved["run_this"]):
                 holder["run"], holder["why"] = runs.prepare(
-                    db, owner, t, auth_manager=getattr(request.app.state, "auth_manager", None))
+                    db, owner, t, by_person=True, auth_manager=getattr(request.app.state, "auth_manager", None))
+                holder["restart_id"] = t.restart_id
             return _shown(db, owner, t)
         out = await _call(write)
         if isinstance(out, dict) and holder.get("next"):
@@ -495,7 +497,7 @@ def setup_apollo_routes() -> APIRouter:
             if await start_run(holder["run"]):
                 out["started"] = True
             else:
-                out = await _not_started(owner, out["id"])
+                out = await _not_started(owner, out["id"], holder)
         elif isinstance(out, dict):
             out["started"] = False
             if holder.get("why"):
@@ -821,13 +823,14 @@ def setup_apollo_routes() -> APIRouter:
             return out
         from src.apollo.tool import start_run
         keeper, runs_ = out.pop("_keeper", None), out.pop("runs", [])
+        restart_id = out.pop("_restart_id", None)
         started = False
         for run in runs_:
             started = bool(await start_run(run)) or started
         if runs_ and not started and keeper:
             # A run asked for that didn't start leaves the goal asking, not Working.
             from src.apollo import runs as R
-            await _call(lambda db: R.did_not_start(db, keeper, task_id))
+            await _call(lambda db: R.did_not_start(db, keeper, task_id, scheduled=runs_, restart_id=restart_id))
         out["started"] = started
         return out
 

@@ -114,12 +114,15 @@ def test_an_install_from_before_this_gets_the_new_columns(tmp_path):
     eng = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
     with eng.begin() as conn:
         conn.execute(text("CREATE TABLE apollo_tasks (id VARCHAR PRIMARY KEY, question TEXT)"))
+        conn.execute(text("INSERT INTO apollo_tasks (id, question) VALUES ('t1', 'Continue?')"))
         conn.execute(text("CREATE TABLE apollo_progress (task_id VARCHAR PRIMARY KEY, runs INTEGER)"))
         conn.execute(text("INSERT INTO apollo_progress (task_id, runs) VALUES ('t1', 2)"))
     _migrate_add_apollo_keep_going_columns(eng)
     _migrate_add_apollo_keep_going_columns(eng)
     cols = lambda t: {c["name"] for c in inspect(eng).get_columns(t)}   # noqa: E731
-    assert "ask_kind" in cols("apollo_tasks")
+    assert {"ask_kind", "restart_after_run", "restart_id"} <= cols("apollo_tasks")
     assert {"kept_going", "kept_going_idle", "kept_going_done"} <= cols("apollo_progress")
     with eng.begin() as conn:
         assert conn.execute(text("SELECT kept_going FROM apollo_progress")).scalar() == 0
+        before = conn.execute(text("SELECT question, restart_after_run, restart_id FROM apollo_tasks")).one()
+        assert before == ("Continue?", None, None)

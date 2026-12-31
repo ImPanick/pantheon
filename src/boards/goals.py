@@ -311,7 +311,7 @@ def answer(db, actor: S.Actor, card_id: Any, words: Any, *, auth_manager: Any = 
     if moved is not None:
         to_start += runs.prepare_all(db, owner, moved["start"], None)
     if t.lead_agent and (moved is None or moved["run_this"]):
-        run, why = runs.prepare(db, owner, t, auth_manager=auth_manager)
+        run, why = runs.prepare(db, owner, t, by_person=True, auth_manager=auth_manager)
         if run:
             to_start.append(run)
     S.record(db, board, card, "answered", actor, goal=goal.id)

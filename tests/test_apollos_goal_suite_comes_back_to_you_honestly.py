@@ -451,6 +451,219 @@ async def test_a_run_put_off_for_room_starts_once_when_a_slot_frees_and_never_ag
     assert [l for _who, l, _meta in w.posted if l.startswith("Done:")] == [f"Done: {DISK}. The disk is 40% full."]
 
 
+async def _stopped_twice(w, *resumed):
+    paused = [plan("Read the log"), hold(report("Unused"))]
+    w.says("Goal lead", paused, paused, *resumed)
+    tid = (await w.post("/api/apollo/tasks", {"title": "Read the sample log", "start": True}))["id"]
+    path = f"/api/apollo/tasks/{tid}"
+    for attempt in range(2):
+        if attempt:
+            await w.post(path + "/start")
+        await w.until(lambda: w.holding == 1)
+        await w.post(path + "/stop")
+        await w.quiet()
+    receipts = (await w.get(path + "/run?attempts=1"))["attempts"]
+    assert [r["status"] for r in receipts] == ["aborted", "aborted"]
+    assert len({r["run_id"] for r in receipts}) == 2
+    return tid, path, receipts
+
+
+@pytest.mark.parametrize("action", ["answer", "start", "unsupported_report"])
+async def test_a_delayed_stop_check_cannot_take_back_a_restart(goal_world, monkeypatch, action):
+    """Deliver the old run's check after Working commits, before the new run queues."""
+    from src.apollo import progress, runs, tasks
+    w = goal_world
+    answer = "The log has no warnings."
+    read = [bash("cat sample.log"), plan("Read the log", done=1), report(answer)]
+    w.outputs["cat sample.log"] = "No warnings."
+    unsupported = action == "unsupported_report"
+    tid, path, prior = await _stopped_twice(w, *([[report(answer)]] * 2 if unsupported else [read]))
+    original = runs.say_what_unloads
+    checked = []
+
+    def during_start(sid):
+        with w.factory() as db:
+            goal = tasks.get(db, OWNER, tid)
+            before = runs.run_now(db, goal)
+            result = runs.settle(db, sid, post=w.s._post_to_apollo)
+            db.expire_all()
+            checked.append((before["run_id"], goal.state, progress.landed_run(db, goal), result))
+        return original(sid)
+
+    monkeypatch.setattr(runs, "say_what_unloads", during_start)
+    if action == "start":
+        await w.post(path + "/start")
+    else:
+        await w.post(path + "/answer", {"answer": "Finish it now", "for_lead": True})
+    await w.quiet()
+    goal = await w.task(tid)
+    history = await w.get(path + "/run?attempts=1")
+    assert history["task_id"] == goal["id"] == tid
+    rows = history["attempts"]
+    assert rows[-2:] == prior
+    assert rows[0]["status"] == "success" and rows[0]["run_id"] not in {r["run_id"] for r in prior}
+    if unsupported:
+        assert goal["state"] == "needs_you" and not goal["outcome"] and not w.commands()
+    else:
+        assert len(rows) == 3 and w.commands() == ["cat sample.log"]
+        assert goal["state"] == "done" and goal["outcome"] == answer, (goal["question"], checked)
+    if action != "start":
+        assert "Finish it now" in w.told("Goal lead", 2)
+    assert checked[0] == (prior[0]["run_id"], "working", None,
+                          {"start": [], "again": runs.START_OWED_AGAIN})
+
+
+@pytest.mark.parametrize("interruption", ["stop", "changed_lead"])
+async def test_a_superseded_restart_cannot_queue_an_attempt(goal_world, monkeypatch, interruption):
+    from src.apollo import runs
+    w = goal_world
+    tid, path, prior = await _stopped_twice(w, [bash("cat sample.log"), report("Unexpected")])
+    checked = []
+
+    def interrupt_lookup(*args):
+        from src.apollo import tasks
+        with w.factory() as db:
+            if interruption == "stop":
+                runs.stopped(db, OWNER, tid)
+            else:
+                tasks.update(db, OWNER, tid, {"lead_agent": "outbound-writer"})
+            db.commit()
+        checked.append(tid)
+
+    monkeypatch.setattr(runs, "swap_line", interrupt_lookup)
+    out = await w.post(path + "/start")
+    await w.quiet()
+    assert checked == [tid] and not w.commands()
+    expected = runs.STOPPED if interruption == "stop" else runs.NOT_STARTED
+    assert (await w.task(tid))["question"] == expected
+    assert (await w.get(path + "/run?attempts=1"))["attempts"] == prior
+    assert not out["started"]
+
+
+@pytest.mark.parametrize("failure", ["refused", "lost", "unmarked"])
+async def test_an_aborted_run_cannot_hide_a_missing_start(goal_world, monkeypatch, failure):
+    from src.apollo import runs
+    w = goal_world
+    tid, path, prior = await _stopped_twice(w)
+    sid = _line(w, tid)["id"]
+
+    async def no_launch(task_id):
+        assert task_id == sid
+        return failure == "lost"
+
+    monkeypatch.setattr(w.s, "start_apollo_run", no_launch)
+    if failure == "unmarked":
+        await w.patch(path, {"state": "working"})
+    else:
+        out = await w.post(path + "/start")
+        assert out["started"] == (failure == "lost")
+    with w.factory() as db:
+        result = runs.settle(db, sid, patient=failure != "lost")
+    assert result == {"start": [], "again": None}
+    goal = await w.task(tid)
+    assert goal["state"] == "needs_you" and not goal["outcome"]
+    reason = {"refused": runs.NOT_STARTED, "lost": "Its next run never started.", "unmarked": "Stopped by user"}
+    assert reason[failure] in goal["question"]
+    assert (await w.get(path + "/run?attempts=1"))["attempts"] == prior
+
+
+@pytest.mark.parametrize("newer", ["running", "finished"])
+async def test_an_older_dispatch_cannot_replace_a_newer_attempt(goal_world, monkeypatch, newer):
+    """Delay one dispatch while the user stops it and runs the same goal again."""
+    w = goal_world
+    read = bash("cat sample.log")
+    answer = "The log has no warnings."
+    tid, path, prior = await _stopped_twice(
+        w, [hold(read) if newer == "running" else read, plan("Read the log", done=1), report(answer)])
+    dispatch = w.s.start_apollo_run
+
+    async def delayed(task_id):
+        monkeypatch.setattr(w.s, "start_apollo_run", dispatch)
+        await w.post(path + "/stop")
+        assert (await w.post(path + "/start"))["started"]
+        if newer == "running":
+            await w.until(lambda: w.holding == 1)
+            return False  # refusal of the first dispatch arrives after the second started
+        await w.quiet()
+        return await dispatch(task_id)  # the first dispatch reaches the queue after the second finished
+
+    monkeypatch.setattr(w.s, "start_apollo_run", delayed)
+    try:
+        first = await w.post(path + "/start")
+        assert not first["started"]
+        assert first["state"] == ("working" if newer == "running" else "done")
+    finally:
+        w.release()
+    await w.quiet()
+    goal = await w.task(tid)
+    assert goal["state"] == "done" and goal["outcome"] == answer
+    latest, *old = (await w.get(path + "/run?attempts=1"))["attempts"]
+    assert latest["status"] == "success" and old == prior and w.commands() == ["cat sample.log"]
+
+
+async def test_two_restarts_of_the_same_abort_do_not_share_a_dispatch(goal_world, monkeypatch):
+    """Stop and restart again while both launches have yet to queue a run."""
+    import threading
+    from src.apollo import runs
+    w = goal_world
+    answer = "The log has no warnings."
+    tid, path, prior = await _stopped_twice(w, [bash("cat sample.log"), plan("Read the log", done=1), report(answer)])
+    entered = [threading.Event(), threading.Event()]
+    release = [threading.Event(), threading.Event()]
+
+    def lookup(*args):
+        i = int(entered[0].is_set())
+        entered[i].set()
+        if not release[i].wait(timeout=15):
+            return "Unexpected timeout."
+
+    monkeypatch.setattr(runs, "swap_line", lookup)
+    first = asyncio.create_task(w.post(path + "/start"))
+    try:
+        await w.until(entered[0].is_set)
+        await w.post(path + "/stop")
+        second = asyncio.create_task(w.post(path + "/start"))
+        await w.until(entered[1].is_set)
+        release[0].set()
+        stale = await first
+        assert not stale["started"] and stale["state"] == "working"
+        assert (await w.get(path + "/run?attempts=1"))["attempts"] == prior
+    finally:
+        for gate in release:
+            gate.set()
+    assert (await second)["started"]
+    await w.quiet()
+    assert (await w.task(tid))["outcome"] == answer
+    latest, *old = (await w.get(path + "/run?attempts=1"))["attempts"]
+    assert latest["status"] == "success" and old == prior and w.commands() == ["cat sample.log"]
+
+
+async def test_a_board_answer_that_cannot_restart_the_goal_leaves_it_asking(goal_world, monkeypatch):
+    from routes import board_routes
+    from src.apollo import runs
+    from src.boards import goals, service
+    w = goal_world
+    tid, path, prior = await _stopped_twice(w)
+    monkeypatch.setattr(board_routes, "SessionLocal", w.factory)
+    w.app.include_router(board_routes.setup_board_routes())
+    with w.factory() as db:
+        actor = service.Actor(OWNER)
+        board = service.create_board(db, actor, name="Logs")
+        card = service.add_card(db, actor, board.id, title="Read the sample log", column="ready")
+        card.goal_id, card.delegate = tid, goals.goal_agent(tid)
+        cid = card.id
+        db.commit()
+
+    async def refused(task_id):
+        return False
+
+    monkeypatch.setattr(w.s, "start_apollo_run", refused)
+    response = await w.post(f"/api/boards/cards/{cid}/answer", {"answer": "Finish the read."})
+    assert not response["started"] and "restart_id" not in str(response)
+    assert (await w.task(tid))["question"] == runs.NOT_STARTED
+    assert (await w.get(path + "/run?attempts=1"))["attempts"] == prior
+
+
 @pytest.mark.parametrize("stop", [True, False])
 async def test_a_delayed_scheduler_check_respects_a_newer_choice(goal_world, monkeypatch, stop):
     """The scheduler saw Working, but the person had time to stop or edit it."""
