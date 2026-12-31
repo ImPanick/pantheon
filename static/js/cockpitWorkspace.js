@@ -80,6 +80,7 @@ function save() {
 
 let ws, grid, empty, tab, ghost, resizer;
 let wasOpen = [];
+const closing = new Set();
 let pendingFocus = '';   // a surface asked for from its tab, until its window lands
 let stationTarget = '';  // a temporary single pane requested from Code
 const stationTabs = ['code', 'vm', 'browser', 'phone'];
@@ -137,16 +138,21 @@ if (!window.pantheonCode) {
 }
 
 function closeSurface(key) {
+  closing.add(key);
   if (key === 'doc') {
-    if (window.documentModule?.closePanel) window.documentModule.closePanel();
+    if (window.documentModule?.closePanel) {
+      Promise.resolve(window.documentModule.closePanel()).then(ok => {
+        if (ok === false) closing.delete(key);
+      });
+    }
     else byId('overflow-doc-btn')?.click();
   } else {
     const n = SURFACES[key].node();
     const close = n && $('.modal-header .close-btn', n);
     if (close) close.click();
   }
-  W.floating.delete(key);
-  if (W.max === key) W.max = null;
+  // A pane may ask a question or wait for a save. Leave it exactly
+  // where it was until the owning surface has actually gone away.
 }
 
 /* ───────────── panes ───────────── */
@@ -160,7 +166,7 @@ function buildPane(key) {
   pane.innerHTML = `<header class="ck-pane-h">${icon(s.icon)}<span class="ttl">${s.label}</span><span class="ck-holder"></span><span class="grow"></span>`
     + `<button type="button" class="ck-ibtn act-pop" title="Float" aria-label="Float">${icon('popout')}</button>`
     + `<button type="button" class="ck-ibtn act-max" title="Fill workspace" aria-label="Fill workspace">${icon('max')}</button>`
-    + `<button type="button" class="ck-ibtn act-close" title="Close" aria-label="Close">${icon('x')}</button></header>`
+    + `<button type="button" class="ck-ibtn act-close" title="Close ${s.label}" aria-label="Close ${s.label}">${icon('x')}</button></header>`
     + '<div class="ck-pane-b"></div>';
   $('.act-close', pane).addEventListener('click', () => { closeSurface(key); render(); });
   $('.act-max', pane).addEventListener('click', () => { W.max = W.max === key ? null : key; render(); });
@@ -244,10 +250,15 @@ function seat(key) {
   const pane = panes[key];
   const body = $('.ck-pane-b', pane);
   if (key === 'doc') {
-    if (!W.floating.has(key)) {
-      if (node.parentElement !== body) body.appendChild(node);
-      pane.classList.remove('ck-floating');
+    // A restored editor belongs inside its pane even when that pane
+    // floats. Otherwise its header and Close float over an empty frame.
+    if (node.parentElement !== body) {
+      const focused = node.contains(document.activeElement) ? document.activeElement : null;
+      if (body.moveBefore && body.isConnected && node.isConnected) body.moveBefore(node, null);
+      else body.appendChild(node);
+      if (focused && document.activeElement === document.body) focused.focus({ preventScroll: true });
     }
+    if (!W.floating.has(key)) pane.classList.remove('ck-floating');
     return;
   }
   if (W.floating.has(key)) {
@@ -290,6 +301,19 @@ function render() {
   const docked = ORDER.filter((k) => isOpen(k) && !W.floating.has(k));
   // `B3000`: opened under a full page, which hides this column.
   docked.filter((k) => !wasOpen.includes(k)).forEach(madeWay);
+  for (const k of closing) {
+    if (isOpen(k)) continue;
+    closing.delete(k);
+    W.floating.delete(k);
+    const door = ws.querySelector(`[data-surf="${k}"]`);
+    if (document.activeElement === document.body || panes[k].contains(document.activeElement)) {
+      requestAnimationFrame(() => {
+        if (!isOpen(k) && document.activeElement === document.body && !document.querySelector('dialog[open]')) {
+          door?.focus({ preventScroll: true });
+        }
+      });
+    }
+  }
   wasOpen = ORDER.filter((k) => isOpen(k) || SURFACES[k].node()?.dataset.paged);
   ORDER.forEach((k) => { if (isOpen(k)) seat(k); });
   if (W.max && !docked.includes(W.max)) W.max = null;

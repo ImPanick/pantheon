@@ -1428,6 +1428,11 @@ html.cockpit .ck-pane-h .ttl { font-size: 12.5px; font-weight: 500; white-space:
 html.cockpit .ck-pane-h .grow { flex: 1; }
 html.cockpit .ck-pane-h .ck-ibtn { width: 26px; height: 26px; opacity: .7; }
 html.cockpit .ck-pane:hover .ck-pane-h .ck-ibtn { opacity: 1; }
+html.cockpit .ck-pane-h .act-close {
+  width: 32px; height: 32px; opacity: 1; color: var(--ck-text);
+  border: 1px solid var(--ck-edge); background: var(--ck-glass-strong);
+}
+html.cockpit .ck-pane-h .act-close:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: 1px; }
 html.cockpit .ck-pane-h .ck-ibtn svg.ck-i { width: 14px; height: 14px; }
 html.cockpit .ck-holder { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; color: var(--ck-text-3); background: var(--ck-tint); }
 html.cockpit .ck-holder:empty { display: none; }
@@ -4395,7 +4400,15 @@ html.cockpit .bd-tools { display: flex; align-items: center; gap: 6px; margin-le
   html.network-paged #doc-editor-pane, html.boards-paged #doc-editor-pane, html.code-paged #doc-editor-pane { display: none !important; }
 }
 /* `B3000`: a page's own Close, the same place and look on each. */
-html.cockpit .page-close { flex: 0 0 auto; gap: 8px; }
+html.cockpit .bd-btn.page-close {
+  flex: 0 0 auto; gap: 8px; border-color: var(--ck-accent-line);
+  color: var(--ck-text); background: var(--ck-glass-strong);
+}
+html.cockpit .bd-btn.page-close .page-close-x { color: var(--ck-text); }
+@media (pointer: coarse) {
+  html.cockpit .bd-btn.page-close { min-height: 44px; }
+  html.cockpit .ck-pane-h .act-close { width: 44px; height: 44px; }
+}
 .page-close-x { font-size: 13px; line-height: 1; }
 /* What is said on a page is said under its bar, not over Close. */
 html.cockpit:is(.network-paged, .boards-paged, .code-paged) .toast { top: 64px; }
