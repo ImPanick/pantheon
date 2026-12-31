@@ -23,7 +23,7 @@
 
 import { KEYBIND_DEFAULTS, formatKeybind } from './keyboard-shortcuts.js';
 import { getDefaultChat } from './appConfig.js';
-import { viewerMayAdminister, toolShown, whenToolVisibilityReady } from './ui_visibility.js';
+import { viewerMayAdminister, viewerRunsInstance, toolShown, whenToolVisibilityReady } from './ui_visibility.js';
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '') || /Mac OS X/.test(navigator.userAgent || '');
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -310,10 +310,11 @@ function readyCells() {
   const model = (dc && dc.model) ? String(dc.model).split('/').pop() : (label && !/select model/i.test(label) ? label : '');
   const host = dc ? hostOf(dc.endpoint_url) : '';
   const local = host ? isLocalHost(host) : false;
+  const setup = !model && viewerRunsInstance();
   cells.push({
     key: 'model', led: model ? '' : 'warn', v: model || 'No model yet',
-    s: model ? [host, host ? (local ? 'local' : 'API') : ''].filter(Boolean).join(' · ') || 'Default model' : 'Add a model endpoint to start',
-    go: () => (model ? byId('model-picker-btn')?.click() : byId('rail-settings')?.click()),
+    s: model ? [host, host ? (local ? 'local' : 'API') : ''].filter(Boolean).join(' · ') || 'Default model' : (setup ? 'Add a model in Settings' : 'View available models'),
+    go: () => byId(setup ? 'model-picker-add-models-btn' : 'model-picker-btn')?.click(),
   });
   const ws = d.workstation;
   const wsOn = ws && ws.state && ws.state !== 'off' && ws.state !== 'error' && ws.enabled !== false;
@@ -364,7 +365,9 @@ function readySentence(cells) {
   const ws = _readyData.workstation;
   const ctx = contextFigures();
   if (model.led === 'warn') {
-    return { led: 'warn', html: '<b>Not ready.</b> No model is set up yet; add one in Settings and Pantheon is ready to go.' };
+    return { led: 'warn', html: viewerRunsInstance()
+      ? '<b>Setup needed.</b> Add a model to start chatting.'
+      : '<b>No model available.</b> Ask an administrator to add one.' };
   }
   const where = /local/.test(model.s) ? 'on this machine' : (model.s.includes('API') ? 'through its API' : '');
   const parts = [`${esc(model.v)}${where ? ' ' + where : ''}`];

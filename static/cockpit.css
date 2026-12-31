@@ -3351,6 +3351,34 @@ html.cockpit .ck-pane.is-focus > .ck-pane-h > svg:first-child { color: var(--ck-
 @container ckworkspace (max-width: 700px) {
   html.cockpit .ck-switch .ck-surf:not(.is-focus) .tx { display: none; }
 }
+/* The same Add Models door as Settings. No vacant slot or invisible Tab
+   stop when it is unavailable, or while search owns the full width. */
+html.cockpit #model-picker-menu .model-picker-search-row:has(#model-picker-add-models-btn[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+html.cockpit #model-picker-add-models-btn[hidden],
+html.cockpit #model-picker-menu .searching #model-picker-add-models-btn { display: none !important; }
+html.cockpit #model-picker-menu .model-switch-empty {
+  text-align: start; padding: 12px 8px; font-size: 13px; line-height: 1.45; color: var(--ck-text-2);
+}
+html.cockpit #model-picker-menu .model-picker-empty-add { min-height: 36px; width: 100%; }
+/* The favorite was still fading after its model row had settled. */
+html.cockpit #model-picker-menu .mp-fav-dot {
+  transition: none; color: var(--ck-text-2);
+}
+html.cockpit #model-picker-menu .mp-fav-dot:is(:hover, :focus-visible) { color: var(--ck-text); }
+html.cockpit #model-picker-menu .mp-fav-dot.active { color: var(--ck-hue, var(--ck-accent)); opacity: 1; }
+@media (pointer: coarse) {
+  html.cockpit #model-picker-menu :is(.model-picker-empty-add, #model-picker-search) { min-height: 44px; }
+  html.cockpit #model-picker-menu .model-picker-search-row:not(.searching):has(#model-picker-add-models-btn:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  html.cockpit #model-picker-menu :is(#model-picker-refresh-btn, #model-picker-add-models-btn) {
+    min-width: 44px; min-height: 44px;
+  }
+  html.cockpit #model-picker-menu #model-picker-search { padding-inline-end: 48px; }
+}
+
 /* the same, whenever the names don't fit beside the layouts (`fitTabs` in cockpitWorkspace.js) */
 html.cockpit .ck-switch.is-tight .ck-surf:not(.is-focus) .tx { display: none; }
 @container ckworkspace (max-width: 740px) {

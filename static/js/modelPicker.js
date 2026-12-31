@@ -2,6 +2,8 @@
 // Model Picker — chatbox model selector dropdown
 // Extracted from sessions.js
 
+import { registerMenuDismiss } from './escMenuStack.js';
+import { viewerRunsInstance, onToolVisibilityApplied } from './ui_visibility.js';
 import { providerLogo } from './providers.js';
 import uiModule from './ui.js';
 import settingsModule from './settings.js?v=20261009census';
@@ -246,11 +248,15 @@ function _initModelPickerDropdown() {
   if (wrap.dataset.modelPickerBound === '1') return;
   wrap.dataset.modelPickerBound = '1';
 
+  let releaseDismiss;
   function _close() {
-    if (menu.classList.contains('hidden')) return;
+    releaseDismiss?.();
+    releaseDismiss = null;
+    if (menu.classList.contains('hidden') || menu.classList.contains('closing')) return;
     // Restore scroll button
     const _scrollBtn = document.getElementById('scroll-bottom-btn');
     if (_scrollBtn) _scrollBtn.style.display = '';
+    btn.setAttribute('aria-expanded', 'false');
     menu.classList.add('closing');
     // `B1638`. One answer, run once (`motion.whenShut`, `B1567`'s fix): this
     // was an `animationend` listener and a 200 ms fallback, each hiding the
@@ -269,6 +275,7 @@ function _initModelPickerDropdown() {
   }
 
   function _openPickerShortcut(kind) {
+    if (kind === 'models' && !viewerRunsInstance()) return;
     _close();
     try {
       if (kind === 'cookbook') {
@@ -521,7 +528,7 @@ function _initModelPickerDropdown() {
   const _collapsedProviders = new Set(_loadList('pantheon-model-collapsed'));
   let _justExpandedProvider = null;
 
-  function _populate(filter) {
+  function _populate(filter, refocusFavorite = null) {
     listEl.innerHTML = '';
     listEl.classList.remove('is-loading');
     const picked = _readPicker();
@@ -563,7 +570,7 @@ function _initModelPickerDropdown() {
 
     if (!hasAnyModel) {
       if (down.length) return;
-      if (window._isAdmin === false) {
+      if (!viewerRunsInstance()) {
         // A member cannot add one; the door would open a panel they lack.
         const note = document.createElement('div');
         note.className = 'model-switch-empty';
@@ -635,11 +642,11 @@ function _initModelPickerDropdown() {
       const favDot = document.createElement('button');
       favDot.type = 'button';
       favDot.className = 'mp-fav-dot' + (favs.includes(m.mid) ? ' active' : '');
-      favDot.textContent = '●';
+      favDot.setAttribute('aria-label', 'Favorite ' + [m.display, _epDisplay].filter(Boolean).join(' · '));
       const _setFavState = (on) => {
         favDot.classList.toggle('active', on);
         favDot.title = on ? 'Remove from favorites' : 'Add to favorites';
-        favDot.setAttribute('aria-label', on ? 'Remove from favorites' : 'Add to favorites');
+        favDot.textContent = on ? '●' : '○';
         favDot.setAttribute('aria-pressed', on ? 'true' : 'false');
       };
       _setFavState(favs.includes(m.mid));
@@ -660,14 +667,23 @@ function _initModelPickerDropdown() {
         // the in-place favorite update above is enough.
         if (!q) {
           const st = listEl.scrollTop;
-          _populate('');
+          const restore = document.activeElement === favDot;
+          _populate('', restore ? _pickerModelKey(m) : null);
           listEl.scrollTop = st;
+          // A provider group may now be folded. Never strand focus on body.
+          if (restore && document.activeElement === document.body) search?.focus();
         }
       });
       row.appendChild(favDot);
 
       row.addEventListener('click', () => _pick(m));
       listEl.appendChild(row);
+      if (refocusFavorite && refocusFavorite === _pickerModelKey(m)) {
+        favDot.focus({ preventScroll: true });
+        queueMicrotask(() => {
+          if (document.activeElement === favDot) favDot.scrollIntoView({ block: 'nearest' });
+        });
+      }
     }
 
     // ── Search mode: flat, filtered results across the whole catalog ──
@@ -929,6 +945,13 @@ async function _pick(m) {
     if (menu.classList.contains('hidden') || menu.classList.contains('closing')) {
       // Force-clear any in-progress close animation
       menu.classList.remove('closing', 'hidden');
+      btn.setAttribute('aria-expanded', 'true');
+      const opener = document.activeElement?.closest('.ck-pf[data-cell="model"]') || btn;
+      releaseDismiss = registerMenuDismiss(() => {
+        const restore = wrap.contains(document.activeElement) || document.activeElement === opener;
+        _close();
+        if (restore) opener.focus({ preventScroll: true });
+      });
       const hasCache = _hasModelCache();
       if (hasCache) {
         _populate('');
@@ -981,14 +1004,28 @@ async function _pick(m) {
   search.addEventListener('keydown', (e) => {
     handlePickerKeydown(e, listEl, '.model-switch-item', _close);
   });
+  btn.setAttribute('aria-controls', menu.id);
+  btn.setAttribute('aria-expanded', 'false');
   const addModelsBtn = document.getElementById('model-picker-add-models-btn');
   if (addModelsBtn) {
+    // Match the operator's Settings page even when status arrives after boot.
+    const syncSetup = () => {
+      const hidden = !viewerRunsInstance();
+      if (hidden === addModelsBtn.hidden) return;
+      addModelsBtn.hidden = hidden;
+      if (!menu.classList.contains('hidden') && !_pickerLoading) _populate(search.value);
+    };
+    syncSetup();
+    onToolVisibilityApplied(syncSetup);
     addModelsBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       _openPickerShortcut('models');
     });
   }
   document.addEventListener('click', (e) => {
+    // The ready screen is another opener. Its own click still bubbles
+    // after it presses the model button, including clicks on the icon.
+    if (e.target.closest?.('.ck-pf[data-cell="model"]')) return;
     if (!menu.classList.contains('hidden') && !wrap.contains(e.target)) {
       _close();
     }
