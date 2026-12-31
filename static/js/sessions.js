@@ -22,7 +22,7 @@ import { getDefaultChat } from './appConfig.js';   // `B1228`
 import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`
 import { shareChatCopy } from './chatSnapshots.js';   // `B2561`
 import { shareChat, openSharedChat } from './sharedChats.js';   // `B2562`
-import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419` / `B2421`
+import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, notifyChatRestriction, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419` / `B2421`
 
 const API_BASE = window.location.origin;
 
@@ -2403,7 +2403,11 @@ export async function loadSessions() {
     if (!Array.isArray(fetched)) {
       throw new Error('The chat list came back unreadable');
     }
+    const protectedChats = new Set(sessions.filter(labelInfo).map(s => s.id));
     sessions = _normalizeSessionsList(fetched);
+    for (const s of sessions) {
+      if (labelInfo(s) && !protectedChats.has(s.id)) notifyChatRestriction(s.id);
+    }
     renderSessionList();
 
     _chatsListKnown = true;

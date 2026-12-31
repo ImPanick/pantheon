@@ -612,3 +612,233 @@ window.dispatchEvent(new CustomEvent('pantheon:chat-busy-change', { detail: { ac
 console.log(JSON.stringify({ afterTheStep, removed: calls.removed, left: _queuedAgentRequests.map(it => [it.id, !!it.steering]) }));
 """)
     assert out == {"afterTheStep": ["q2"], "removed": ["q1"], "left": [["q2", False]]}, out
+
+
+# Exercise the real persistence boundary with the server and tab events
+# controlled at their asynchronous edges. No message text crosses that edge.
+def _recovery(tmp_path, script):
+    for module in ("queueStorage.js", "storage.js"):
+        shutil.copy(JS / module, tmp_path / module)
+    (tmp_path / "package.json").write_text('{"type":"module"}')
+    (tmp_path / "appConfig.js").write_text("export const getAuthStatus = () => globalThis.identity;")
+    (tmp_path / "chatLabels.js").write_text("export const fetchChatLabels = sid => globalThis.lookup(sid);")
+    (tmp_path / "drive.mjs").write_text(r"""
+import assert from 'node:assert/strict';
+import { createQueueStorage } from './queueStorage.js';
+const key = 'pantheon-queued-requests';
+const user = 'pantheon-auth-user';
+const storage = new Map([[user, 'demo']]);
+const writes = [];
+globalThis.localStorage = {
+  getItem(k) { return storage.get(k) ?? null; },
+  setItem(k, v) { writes.push([k, v]); storage.set(k, v); },
+  removeItem(k) { storage.delete(k); },
+};
+globalThis.BroadcastChannel = undefined;
+globalThis.window = new EventTarget();
+globalThis.identity = { authenticated: true, username: 'demo', id: 'one' };
+const open = sid => ({ label_set: null, labels: [],
+  queue_recovery: { allowed: true, session_id: sid, account_id: 'one' } });
+globalThis.lookup = open;
+const stored = () => JSON.parse(storage.get(key) || '[]');
+const row = (sessionId, message) => ({ sessionId, message, createdAt: Date.now() });
+const nextTask = () => new Promise(resolve => setImmediate(resolve));
+const items = [], blocked = new Set(), forgotten = [];
+const store = createQueueStorage({items, restricted: sid => blocked.has(sid),
+  refresh() {}, restoreItem(item) { return item; },
+  forget(sid) { forgotten.push(sid); }, reset() { items.length = 0; }});
+""" + script)
+    proc = subprocess.run([shutil.which("node"), "drive.mjs"], cwd=tmp_path, text=True,
+                          capture_output=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_queued_recovery_requires_a_fresh_positive_answer_at_each_change(tmp_path):
+    _recovery(tmp_path, """
+for (const answer of [undefined, {}, {...open('s'), labels: [{key:'example'}]},
+    {...open('s'), label_set:'example'}, open('other'),
+    { ...open('s'), queue_recovery: { ...open('s').queue_recovery, allowed: false } }, 'offline']) {
+  const item = { ...row('s', 'draft'), attachments: [{name:'private.txt'}], attachmentIds: ['a'],
+    endpointUrl: 'local', steerTicket: { run_id: 'r', steer_id:'s' } };
+  items.push(item);
+  globalThis.lookup = () => { if (answer === 'offline') throw Error(); return answer; };
+  await store.save('s');
+  assert.equal(store.shareable(item), false);
+  assert.equal(storage.has(key), false);
+}
+assert.equal(writes.length, 0);
+globalThis.lookup = open;
+blocked.add('s');
+await store.save('s');
+assert.equal(storage.has(key), false);
+blocked.clear();
+await store.save('s');
+assert.equal(stored().length, 0);
+""")
+
+
+def test_a_raise_or_account_change_wins_over_a_late_queue_reply(tmp_path):
+    _recovery(tmp_path, """
+const item = row('s', 'one');
+const other = row('t', 'two');
+items.push(item, other);
+await store.save('s');
+await store.save('t');
+assert.equal(stored().length, 2);
+let release;
+globalThis.lookup = () => new Promise(resolve => { release = resolve; });
+item.message = 'edit';
+const pending = store.save('s');
+await nextTask();
+store.invalidate('s');
+release(open('s'));
+await pending;
+assert.deepEqual(stored().map(x => x.message), ['two']);
+assert.equal(store.shareable(item), false);
+assert.equal(store.shareable(other), true);
+assert.deepEqual(forgotten, ['s']);
+const saving = store.save('t');
+await nextTask();
+storage.set(user, 'replacement');
+storage.set(key, JSON.stringify([row('new', 'different')]));
+window.dispatchEvent(Object.assign(new Event('storage'), {key: user, newValue: 'replacement'}));
+release(open('t'));
+await saving;
+assert.equal(items.length, 0);
+assert.equal(store.active(), false);
+assert.deepEqual(stored().map(x => x.message), ['different']);
+""")
+
+
+def test_ordinary_queue_retires_sendable_row_before_the_steer_request(tmp_path):
+    _recovery(tmp_path, """
+const item = {...row('s', 'draft'), model:'demo', endpointId:'local', mode:'agent',
+  attachments: [{name:'fixture', previewUrl:'blob:gone'}]};
+items.push(item);
+await store.save('s');
+assert.equal(stored()[0].message, 'draft');
+assert.equal(stored()[0].attachments[0].previewUrl, undefined);
+let resolve;
+globalThis.lookup = () => new Promise(done => { resolve = done; });
+item.steerTicket = {run_id:'run', steer_id:'correction'};
+const pending = store.save('s', item);
+assert.deepEqual(stored(), []);
+await nextTask();
+resolve(open('s'));
+await pending;
+assert.deepEqual(stored()[0].steerTicket, item.steerTicket);
+assert.equal(stored()[0].accountId, 'one');
+assert.equal(stored()[0].endpointId, 'local');
+items.pop();
+await store.save('s', item);
+assert.deepEqual(stored(), []);
+""")
+
+
+def test_recovery_checks_legacy_rows_before_they_are_visible(tmp_path):
+    _recovery(tmp_path, """
+const ticket = {run_id:'old', steer_id:'turn'};
+storage.set(key, JSON.stringify([row('s', 'blocked'), { ...row('t', 'allowed'), steerTicket: ticket },
+  { ...row('t', 'another owner'), accountId: 'previous' }, { ...row('t','expired'), createdAt:1 },
+  { ...row('t','bad ticket'), steerTicket:{run_id:'incomplete'} }]));
+let grant;
+globalThis.lookup = sid => sid === 's' ? null : new Promise(resolve => { grant = resolve; });
+const restoring = store.restore();
+await nextTask();
+assert.deepEqual(items, []);
+grant(open('t'));
+await restoring;
+assert.deepEqual(items.map(it => it.message), ['allowed']);
+assert.deepEqual(stored().map(it => it.message), ['allowed']);
+assert.deepEqual(items[0].steerTicket, ticket);
+assert.equal(items[0].accountId, 'one');
+globalThis.lookup = open;
+for (let i=0; i<24; i++) items.push(row('t', String(i)));
+await store.save('t');
+assert.equal(stored().length, 20);
+""")
+
+
+def test_a_new_draft_during_restore_preserves_the_previous_receipt(tmp_path):
+    _recovery(tmp_path, """
+const earlier = {...row('s', 'earlier'), accountId: 'one', steerTicket: {run_id:'r', steer_id:'a'}};
+storage.set(key, JSON.stringify([earlier]));
+let resolve;
+globalThis.lookup = () => new Promise(done => { resolve = done; });
+const restoring = store.restore();
+await nextTask();
+globalThis.lookup = open;
+items.push(row('s', 'later'));
+const saving = store.save('s');
+await nextTask();
+resolve(open('s'));
+await Promise.all([restoring, saving]);
+assert.deepEqual(items.map(it => it.message), ['earlier','later']);
+assert.deepEqual(stored().map(it => it.message), ['earlier','later']);
+assert.deepEqual(stored()[0].steerTicket, earlier.steerTicket);
+""")
+
+
+def test_parallel_dispatch_needs_both_policies_and_the_original_account(tmp_path):
+    _recovery(tmp_path, """
+const item = row('source','example');
+items.push(item);
+await store.save('source');
+const check = await store.transfer(item, 'destination');
+assert.equal(check(), true);
+store.invalidate('destination');
+assert.equal(check(), false);
+assert.equal(item.sessionId, 'source');
+let resolve;
+globalThis.lookup = sid => sid === 'source' ? new Promise(done => { resolve = done; }) : open(sid);
+const confirming = store.transfer(item, 'target');
+await nextTask();
+store.invalidate('target');
+resolve(open('source'));
+assert.equal((await confirming)(), false);
+globalThis.lookup = sid => ({...open(sid), queue_recovery: {...open(sid).queue_recovery, account_id: 'two'}});
+await store.save('source');
+assert.equal(store.active(), false);
+assert.equal(items.length, 0);
+""")
+
+
+def test_three_pending_writes_wait_for_the_writer_carrying_all_tickets(tmp_path):
+    _recovery(tmp_path, """
+const grants = [];
+const finished = [];
+const promises = [];
+globalThis.lookup = () => new Promise(resolve => grants.push(resolve));
+function add(n) {
+  const item = {...row('s','entry '+n), steerTicket: {run_id:'run',steer_id:String(n)}};
+  items.push(item);
+  promises.push(store.save('s', item).then(() => finished.push(n)));
+}
+add(1);
+add(2);
+await nextTask();
+grants[0](open('s'));
+await nextTask();
+add(3);
+await nextTask();
+grants[1](open('s'));
+await nextTask();
+assert.deepEqual(finished, []);
+grants[2](open('s'));
+await Promise.all(promises);
+assert.deepEqual(stored().map(row => row.steerTicket.steer_id), ['1','2','3']);
+""")
+
+
+def test_a_missing_previous_identity_cannot_recover_unstamped_entries(tmp_path):
+    _recovery(tmp_path, """
+storage.delete(user);
+const restored = [];
+const store2 = createQueueStorage({items: restored, restricted: () => false,
+  refresh() {}, restoreItem(item) { return item; }, forget() {}, reset() {}});
+storage.set(user, 'demo');
+storage.set(key, JSON.stringify([row('s','before sign-in'), {...row('s','verified'),accountId:'one'}]));
+await store2.restore();
+assert.deepEqual(restored.map(it => it.message), ['verified']);
+assert.deepEqual(stored().map(it => it.message), ['verified']);
+""")

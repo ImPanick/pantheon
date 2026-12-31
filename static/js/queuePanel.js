@@ -344,7 +344,10 @@ function buildRow(entry) {
     } else {
       force.className = 'task-log-force-run queue-force-run';
       force.title = entry.held ? 'Review before sending as a new message' : 'Send this one now, ahead of the rest';
-      if (entry.held) force.textContent = 'Review';
+      if (entry.uploadFailed) {
+        force.title = 'Return the text to this chat and reattach the files';
+        force.textContent = 'Return to draft';
+      } else if (entry.held) force.textContent = 'Review';
       else force.innerHTML = `${ICON_PLAY}<span>Send now</span>`;
     }
     right.appendChild(force);
@@ -566,6 +569,10 @@ export function render() {
     : (preparing
         ? 'A message is waiting on its attachment. It queues normally once the upload lands.'
         : 'These runs keep going even if you switch chats.');
+
+  if (queued.some(row => row.memoryOnly)) {
+    _els.hint.textContent = 'Messages kept only in this tab are lost on reload.';
+  }
 
   const list = _els.list;
   // Never re-render out from under an open editor — it would eat the typing.
@@ -863,6 +870,18 @@ export function noteLaunched(item, sessionId, homeSessionId) {
   return rec;
 }
 
+export function forgetLaunches(sid) {
+  if (!sid) {
+    _editingId = null;
+    _modelChoices = null;
+  }
+  for (let i = _launched.length - 1; i >= 0; i--) {
+    const rec = _launched[i];
+    if (!sid || rec.homeSessionId === sid || rec.sessionId === sid) _launched.splice(i, 1);
+  }
+  if (!_launched.length) stopLaunchPoll();
+}
+
 /** Terminal update for a launched run. `status` must be one of the six. */
 export function noteLaunchResult(rec, status, message) {
   if (!rec) return;
@@ -970,6 +989,7 @@ const queuePanel = {
   render,
   promptRunMode,
   noteLaunched,
+  forgetLaunches,
   noteLaunchResult,
   refreshLaunched,
   launchedById,
