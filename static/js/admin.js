@@ -13,6 +13,7 @@ import { chevronIcon } from './icons.js';
 // C-ERR: a refused response is read once, by the one reader.
 import { readRefusal } from './workbench/refusal.js';
 import { bindMenuDismiss } from './escMenuStack.js';
+import { bindProviderPicker } from './settings/providerPicker.js';
 import { topPortalZ } from './toolWindowZOrder.js';
 // `P23-03`: the one table — each switch below names the Tools entry it hides.
 // Same specifier as `app.js` (no query): one instance of the table's state.
@@ -1837,30 +1838,10 @@ function initEndpointForm() {
     _renderPickerMenu();
     _syncPickerCurrent();
     if (provider.value && !urlInput.value) urlInput.value = provider.value;
-    pickerBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      pickerMenu.classList.toggle('hidden');
-    });
-    pickerMenu.addEventListener('click', (e) => {
-      const item = e.target.closest('.adm-provider-item');
-      if (!item) return;
-      provider.value = item.dataset.value;
-      provider.dispatchEvent(new Event('change', { bubbles: true }));
-      pickerMenu.classList.add('hidden');
+    bindProviderPicker(pickerBtn, pickerMenu, provider, 'Model provider', () => {
       _renderPickerMenu();
       _syncPickerCurrent();
     });
-    document.addEventListener('click', (e) => {
-      if (!picker.contains(e.target)) pickerMenu.classList.add('hidden');
-    });
-    // Capture-phase Esc: dismiss the picker menu without bubbling to the
-    // settings-modal handler that would otherwise close the whole modal.
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      if (pickerMenu.classList.contains('hidden')) return;
-      e.stopPropagation();
-      pickerMenu.classList.add('hidden');
-    }, { capture: true });
   }
 
   provider.addEventListener('change', () => {

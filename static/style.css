@@ -20075,6 +20075,36 @@ span[id$="-logo"] svg:not([width]) {
   font-size: 12px; cursor: pointer;
 }
 .adm-provider-item:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+#settings-modal .adm-provider-menu[role="listbox"] {
+  max-height: min(320px, 42dvh);
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  color: var(--ctl-text);
+}
+#settings-modal .adm-provider-item[role="option"] {
+  min-height: 36px;
+  box-sizing: border-box;
+  font-size: 13px;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+#settings-modal .adm-provider-item[aria-selected="true"] {
+  font-weight: 600;
+  background: var(--ctl-tint-2);
+}
+#settings-modal .adm-provider-item[aria-selected="true"]::after {
+  content: '';
+  width: 6px;
+  height: 10px;
+  margin-inline: auto 6px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  flex: none;
+}
+@media (pointer: coarse), (max-width: 768px) {
+  #settings-modal .adm-provider-btn, #settings-modal .adm-provider-item[role="option"] { min-height: 44px; }
+}
 .adm-provider-item.active { background: color-mix(in srgb, var(--accent, var(--red)) 14%, transparent); }
 
 /* When the Appearance tab is open, the #settings-modal-opacity slider (in

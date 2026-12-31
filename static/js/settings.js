@@ -48,6 +48,7 @@ import { sortModelIds } from './modelSort.js';
 import { providerLogo } from './providers.js';
 import { isAltGrEvent } from './platform.js';
 import { bindMenuDismiss } from './escMenuStack.js';
+import { bindProviderPicker } from './settings/providerPicker.js';
 import backStack from './backStack.js';   // `P23-01`: the Integrations door's `← Settings`
 import { invalidateSettings } from './appConfig.js';
 import { initProfile, noteStatus as noteProfileStatus } from './profileCard.js';   // `B2515`
@@ -2333,21 +2334,7 @@ async function initSearchSettings() {
   if (picker && pickerBtn && pickerMenu && pickerCurrent) {
     _renderSearchPickerMenu();
     _syncSearchPicker();
-    pickerBtn.addEventListener('click', function(e) {
-      e.stopPropagation();
-      pickerMenu.classList.toggle('hidden');
-    });
-    pickerMenu.addEventListener('click', function(e) {
-      var item = e.target.closest('.adm-provider-item');
-      if (!item) return;
-      provSel.value = item.dataset.value;
-      provSel.dispatchEvent(new Event('change', { bubbles: true }));
-      pickerMenu.classList.add('hidden');
-      _renderSearchPickerMenu();
-    });
-    document.addEventListener('click', function(e) {
-      if (!picker.contains(e.target)) pickerMenu.classList.add('hidden');
-    });
+    bindProviderPicker(pickerBtn, pickerMenu, provSel, 'Search provider', _renderSearchPickerMenu);
   }
 
   // ── Fallback chain ──
