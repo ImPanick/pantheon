@@ -1691,7 +1691,8 @@ export function openPanel() {
       return;
     }
     if (e.key !== 'Escape') return;
-    if (inField) return;
+    // The shared editor's discard question owns Escape until it answers.
+    if (inField || t?.closest?.('#styled-confirm-overlay, #styled-prompt-overlay')) return;
     if (_selectMode) { _exitSelectMode(); return; }
     if (_showingArchived) {
       // Mirror the archive toggle button: flip back to active notes.
@@ -4524,30 +4525,28 @@ function _openSharedNote(note) {
       <p class="note-shared-msg" role="status"></p>
     </div>
     <div class="modal-footer">
-      <button type="button" class="confirm-btn confirm-btn-secondary note-shared-close">Close</button>
+      <button type="button" class="confirm-btn confirm-btn-secondary note-shared-close" data-close>Close</button>
       ${canEdit ? '<button type="button" class="confirm-btn confirm-btn-primary note-shared-save">Save</button>' : ''}
     </div>
   </div>`;
   document.body.appendChild(overlay);
-  const prevFocus = document.activeElement;
   const ta = overlay.querySelector('.note-shared-text');
   if (ta) _attachLiveEditor(ta);
   const msg = overlay.querySelector('.note-shared-msg');
   let dirty = false;
   overlay.addEventListener('input', () => { dirty = true; });
   overlay.addEventListener('change', () => { dirty = true; });
-  const close = async () => {
-    if (canEdit && dirty && uiModule.styledConfirm
-        && !(await uiModule.styledConfirm('Close without saving your changes?', { confirmText: 'Close' }))) return;
-    document.removeEventListener('keydown', onKey, true);
-    overlay.remove();
-    try { prevFocus?.focus?.(); } catch {}
-  };
-  const onKey = (e) => {
-    if (e.key === 'Escape' && document.body.contains(overlay)) { e.preventDefault(); e.stopPropagation(); close(); }
-  };
-  document.addEventListener('keydown', onKey, true);
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  const close = uiModule.bindDialogDismiss(overlay, async () => {
+    if (!canEdit || !dirty) return true;
+    const answer = uiModule.styledConfirm('Close without saving your changes?', {
+      title: 'Unsaved changes', confirmText: 'Discard changes', cancelText: 'Keep editing',
+      danger: true, focusCancel: true,
+    });
+    const cancel = document.getElementById('styled-confirm-cancel');
+    const release = uiModule.registerMenuDismiss(() => cancel.click());
+    try { return await answer; }
+    finally { release(); }
+  });
   overlay.querySelector('.note-shared-close').addEventListener('click', close);
   overlay.querySelector('.note-shared-save')?.addEventListener('click', async () => {
     const edited = {

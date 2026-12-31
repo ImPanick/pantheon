@@ -217,6 +217,8 @@ _ROUTES = "a container: it routes a click to the buttons inside it, or stops one
 
 #: `(module, name)` -> why the keyboard needs nothing from this element.
 NOT_COUNTED = {
+    ("static/js/apolloOrbTour.js", "el"):
+        _ROUTES + " (three native buttons in a non-modal dialog, driven in test_transient_dialog_keys_in_a_browser.py)",
     ("static/js/assistant.js", "modal"): _BACKDROP,
     ("static/js/calendar.js", "overlay"): _BACKDROP + "; its choices are buttons",
     ("static/js/chatRenderer.js", "overlay"): _BACKDROP,

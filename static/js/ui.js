@@ -1233,6 +1233,53 @@ export function renderEmptyState(host, spec = {}) {
   return box;
 }
 
+// A temporary, body-mounted dialog has one way out, even when an editor
+// must first ask permission to discard a draft. Escape and browser Back
+// use the existing menu stack. A backdrop press must not also arm the
+// generic modal animation, which can hide the draft after a cancellation.
+function bindDialogDismiss(overlay, mayClose) {
+  const opener = document.activeElement;
+  let asking = false;
+  let release = registerMenuDismiss(fromStack);
+  function fromStack() {
+    if (!overlay.isConnected) return;
+    // The arbiter just popped this entry. Keep the dialog registered while
+    // its own question is up and if the person elects to stay.
+    release = registerMenuDismiss(fromStack);
+    close();
+  }
+  async function close() {
+    if (asking || !overlay.isConnected) return;
+    if (mayClose) {
+      asking = true;
+      try { if (!await mayClose()) return; }
+      finally { asking = false; }
+    }
+    release();
+    overlay.remove();
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+  }
+  overlay.addEventListener('mousedown', e => {
+    if (e.target === overlay) { e.preventDefault(); e.stopPropagation(); }
+  });
+  overlay.addEventListener('click', e => {
+    if (e.target !== overlay) return;
+    e.stopPropagation();  // app.js also dismisses modal backdrops on click.
+    if (!isTouchInsideModal()) close();
+  });
+  overlay.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || e.defaultPrevented) return;
+    const controls = Array.from(overlay.querySelectorAll('button, input, textarea, select, a[href], [tabindex]'))
+      .filter(x => x.tabIndex >= 0 && !x.disabled && x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
+    if (!controls.length) return;
+    const first = controls[0], last = controls[controls.length - 1];
+    if (document.activeElement !== (e.shiftKey ? first : last)) return;
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  });
+  return close;
+}
+
 const uiModule = {
   copyToClipboard,
   copyText,
@@ -1252,6 +1299,7 @@ const uiModule = {
   emptyStateIcon,
   renderEmptyState,
   registerMenuDismiss,
+  bindDialogDismiss,
   askBeforeLeaving,   // `P23-01`
 };
 

@@ -241,14 +241,8 @@ function _sheet(titleText) {
   sheet.setAttribute('aria-labelledby', h.id);
   sheet.appendChild(h);
   back.appendChild(sheet);
-  const close = () => {
-    back.remove();
-    document.removeEventListener('keydown', onKey, true);
-  };
-  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-  back.addEventListener('click', (e) => { if (e.target === back) close(); });
-  document.addEventListener('keydown', onKey, true);
   document.body.appendChild(back);
+  const close = window.uiModule.bindDialogDismiss(back);
   return { sheet, close };
 }
 
