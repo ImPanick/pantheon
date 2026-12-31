@@ -174,7 +174,8 @@ function _submitMobileQueuedInput(input) {
 
 function _syncMobileEnterKeyHint(input) {
   if (!input) return;
-  input.setAttribute('enterkeyhint', (_isMobileChatInput() && _isForegroundChatBusy()) ? 'send' : 'enter');
+  const next = (_isMobileChatInput() && _isForegroundChatBusy()) ? 'send' : 'enter';
+  if (input.getAttribute('enterkeyhint') !== next) input.setAttribute('enterkeyhint', next);
 }
 
 function _countLineBreaks(s) {
@@ -4623,9 +4624,12 @@ function startPantheonApp() {
   const runNonCriticalStartup = (fn, delay = 4000) => {
     let tries = 0;
     const run = () => {
+      // Use the composer wired above for the usual case. If a new shell
+      // replaced it, resolve the current button before consulting its state.
+      const submit = sendBtn?.isConnected ? sendBtn : document.querySelector('.send-btn');
       const busy = !!window.__pantheonChatBusy
         || Date.now() < (window.__pantheonChatBusyUntil || 0)
-        || !!document.querySelector('.send-btn[data-mode="streaming"], .send-btn.send-pending');
+        || submit?.matches('.send-btn[data-mode="streaming"], .send-btn.send-pending');
       if (busy && tries < 12) {
         tries += 1;
         setTimeout(run, 2500);

@@ -6987,6 +6987,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   function _createWaitSpinners({ meter = null, roundSpinner = () => null,
                                  streaming = () => true, toolName = () => '' } = {}) {
     let pauseTimer = null;
+    // The live and resumed paths share one visible wait indicator. Resolving
+    // its ID each time sees replacement or removal by history navigation and
+    // avoids walking the entire transcript on every token when it is absent.
+    const currentDots = () => document.getElementById('agent-thinking-dots');
     const wait = {
       // `P4-01`: the running form of the last tool's label, from the map the
       // card beside it reads, so the spinner and the card cannot drift apart.
@@ -7002,8 +7006,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         return 'Thinking';
       },
       show(label) {
-        if (document.querySelector('.agent-thinking-dots')) return;
+        if (currentDots()) return;
         const _thinkMsg = document.createElement('div');
+        _thinkMsg.id = 'agent-thinking-dots';
         _thinkMsg.className = 'msg msg-ai agent-thinking-dots';
         const _thinkBody = document.createElement('div');
         _thinkBody.className = 'body';
@@ -7017,7 +7022,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         uiModule.scrollHistory();
       },
       remove() {
-        const el = document.querySelector('.agent-thinking-dots');
+        const el = currentDots();
         if (el) {
           if (el._spinner) el._spinner.destroy();
           el.remove();
@@ -7031,7 +7036,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       schedule() {
         if (pauseTimer) clearTimeout(pauseTimer);
         pauseTimer = setTimeout(() => {
-          if (!document.querySelector('.agent-thinking-dots') && streaming()) {
+          if (!currentDots() && streaming()) {
             wait.show(wait.label());
           }
         }, 400);
@@ -7044,7 +7049,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       // the step's own. `null` while a tool card or text owns the bottom of
       // the turn — the meter waits for the next spinner then.
       host() {
-        const dots = document.querySelector('.agent-thinking-dots');
+        const dots = currentDots();
         if (dots && dots._spinner && dots._spinner.element) return dots._spinner;
         const own = roundSpinner();
         return (own && own.element) ? own : null;

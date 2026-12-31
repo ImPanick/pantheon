@@ -69,7 +69,11 @@ const WATCH = ['doclib-card-expanded', 'doclib-chat-row', 'wf-run-canvas', 'wb-p
   'gallery-editor-container', 'set-forge-server-add', 'doc-version-panel',
   // FLAGS: the classes and ids they read.
   'right-side', 'modal-right-docked', 'notes-pane', 'compare-active', 'sidebar', 'icon-rail', 'mobile-mini'];
-const _watched = (text) => !!text && WATCH.some((w) => text.includes(w));
+// Each entry names a whole class or id. A state change on .icon-rail-btn
+// or .sidebar-notif-dot cannot move #icon-rail or hide #sidebar. Treating
+// those prefixes as matches scanned every window each time the rail re-lit.
+const _names = new Set(WATCH);
+const _watched = (text) => !!text && text.split(/[\t\n\f\r ]+/).some((name) => _names.has(name));
 
 // A bridge's answer for a box reads only that box's own subtree, and which
 // elements are boxes reads the box and its parent (`:first-child`, `> div`).

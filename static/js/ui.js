@@ -561,7 +561,10 @@ function _smoothScrollStep() {
 
   // Lerp: gentle catch-up
   const factor = window.innerWidth <= 768 ? 0.4 : 0.2;
-  box.scrollTop = current + diff * factor;
+  // A 2 px gap on a desktop used to ask Chromium to move 0.4 CSS px.
+  // That rounds to zero at 1x, leaving the callback running indefinitely.
+  // Advance a whole pixel near the end, even at fractional zoom.
+  box.scrollTop = current + Math.max(1, diff * factor);
   _scrollRafId = requestAnimationFrame(_smoothScrollStep);
 }
 
@@ -633,6 +636,9 @@ export function autoResize(textarea) {
     clone.tabIndex = -1;
     clone.style.cssText = '';
     clone.style.position = 'absolute';
+    // Its text may wrap every keystroke, but its zero-height measuring box
+    // never determines the size or paint of the surrounding composer.
+    clone.style.contain = 'strict';
     clone.style.visibility = 'hidden';
     clone.style.height = '0';
     clone.style.transition = 'none';
@@ -644,7 +650,10 @@ export function autoResize(textarea) {
   }
   // Re-read every time: a theme or the cockpit can change the font after the
   // copy was made.
-  for (const prop of _MEASURED_PROPS) clone.style.setProperty(prop, cs.getPropertyValue(prop));
+  for (const prop of _MEASURED_PROPS) {
+    const value = cs.getPropertyValue(prop);
+    if (value !== clone.style.getPropertyValue(prop)) clone.style.setProperty(prop, value);
+  }
   clone.style.minHeight = '0';
   clone.style.maxHeight = 'none';
   clone.style.width = textarea.offsetWidth + 'px';
@@ -652,8 +661,10 @@ export function autoResize(textarea) {
   // one when the box narrows, after the copy was made: the copy's stale long
   // one wrapped to three lines and held an empty 136px box at 72px.
   const placeholder = textarea.getAttribute('placeholder');
-  if (placeholder === null) clone.removeAttribute('placeholder');
-  else clone.setAttribute('placeholder', placeholder);
+  if (clone.getAttribute('placeholder') !== placeholder) {
+    if (placeholder === null) clone.removeAttribute('placeholder');
+    else clone.setAttribute('placeholder', placeholder);
+  }
   clone.value = textarea.value;
   clone.style.height = '0';
   const minHeight = Math.max(lineHeight, parseFloat(cs.minHeight) || 0);
