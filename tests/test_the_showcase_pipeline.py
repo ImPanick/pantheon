@@ -424,6 +424,28 @@ def test_a_chat_that_leaves_the_script_is_refused(seeded):
                        "Write me a limerick about sourdough starters, please.")
 
 
+def test_scripted_native_arguments_reach_the_wire_as_one_object():
+    """Plans use both forms in the scripted provider. Neither may become an empty plan."""
+    import json
+    import urllib.request
+
+    plan = {"plan": "- [ ] check the sample notes"}
+    calls = [{"call": "update_plan", "args": value} for value in (plan, json.dumps(plan))]
+    prompt = "Plan a review of the sample notes."
+    script = [{"key": "plan", "title": "Plan", "turns": [
+        {"user": prompt, "steps": [{"calls": calls}]}]}]
+    body = {"model": demo_model.MODEL_ID, "stream": True, "messages": [{"role": "user", "content": prompt}],
+            "tools": [{"type": "function", "function": {"name": "update_plan"}}]}
+    with demo_model.DemoModel(conversations=script) as model:
+        req = urllib.request.Request(model.base_url + "/chat/completions",
+                                     data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as response:
+            frames = list(seed._sse_events(response.read().decode()))
+    proposals = [c for frame in frames for choice in frame.get("choices", [])
+                 for c in choice["delta"].get("tool_calls", [])]
+    assert [json.loads(c["function"]["arguments"]) for c in proposals] == [plan, plan]
+
+
 def test_a_plain_conversation_answers_the_workbenchs_plain_requests_and_side_requests_stay_ok():
     """`integrate-e` (`B1133`). The drafter and *Why did this
     fail?* ask one plain request — not streamed, no tools — and the stand-in

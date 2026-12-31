@@ -355,10 +355,23 @@ def verbs_text(name: str, listed) -> str:
     return "\n".join(lines)
 
 
+def _diagnostic_exit(result: Dict[str, Any], verb: str) -> int:
+    """A response can carry a timeout or refusal without an error string."""
+    if result.get("timed_out"):
+        return 124
+    if result.get("exit_code"):
+        return result["exit_code"]
+    if verb == "uptime" and not (result.get("output") or "").strip():
+        return 1
+    if not verb and "verbs" not in result:
+        return 1
+    return int(bool(result.get("error") or result.get("refused") or result.get("allowed") is False))
+
+
 def answer_text(name: str, verb: str, arg: str, result: Dict[str, Any]) -> str:
     asked = f"{verb} {arg}".strip()
-    code = result.get("exit_code")
-    head = f"“{name}” answered {asked}"
+    code = _diagnostic_exit(result, verb)
+    head = f"“{name}” answered {asked}" if not code else f"“{name}” could not confirm {asked}"
     head += "" if code in (0, None) else f" (exit {code}{', timed out' if result.get('timed_out') else ''})"
     body = (result.get("output") or "").rstrip()
     err = (result.get("stderr") or "").rstrip()
@@ -425,7 +438,11 @@ async def _ask_many(names: list[str], verb: str, arg: str, owner: Optional[str],
         if got.get("error"):
             return name, False, str(got["error"])
         said = "\n".join(t for t in ((got.get("output") or "").strip(), (got.get("stderr") or "").strip()) if t) or "nothing to show"
-        return name, True, said + ("" if got.get("exit_code") in (0, None) else f"\n(exit {got['exit_code']})")
+        code = _diagnostic_exit(got, verb)
+        if code:
+            why = "timed out" if got.get("timed_out") else f"exit {code}"
+            return name, False, f"{why}: {said}"
+        return name, True, said
     got = await asyncio.gather(*(ask(n) for n in names))
     alike: Dict[str, list[str]] = {}
     for name, ok, said in got:
@@ -535,16 +552,17 @@ async def run_host(content: Any, *, owner: Optional[str],
             await asyncio.shield(spawn_tracked(Q.over(access)))
     if action == "verbs":
         result = await H.verbs(host)
-        if result.get("error"):
-            return {"error": f"“{host['name']}”: {result['error']}", "exit_code": 1}
+        if code := _diagnostic_exit(result, ""):
+            why = result.get("error") or ("timed out" if result.get("timed_out") else f"exit {code}")
+            return {"error": f"“{host['name']}”: could not list diagnostics ({why}).", "exit_code": code}
         return {"output": verbs_text(host["name"], result.get("verbs")), "exit_code": 0}
     result = await H.diagnose(host, args["verb"], args.get("arg", ""))
     if result.get("error"):
         there = await _which_one(host, args)
-        return {"error": f"“{host['name']}”: {result['error']}{there}", "exit_code": 1}
+        return {"error": f"“{host['name']}”: {result['error']}{there}", "exit_code": _diagnostic_exit(result, args["verb"])}
     return {"output": answer_text(host["name"], args["verb"], args.get("arg", ""), result)
             + await _ask_next(host, args["verb"], result, owner, admin),
-            "exit_code": 0, "host": host["name"]}
+            "exit_code": _diagnostic_exit(result, args["verb"]), "host": host["name"]}
 
 
 def _audit(host: Dict[str, Any], owner: Optional[str], agent_id: Optional[str], step: int,

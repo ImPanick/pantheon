@@ -387,3 +387,177 @@ def test_the_route_serves_a_receipt():
     assert "/api/diagnostics/receipt/{run_id}" in src
     i = src.index("/api/diagnostics/receipt/{run_id}")
     assert "require_admin(request)" in src[i:i + 1500]
+
+
+@pytest.mark.asyncio
+async def test_apollo_diagnostics_use_the_bound_attempt_even_with_a_newer_run(_db):
+    from src.agent_timeline import Timeline, export_turn
+
+    turns = []
+    for index in (1, 2):
+        ev._turn_started.set(None)
+        ev.mark_turn_start()
+        timeline = Timeline("sample-chat", "alice")
+        turns.append(timeline.run_id)
+        await timeline.save("started")
+        await timeline.request(1, 0, index)
+        await timeline.observe({"delta": "Example response"})
+        if index == 2:
+            await timeline.parsed(1, 1)
+            ev.record_event("tool_call", name="example", session_id="sample-chat",
+                            owner="alice", outcome="ok")
+        await timeline.finish("stopped" if index == 1 else "done")
+
+    with _db() as db:
+        older, newer = [export_turn(db, "sample-chat", "alice", rid) for rid in turns]
+        assert export_turn(db, "sample-chat", "alice", "") is None
+        assert older["receipt_prefix"] == turns[0][:8]
+        assert older["timeline"][-1]["stage"] == "stopped"
+        assert older["timeline"][-1]["tools_offered"] == 1
+        assert all(r["stage"] != "dispatcher_record" for r in older["timeline"])
+        assert newer["timeline"][-1]["stage"] == "stream_ended"
+        assert newer["timeline"][-1]["tools_offered"] == 2
+        assert [r["outcome"] for r in newer["timeline"] if r["stage"] == "dispatcher_record"] == ["ok"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event,stage", [
+    ("ask_user", "waiting_for_user"),
+    ("rounds_exhausted", "rounds_exhausted"),
+    ("budget_exceeded", "budget_exceeded"),
+    ("loop_breaker_triggered", "loop_breaker_triggered"),
+    ("intent_nudge_exhausted", "intent_nudge_exhausted"),
+])
+async def test_run_log_keeps_the_pause_even_when_the_stream_ends_cleanly(_db, event, stage):
+    from src.agent_timeline import Timeline, export_turn
+
+    ev._turn_started.set(None)
+    ev.mark_turn_start()
+    timeline = Timeline("sample-chat", "alice")
+    await timeline.save("started")
+    await timeline.observe({"type": event})
+    await timeline.finish("done")
+    with _db() as db:
+        receipt = export_turn(db, "sample-chat", "alice", timeline.run_id)
+        assert receipt["timeline"][-1]["stage"] == stage
+
+
+@pytest.mark.parametrize("steps", [False, True])
+def test_continue_keeps_distinct_receipts_for_the_joined_reply(steps):
+    from routes.history.history_routes import _merged_reply_metadata
+
+    first, second, third = ("a" * 32, "b" * 32, "c" * 32)
+
+    def reply(identity):
+        record = {"diagnostic_run_id": identity}
+        if steps:
+            record["round_texts"] = ["Sample"]
+        return record
+
+    combined = _merged_reply_metadata(dict(reply(first), stopped=True), reply(second))
+    assert combined["prior_diagnostic_ids"] == [first]
+    assert combined["diagnostic_run_id"] == second
+    combined = _merged_reply_metadata(combined, reply(third))
+    assert combined["prior_diagnostic_ids"] == [first, second]
+    assert combined["diagnostic_run_id"] == third
+    missing = _merged_reply_metadata(combined, {})
+    assert missing["prior_diagnostic_ids"] == [first, second, third]
+    assert "diagnostic_run_id" not in missing
+
+
+@pytest.mark.asyncio
+async def test_stop_during_post_processing_keeps_one_saved_reply(monkeypatch):
+    import asyncio
+    from routes.chat_helpers import save_assistant_response
+    from src import agent_runs
+    from test_foreground_model_routing import _RouteRequest, _chat_stream_endpoint, chat_routes
+
+    captured = {}
+    endpoint = _chat_stream_endpoint(
+        monkeypatch, "agent", captured,
+        agent_chunks=['data: {"delta":"The sample is blue."}\n\n', "data: [DONE]\n\n"])
+    request = _RouteRequest("agent")
+    request._form.pop("compare_mode")
+    sid = request._form["session"]
+    processing = asyncio.Event()
+    release = asyncio.Event()
+
+    async def after_save(*args, **kwargs):
+        processing.set()
+        await release.wait()
+
+    def save(*args, **kwargs):
+        save_assistant_response(*args, **kwargs)
+        return 123  # the fixture's message id
+
+    monkeypatch.setattr(chat_routes, "run_post_response_tasks", after_save)
+    monkeypatch.setattr(chat_routes, "save_assistant_response", save)
+    monkeypatch.setattr(core_db, "update_session_last_accessed", lambda sid: None)
+    monkeypatch.setattr(agent_runs, "_RUNS", {})
+    monkeypatch.setattr(agent_runs, "_schedule_evict", lambda *_: None)
+    response = await endpoint(request)
+    try:
+        await asyncio.wait_for(processing.wait(), timeout=20)
+        run = agent_runs.get_active_run(sid)
+        assert run and run.timeline and len(captured["added_messages"]) == 1
+        assert agent_runs.stop(sid, run.run_id)
+        async for _ in response.body_iterator:
+            pass
+        assert run.status == "stopped"
+        [saved] = captured["added_messages"]
+        assert saved.metadata["diagnostic_run_id"] == run.timeline.run_id
+    finally:
+        release.set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep_empty", [False, True])
+async def test_empty_stop_during_first_checkpoint_has_one_writer(monkeypatch, keep_empty):
+    import asyncio
+    from types import SimpleNamespace
+
+    from src import agent_runs
+    from src.agent_timeline import Timeline
+    from test_a_stopped_reply_shows_what_it_saved import _stop_endpoint
+    from test_foreground_model_routing import _RouteRequest, _chat_stream_endpoint
+
+    captured = {}
+    endpoint = _chat_stream_endpoint(monkeypatch, "agent", captured)
+    stop = _stop_endpoint(monkeypatch, SimpleNamespace(history=[]))
+    request = _RouteRequest("agent")
+    request._form.pop("compare_mode")
+    sid = request._form["session"]
+    writing = asyncio.Event()
+    original = Timeline.save
+
+    async def checkpoint(self, stage):
+        if stage == "started":
+            writing.set()
+            await asyncio.Event().wait()
+        await original(self, stage)
+
+    monkeypatch.setattr(agent_runs, "_RUNS", {})
+    monkeypatch.setattr(Timeline, "save", checkpoint)
+    response = await endpoint(request)
+    run = agent_runs.get_active_run(sid)
+    try:
+        await asyncio.wait_for(writing.wait(), timeout=10)
+        stale = {"X-Pantheon-Run-Id": "previous", "X-Pantheon-Keep-Stop": "1"}
+        assert not (await stop(SimpleNamespace(headers=stale), sid))["stopped"]
+        headers = {"X-Pantheon-Run-Id": response.headers["X-Pantheon-Run-Id"]}
+        if keep_empty:
+            headers["X-Pantheon-Keep-Stop"] = "1"
+        assert (await stop(SimpleNamespace(headers=headers), sid))["stopped"]
+        await asyncio.wait_for(run.task, timeout=10)
+        assert run.status == "stopped" and "agent" not in captured
+        saved = captured.get("added_messages", [])
+        if keep_empty:
+            [row] = saved
+            assert row.content == "" and row.metadata["cancelled"] and row.metadata["stopped"]
+            assert row.metadata["diagnostic_run_id"] == run.timeline.run_id
+        else:
+            assert saved == []
+    finally:
+        if not run.task.done():
+            run.task.cancel()
+            await asyncio.gather(run.task, return_exceptions=True)

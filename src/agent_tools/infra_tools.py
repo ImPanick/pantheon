@@ -256,7 +256,14 @@ def about(e: Dict[str, Any], whole: List[Dict[str, Any]], *, inside: bool = True
     if e["network"] and e["network"]["trust"] == "untrusted":
         said.append("It is in an untrusted network, which nothing here ever connects to.")
     said.append(f"Last check: {e['seen']['state']}." if e["seen"] else "Not checked yet.")
-    said.append(f"Commands for it run on “{d['commands']['name']}”." if d["commands"] else "No machine to run commands for it is set up.")
+    if e.get("host"):
+        said.append(f"Read-only host diagnostics use “{e['host']}”.")
+    if d["commands"]:
+        said.append(f"Commands for it run on “{d['commands']['name']}”.")
+    elif not e.get("host"):
+        said.append("No machine to run commands for it is set up.")
+    else:
+        said.append("No host is available for changes.")
     said.append(f"Login: “{d['login']['label']}”." if d["login"] else f"Login, for its command line: “{e['login']['label']}”."
                 if e["login"] and e.get("cli") else "Login: none.")
     if e["notes"]:
@@ -507,6 +514,13 @@ async def run_infra(content: Any, *, owner: Optional[str], session_id: Optional[
             except A.AddressRefused as e:
                 return {"error": str(e), "exit_code": 1}
         entry = I.pick(whole, args["name"])
+        if entry is None and action == "show":
+            # Match the compact spelling recognized in chat for a map read only.
+            from src.infra_words import _tokens
+            wanted = "".join(_tokens(args["name"]))
+            matches = [e for e in whole if wanted and "".join(_tokens(e["name"])) == wanted]
+            if len(matches) == 1:
+                entry = matches[0]
         if entry is None:
             names = ", ".join(f"“{e['name']}”" for e in whole[:30])
             return {"error": f"Nothing on the map is called “{args['name'][:I.NAME_MAX]}”."

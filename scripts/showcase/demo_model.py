@@ -433,6 +433,22 @@ class _Progress:
             return step, list(state["results"])
 
 
+def _native_arguments(args: Any) -> str:
+    """Scripts supply an object or its JSON representation. Encode it once.
+
+    A quoted object on the wire is a string. A strict client refuses that
+    proposal and a permissive one may discard the arguments altogether.
+    Leave non-object examples in their original form for refusal tests.
+    """
+    if isinstance(args, str):
+        try:
+            if isinstance(json.loads(args), dict):
+                return args
+        except (ValueError, RecursionError):
+            pass
+    return json.dumps(args)
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "scripted-demo/1"
     pace = 0.0        # seconds between streamed words; set by DemoModel
@@ -584,7 +600,7 @@ class _Handler(BaseHTTPRequestHandler):
             deltas.append({"tool_calls": [{"index": n, "id": "call_" + uuid.uuid4().hex[:12],
                                            "type": "function",
                                            "function": {"name": name,
-                                                        "arguments": json.dumps(args)}}
+                                                        "arguments": _native_arguments(args)}}
                                           for n, (name, args) in enumerate(calls)]})
             return self._stream(deltas, finish="tool_calls")
         said = step.get("say")

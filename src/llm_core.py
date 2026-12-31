@@ -4359,6 +4359,15 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         return
 
     # ── OpenAI-compatible streaming ──
+    # Keep regular Chat and providers with their own framing unchanged.
+    # An Agent can execute tools, so its response must be structurally intact.
+    from src import agent_runs
+    from src.agent_stops import ProviderStreamStop
+    _active = agent_runs.draining_run(session_id) if session_id else None
+    _agent_stream = bool(_active and _active.steerable)
+    _evidence = _active.timeline if _agent_stream else None
+    if _evidence:
+        await _evidence.payload(payload)
     # Accumulate native tool_calls across streaming chunks
     _tc_acc: Dict[int, Dict] = {}  # index -> {id, name, arguments}
     _tc_last_idx = [-1]  # most-recently-touched slot, for providers that omit `index`
@@ -4374,11 +4383,67 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
     _actual_model_announced = False
     _finish_reason = None   # `B2122`
 
+    # Track only object boundaries across fragments. A second root object in
+    # one native call can never repair the first one. Reject that stream now
+    # even when the model never sends a finish marker. Never trim valid JSON.
+    _arg_states = {}
+
+    def _one_object(index, fragment):
+        depth, quoted, escaped, complete = _arg_states.get(index, (0, False, False, False))
+        for ch in fragment:
+            if escaped:
+                escaped = False
+            elif quoted and ch == "\\":
+                escaped = True
+            elif quoted:
+                quoted = ch != '"'
+            elif ch.isspace():
+                continue
+            elif complete or (depth == 0 and ch != "{"):
+                return False
+            elif ch == '"':
+                quoted = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                complete = depth == 0
+        _arg_states[index] = depth, quoted, escaped, complete
+        return True
+
+    def _valid_call_parts(parts):
+        """Validate the entire batch before accumulating even a name."""
+        if parts is None:
+            return True
+        if not isinstance(parts, list):
+            return False
+        for part in parts:
+            if not isinstance(part, dict) or part.get("type") not in (None, "function"):
+                return False
+            idx = part.get("index")
+            if idx is not None and (type(idx) is not int or idx < 0):
+                return False
+            fn = part.get("function")
+            if not isinstance(fn, dict):
+                return False
+            for field in (part.get("id"), fn.get("name"), fn.get("arguments")):
+                if field is not None and not isinstance(field, str):
+                    return False
+        return True
+
     def _emit_tool_calls():
         """Build the tool_calls event string if any were accumulated."""
         if not _tc_acc:
             return None
         calls = [_tc_acc[i] for i in sorted(_tc_acc)]
+        if _agent_stream:
+            for call in calls:
+                try:
+                    args = json.loads(call["arguments"] or "{}")
+                except (TypeError, ValueError, RecursionError):
+                    return ProviderStreamStop("invalid_tool_proposal")
+                if not call["name"] or not isinstance(args, dict):
+                    return ProviderStreamStop("invalid_tool_proposal")
         return f'data: {json.dumps({"type": "tool_calls", "calls": calls})}\n\n'
 
     def _format_routed_content(parts: List[Tuple[str, bool]]) -> List[str]:
@@ -4478,9 +4543,20 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
 
                     try:
                         if data.strip():
+                            if _evidence:
+                                _evidence.counts["provider_frames"] += 1
                             if data.startswith("{"):
-                                j = json.loads(data)
+                                try:
+                                    j = json.loads(data)
+                                except (json.JSONDecodeError, RecursionError):
+                                    if _agent_stream:
+                                        yield ProviderStreamStop("malformed_provider_frame")
+                                        return
+                                    raise
                                 if j.get("error"):
+                                    if _agent_stream and _tc_acc:
+                                        yield ProviderStreamStop("provider_transport_error")
+                                        return
                                     err = j.get("error")
                                     status = _provider_stream_error_status(err, default=400)
                                     text = err.get("message") if isinstance(err, dict) else str(err)
@@ -4505,6 +4581,18 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                 # text and are different continuations.
                                 if _choices and isinstance(_choices[0], dict) and _choices[0].get("finish_reason"):
                                     _finish_reason = str(_choices[0]["finish_reason"])
+                                    if _evidence:
+                                        _evidence.provider_finish(_finish_reason)
+                                if _evidence and isinstance(_delta0, dict) and isinstance(_delta0.get("tool_calls"), list):
+                                    _evidence.counts["native_parts"] += len(_delta0["tool_calls"])
+                                if _agent_stream and isinstance(_delta0, dict):
+                                    if not _valid_call_parts(_delta0.get("tool_calls")):
+                                        yield ProviderStreamStop("invalid_tool_proposal")
+                                        return
+                                if (_agent_stream and _finish_reason in ("length", "content_filter")
+                                        and (_tc_acc or (isinstance(_delta0, dict) and _delta0.get("tool_calls")))):
+                                    yield ProviderStreamStop("invalid_tool_proposal")
+                                    return
                                 # Capture usage whenever the chunk carries it and
                                 # the delta has no actual output. Some gateways /
                                 # local servers attach usage to the FINAL delta,
@@ -4713,6 +4801,9 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                                     idx = _tc_last_idx[0]
                                             else:
                                                 idx = raw_idx
+                                            if _agent_stream and not _one_object(idx, func.get("arguments") or ""):
+                                                yield ProviderStreamStop("invalid_tool_proposal")
+                                                return
                                             _tc_last_idx[0] = idx
                                             if idx not in _tc_acc:
                                                 _tc_acc[idx] = {"id": "", "name": "", "arguments": ""}
@@ -4750,9 +4841,17 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                     for event in _format_routed_content(_harmony_router.feed(data)):
                                         yield event
                     except Exception as e:
+                        if _agent_stream:
+                            yield ProviderStreamStop("malformed_provider_frame")
+                            return
                         logger.error(f"Error parsing stream data: {e}")
                         continue
 
+            # A number of servers omit [DONE] after finish_reason. Either
+            # marker confirms an end. A bare EOF cannot confirm a tool call.
+            if _agent_stream and not _finish_reason:
+                yield ProviderStreamStop("incomplete_provider_stream")
+                return
             # End of stream (no explicit [DONE] received)
             for event in _format_routed_content(_harmony_router.flush()):
                 yield event
@@ -4767,14 +4866,25 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         logger.warning(f"Stream connect to {target_url} failed: {e}{_tail}")
         yield f'event: error\ndata: {json.dumps({"error": f"Cannot reach {_host_key(target_url)}", "status": 503})}\n\n'
     except httpx.ReadTimeout:
+        if _agent_stream and _tc_acc:
+            # The adapter buffers native deltas until the call is complete.
+            # Zero visible tokens does not mean an attempt never started.
+            yield ProviderStreamStop("provider_transport_error")
+            return
         yield f'event: error\ndata: {json.dumps({"error": "Read timeout", "status": 504})}\n\n'
     except httpx.PoolTimeout:
         yield f'event: error\ndata: {json.dumps({"error": "Connection pool timeout", "status": 504})}\n\n'
     except httpx.WriteTimeout:
         yield f'event: error\ndata: {json.dumps({"error": "Upstream timeout", "status": 504, "fallback_eligible": False})}\n\n'
     except httpx.ProtocolError:
+        if _agent_stream:
+            yield ProviderStreamStop("provider_transport_error")
+            return
         yield f'event: error\ndata: {json.dumps({"error": "Upstream protocol error", "status": 502, "fallback_eligible": False})}\n\n'
     except httpx.NetworkError:
+        if _agent_stream:
+            yield ProviderStreamStop("provider_transport_error")
+            return
         yield f'event: error\ndata: {json.dumps({"error": "Network error", "status": 502, "fallback_eligible": False})}\n\n'
     except Exception as e:
         logger.error(f"Stream error: {e}")
@@ -4966,6 +5076,7 @@ async def stream_llm_with_fallback(candidates, messages, **kwargs):
 
     Yields the same SSE chunk protocol as stream_llm.
     """
+    from src.agent_stops import ProviderStreamStop
     fallback_statuses = kwargs.pop("fallback_statuses", None)
     fallback_on_empty = bool(kwargs.pop("fallback_on_empty", True))
     candidate_request_factory = kwargs.pop("candidate_request_factory", None)
@@ -5040,6 +5151,11 @@ async def stream_llm_with_fallback(candidates, messages, **kwargs):
         )
         try:
             async for chunk in candidate_stream:
+                if isinstance(chunk, ProviderStreamStop):
+                    # A malformed or interrupted Agent response must not be
+                    # replayed against another candidate even before text.
+                    yield chunk
+                    return
                 if chunk.startswith("event: error"):
                     status = _stream_error_status(chunk)
                     eligibility_override = _stream_error_fallback_override(chunk)

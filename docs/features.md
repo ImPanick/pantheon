@@ -26,6 +26,19 @@ How each one is controlled, and by whom, is in the [capabilities reference](capa
 - A vault of your own for keys and logins the agent may use, within the rules you set (a git host's
   token signs in `git` and `gh` in the agent's shell)
 
+### When an Apollo reply stops
+
+If Apollo stops a repeating response, open **Download run log** on that reply to check
+which steps reached the tools. The log contains stages, counts and timings. It omits chat
+text and tool arguments. If a correction says **Delivery unconfirmed**, choose **Review**
+in the queue before sending it again.
+
+These examples use a scripted model and sample data.
+
+![Desktop view of the stopped reply with its own Download run log button](screenshots/apollo-correction-desktop.png)
+
+<img src="screenshots/apollo-correction-mobile.png" alt="Phone view showing a held correction and its Review button above the composer" width="390">
+
 ## Computer use
 - The workstation: desktop, live stream with take-over, a saved starting point and Reset, per-person
   homes and projects folders, sudo by default, networks declared per person

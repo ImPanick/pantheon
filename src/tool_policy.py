@@ -664,6 +664,9 @@ WITHHELD_BY_TURN = "turn"
 #: would do it unwatched are off (`src.vm_request.DOING_TOOLS`). Not liftable by
 #: a clamp; `TurnToolAccess.end` takes it off when the person ends the ask.
 WITHHELD_BY_VM_ASK = "vm_asked"
+#: A saved Network target cannot be replaced by the workstation. A fresh
+#: user correction can end just this reason, never a switch or privilege.
+WITHHELD_BY_INVENTORY = "inventory"
 #: `B3044`. Off by a switch of the person's own on this chat (Shell, Web search), or left
 #: out of this message by the route: theirs to give, so a call to it asks them and is not
 #: refused (`TurnToolAccess.askable`). Never liftable by a clamp, and never this reason
@@ -679,6 +682,7 @@ ASKABLE_REASONS = frozenset({WITHHELD_BY_SWITCH, WITHHELD_BY_LEFT_OUT})
 WITHHELD_UNATTRIBUTED = "unattributed"
 
 WITHHELD_REASONS = frozenset({
+    WITHHELD_BY_INVENTORY,
     WITHHELD_BY_CALLER, WITHHELD_BY_POLICY, WITHHELD_BY_PRIVILEGE,
     WITHHELD_BY_FEATURE, WITHHELD_BY_WORKSTATION, WITHHELD_BY_PLAN_MODE,
     WITHHELD_BY_STEP_TOOLS, WITHHELD_BY_TURN, WITHHELD_BY_VM_ASK, WITHHELD_BY_SWITCH, WITHHELD_BY_LEFT_OUT, WITHHELD_UNATTRIBUTED,

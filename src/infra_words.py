@@ -294,17 +294,32 @@ def zones_in(owner: Optional[str], words: str) -> List[str]:
     return [n.name for n in Z.kept_apart(N.declared_networks(owner=owner)) if _says(tokens, n.name)][:6]
 
 
-def turn_messages(owner: Optional[str], words: str, agent: Optional[str] = None) -> List[Dict[str, Any]]:
+def for_turn(owner: str, words: str, agent: Optional[str], *, hosts: Tuple[str, ...], can_diagnose: bool):
+    """Ground only the caller's authorized map. Names remain data in own_context_message."""
+    from src import infra_intent
+    from src.agent_tools.infra_tools import read_map
+    named = named_in(owner, words)[:12]
+    whole = read_map(owner, agent) if named else []
+    ids = {n["id"] for n in named}
+    matches = tuple((e["name"], e.get("host")) for e in whole if e["id"] in ids)
+    scope = infra_intent.refresh(words, named=matches, hosts=hosts, can_diagnose=can_diagnose)
+    return scope, turn_messages(owner, words, agent, named=named, whole=whole, scope=scope)
+
+
+def turn_messages(owner: Optional[str], words: str, agent: Optional[str] = None, *,
+                  named=None, whole=None, scope=None) -> List[Dict[str, Any]]:
     """What a turn is told about the person's map, or nothing when their words
     touch none of it: the entries they named, as their own material, and what
     to do with them, as Pantheon's note. `infra` reads the rest."""
     from src.prompt_security import own_context_message, turn_note_message
-    named = named_in(owner, words)[:12]
+    if named is None:
+        named = named_in(owner, words)[:12]
     fresh = new_addresses(owner, words) if learns(owner) else []
     out, note = [], []
     if named:
         from src.agent_tools.infra_tools import about, read_map
-        whole = read_map(owner, agent)
+        if whole is None:
+            whole = read_map(owner, agent)
         ids = {n["id"] for n in named}
         mine = [e for e in whole if e["id"] in ids]
         out.append(own_context_message("infrastructure map", "On their map:\n" + "\n".join(f"- {about(e, whole)}" for e in mine)))
@@ -313,9 +328,12 @@ def turn_messages(owner: Optional[str], words: str, agent: Optional[str] = None)
         sheets = infra_gear.of(mine, owner)
         if sheets:
             out.append(own_context_message("sheets for the gear they named", infra_gear.words_of(sheets)))
-        note.append("The message names something on the person's infrastructure map. To see whether it is up, "
-                    "use `infra` with action \"check\" and its name; \"show\" gives the way in, and \"change\" makes a change on it, as a plan they approve. Say what was "
-                    "checked and what came back, and never that something is up without a check.")
+        if not scope or not scope.diagnostic:
+            note.append("The message names something on the person's infrastructure map. To see whether it is up, "
+                        "use `infra` with action \"check\" and its name; \"show\" gives the way in, and \"change\" makes a change on it, as a plan they approve. Say what was "
+                        "checked and what came back, and never that something is up without a check.")
+    if scope and scope.inventory:
+        note.append(scope.note())
     zones = zones_in(owner, words)
     if zones:
         note.append(f"The message names {' and '.join(f'“{z}”' for z in zones)} on the person's Network page, a network kept apart from "
@@ -332,5 +350,5 @@ def turn_messages(owner: Optional[str], words: str, agent: Optional[str] = None)
     return out
 
 
-__all__ = ["Said", "held", "learns", "named_in", "near", "new_addresses", "person_words", "put",
+__all__ = ["Said", "for_turn", "held", "learns", "named_in", "near", "new_addresses", "person_words", "put",
            "turn_messages", "zones_in"]

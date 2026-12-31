@@ -809,7 +809,7 @@ FUNCTION_TOOL_SCHEMAS = [
             # `P16-20` / `D-2026-10-25-03` (`src/agent_tools/network_tools.py`).
             "name": "network",
             "description": (
-                "What network the person's workstation is on, and whether it can reach a host. "
+                "Workstation interfaces and reachability only. For the saved Network map use infra. "
                 "list shows this machine's interfaces and the networks the person declared (with "
                 "each one's trust). reach takes one host and one port and says whether the "
                 "workstation can connect — connected, refused, or no answer — and whether the "
@@ -835,7 +835,7 @@ FUNCTION_TOOL_SCHEMAS = [
             # `B2722` (`src/agent_tools/infra_tools.py`).
             "name": "infra",
             "description": (
-                "The person's own map of their infrastructure, by the names they use. list; show one; check that one is up (no name: "
+                "The person's saved Network map and infrastructure. For uptime use host diagnose, never change. list; show one; check that one is up (no name: "
                 "everything); history (what was changed lately, on one or on all); discover (what the switches and machines say is plugged in where, offered to the map); add or update from what the person says, outermost first; undo your last "
                 "change; remove (asks them). addresses: split a network, size networks, or find a free address, "
                 "worked out exactly: use it, never do it in your head. Give only what they said: anything else waits for their yes. "
@@ -928,7 +928,7 @@ FUNCTION_TOOL_SCHEMAS = [
             "description": (
                 "Ask one of the person's own machines how it is, and propose a fix. hosts lists "
                 "the hosts you may reach; verbs lists the questions a host answers; diagnose asks "
-                "one: a verb and at most one arg; it only reads. Verbs: health (is it all right: all of it at once, ask this first), disk, biggest, memory, load, "
+                "one: a verb and at most one arg; it only reads. Verbs: uptime (elapsed runtime, no arg), health (is it all right: all of it at once, ask this first), disk, biggest, memory, load, "
                 "failed, service, journal, errors, log_search, updates, certificates, backups, time, "
                 "timers, config, sign_ins, containers, container_logs, guests, cluster, proxmox, pods, "
                 "pools, raid, smart, mounts, interfaces, links, nic, routes, neighbours, lldp, firewall, "

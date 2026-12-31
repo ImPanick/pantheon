@@ -87,6 +87,7 @@ from src.tool_policy import (
     WITHHELD_BY_STEP_TOOLS,
     WITHHELD_BY_SWITCH,
     WITHHELD_BY_TURN,
+    WITHHELD_BY_INVENTORY,
     WITHHELD_BY_VM_ASK,
     WITHHELD_BY_WORKSTATION,
     switch_named_in,
@@ -124,7 +125,9 @@ from src.approval_mode import (
     ApprovalMode, hire_lift_for, mode_for as approval_mode_for, workstation_lift_for,
 )
 from src.tool_utils import _truncate, get_mcp_manager
+from src import agent_runs as _agent_runs
 from src.agent_stops import (
+    GENERATION_STOPS, GenerationWatch, ProviderStreamStop, malformed_tool_output,
     ROUNDS_WITHOUT_NEW_INFORMATION,
     call_signature,
     information_key,
@@ -575,8 +578,8 @@ def _command_fields(command: Any, full_command: Any) -> Dict[str, Any]:
 # the round asked for. Nothing re-reads `messages` in between, and there is no
 # channel into a request that is already streaming. So the earliest a new user
 # instruction can reach the model is the TOP OF THE NEXT ROUND — the same
-# boundary that already emits `agent_step`. A steer is therefore *pending*
-# until that boundary and *applied* at it. **Any UI built on this must say so.**
+# boundary that already emits `agent_step`. A correction is pending through
+# preparation. The UI gets a receipt on the first actual response data.
 # Promising instant redirection would be a lie the backend cannot keep.
 #
 # A steer is submitted through a normal authenticated HTTP request while the
@@ -597,7 +600,18 @@ def _command_fields(command: Any, full_command: Any) -> Dict[str, Any]:
 # Concurrency: one list per session, mutated only from the asyncio event loop
 # (the handler that accepts a steer, and the loop that drains it), so a plain
 # dict is enough — the same assumption `src/agent_runs.py::_RUNS` already makes.
-_STEER_INBOX: Dict[str, List[str]] = {}
+
+
+class _Steer(str):
+    """The text still goes into the prompt unchanged. Only the queue sees identity."""
+    def __new__(cls, body, run_id="", ticket=""):
+        value = super().__new__(cls, body)
+        value.run_id = run_id
+        value.ticket = ticket
+        return value
+
+
+_STEER_INBOX: Dict[str, List[_Steer]] = {}
 
 # A steer is a short course correction, not a second conversation. Both caps are
 # per session and enforced at submit time, so the caller can report a refusal
@@ -606,7 +620,7 @@ STEER_MAX_PENDING = 8
 STEER_MAX_CHARS = 4000
 
 
-def submit_steer(session_id: str, text: str) -> Dict[str, Any]:
+def submit_steer(session_id: str, text: str, *, ticket: str = "") -> Dict[str, Any]:
     """Queue one steer for the run in flight on ``session_id``.
 
     Returns a verdict dict rather than a bool: three different things can
@@ -628,7 +642,8 @@ def submit_steer(session_id: str, text: str) -> Dict[str, Any]:
     if len(pending) >= STEER_MAX_PENDING:
         return {"accepted": False, "reason": "too_many", "limit": STEER_MAX_PENDING,
                 "pending": len(pending)}
-    pending.append(body)
+    target = _agent_runs.get_active_run(sid)
+    pending.append(_Steer(body, target.run_id if target and target.steerable else "", ticket))
     logger.info("[agent] steer queued for session=%s pending=%d chars=%d",
                 sid, len(pending), len(body))
     return {"accepted": True, "pending": len(pending), "applies_at": "next_round"}
@@ -639,24 +654,34 @@ def pending_steers(session_id: str) -> List[str]:
     return list(_STEER_INBOX.get(str(session_id or "").strip(), []))
 
 
+def _extract_steers(session_id: str, *, stale: bool = False) -> List[_Steer]:
+    sid = str(session_id or "").strip()
+    run = _agent_runs.draining_run(sid)
+    pending = _STEER_INBOX.pop(sid, [])
+    if not run:
+        return pending  # standalone scheduler and task leads
+    mine, other = [], []
+    for item in pending:
+        (mine if item.run_id == run.run_id else other).append(item)
+    # Old cleanup can run while a replacement is already accepting words.
+    keep = mine if stale else other
+    if keep:
+        _STEER_INBOX[sid] = keep
+    return other if stale else mine
+
+
 def take_steers(session_id: str) -> List[str]:
-    """Consume every pending steer for a session, in submission order."""
-    return _STEER_INBOX.pop(str(session_id or "").strip(), [])
+    """Consume in submission order, only for the generation that accepted it."""
+    return _extract_steers(session_id)
 
 
-def clear_steers(session_id: str) -> int:
-    """Drop anything left in the inbox and report how much was dropped.
-
-    Called at run start. A steer that is still sitting here when a *new* run
-    begins missed the run it was addressed to (submitted just as the previous
-    stream ended), and letting it redirect the next one is exactly the bug
-    class `P6-01` closed in the queue — an item outliving the thing it was
-    addressed to and firing into whatever came next.
-    """
-    return len(_STEER_INBOX.pop(str(session_id or "").strip(), []))
+def clear_steers(session_id: str, *, stale: bool = False) -> int:
+    """Drop a retired inbox. At startup preserve this run's early submissions."""
+    return len(_extract_steers(session_id, stale=stale))
 
 
-def consume_steers_for_round(session_id: Optional[str], messages: List[Dict]) -> List[str]:
+def consume_steers_for_round(session_id: Optional[str], messages: List[Dict], *,
+                             preparing: bool = False) -> List[str]:
     """Move every pending steer for a session into ``messages`` as user turns.
 
     Split out of the round loop so the delivery rule is testable on its own
@@ -667,9 +692,12 @@ def consume_steers_for_round(session_id: Optional[str], messages: List[Dict]) ->
     if not session_id:
         return []
     applied = take_steers(session_id)
+    run = _agent_runs.draining_run(session_id)
     for text in applied:
         # `B1069`: the run's own, so a card's record of the turn keeps it.
-        messages.append(_in_turn({"role": "user", "content": steer_directive(text)}))
+        messages.append(_in_turn({"role": "user", "content": steer_directive(str(text))}))
+        if run and text.ticket:
+            run.steer_receipts[text.ticket] = "preparing" if preparing else "applied"
     return applied
 
 
@@ -2016,7 +2044,7 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "```network\n"
         '{"action": "reach", "host": "192.168.1.10", "port": 443}\n'
         "```\n"
-        "What network the workstation is on, and whether it can reach a host — one action per "
+        "Workstation interfaces and reachability only. For the saved Network map use infra. One action per "
         "block: list (this machine's interfaces and the person's declared networks), reach (host "
         "and port: can the workstation connect — connected, refused, or no answer — and did it go "
         "through the gateway). One connection per call, in the person's workstation, within its "
@@ -2028,7 +2056,7 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
         "```infra\n"
         '{"action": "check", "name": "media server"}\n'
         "```\n"
-        "The person's own map of their infrastructure, by the names they use — one action per block: "
+        "The saved Network map and infrastructure. For uptime use host diagnose, never change. One action per block: "
         "list, show (name), check (name, or nothing for everything: is it up, with what it runs in), "
         "add and update (name, address, port, inside: what it runs in, kind, connects, scheme, path, "
         "notes — only what the person said about their machines, outermost first), undo (your last "
@@ -2063,7 +2091,7 @@ Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/
     # `B2660`. The fenced form of the `host` schema.
     "host": (
         "```host\n"
-        '{"action": "diagnose", "host": "r430", "verb": "journal", "arg": "nginx"}\n'
+        '{"action": "diagnose", "host": "r430", "verb": "uptime"}\n'
         "```\n"
         "Ask one of the person's own machines a diagnose question — one action per block: hosts "
         "(the hosts you may reach), verbs (what a host answers), diagnose (a verb and at most one "
@@ -2522,6 +2550,8 @@ def _find_tools_refusal(name: str, access, *, outside_step: bool = False,
         return "not in this agent's own tools."
     if WITHHELD_BY_POLICY in why:       # `B3045`: no switch in the composer brings it back
         return "not available in this chat, and nothing to switch on here changes that. Say what you can't do without it."
+    if WITHHELD_BY_INVENTORY in why:
+        return "the workstation cannot answer for a saved Network device. Use the authorized map or explain the limit."
     if WITHHELD_BY_LEFT_OUT in why:
         return "left out of this message, which didn't seem to need it."
     if WITHHELD_BY_SWITCH in why:
@@ -4084,20 +4114,41 @@ def _turn_targets_active_document(intent: Dict[str, object], last_user: str, act
     ))
 
 
-def _names_a_host(owner: Optional[str], words: str, disabled_tools) -> bool:
-    """Whether the person's words name one of the hosts they may reach."""
-    if not disabled_tools.allows("host"):
+def _redirects_unmatched_device(words: str) -> bool:
+    """A steer about an active device, after resolving all real names.
+
+    A formatting request leaves the selection alone. An explicit switch
+    to something we cannot resolve needs clarification before a check.
+    """
+    change = re.search(
+        r"\b(?:use|try|target|switch to)\s+([^\n]+?)(?:\s+instead)?[.!?]*\s*$", words, re.I)
+    if not change:
         return False
+    value = change[1].strip()
+    # Only a clear output instruction keeps the old target. An actual
+    # saved device named like a format has already been matched above.
+    return not re.fullmatch(
+        r"(?:(?:an?|the|more|less|short|concise|plain|simple|brief|numbered|bulleted|formal|casual)\s+)*"
+        r"(?:bullet(?:\s+point)?s?|tables?|lists?|paragraphs?|headings?|sentences?|prose|"
+        r"text|language|words|tone|style|format(?:ting)?|markdown|json|csv|yaml|html)"
+        r"(?:\s+(?:format|style))?", value, re.I)
+
+
+def _hosts_named(owner: Optional[str], words: str, disabled_tools) -> tuple[str, ...]:
+    """Names the person used among the hosts they may reach."""
+    if not disabled_tools.allows("host"):
+        return ()
     try:
         from src import hosts
         from src.tool_execution import _owner_is_admin
         from src.tool_index import _mentions_word
         said = str(words or "").lower()
-        return any(_mentions_word(said, h["name"].lower()) for h in hosts.list_hosts(
-            owner, admin=_owner_is_admin(owner), include_disabled=False))
+        return tuple(h["name"] for h in hosts.list_hosts(
+            owner, admin=_owner_is_admin(owner), include_disabled=False)
+            if _mentions_word(said, h["name"].lower()))
     except Exception as exc:
         logger.warning("the hosts were not read for this turn: %s", exc)
-        return False
+        return ()
 
 
 def _persons_typed_words(messages: List[Dict], fallback: str = "") -> str:
@@ -7189,6 +7240,9 @@ class PausedTurn:
     #: that resumes it reads a rewrite of its own draft as the turn did — the
     #: card's seal is re-derived on the claim, and must match.
     files: Optional[Dict[str, Any]] = None
+    # Human routing words and the read-only question when only the target changed.
+    # No saved map data, tool choice, approval or access follows the correction.
+    network_intent: tuple = ()
 
 
 #: `B1620`. The policy word on a call left unrun because a call before it in
@@ -7246,6 +7300,7 @@ def _paused_turn(
     step_offset: int = 0,
     unrun: Optional[list] = None,
     files: Any = None,
+    network_intent: tuple = (),
 ) -> Optional[PausedTurn]:
     """The record a card keeps of the turn it stopped (`B1069`).
 
@@ -7279,6 +7334,7 @@ def _paused_turn(
                 "unrun": list(unrun or ()),
             }),
             replaces=replaces,
+            network_intent=network_intent,
             step_offset=max(int(step_offset or 0), 0),
             files=files.carried() if isinstance(files, RunFiles) else None,   # `B1660`
         )
@@ -8597,7 +8653,12 @@ async def stream_agent_loop(
     # Anything still in the inbox now missed its run, so drop it rather than let
     # it redirect this one — see `clear_steers`.
     if session_id:
-        _stale_steers = clear_steers(session_id)
+        # Only a detached worker has a generation to preserve. Standalone
+        # callers (including Compare) still sweep the session as a whole.
+        if _agent_runs.draining_run(session_id) is None:
+            _stale_steers = clear_steers(session_id)
+        else:
+            _stale_steers = clear_steers(session_id, stale=True)
         if _stale_steers:
             logger.info("[agent] dropped %d stale steer(s) for session=%s at run start",
                         _stale_steers, session_id)
@@ -8991,9 +9052,18 @@ async def stream_agent_loop(
                 },
             }
 
-        def _direct_terminal_event(terminal_status, failure_message):
-            """Build truthful partial-history metadata for direct-path failure."""
-            if not (direct_response.strip() or direct_reasoning.strip()):
+        _direct_run = _agent_runs.draining_run(session_id)
+        _direct_timeline = _direct_run.timeline if _direct_run else None
+
+        # The ordinary request factory is synchronous. Only a recorded turn
+        # needs the stream adapter to await an attempt checkpoint.
+        async def _recorded_direct_request(index, url, candidate_model, candidate_headers):
+            await _direct_timeline.request(1, index, 0)
+            return _direct_candidate_request(index, url, candidate_model, candidate_headers)
+
+        def _direct_terminal_event(terminal_status, failure_message, code=None):
+            """Keep a failed attempt addressable even before the first token."""
+            if not (_direct_timeline or direct_response.strip() or direct_reasoning.strip()):
                 return None
             direct_usage = _usage_bucket(
                 round_num=1,
@@ -9041,6 +9111,8 @@ async def stream_agent_loop(
                 "round_endpoint_labels": [direct_actual_endpoint_label],
                 **_usage_bucket_summary([direct_usage]),
             }
+            if code in GENERATION_STOPS:
+                terminal_metadata["failure"]["code"] = code
             if direct_reasoning.strip():
                 terminal_metadata["thinking"] = direct_reasoning.strip()
             if isinstance(direct_actual_endpoint_cost_tracked, bool):
@@ -9066,7 +9138,8 @@ async def stream_agent_loop(
                 workload=workload,
                 fallback_statuses=fallback_statuses,
                 fallback_on_empty=fallback_on_empty,
-                candidate_request_factory=_direct_candidate_request,
+                candidate_request_factory=(_recorded_direct_request if _direct_timeline
+                                           else _direct_candidate_request),
                 candidate_route_descriptors=route_descriptors,
             )):
                 if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
@@ -9151,8 +9224,8 @@ async def stream_agent_loop(
                         else "Model request failed"
                     )
                     terminal_event = _direct_terminal_event(
-                        terminal_status,
-                        failure_message,
+                        terminal_status, failure_message,
+                        chunk.reason if isinstance(chunk, ProviderStreamStop) else None,
                     )
                     if terminal_event:
                         yield terminal_event
@@ -9361,21 +9434,74 @@ async def stream_agent_loop(
         logger.debug("integration names skipped: %s", _named_err)
     # `B2722`. Words that name something on the person's map, or give an
     # address that is not on it, ask for `infra`; the turn is told which.
-    if owner and session_id and disabled_tools.allows("infra") and not guide_only:
+    from src import infra_intent
+    _inventory = infra_intent.NetworkTurn()
+    _inventory_words = _check_words = _typed_words
+    _carried_check = ""
+    if isinstance(_resumed_turn, PausedTurn) and _resumed_turn.network_intent:
+        _inventory_words, _check_words, _carried_check = _resumed_turn.network_intent
+
+    def _network_intent():
+        if _inventory.inventory or _inventory.hidden or _inventory.workstation or _infra_said:
+            return (_inventory_words, _check_words, _inventory.diagnostic)
+        return ()
+
+    _infra_said = []
+    _inventory_pins = set()
+
+    def _pin_inventory(names):
+        # Remove only pins that this selector actually added. A caller can
+        # independently require the same tool before a map is even consulted.
+        _inventory_pins.update(set(names) - _turn_pinned_tools)
+        _turn_pinned_tools.update(names)
+
+    async def _read_inventory(words, can_read, may_diagnose):
+        if not can_read:
+            return infra_intent.refresh(words, can_read=False), [], ()
         from src import infra_words
+        hosts = (await asyncio.to_thread(_hosts_named, owner, words, disabled_tools)
+                 if may_diagnose else ())
+        scope, notes = await asyncio.to_thread(
+            infra_words.for_turn, owner, words, getattr(tool_policy, "agent_id", None),
+            hosts=hosts, can_diagnose=may_diagnose)
+        return scope, notes, hosts
+
+    async def _keep_check(scope, words, check, can_read):
+        # Inheriting a question can only narrow the freshly resolved scope.
+        from dataclasses import replace
+        scope = replace(scope, diagnostic=check, restricted=True,
+                        inventory=can_read, hidden=not can_read)
+        notes = []
+        if can_read:
+            from src import infra_words
+            notes = await asyncio.to_thread(
+                infra_words.turn_messages, owner, words, getattr(tool_policy, "agent_id", None),
+                scope=scope)
+        return scope, notes
+
+    if owner and session_id and not guide_only:
+        _can_read = disabled_tools.allows("infra") and "infra" in _within_allowed({"infra"})
+        _may_diagnose = disabled_tools.allows("host") and "host" in _within_allowed({"host"})
+        _named_hosts = ()
         try:
-            _infra_said = await asyncio.to_thread(infra_words.turn_messages, owner, _typed_words,
-                                                  getattr(tool_policy, "agent_id", None))
+            _inventory, _infra_said, _named_hosts = await _read_inventory(
+                _inventory_words, _can_read, _may_diagnose)
+            if _carried_check:
+                _inventory, _infra_said = await _keep_check(
+                    _inventory, _inventory_words, _carried_check, _can_read)
         except Exception as _infra_err:
             logger.warning("the infrastructure map was not read for this turn: %s", _infra_err)
+            _inventory = infra_intent.refresh(_inventory_words, can_read=False)
+            if _carried_check:
+                _inventory = infra_intent.NetworkTurn(hidden=True, restricted=True, diagnostic=_carried_check)
             _infra_said = []
         # A machine set up under Host access answers to its name too, whether
         # or not it was ever drawn on the map: "why is box slow" was offered
         # nothing that could ask box.
-        if _infra_said or await asyncio.to_thread(_names_a_host, owner, _typed_words, disabled_tools):
+        if _infra_said or _named_hosts:
             # `B2905`. The map, and the machine itself; what this person may not
             # use, or has none of, was withheld above.
-            _turn_pinned_tools.update({"infra", "host"})
+            _pin_inventory({"infra", "host"})
             _intent["domains"] = _about_gear(_intent.get("domains") or set(), _last_user, on_the_map=True)
         for _infra_msg in _infra_said:
             messages = _insert_before_latest_user(messages, _infra_msg)
@@ -9444,6 +9570,11 @@ async def stream_agent_loop(
                 messages, turn_note_message(_vmr.soft_note(_vm_said)))
         if _vm_said.hold is not _vmr.Hold.NONE and disabled_tools.allows("computer"):
             _turn_pinned_tools.add("computer")
+    if _inventory.workstation and disabled_tools.allows("network"):
+        _pin_inventory(_within_allowed({"network"}))
+    if _inventory.restricted and not _vm.firm:
+        disabled_tools.withhold(_inventory.substitutes(_suite_mcp_names or ()),
+                                because=WITHHELD_BY_INVENTORY)
     # The owner's Keystone run in Code (2026-12-07): a Build turn in a project
     # was told by the workspace coding rules to change files with `apply_patch`
     # and `write_file` and to run commands with `bash`, but a short "continue"
@@ -9564,7 +9695,7 @@ async def stream_agent_loop(
     # them is in a log line (`Law 10`).
     _selection_saw_mcp_names = False
     if not guide_only and not _relevant_tools and _allowed_tools is None:
-        def _plan_the_suite(*, conservative: bool):
+        def _plan_the_suite(*, conservative: bool, correction: str = ""):
             """The plan, once. `conservative` reads no window at all.
 
             `Law 7` — the nine arguments are written once, so the retry below
@@ -9575,7 +9706,7 @@ async def stream_agent_loop(
             off the model's name (`D-2026-10-07-02` §1).
             """
             return plan_turn_tool_suite(
-                _retrieval_query or _last_user,
+                correction or _retrieval_query or _last_user,
                 endpoint_url="" if conservative else endpoint_url,
                 model="" if conservative else model,
                 disabled_tools=disabled_tools,
@@ -11561,6 +11692,7 @@ async def stream_agent_loop(
                     calls=[], tool_results=[], tool_result_texts=[], tool_result_records=[],
                     round_num=round_num, resumed_from=exact_approval,
                     step_offset=_step_offset, files=_run_files,
+                    network_intent=_network_intent(),
                 ),
                 ttl_seconds=approval_ttl_seconds,
                 held_by_run=approval_held_by_run,
@@ -11638,6 +11770,7 @@ async def stream_agent_loop(
         ))
         outcome["advised"] = True
 
+    _awaiting_output = []
     _next_round_reason = "first"
     for round_num in _round_numbers():
         yield _budget_frame(round_num)   # `P4-23`: a round only starts here
@@ -11659,21 +11792,12 @@ async def stream_agent_loop(
         # round was running. This is the ONLY point in the loop where a new
         # user instruction can enter the conversation; the module block at the
         # top of this file explains why, and the UI is required to say so.
-        _steers_applied = consume_steers_for_round(session_id, messages)
+        _steers_applied = consume_steers_for_round(session_id, messages, preparing=True)
         if _steers_applied:
+            _awaiting_output.extend(_steers_applied)
             _round_reason = f"{_round_reason}+steer"   # `B2120`
             logger.info("[agent] applying %d steer(s) at round %d for session=%s",
                         len(_steers_applied), round_num, session_id)
-            yield (
-                "data: "
-                + json.dumps({
-                    "type": "steer_applied",
-                    "round": round_num,
-                    "count": len(_steers_applied),
-                    "steers": _steers_applied,
-                })
-                + "\n\n"
-            )
             # `B2760`. "Use the VM" said while the work is running moves the rest
             # of it there, and "use bash after all" moves it back.
             _vm_asks = [t for t in _steers_applied if _vmr.read(t) is not _vmr.Ask.NONE]
@@ -11697,6 +11821,102 @@ async def stream_agent_loop(
                     yield _vm_frame(fresh=True)
                 if _relevant_tools is not None and _base_relevant_tools is not None:
                     _base_relevant_tools = set(_relevant_tools)
+
+            # A steer is human input. The previous provider output and the
+            # map's contents never determine the corrected target.
+            if owner and session_id and not guide_only:
+                _fresh = await asyncio.to_thread(
+                    _standing_withholds, owner, delegated_credential=bool(delegated_credential))
+                # A new denial can tighten the route. An existing independent
+                # hold is never ended by a course correction.
+                disabled_tools.withhold(_fresh.privilege | _fresh.switched_off, because=WITHHELD_BY_PRIVILEGE)
+                disabled_tools.withhold(_fresh.feature | _fresh.setting, because=WITHHELD_BY_FEATURE)
+                _can_read = disabled_tools.allows("infra") and "infra" in _within_allowed({"infra"})
+                _may_diagnose = disabled_tools.allows("host") and "host" in _within_allowed({"host"})
+                # Fold a batch in submission order. A target-only change
+                # inherits the check, never the previous label or access.
+                # Refresh the prior match too if that's all the person changed.
+                _prior_map = _inventory.inventory or _inventory.hidden or bool(_infra_said)
+                _next_inventory, _next_said = _inventory, _infra_said
+                _matched = False
+                for _steer in _steers_applied:
+                    _words = str(_steer)
+                    _choice, _notes, _choice_hosts = await _read_inventory(_words, _can_read, _may_diagnose)
+                    if not (_choice.inventory or _choice.workstation or _choice.hidden
+                            or _notes or _vmr.read(_words) is not _vmr.Ask.NONE):
+                        # An explicitly replaced but unknown device must not
+                        # send the old device back to the provider by default.
+                        if not ((_next_inventory.inventory or _next_inventory.hidden)
+                                and _redirects_unmatched_device(_words)):
+                            continue
+                        _choice = infra_intent.NetworkTurn(
+                            inventory=_can_read, hidden=not _can_read, restricted=True)
+                        _notes = [turn_note_message(_choice.note())]
+                    if _choice.diagnostic:
+                        _check_words = _words
+                    elif _next_inventory.diagnostic and (_choice.inventory or _choice.hidden):
+                        _continued = infra_intent.refresh(
+                            _check_words + "\n" + _words,
+                            named=tuple((label, None) for label in
+                                        sorted(_next_inventory.labels | _choice.labels)),
+                            # Direct Host names need the same treatment as map
+                            # labels. None of these names grants access.
+                            hosts=tuple(_next_inventory.targets) + tuple(_choice_hosts),
+                            can_read=_can_read)
+                        if _continued.diagnostic == _next_inventory.diagnostic:
+                            _choice, _notes = await _keep_check(
+                                _choice, _words, _continued.diagnostic, _can_read)
+                    _inventory_words = _words
+                    _next_inventory, _next_said = _choice, _notes
+                    _matched = True
+                if _prior_map and not _matched and not _vm_asks:
+                    _next_inventory, _next_said, _ = await _read_inventory(
+                        _inventory_words, _can_read, _may_diagnose)
+                    if _inventory.diagnostic and not _next_inventory.diagnostic:
+                        _next_inventory, _next_said = await _keep_check(
+                            _next_inventory, _inventory_words, _inventory.diagnostic, _can_read)
+                if (_prior_map or _next_inventory.inventory or _next_inventory.workstation
+                        or _next_inventory.hidden or _next_said):
+                    _words = _inventory_words
+
+                    def _refresh_map(source):
+                        updated = [m for m in source if m not in _infra_said]
+                        for note in _next_said:
+                            updated = _insert_before_latest_user(updated, note)
+                        return updated
+
+                    messages = _refresh_map(messages)
+                    if round_num == 1:
+                        # A fallback and a fenced retry start from the
+                        # uncompacted source too. Never restore a stale map.
+                        _initial_route_source_messages = _refresh_map(_initial_route_source_messages)
+                    _inventory, _infra_said = _next_inventory, _next_said
+                    disabled_tools.end(WITHHELD_BY_INVENTORY)
+                    if _inventory.restricted and not _vm.firm:
+                        disabled_tools.withhold(_inventory.substitutes(_suite_mcp_names or ()),
+                                                because=WITHHELD_BY_INVENTORY)
+                    _turn_pinned_tools.difference_update(_inventory_pins)
+                    _inventory_pins.clear()
+                    if not _vm.firm:
+                        _needed = ({"network"} if _inventory.workstation else
+                                   {"infra", "host"} if _inventory.inventory and _can_read else set())
+                        _pin_inventory(disabled_tools.listed().allowed_among(_within_allowed(_needed)))
+                        if _inventory.inventory and _can_read:
+                            _intent["domains"] = _about_gear(_intent.get("domains") or set(), _words, on_the_map=True)
+                    if _tool_suite is not None:
+                        _tool_suite = _plan_the_suite(conservative=not _tool_suite.window_known,
+                                                      correction=_words)
+                        _base_relevant_tools = set(_tool_suite.offered)
+                    if _base_relevant_tools is not None:
+                        _base_relevant_tools = disabled_tools.listed().allowed_among(_base_relevant_tools)
+                    _route_state = await _build_route_request_state(endpoint_url, model, headers, messages)
+                    messages = _route_state["messages"]
+                    mcp_schemas = _route_state["mcp_schemas"]
+                    _relevant_tools = _route_state["relevant_tools"]
+                    _is_api_model = _route_state["is_api_model"]
+                    _schema_offer = _route_state["schema_offer"]
+                    _is_ollama_native = _route_state["is_ollama_native"]
+                    _ollama_openai_compat = _route_state["ollama_openai_compat"]
 
         _active_route_state = {
             "messages": messages,
@@ -11813,6 +12033,8 @@ async def stream_agent_loop(
             state["route_key"] = (candidate_url, candidate_model)   # `B1989`
             _last_route_state = state
             _candidate_request_states[index] = state
+            if _timeline:
+                await _timeline.request(round_num, index, len(candidate_tools or ()))
             return {
                 "messages": request_messages,
                 "kwargs": {
@@ -11965,7 +12187,11 @@ async def stream_agent_loop(
         _retry_round_in_words = False   # `B1281`
         _retry_round_without_tools = False   # `B1989`
         _told_model_call(on_model_call, round_num, messages, all_tool_schemas)
-        async for chunk in stream_llm_with_fallback(
+        _drain = _agent_runs.draining_run(session_id)
+        _timeline = _drain.timeline if _drain else None
+        _generation_watch = GenerationWatch(_typed_words)
+        _generation_stop = None
+        _round_stream = stream_llm_with_fallback(
             _candidates,
             messages,
             temperature=temperature,
@@ -11981,7 +12207,23 @@ async def stream_agent_loop(
             fallback_on_empty=fallback_on_empty,
             candidate_request_factory=_candidate_request,
             candidate_route_descriptors=_candidate_route_descriptors,
-        ):
+        )
+        _round_iterator = aiter(_round_stream)
+        while True:
+            chunk = await anext(_round_iterator, None)
+            if isinstance(chunk, ProviderStreamStop):
+                _generation_stop = chunk.reason
+            if chunk is None:
+                # Check the assembled channels once, before any parser, retry
+                # or dispatch. A native proposal on this response is withheld.
+                if not malformed_tool_output(
+                        round_response, round_reasoning, _typed_words,
+                        native=bool(native_tool_calls)):
+                    break
+                _generation_stop = "malformed_tool_output"
+                if _timeline:
+                    _timeline.counts["native_calls"] += len(native_tool_calls or ())
+                chunk = ""
             if not _round_first_event_logged:
                 _round_first_event_logged = True
                 logger.info(
@@ -11997,7 +12239,53 @@ async def stream_agent_loop(
                     time.time() - _round_start,
                     max(agent_stream_timeout * 4, 1200),
                 )
-                break
+                _generation_stop = "round_deadline"
+            _frame = None
+            if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
+                try:
+                    _frame = json.loads(chunk[6:])
+                except json.JSONDecodeError:
+                    pass
+                if (isinstance(_frame, dict) and isinstance(_frame.get("delta"), str)
+                        and _generation_watch.repeated(_frame["delta"], bool(_frame.get("thinking")))):
+                    _generation_stop = "repeated_generation"
+            # Removing a correction from the inbox is preparation. Do not
+            # discard the person's queued copy until there is response data
+            # from this request. An interrupted preparation stays held. A
+            # metadata or fallback notice alone is not an acknowledgement.
+            if (_awaiting_output and not _generation_stop and isinstance(_frame, dict)
+                    and ((isinstance(_frame.get("delta"), str) and _frame["delta"].strip())
+                         or (_frame.get("type") == "tool_calls" and _frame.get("calls")))):
+                if _drain:
+                    for text in _awaiting_output:
+                        if getattr(text, "ticket", ""):
+                            _drain.steer_receipts[text.ticket] = "applied"
+                yield (
+                    "data: "
+                    + json.dumps({
+                        "type": "steer_applied",
+                        "round": round_num,
+                        "count": len(_awaiting_output),
+                        "steers": _awaiting_output,
+                        "steer_ids": [getattr(t, "ticket", "") for t in _awaiting_output],
+                    })
+                    + "\n\n"
+                )
+                _awaiting_output = []
+            if _generation_stop:
+                # Close the actual provider before emitting a terminal. Never
+                # parse an incomplete action, advance fallback or auto-retry.
+                close = getattr(_round_stream, "aclose", None)
+                if close:
+                    try:
+                        await close()
+                    except Exception:
+                        logger.warning("[agent] provider cleanup failed after generation stop")
+                chunk = "event: error\ndata: " + json.dumps({
+                    "error": GENERATION_STOPS[_generation_stop],
+                    "text": GENERATION_STOPS[_generation_stop],
+                    "code": _generation_stop, "fallback_eligible": False,
+                }) + "\n\n"
             # Forward error events from stream_llm to the frontend
             if chunk.startswith("event: error"):
                 logger.warning(
@@ -12011,7 +12299,7 @@ async def stream_agent_loop(
                 # every later request this turn carries words, and the chat
                 # says so once — rather than the turn ending on the refusal
                 # and the next round carrying the picture into it again.
-                if (not _pictures_refused
+                if (not _generation_stop and not _pictures_refused
                         and not round_response.strip() and not native_tool_calls
                         and tool_result_images.refused_for_its_picture(
                             chunk, _last_route_request_messages)):
@@ -12028,7 +12316,7 @@ async def stream_agent_loop(
                 # is asked again fenced, the route stays fenced for the rest
                 # of the turn, and the chat says so once. A route declared
                 # native keeps the error, as does any other refusal.
-                if (not round_response.strip() and not native_tool_calls
+                if (not _generation_stop and not round_response.strip() and not native_tool_calls
                         and _last_route_state.get("tools")
                         and _last_route_state.get("schema_offer") == "both"
                         and tools_transport_refused(chunk)):
@@ -12061,10 +12349,15 @@ async def stream_agent_loop(
                     ),
                     "status": terminal_status,
                 }
-                if full_response.strip() or round_reasoning.strip() or tool_events or round_texts:
+                if _generation_stop:
+                    terminal_error.update(code=_generation_stop, message=GENERATION_STOPS[_generation_stop])
+                # An Apollo run can fail before its first token. Save the
+                # failed turn with its own receipt so it is reachable on reload.
+                if (_generation_stop or _timeline or full_response.strip()
+                        or round_reasoning.strip() or tool_events or round_texts):
                     _finalize_round_usage(include_empty=False)
                     partial_round = strip_tool_blocks(
-                        round_response,
+                        "" if _generation_stop == "malformed_tool_output" else round_response,
                         skip_fenced=(
                             _is_api_model
                             and not native_tool_calls
@@ -12095,7 +12388,7 @@ async def stream_agent_loop(
                         "round_endpoint_labels": [*round_endpoint_labels, _round_actual_endpoint_label],
                         **_usage_bucket_summary(usage_buckets),
                     }
-                    if round_reasoning.strip():
+                    if round_reasoning.strip() and not _generation_stop:
                         terminal_metadata["thinking"] = round_reasoning.strip()
                     if isinstance(actual_endpoint_cost_tracked, bool):
                         terminal_metadata["endpoint_cost_tracked"] = (
@@ -12118,7 +12411,7 @@ async def stream_agent_loop(
                 return
             if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                 try:
-                    data = json.loads(chunk[6:])
+                    data = _frame if _frame is not None else json.loads(chunk[6:])
                     if model_wait_time is None and (
                         "delta" in data
                         or data.get("type") in ("tool_calls", "tool_call_delta")
@@ -12413,6 +12706,8 @@ async def stream_agent_loop(
             is_api_model=(_is_api_model and not guide_only),
             allow_fenced_for_api=_pan_doc_finetune_mode,
         )
+        if _timeline:
+            await _timeline.parsed(len(native_tool_calls or ()), len(tool_blocks))
         # `B1383`. A call for a name nothing routes was refused above and
         # never reaches the dispatcher — that control does not move. What
         # changes is that the refusal is said: a `tool_blocked` row naming the
@@ -13386,13 +13681,14 @@ async def stream_agent_loop(
             # `B3044`. Off by a switch of the person's own: they are asked, on a card, and
             # not told afterwards that it was refused. A policy with a reason of its own
             # still answers first, and so does a run nobody is watching.
+            _wrong_target = _inventory.refusal(block.tool_type, block.content)
             _switched_off = (
-                disabled_tools.askable(block.tool_type) and not approval_held_by_run and not _plan_not_in_vm
+                not _wrong_target and disabled_tools.askable(block.tool_type) and not approval_held_by_run and not _plan_not_in_vm
                 and not (blocked_by_tool_policy and tool_policy.refusal_for(policy_names, called=block.tool_type) not in GENERIC_REFUSALS))
             if _switched_off:
                 blocked_by_tool_policy = blocked_by_disabled_tools = False
             if (
-                (blocked_by_tool_policy or blocked_by_disabled_tools or _plan_not_in_vm)
+                (blocked_by_tool_policy or blocked_by_disabled_tools or _plan_not_in_vm or _wrong_target)
                 and not _pan_clamped_tool_allowed
             ):
                 # `B1101`. One rule with the dispatcher's backstop: the
@@ -13422,6 +13718,10 @@ async def stream_agent_loop(
                     reason = _vmr.refusal(block.tool_type)   # `B2760`
                 elif _plan_not_in_vm and not blocked_by_disabled_tools:
                     reason = _vmr.plan_refusal()
+                elif WITHHELD_BY_INVENTORY in disabled_tools.reasons_for(block.tool_type):
+                    reason = _inventory.note()
+                elif _wrong_target and not blocked_by_disabled_tools:
+                    reason = _wrong_target
                 elif disabled_tools.reasons_for(block.tool_type) & _SAYS_WHY:
                     # `B3045`: why, and who can change it, as `find_tools` says it.
                     reason = f"`{block.tool_type}` is " + _find_tools_refusal(block.tool_type, disabled_tools, owner=owner)
@@ -13638,6 +13938,7 @@ async def stream_agent_loop(
                             step_offset=_step_offset,
                             # `B1660`: and reads its own files as this one did.
                             files=_run_files,
+                            network_intent=_network_intent(),
                         ),
                         # `D-2026-10-02-01` §1. The caller's deadline for this
                         # card (a workflow step's), clamped by the store; None
