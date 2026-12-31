@@ -51,11 +51,21 @@ const BOXES = () => {
 };
 const PANEL = () => {
   const p = document.querySelector('#settings-modal .settings-panels');
-  const right = p.getBoundingClientRect().right;
+  const panel = p.getBoundingClientRect();
+  const key = n => n.id || n.dataset.researchAcademic;
+  const controls = n => n.matches('input,select') ? [n] : Array.from(n.querySelectorAll('input,select'));
+  const outside = n => {
+    const box = n.getBoundingClientRect();
+    const card = n.closest('.admin-card')?.getBoundingClientRect() || panel;
+    return !box.width || !box.height || box.left < Math.max(panel.left, card.left) - 0.5
+      || box.right > Math.min(panel.right, card.right) + 0.5;
+  };
   const wide = [...p.querySelectorAll('.settings-control-wide')].filter((n) => n.offsetParent);
   return { scrollX: p.scrollWidth - p.clientWidth,
            wide: wide.map((n) => Math.round(n.getBoundingClientRect().width * 10) / 10),
-           wideOutside: wide.filter((n) => n.getBoundingClientRect().right > right + 0.5).map((n) => n.id || n.firstElementChild.id) };
+           groups: wide.map(n => controls(n).map(key)),
+           wideOutside: wide.filter(n => outside(n) || controls(n).some(outside))
+             .map(n => controls(n).map(key)) };
 };
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
@@ -95,9 +105,29 @@ const PANEL = () => {
     const tabs = await page.evaluate(() => [...document.querySelectorAll('#settings-modal .settings-nav-item[data-settings-tab]')]
       .filter((n) => n.offsetParent).map((n) => n.dataset.settingsTab));
     for (const tab of tabs) {
-      await page.evaluate((t) => document.querySelector(`#settings-modal .settings-nav-item[data-settings-tab="${t}"]`).click(), tab);
+      const door = page.locator(`#settings-modal .settings-nav-item[data-settings-tab="${tab}"]`);
+      if (phone) await door.tap();
+      else await door.click();
+      if (tab === 'integrations') {
+        // P23-01: this opens Workbench and makes Settings inert. Return the
+        // same way a person does before measuring any more Settings controls.
+        const back = page.locator('#workbench-modal').getByRole('button', { name: 'Back to Settings' });
+        if (phone) await back.tap();
+        else await back.click();
+        await page.waitForSelector('#workbench-modal', { state: 'hidden' });
+        await page.waitForSelector('#settings-modal:not([inert])');
+        out[label].backFromIntegrations = true;
+        continue;
+      }
       await page.waitForTimeout(250);
+      await page.waitForSelector(`#settings-modal:not([inert]) [data-settings-panel="${tab}"]`);
       out[label].panels[tab] = await page.evaluate(PANEL);
+      if (tab === 'tools' && phone) {
+        // Exercise the conditional row, too. No token amount is entered.
+        await page.selectOption('#set-agentBudgetMode', 'fixed');
+        await page.waitForSelector('#set-agentBudget', { state: 'visible' });
+        out[label].fixed = await page.evaluate(PANEL);
+      }
     }
     await context.close();
   }
@@ -120,6 +150,7 @@ def measured(app_url, tmp_path_factory):
 
 def test_at_390_the_tabs_are_one_row_and_the_panel_has_the_screen(measured):
     assert measured["errors"] == []
+    assert all(measured[size]["backFromIntegrations"] for size in ("390", "1400", "snapped"))
     got = measured["390"]
     assert got["items"] >= 10 and got["rows"] == 1, got
     assert got["tabs"]["h"] <= 60, got["tabs"]          # measured before: 555
@@ -158,9 +189,23 @@ def test_at_390_no_settings_panel_scrolls_sideways(measured):
 
 def test_at_390_every_desktop_width_control_is_inside_its_card(measured):
     panels = measured["390"]["panels"]
-    # Nine on Agent Tools, six on Deep Research; the Budget field is hidden
-    # until its mode asks for one, and an unseen control has no box to place.
-    assert len(panels["tools"]["wide"]) >= 9 and len(panels["search"]["wide"]) == 6, panels
+    # Keep the original six fields pinned by identity. Researchers, its
+    # paid cap and the Papers group now share that same width contract.
+    search = [
+        ["set-researchMaxTokens"], ["set-researchExtractTimeout"], ["set-researchPlanTimeout"],
+        ["set-researchQueryTimeout"], ["set-researchExtractConcurrency"], ["set-researchRunTimeout"],
+        ["set-researchParallel"], ["set-researchParallelCap"], ["arxiv", "semantic_scholar", "pubmed"],
+    ]
+    tools = [[f"set-{name}"] for name in (
+        "agentMaxTools", "agentMaxRounds", "agentBudgetMode", "agentBudgetMax", "localMaxTokens",
+        "taskEndpoint", "taskModel", "rcBuilderEndpoint", "rcBuilderModel", "rcTargetEndpoint",
+        "rcTargetModel", "rcJudgeEndpoint", "rcJudgeModel", "skillAuditHour", "skillAuditBatch",
+    )]
+    assert panels["search"]["groups"] == search
+    assert panels["tools"]["groups"] == tools
+    fixed = measured["390"]["fixed"]
+    assert fixed["groups"] == tools[:3] + [["set-agentBudget"]] + tools[3:]
+    assert fixed["wideOutside"] == [] and fixed["scrollX"] == 0, fixed
     outside = {t: p["wideOutside"] for t, p in panels.items() if p["wideOutside"]}
     assert outside == {}, outside
 
