@@ -19623,6 +19623,30 @@ body.has-doc-versions .hamburger-btn {
   -webkit-appearance: none;
   margin: 0;
 }
+/* Use the existing native switch and its keyboard ring. The entire
+   label is a touch target. Status can wrap without moving the switch. */
+#set-notify-push-row { min-height: 44px; cursor: pointer; gap: 12px; }
+#set-notify-push-label { color: var(--ctl-text); font-weight: 600; }
+#set-notify-push-hint { display: block; }
+#settings-modal #set-notify-msg:empty { display: none; }
+#settings-modal #set-notify-push-status,
+#settings-modal #set-notify-msg {
+  min-height: 1.4em;
+  font-size: 13px;
+  color: var(--ctl-text-2);
+  overflow-wrap: anywhere;
+}
+#settings-modal #set-notify-push-status.error,
+#settings-modal #set-notify-msg.error {
+  color: var(--ctl-text);
+  border-inline-start: 3px solid var(--color-error);
+  padding-inline-start: 8px;
+}
+@media (forced-colors: active) {
+  #set-notify-push-row .admin-slider { border: 1px solid ButtonText; }
+  #set-notify-push-row .admin-slider::before { background: ButtonText; }
+}
+
 .admin-switch {
   position: relative;
   width: 30px;
