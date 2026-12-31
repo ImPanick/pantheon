@@ -16917,6 +16917,26 @@ textarea.memory-add-input {
   flex-shrink: 0;
   height: 36px;
 }
+/* A sheet has no workspace header. Its exit always stays beside Library. */
+#doc-panel-exit, #doc-save-retry {
+  flex: none; align-self: center; min-height: 32px; padding: 0 12px;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 9px; cursor: pointer;
+}
+#doc-panel-exit { margin-inline-end: 6px; }
+.ck-pane #doc-panel-exit { display: none; }
+#doc-panel-exit:focus-visible, #doc-save-retry:focus-visible,
+#doc-tab-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#doc-save-row:not([hidden]) {
+  display: flex; align-items: center; gap: 12px; padding: 6px 12px;
+  font-size: 13px; line-height: 1.4; color: var(--fg); background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+#doc-save-state { flex: 1; }
+@media (max-width: 768px), (pointer: coarse) {
+  #doc-tab-bar { height: 48px; }
+  #doc-panel-exit, #doc-save-retry, #doc-tab-library-btn { min-height: 44px; min-width: 44px; }
+}
 .doc-tab-scroll {
   display: flex;
   align-items: stretch;
@@ -17039,6 +17059,14 @@ textarea.memory-add-input {
   right: 0;
   height: 2px;
   background: var(--red);
+}
+button.doc-tab-title {
+  padding: 0; background: transparent; border: 0; border-radius: 4px;
+  color: inherit; font: inherit; cursor: pointer; min-height: 24px; text-align: start;
+}
+#doc-tab-bar .doc-tab-close { min-width: 24px; }
+@media (pointer: coarse) {
+  #doc-tab-bar .doc-tab-title, #doc-tab-bar .doc-tab-close { min-height: 44px; }
 }
 .doc-tab-title {
   max-width: 140px;

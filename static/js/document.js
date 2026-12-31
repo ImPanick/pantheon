@@ -42,6 +42,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   let _autoDetectDebounce = null;
   let _autoTitleDebounce = null;
   let _autoSaveDebounce = null;
+  let _creatingFromInput = null;
+  let _createFailed = false;
+  let _leavingEditor = false;
+  let _viewTurn = 0;
   let _lastAutoSaveErrorAt = 0;
   let _animationInProgress = false;
   let _animationCancel = null;      // function to cancel current animation
@@ -423,8 +427,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         : '';
       const langChip = `<span class="doc-tab-lang">${lic}</span>`;
       html += `<div class="doc-tab${isActive ? ' active' : ''}" draggable="true" data-doc-id="${id}" title="${_esc(title)}">
-        ${verChip}${langChip}<span class="doc-tab-title">${_esc(shortTitle)}</span>
-        <button class="doc-tab-close" data-doc-id="${id}" title="Unlink from chat (kept in the Library)">&times;</button>
+        ${verChip}${langChip}<button type="button" class="doc-tab-title" aria-label="${_esc(title)}" aria-pressed="${isActive}">${_esc(shortTitle)}</button>
+        <button type="button" class="doc-tab-close" data-doc-id="${id}" aria-label="Close tab ${_esc(title)}" title="Close tab">&times;</button>
       </div>`;
     }
     // Empty state (panel open, no doc yet): show a ghost "Untitled" tab so it's
@@ -433,7 +437,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if ((!_anyTab || _blankDoc) && isOpen && !activeDocId) {
       html += `<div class="doc-tab active doc-tab-ghost" title="New document — start typing"><span class="doc-tab-title">Untitled</span></div>`;
     }
-    html += `<button class="doc-tab-new" id="doc-tab-new-btn" title="New document"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>`;
+    html += `<button class="doc-tab-new" id="doc-tab-new-btn" aria-label="New document" title="New document"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>`;
     html += '</div>';
     html += '<button class="doc-tab-arrow doc-tab-arrow-right" id="doc-tab-right" title="Scroll right">&#x203A;</button>';
     // Every other document is one press away: the Library, on its Documents
@@ -441,7 +445,11 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // open editor had no road to the rest (the owner, 2026-10-31). Outside the
     // scrolling strip, so a row of tabs never pushes it out of sight.
     html += `<button class="doc-tab-new doc-tab-library" id="doc-tab-library-btn" title="All documents (Library)" aria-label="All documents"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></button>`;
+    // Outside the scrolling strip. A tab's × and minimizing the sheet are
+    // different actions. Docked and floating panes already have a named Close.
+    html += '<button id="doc-panel-exit" type="button" aria-label="Close Documents" title="Close Documents">Close</button>';
     tabBar.innerHTML = html;
+    document.getElementById('doc-panel-exit')?.addEventListener('click', () => closePanel());
 
     // Wire scroll arrows
     const scrollArea = document.getElementById('doc-tab-scroll');
@@ -482,7 +490,17 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         // Check if click was on or inside the close/play button
         if (e.target.closest('.doc-tab-close') || e.target.closest('.doc-tab-play') || e.target.closest('.doc-tab-menu-btn') || e.target.closest('.doc-tab-version')) return;
         if (_isEditingTabTitle) return;
-        // If clicking the title span, delay to allow dblclick
+        if (!e.detail && e.target.classList.contains('doc-tab-title')) {
+          const id = tab.dataset.docId;
+          Promise.resolve(switchToDoc(id)).then(() => {
+            if (id !== activeDocId) return;
+            const current = tabBar.querySelector('.doc-tab.active .doc-tab-title');
+            current?.focus({ preventScroll: true });
+            _scrollTabIntoView(current?.parentElement, scrollBehavior());
+          });
+          return;
+        }
+        // Allow a double-click to rename the document.
         if (e.target.classList.contains('doc-tab-title')) {
           clearTimeout(_tabClickTimer);
           _tabClickTimer = setTimeout(() => { switchToDoc(tab.dataset.docId); _scrollTabIntoView(tab); }, 250);
@@ -490,6 +508,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
           switchToDoc(tab.dataset.docId);
           _scrollTabIntoView(tab);
         }
+      });
+      tab.querySelector('button.doc-tab-title')?.addEventListener('keydown', e => {
+        if (e.key !== 'F2') return;
+        const id = tab.dataset.docId;
+        if (!docs.has(id) || docs.get(id).shared) return;
+        e.preventDefault();
+        startTitleEdit(e.currentTarget, id, docs.get(id));
       });
       tab.addEventListener('dblclick', (e) => {
         clearTimeout(_tabClickTimer);
@@ -2137,7 +2162,11 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   // Flush any pending debounced save before navigating away
-  window.addEventListener('beforeunload', () => {
+  window.addEventListener('beforeunload', (event) => {
+    if (_pendingEdits()) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
     if (_pdfPaneSaveTimer) {
       clearTimeout(_pdfPaneSaveTimer);
       _savePdfPaneToMarkdown({ keepalive: true });
@@ -3751,8 +3780,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     _hlDebounce = setTimeout(syncHighlighting, 80);
     clearTimeout(_autoTitleDebounce);
     _autoTitleDebounce = setTimeout(() => autoTitleFromContent(ta.value), 600);
-    clearTimeout(_autoSaveDebounce);
-    _autoSaveDebounce = setTimeout(() => { saveDocument({ silent: true }); }, 800);
+    _queueTextSave(800);
   }
 
   function _insertMarkdownImages(uploadedFiles) {
@@ -4791,6 +4819,12 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
   function switchToDoc(docId) {
     if (!docs.has(docId)) return;
+    if (docId !== activeDocId && _pendingEdits()) {
+      return _settleEdits().then(ok => { if (ok) switchToDoc(docId); });
+    }
+    _viewTurn += 1;
+    clearTimeout(_autoTitleDebounce);
+    clearTimeout(_autoDetectDebounce);
     _hideLoadingOverlay();
     if (_diffModeActive) exitDiffMode(true);
 
@@ -4931,7 +4965,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   // made: leaving it deletes it (switchToDoc's rule, shared with the blank editor).
   function _dropUntouchedEmptyDoc(docId) {
     const prev = docId && docs.get(docId);
-    if (!prev) return;
+    if (!prev || prev.shared || prev.shareCount || prev._dirty) return;
     if (prev.language !== 'email' && !(prev.content || '').trim() && !(prev.title || '').trim()) {
       fetch(`${API_BASE}/api/document/${docId}`, { method: 'DELETE' }).catch(() => {});
       docs.delete(docId);
@@ -4947,6 +4981,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   // empty editor already took), in the chat that was open — or, from the
   // welcome screen, a chat made then and let go of with the document.
   async function _openBlankDocument() {
+    if (_pendingEdits() && !await _settleEdits()) return;
+    _viewTurn += 1;
     _closeNotesForDocumentOpen();
     if (activeDocId && docs.has(activeDocId)) {
       saveCurrentToMap();
@@ -4977,7 +5013,16 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     showEmptyState();
     _syncHeaderActions();
     const textarea = document.getElementById('doc-editor-textarea');
-    if (textarea) textarea.focus();
+    if (textarea) {
+      textarea.focus();
+      // The workspace moves a freshly created pane into its seat.
+      // Restore the caret only if the move left focus on the body.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (isOpen && _blankDoc && textarea.isConnected && document.activeElement === document.body) {
+          textarea.focus({ preventScroll: true });
+        }
+      }));
+    }
   }
 
   // Close a doc tab without breaking its chat association. The chat transcript
@@ -4986,11 +5031,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   function _detachDocFromSession(docId, { toast = false } = {}) {
     const doc = docs.get(docId);
     const hasContent = doc && doc.content && doc.content.trim().length > 0;
-    if (hasContent) {
-      saveDocument({ silent: true }).catch(() => {});
+    if (hasContent || doc?.title || doc?.shared || doc?.shareCount) {
+      // Mail drafts also have an envelope and rich body. Keep their save
+      // path, but never issue a write for an unrelated active tab.
+      if (docId === activeDocId && doc.language === 'email') saveDocument({ silent: true }).catch(() => {});
       if (toast && uiModule) uiModule.showToast('Document closed');
-    } else {
-      fetch(`${API_BASE}/api/document/${docId}`, { method: 'DELETE' }).catch(() => {});
+    } else if (doc) {
+      _dropUntouchedEmptyDoc(docId);
     }
     docs.delete(docId);
     _syncDocIndicator();
@@ -4998,6 +5045,23 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   async function closeTab(docId) {
+    const doc = docs.get(docId);
+    if (!doc) return;
+    if (docId === activeDocId) {
+      // A tab explicitly saves its current text even when restored from
+      // a chip. Plain panel dismissal only flushes actual local edits.
+      if (!_pendingEdits() && !doc.shared && !doc.shareCount && doc.language !== 'email' && doc.content?.trim()) {
+        if (!await saveDocument({ silent: true })) {
+          if (doc === docs.get(activeDocId)) {
+            doc._dirty = 1;
+            _saveNotice('Could not save. Your changes are still here.', true);
+          }
+          return;
+        }
+      }
+      if (docId !== activeDocId || (_pendingEdits() && !await _settleEdits())) return;
+    }
+    if (docs.get(docId) !== doc) return;
     // Save current editor content to map so the check below uses fresh data
     saveCurrentToMap();
     _detachDocFromSession(docId, { toast: true });
@@ -5023,15 +5087,20 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   /** Auto-create a document when user types/pastes into empty editor */
-  let _autoCreating = false;
   // True while createDocument's POST is in flight — suppresses the type-to-
   // auto-create path so clicking "New document" and immediately typing can't
   // spawn a SECOND untitled doc (the create round-trip hadn't set activeDocId
   // yet, so the input handler thought the editor was empty).
   let _creatingDoc = false;
-  async function _autoCreateFromInput(content) {
-    if (_autoCreating) return;
-    _autoCreating = true;
+  function _autoCreateFromInput(content) {
+    if (_creatingFromInput) return _creatingFromInput;
+    _createFailed = false;
+    _creatingFromInput = _storeFirstEdit(content).finally(() => { _creatingFromInput = null; });
+    return _creatingFromInput;
+  }
+
+  async function _storeFirstEdit(content) {
+    const editor = document.getElementById('doc-editor-textarea');
     try {
       // `P23-08`: Create's blank editor names the chat it was opened in ('' =
       // none: make one now, the first content).
@@ -5041,7 +5110,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (!sessionId) {
         sessionId = await _autoCreateSession();
       }
-      _blankDoc = null;
+      if (_blankDoc) _blankDoc.sessionId = sessionId;
       const res = await fetch(`${API_BASE}/api/document`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -5052,6 +5121,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (!res.ok) throw new Error(`Document create failed: HTTP ${res.status}`);
       const doc = await res.json();
       if (!doc || !doc.id) throw new Error('Document create failed: missing id');
+      if (editor !== document.getElementById('doc-editor-textarea') || activeDocId) return false;
+      _blankDoc = null;
       addDocToTabs(doc, sessionId);
       // Set the content into the map so switchToDoc preserves it
       const d = docs.get(doc.id);
@@ -5068,15 +5139,18 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       // holds by then — Create now stores on the first keystroke, and the
       // keys typed while that POST was out never reach the input listener's
       // own title timer (measured: a typed burst left the title empty).
-      setTimeout(attemptAutoDetect, 100);
-      setTimeout(() => autoTitleFromContent(document.getElementById('doc-editor-textarea')?.value || content), 300);
-      // Auto-save
-      clearTimeout(_autoSaveDebounce);
-      _autoSaveDebounce = setTimeout(() => { saveDocument({ silent: true }); }, 2000);
+      setTimeout(() => { if (doc.id === activeDocId && editor === document.getElementById('doc-editor-textarea')) attemptAutoDetect(); }, 100);
+      setTimeout(() => autoTitleFromContent(editor.value || content, doc.id), 300);
+      // Only keys after the snapshot need a second write.
+      if (editor.value !== content) _queueTextSave(2000);
+      return true;
     } catch (e) {
+      if (editor?.isConnected && !activeDocId) {
+        _createFailed = true;
+        _saveNotice('Could not create the document. Your text is still here.', true);
+      }
       console.error('Failed to auto-create document from input:', e);
-    } finally {
-      _autoCreating = false;
+      return false;
     }
   }
 
@@ -5214,24 +5288,33 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // untouched.
     {
       let _kbBtn = null;
+      let forwarded = false;
       pane.addEventListener('pointerdown', (e) => {
         _kbBtn = null;
+        forwarded = false;
         if (e.pointerType !== 'touch') return;
         const btn = e.target.closest && e.target.closest('button');
         if (!btn) return;
         const ae = document.activeElement;
         if (!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'))) return;
-        e.preventDefault();   // keep focus; this cancels the native touch click
+        e.preventDefault();   // retain the caret through pointerup
         _kbBtn = btn;
       }, true);
       pane.addEventListener('pointerup', (e) => {
         const btn = _kbBtn; _kbBtn = null;
         if (!btn) return;
-        if (e.target.closest && e.target.closest('button') === btn) {
+        if (!btn.disabled && e.target.closest && e.target.closest('button') === btn) {
+          forwarded = true;
           btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         }
       }, true);
-      pane.addEventListener('pointercancel', () => { _kbBtn = null; }, true);
+      // Cancel only the gesture we already delivered. A native click after
+      // pointerup can hit the newly opened menu or confirmation backdrop.
+      pane.addEventListener('touchend', e => {
+        if (forwarded && e.cancelable) e.preventDefault();
+        forwarded = false;
+      }, { capture: true, passive: false });
+      pane.addEventListener('pointercancel', () => { _kbBtn = null; forwarded = false; }, true);
     }
     pane.innerHTML = `
       <input type="hidden" id="doc-title-input" value="" />
@@ -5286,6 +5369,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
              so regular docs match the email footer layout. -->
       </div>
       <div class="doc-tab-bar" id="doc-tab-bar"></div>
+      <div id="doc-save-row" hidden>
+        <span id="doc-save-state" role="status" aria-live="polite" aria-atomic="true"></span>
+        <button id="doc-save-retry" type="button" hidden>Retry save</button>
+      </div>
       <div id="doc-email-header" class="doc-email-header" style="display:none">
         <button type="button" id="doc-email-collapse-btn" class="doc-email-collapse-btn" title="Hide email fields" aria-expanded="true">
           ${chevronIcon({ direction: 'up', size: 13 })}
@@ -5609,6 +5696,17 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // Mobile grab handle — swipe down to dismiss (like the other sheet windows).
     _wireSwipeDismiss(document.getElementById('doc-mobile-grabber'));
     document.getElementById('doc-mobile-grabber')?.addEventListener('click', () => closePanel('down'));
+
+    document.getElementById('doc-save-retry')?.addEventListener('click', async () => {
+      if (_leavingEditor) return;
+      const editor = document.getElementById('doc-editor-textarea');
+      _saveNotice('Saving changes…');
+      const ok = _createFailed ? await _autoCreateFromInput(editor.value) : await saveDocument({ silent: true });
+      if (ok && editor === document.getElementById('doc-editor-textarea') && !_pendingEdits()) {
+        _saveNotice('');
+        if (document.activeElement === document.body) editor.focus({ preventScroll: true });
+      }
+    });
 
     // Wire up events
     // The header X (#doc-close-btn), the footer X (#doc-footer-close-btn) and
@@ -6287,7 +6385,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         // Skip while a createDocument POST is in flight — otherwise typing
         // during the round-trip spawns a duplicate untitled doc.
         if (!activeDocId && !_creatingDoc && ta.value.trim()) {
-          _autoCreateFromInput(ta.value);
+          if (!_createFailed) _autoCreateFromInput(ta.value);
           return;
         }
         // Sync text content immediately (prevents visual duplication from scroll desync)
@@ -6308,8 +6406,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         _autoDetectDebounce = setTimeout(attemptAutoDetect, AUTO_DETECT_DELAY);
         clearTimeout(_autoTitleDebounce);
         _autoTitleDebounce = setTimeout(() => autoTitleFromContent(ta.value), 600);
-        clearTimeout(_autoSaveDebounce);
-        _autoSaveDebounce = setTimeout(() => { saveDocument({ silent: true }); }, 2000);
+        _queueTextSave(2000);
         const doc = activeDocId && docs.get(activeDocId);
         if (doc && doc.language === 'email') _persistEmailLocalDraftSoon();
       });
@@ -8211,6 +8308,12 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   export function closePanel(direction) {
+    if (isOpen && _pendingEdits()) {
+      return _settleEdits().then(ok => ok && closePanel(direction));
+    }
+    _viewTurn += 1;
+    clearTimeout(_autoTitleDebounce);
+    clearTimeout(_autoDetectDebounce);
     if (!isOpen) {
       if (direction !== 'down' && Modals.isRegistered('doc-panel')) {
         _minimizedDocId = null;
@@ -8257,7 +8360,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const pane = document.getElementById('doc-editor-pane');
     const divider = document.getElementById('doc-divider');
 
+    let finished = false;
     const _finishClose = () => {
+      if (finished) return;
+      finished = true;
       // If the panel was reopened during the slide-out animation (close →
       // reopen fast, e.g. close a draft then immediately compose a new one),
       // bail — otherwise this stale close strips doc-view after the new open
@@ -8274,9 +8380,24 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (btn) btn.classList.remove('active');
       const docInd = document.getElementById('doc-indicator-btn');
       if (docInd) docInd.classList.remove('active');
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (isOpen || (active !== document.body && !active?.closest('.ck-pane[data-pane="doc"]'))
+            || document.querySelector('dialog[open]')) return;
+        const doors = ['.minimized-dock-chip[data-modal-id="doc-panel"] .minimized-dock-restore',
+          '.minimized-dock-chip[data-modal-id="doclib-modal"] .minimized-dock-restore',
+          '.ck-surf[data-surf="doc"]', '#rail-documents', '#tool-library-btn', '#hamburger-btn'];
+        for (const selector of doors) {
+          const door = document.querySelector(selector);
+          const r = door?.getBoundingClientRect();
+          if (!r?.width || !door.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) continue;
+          door.focus({ preventScroll: true });
+          break;
+        }
+      });
     };
 
-    if (pane) {
+    if (pane && scrollBehavior() !== 'auto') {
       // Determine slide direction
       let transform;
       if (direction === 'down') {
@@ -8553,6 +8674,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   export async function loadDocument(docId) {
+    if (_pendingEdits() && !await _settleEdits()) return;
+    const turn = ++_viewTurn;
     _closeNotesForDocumentOpen();
     // If already in tabs, just switch
     if (docs.has(docId)) {
@@ -8564,6 +8687,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       const res = await fetch(`${API_BASE}/api/document/${docId}`);
       if (!res.ok) throw new Error(res.status === 404 ? 'Not found' : `HTTP ${res.status}`);
       const doc = await res.json();
+      if (turn !== _viewTurn || (_pendingEdits() && !await _settleEdits())) return;
       addDocToTabs(doc, doc.session_id);
       _ensureDocPaneMounted();
       switchToDoc(doc.id);
@@ -8641,6 +8765,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
   /** Load all documents for a session into tabs */
   export async function loadSessionDocs(sessionId, opts = {}) {
+    if (_pendingEdits() && !await _settleEdits()) return;
+    const turn = ++_viewTurn;
     _lastSessionId = sessionId;
     _blankDoc = null;
     const restoreMode = !!opts.restoreMode;
@@ -8659,6 +8785,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     try {
       const res = await fetch(`${API_BASE}/api/documents/${sessionId}`);
       const allDocs = await res.json();
+      if (turn !== _viewTurn || _pendingEdits()) return;
       _hideLoadingOverlay();
       // Only load active docs
       const activeDocs = allDocs.filter(d => d.is_active);
@@ -8703,6 +8830,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (!isOpen) openPanel();
       switchToDoc(target.id);
     } catch (e) {
+      if (turn !== _viewTurn) return;
       _hideLoadingOverlay();
       console.error('Failed to load session documents:', e);
       // Open empty panel on error too
@@ -8823,6 +8951,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       // Theirs: your text goes to the clipboard first, so nothing typed is lost.
       try { await uiModule?.copyText?.(localDoc.content || ''); } catch (_) { /* the dialog said what happens */ }
       localDoc.content = localDoc.base;
+      localDoc._dirty = 0;
       if (activeDocId === docId) {
         const ta = document.getElementById('doc-editor-textarea');
         if (ta) { ta.value = localDoc.base; syncHighlighting(); }
@@ -10849,8 +10978,109 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (uiModule) uiModule.showToast(`Reply draft ready — "${att.filename}" attached`);
   }
 
-  /** Save manual edits */
+  // Preserve the existing backend, permissions and conflict decision. Only
+  // locally edited text may hold the pane open; a preview or a streamed
+  // update must never become a write just because someone pressed Close.
+  function _queueTextSave(ms) {
+    const id = activeDocId;
+    const doc = docs.get(id);
+    if (doc && doc.language !== 'email' && (!doc.shared || doc.shared.role === 'editor')) {
+      doc._dirty = (doc._dirty || 0) + 1;
+    }
+    clearTimeout(_autoSaveDebounce);
+    _autoSaveDebounce = setTimeout(() => {
+      _autoSaveDebounce = null;
+      if (id && activeDocId === id) saveDocument({ silent: true });
+    }, ms);
+  }
+
+  function _pendingEdits() {
+    const doc = docs.get(activeDocId);
+    return !!(_creatingFromInput || _createFailed || doc?._dirty || doc?._writing);
+  }
+
+  function _saveNotice(message, failed = false) {
+    const row = document.getElementById('doc-save-row');
+    if (!row) return;
+    row.hidden = !message;
+    document.getElementById('doc-save-state').textContent = message;
+    document.getElementById('doc-save-retry').hidden = !failed;
+  }
+
+  async function _settleEdits() {
+    if (_leavingEditor) return false;
+    const editor = document.getElementById('doc-editor-textarea');
+    if (!editor) return false;
+    _leavingEditor = true;
+    try {
+      const failed = document.getElementById('doc-save-retry')?.hidden === false;
+      if (failed && uiModule?.askBeforeLeaving) {
+        const choice = await uiModule.askBeforeLeaving('Document');
+        if (choice === 'keep' || editor !== document.getElementById('doc-editor-textarea')) return false;
+        if (choice === 'discard') {
+          const doc = docs.get(activeDocId);
+          if (doc) {
+            editor.value = doc.content = doc.base ?? '';
+            doc._dirty = 0;
+            syncHighlighting();
+          } else editor.value = '';
+          _createFailed = false;
+          clearTimeout(_autoSaveDebounce);
+          _autoSaveDebounce = null;
+          _saveNotice('');
+          return true;
+        }
+      }
+      _saveNotice('Saving changes…');
+      if (_creatingFromInput || _createFailed) {
+        if (!await (_creatingFromInput || _autoCreateFromInput(editor.value))) return false;
+      }
+      if (editor !== document.getElementById('doc-editor-textarea')) return false;
+      const id = activeDocId;
+      const doc = docs.get(id);
+      // A second edit during a slow save gets its own snapshot. A failed
+      // write never closes the pane or retries itself indefinitely.
+      while (doc && (doc._writing || doc._dirty)) {
+        clearTimeout(_autoSaveDebounce);
+        _autoSaveDebounce = null;
+        const ok = await (doc._writing || saveDocument({ silent: true }));
+        if (!ok || editor !== document.getElementById('doc-editor-textarea') || id !== activeDocId || docs.get(id) !== doc) return false;
+      }
+      _saveNotice('');
+      return true;
+    } finally {
+      _leavingEditor = false;
+    }
+  }
+
+  /** Serialize saves of the same text document, including explicit versions. */
   export async function saveDocument({ silent = false, forceVersion = false } = {}) {
+    const id = activeDocId;
+    const doc = docs.get(id);
+    if (!doc || doc.language === 'email') return _writeDocument({ silent, forceVersion });
+    if (doc._writing) {
+      const ok = await doc._writing;
+      if (!ok || activeDocId !== id || docs.get(id) !== doc) return false;
+      if (!forceVersion && !doc._dirty) return true;
+      return saveDocument({ silent, forceVersion });
+    }
+    const edit = doc._dirty;
+    const write = _writeDocument({ silent, forceVersion });
+    doc._writing = write;
+    try {
+      const ok = await write;
+      if (ok && doc._dirty === edit) doc._dirty = 0;
+      if (id === activeDocId && docs.get(id) === doc) {
+        if (!ok && doc._dirty) _saveNotice('Could not save. Your changes are still here.', true);
+        else if (!doc._dirty) _saveNotice('');
+      }
+      return ok;
+    } finally {
+      if (doc._writing === write) doc._writing = null;
+    }
+  }
+
+  async function _writeDocument({ silent, forceVersion }) {
     if (!activeDocId) return false;
     const textarea = document.getElementById('doc-editor-textarea');
     if (!textarea) return false;
@@ -10879,10 +11109,12 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (res.status === 409) {
         const detail = (await res.json().catch(() => ({})))?.detail || {};
         if (await _resolveDocConflict(savingDocId, localDoc, detail.document)) {
-          return saveDocument({ silent, forceVersion });
+          if (activeDocId !== savingDocId || docs.get(savingDocId) !== localDoc) return false;
+          return _writeDocument({ silent, forceVersion });
         }
         return false;
       }
+      if (res.status === 404 && localDoc?._dirty) return false;
       if (res.status === 404) {
         if (silent && localDoc?.language === 'email') {
           return false;
@@ -10901,12 +11133,11 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       }
       if (!res.ok) throw new Error(`Document save failed: HTTP ${res.status}`);
       const doc = await res.json();
-      const badge = document.getElementById('doc-version-badge');
+      const badge = activeDocId === savingDocId && document.getElementById('doc-version-badge');
       if (badge) { const _v = doc.version_count || 1; badge.textContent = `v${_v}`; badge.style.display = _v > 1 ? '' : 'none'; }
       // Update map
-      if (docs.has(savingDocId)) {
+      if (localDoc && docs.get(savingDocId) === localDoc) {
         docs.get(savingDocId).version = doc.version_count || 1;
-        docs.get(savingDocId).content = contentToSave;
         docs.get(savingDocId).base = doc.current_content ?? contentToSave;   // `B2557`
       }
       _syncDocIndicator();
@@ -10915,7 +11146,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     } catch (e) {
       console.error('Failed to save document:', e);
       const now = Date.now();
-      if (uiModule && (!silent || now - _lastAutoSaveErrorAt > 10000)) {
+      // The persistent inline recovery already says this. A second toast
+      // would cover Close on a phone.
+      if (uiModule && (!silent || (!localDoc?._dirty && now - _lastAutoSaveErrorAt > 10000))) {
         uiModule.showError(silent ? 'Autosave failed' : 'Failed to save document');
         _lastAutoSaveErrorAt = now;
       }

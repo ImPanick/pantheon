@@ -265,7 +265,8 @@ const realTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms) => realTimeout(fn, Math.min(ms || 0, 5));
 const API_BASE = '';
 let activeDocId = null, _lastSessionId = '', _blankDoc = null, isOpen = false;
-let _autoSaveDebounce = null, _autoCreating = false, _isEditingTabTitle = false, _diffModeActive = false;
+let _viewTurn = 0, _createFailed = false, _leavingEditor = false;
+let _autoSaveDebounce = null, _creatingFromInput = null, _isEditingTabTitle = false, _diffModeActive = false;
 const docs = new Map();
 const calls = [], nav = [];
 let made = 0;
@@ -322,7 +323,8 @@ const helpers = () => JSON.parse(localStorage.getItem(_HELPER_CHATS_KEY) || '{}'
 """ + _HELPERS + "\n" + cut(
     DOCJS, "async function newDocument(", "async function _openBlankDocument(",
     "function _dropUntouchedEmptyDoc(", "function showEmptyState(", "function renderTabs(",
-    "async function _autoCreateFromInput(", "async function _autoCreateSession(",
+    "function _autoCreateFromInput(", "async function _storeFirstEdit(", "async function _autoCreateSession(",
+    "function _queueTextSave(", "function _pendingEdits(", "function _saveNotice(", "async function _settleEdits(",
     "function addDocToTabs(", "function _detachDocFromSession(", "async function closeTab(")
 
 

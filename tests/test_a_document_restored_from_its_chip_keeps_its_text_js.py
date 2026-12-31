@@ -91,6 +91,9 @@ const API_BASE = '';
 let isOpen = false, activeDocId = null, _blankDoc = null, _lastSessionId = '', _minimizedDocId = null;
 let _diffModeActive = false, _activeSuggestions = [], _autoSaveDebounce = null;
 let _lastAutoSaveErrorAt = 0, _streamDocId = null;
+let _viewTurn = 0, _creatingFromInput = null, _createFailed = false, _leavingEditor = false;
+let _autoTitleDebounce = null, _autoDetectDebounce = null;
+const scrollBehavior = () => 'smooth';
 const docs = new Map();
 const asked = [];
 let SERVER = {};
@@ -145,7 +148,8 @@ _FUNCTIONS = "\n".join([
         "function _dropUntouchedEmptyDoc(", "function switchToDoc(", "function _detachDocFromSession(",
         "async function closeTab(", "function _ensureDocChipRegistered(", "function closePanel(",
         "async function loadSessionDocs(", "function addDocToTabs(", "async function saveDocument(",
-        "function streamDocOpen("),
+        "async function _writeDocument(", "function _queueTextSave(", "function _pendingEdits(",
+        "function _saveNotice(", "async function _settleEdits(", "function streamDocOpen("),
     _open_panel(),
 ])
 
@@ -263,3 +267,44 @@ def test_a_document_streamed_with_the_panel_closed_stays_bound(page):
     """)
     assert out["bound"] is not None and out["bound"] == out["streaming"]
     assert out["language"] == "markdown"
+
+
+def test_a_close_waits_for_edits_typed_while_the_first_save_is_in_flight(page):
+    out = run(page, """
+        await loadSessionDocs('A', { restoreMode: true });
+        Modals.restore('doc-panel');
+        const editor = document.getElementById('doc-editor-textarea');
+        const normal = globalThis.fetch;
+        let release;
+        const wait = new Promise(resolve => { release = resolve; });
+        globalThis.fetch = async (url, init) => {
+          const reply = normal(url, init);
+          if (init.method === 'PUT') await wait;
+          return reply;
+        };
+        editor.value = 'early edit';
+        _queueTextSave(2000);
+        const exiting = closePanel();
+        const stayed = isOpen;
+        editor.value = 'last edit';
+        _queueTextSave(2000);
+        release();
+        await exiting;
+        console.log(JSON.stringify({ stayed, open: isOpen, writes: writes() }));
+    """)
+    assert out == {"stayed": True, "open": False, "writes": [
+        'PUT /api/document/D1 <- "early edit"', 'PUT /api/document/D1 <- "last edit"']}
+
+
+def test_failed_save_does_not_hide_or_minimize_the_editor(page):
+    out = run(page, """
+        await loadSessionDocs('A', { restoreMode: true });
+        Modals.restore('doc-panel');
+        const editor = document.getElementById('doc-editor-textarea');
+        globalThis.fetch = async () => ({ status: 503, ok: false });
+        editor.value = 'keep this draft';
+        _queueTextSave(2000);
+        const allowed = await closePanel('down');
+        console.log(JSON.stringify({ allowed, open: isOpen, chip: Modals.isMinimized('doc-panel'), text: shown() }));
+    """)
+    assert out == {"allowed": False, "open": True, "chip": False, "text": "keep this draft"}
