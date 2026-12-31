@@ -80,6 +80,25 @@ const base = process.argv[2];
     assert.equal(await small.locator('#message').inputValue(),'');
     await small.keyboard.press('Tab');
     assert.ok(await small.evaluate(inside));
+    // A wrapped toolbar must never put results on top of the query.
+    const search = small.locator('#skills-search');
+    await small.locator('#skills-list .skill-card-header').first().waitFor();
+    await search.tap();
+    assert.ok(await search.evaluate(e=>e===document.activeElement));
+    await search.fill('no-such-sample-skill');
+    assert.equal(await search.inputValue(),'no-such-sample-skill');
+    await search.clear();
+    const tabs = small.locator('#skills-modal .skills-view-tabs [role=tab]');
+    assert.equal(await tabs.count(),4);
+    assert.ok(await tabs.evaluateAll(nodes=>nodes.every(b=>{
+      const r=b.getBoundingClientRect(), text=document.createRange();
+      text.selectNodeContents(b.lastChild);
+      const t=text.getBoundingClientRect();
+      return r.width>=44 && r.height>=44 && t.width>0 &&
+        t.left>=r.left-.5 && t.right<=r.right+.5 &&
+        [t.left+1,t.right-1].every(x=>b.contains(document.elementFromPoint(x,r.y+r.height/2)));
+    })));
+    await tabs.first().focus();
     await small.keyboard.press('Escape');
     await small.waitForURL(base+'/');
     await small.locator('#message:focus').waitFor();

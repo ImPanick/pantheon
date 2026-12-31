@@ -14550,6 +14550,38 @@ code.language-diff .hljs-deletion {
     padding: 0 0 6px;
   }
 }
+/* The Skills tabs carry words even in dense themes. Keep the full labels
+   inside their own buttons instead of sizing them as icon-only tabs. */
+@media (max-width: 768px) {
+  #skills-modal .skills-view-tabs {
+    width: 100% !important;
+    margin: 0;
+    gap: 4px;
+  }
+  #skills-modal .skills-view-tabs > .memory-tab {
+    flex: 1 0 auto;
+    width: auto;
+    min-width: max-content;
+    min-height: 44px;
+    font-size: inherit;
+  }
+  #skills-modal .skills-view-tabs > .memory-tab > svg { display: none; }
+
+  /* Wrapped controls and the query each need a row of their own. Keep
+     the search field in normal flow above the scrollable results. */
+  #skills-modal .skills-view .memory-toolbar { display: contents; }
+  #skills-modal .skills-view .memory-toolbar-row { flex: none; }
+  #skills-modal #skills-search {
+    flex: none;
+    min-height: 44px;
+    margin-block: 8px;
+  }
+  #skills-modal .skills-side { max-height: min(32dvh, max(8rem, 100dvh - 32rem)); }
+  #skills-modal .skills-view[data-skills-view-panel="browse"] > .admin-card:not(.skills-has-expanded) {
+    overflow-y: auto !important;
+  }
+  #skills-modal #skills-list:not(:has(.doclib-card-expanded)) { min-height: min(7rem, 30dvh); }
+}
 /* Browse: bounded flex column so #memory-list gets remaining height (not 0px).
    height:min(78vh,max-content) gives a definite cap when long, natural height
    when short. flex-basis:auto (not 0) on the list avoids collapse in auto-sized
