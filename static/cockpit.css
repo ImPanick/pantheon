@@ -1769,7 +1769,13 @@ html.cockpit .pan-source-offer a:hover { color: var(--ck-text) !important; opaci
   /* A phone's window is a sheet edge to edge: no hairline round it, so its
      panel meets the bottom of the screen (the lit inset edge still reads). */
   html.cockpit .modal .modal-content:not(#ck-workspace *):not(.ck-docked *) { border-width: 0 !important; }
-  html.cockpit .pan-source-offer { left: 50% !important; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 2px) !important; }
+  html.cockpit .pan-source-offer { left: 50% !important; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 4px) !important; }
+  /* The inline link used to overhang its 10px line box by 5px, past
+     the safe area. Reserve the hit box on the link alone. */
+  html.cockpit .pan-source-offer a {
+    display: inline-flex; align-items: center; min-height: 24px;
+    font-size: 11px; opacity: 1 !important; color: var(--ck-text-2) !important;
+  }
 }
 
 /* ───────────────────────── a phone: the same cockpit, folded ───────────────────────── */
