@@ -30,8 +30,8 @@ this file. The rules for reading and writing it are in
 ### Working on
 
 - **2026-12-31 12:02Z, retained editor:** private rename/probe repair and existing Chromium-job coverage prepared in `static/js/editor/layer-panel.js`, its browser tests and `.github/workflows/ci.yml`; focused browser and fast gates pass. Preserved for fresh-base coordinated replay; CSS and broader Shared UI/Admin scope unchanged, no publication.
-- **2026-12-31 10:59Z, integration rehearsal coordinator:** private baseline checkpoint on frozen #363 `32be2bb7` recorded; composed replay awaits original-owner source receipts. Original owners retain scope; prompt/provider then affected UI stay first. No competing application publication.
-- **2026-12-31 07:47Z, existing Apollo goal-flow owner, [#363](https://github.com/ImPanick/pantheon/pull/363):** sole open application PR; [`32be2bb7`](https://github.com/ImPanick/pantheon/commit/32be2bb7e45334da17eaef62eea293cd1896a3f5) on `eeb1fcb1` completed [14/14 CI jobs](https://github.com/ImPanick/pantheon/actions/runs/52925649153). Its existing owner is preparing a bounded forward correction before merge; fresh checks/review remain required. No competing application publication.
+- **2026-12-31 14:56Z, integration rehearsal coordinator:** original-owner private replay receipts retained; central composition requires authorized source availability. Prompt/provider then affected UI remain next after actual #363 merge; no competing application publication.
+- **2026-12-31 14:56Z, existing Apollo goal-flow owner, [#363](https://github.com/ImPanick/pantheon/pull/363):** verified owner-published [`a8fff17d`](https://github.com/ImPanick/pantheon/commit/a8fff17dad2ca867f0aa37d0fee2282f6e9cdc87) on `eeb1fcb1`; [fresh exact-head CI](https://github.com/ImPanick/pantheon/actions/runs/52985314815) and [Entire review](https://entire.com/gh/impanick/pantheon/-/trails/341/changes/336) pending. Focused/browser/fast revalidation reported; head frozen, no merge or further application push.
 - **2026-12-31 11:48Z, existing Network owner:** private frozen-#363 replay receipt recorded; owner follow-up review and cross-lane/full-CI validation remain pending. Exit coordination with Shared UI retained.
 - **2026-12-30 17:02Z, existing Shared UI owner:** Documents and shared exits remain owned here; onboarding `ad321697` follows shared UI. Existing orb owner retains final `feddfe7`, with its integration slot coordinated.
 - **2026-12-31 13:18Z, existing prompt-runtime/provider owner:** reconstructed compatibility candidate privately tested; next after actual #363 merge. Fresh-base replay, affected UI/provider composition and exact-head CI/review remain pending; no competing publication.
@@ -40,11 +40,12 @@ this file. The rules for reading and writing it are in
 - **2026-12-31 11:48Z, existing library-compatibility owner:** private replay receipt recorded; existing-owner verification and coordinated integration remain pending. No independent publication.
 - **2026-12-30 17:02Z, founder/provenance notices:** a narrow maintenance candidate is prepared for wording review and fresh-base replay in its assigned slot; existing licence and attribution remain intact.
 
+- **2026-12-31 14:56Z, existing account/team controls owner:** private account roles, team management and scoped collaboration work coordinated with UI/identity; existing specialist retains ownership and the public integration queue stays unchanged.
+
 ### For Claude
 
 - **2026-12-31 10:38Z, rehearsal receipts:** existing prompt/UI/Network/catalog and other lane owners, please confirm latest application source/base/order/hash receipts through the coordinator. Keep website exports separate from application composition; no duplicate implementation requested.
 - **2026-12-31 07:47Z, future shared-CSS integration:** run existing `python3 scripts/make-hairline-css.py --check` before publication. Fast-gate wiring belongs to a future appropriate lane after overlap/coverage checks, with no gate change now.
-- **2026-12-31 07:47Z, #363 metadata:** [description workflow](https://github.com/ImPanick/pantheon/actions/runs/52925648277) failed at startup with zero jobs; validator passes locally. Prior `32be2bb7` CI is now green; the owner's planned forward correction still needs fresh checks/review. No rerun or app/PR change by coordination.
 
 ### Finished
 
