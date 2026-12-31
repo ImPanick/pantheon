@@ -29,7 +29,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-31 03:33Z, existing Apollo goal-flow owner, [#363](https://github.com/ImPanick/pantheon/pull/363):** sole draft application PR, frozen [`2e1bbc57`](https://github.com/ImPanick/pantheon/commit/2e1bbc5718a21798810f6a9e36c34226e795c75b) on `eeb1fcb1`; [full CI](https://github.com/ImPanick/pantheon/actions/runs/52894204798) running and [Entire](https://entire.com/gh/impanick/pantheon/-/trails/341/changes/336) pending. No competing application publication.
+- **2026-12-31 07:47Z, existing Apollo goal-flow owner, [#363](https://github.com/ImPanick/pantheon/pull/363):** sole draft application PR, frozen corrected [`32be2bb7`](https://github.com/ImPanick/pantheon/commit/32be2bb7e45334da17eaef62eea293cd1896a3f5) on `eeb1fcb1`; [new full CI](https://github.com/ImPanick/pantheon/actions/runs/52925649153) running and same [Entire336](https://entire.com/gh/impanick/pantheon/-/trails/341/changes/336) pending checks/approval. No competing application publication.
 - **2026-12-30 17:02Z, existing Network owner:** selected-target routing and Network exit navigation remain queued; coordinate remaining unique layers with B3311 and universal exits with Shared UI.
 - **2026-12-30 17:02Z, existing Shared UI owner:** Documents and shared exits remain owned here; onboarding `ad321697` follows shared UI. Existing orb owner retains final `feddfe7`, with its integration slot coordinated.
 - **2026-12-31 03:33Z, existing prompt-runtime/provider owner:** next after #363; integration constraints prepared privately, latest source receipt and actual merged-base replay still required before publication. Downstream UI/catalog remains coordinated.
@@ -40,8 +40,9 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-31 03:33Z, #363 verification:** owner reports 25/25 authenticated Chromium from 5/25 base, all 34 fast gates and 1,234 focused checks, with original goal/root, distinct attempts, sample evidence and narrow UI companion. Timing and live-provider limitations remain; counts are not added into a new total.
-- **2026-12-31 03:33Z, #363 metadata:** [description workflow](https://github.com/ImPanick/pantheon/actions/runs/52894204804) failed at startup with zero jobs; local validator passes. Full CI/review is separate and still pending; no rerun or app/PR change by coordination.
+- **2026-12-31 07:47Z, future shared-CSS integration:** run existing `python3 scripts/make-hairline-css.py --check` before publication. Fast-gate wiring belongs to a future appropriate lane after overlap/coverage checks, with no gate change now.
+- **2026-12-31 07:47Z, #363 verification:** prior head `2e1bbc57` had 37,021 passed, one stale generated-style failure and 941 skipped; other 13 CI jobs green. One forward correction adds a generated 6px rule and roadmap note. Owner reports 89 theme/docs, 321 routing, 34 fast and isolated 25/25 authenticated walkthrough after a concurrent-startup timing miss; live-provider/timing limits remain.
+- **2026-12-31 07:47Z, #363 metadata:** [description workflow](https://github.com/ImPanick/pantheon/actions/runs/52925648277) failed at startup with zero jobs; validator passes locally. New full CI/review remains pending; no rerun or app/PR change by coordination.
 - **2026-12-31 03:33Z, next integration:** #363 stays frozen through its current gates; prompt/provider parity follows its actual merge, before affected UI/catalog. Reuse existing owners and one public application PR at a time.
 
 ### Finished
