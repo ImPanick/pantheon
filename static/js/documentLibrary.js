@@ -13,7 +13,7 @@ import spinnerModule from './spinner.js';
 import markdownModule from './markdown.js';
 import { makeWindowDraggable } from './windowDrag.js';
 import { langIcon } from './langIcons.js';
-import { registerMenuDismiss, dismissOrRemove } from './escMenuStack.js';
+import { bindMenuDismiss, registerMenuDismiss, dismissOrRemove } from './escMenuStack.js';
 import backStack from './backStack.js';   // `P23-01`
 import { drawShared } from './sharedWithMe.js';   // `B2557`: Shared with you
 import { openShareDialog } from './shareDialog.js';   // `B2557`: share a report
@@ -231,7 +231,9 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
 
   function _showLibDropdown(anchor, items, opts) {
     opts = opts || {};
+    const open = opts.documentActions && anchor.getAttribute('aria-expanded') === 'true';
     document.querySelectorAll('._lib-dd').forEach(dismissOrRemove);
+    if (open) return;
     const dd = document.createElement('div');
     dd.className = 'dropdown session-dropdown-menu _lib-dd';
     for (const item of items) {
@@ -263,6 +265,16 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
       + '<span>Cancel</span>';
     cancel.addEventListener('click', (e) => { e.stopPropagation(); teardown(); if (typeof opts.onCancel === 'function') opts.onCancel(); });
     dd.appendChild(cancel);
+    if (opts.documentActions) {
+      dd.classList.add('doclib-archive-menu');
+      dd.setAttribute('role', 'menu');
+      dd.setAttribute('aria-label', anchor.getAttribute('aria-label'));
+      anchor.setAttribute('aria-expanded', 'true');
+      for (const button of dd.children) {
+        button.setAttribute('role', 'menuitem');
+        button.querySelector('.dropdown-icon')?.setAttribute('aria-hidden', 'true');
+      }
+    }
     document.body.appendChild(dd);
     const rect = anchor.getBoundingClientRect();
     dd.style.right = (window.innerWidth - rect.right) + 'px';
@@ -272,22 +284,23 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
     requestAnimationFrame(() => {
       const mr = dd.getBoundingClientRect();
       if (mr.bottom > window.innerHeight - 8) {
-        dd.style.top = (rect.top - mr.height - 2) + 'px';
+        dd.style.top = Math.max(8, rect.top - mr.height - 2) + 'px';
       }
       if (mr.left < 8) { dd.style.left = '8px'; dd.style.right = 'auto'; }
     });
-    // Single idempotent teardown shared by every dismissal path (item click,
-    // outside click, swipe, and the Escape arbiter via registerMenuDismiss).
-    let _unreg = () => {};
-    const teardown = () => {
-      _unreg(); _unreg = () => {};
-      document.removeEventListener('click', close);
-      dd.remove();
-    };
-    const close = (e) => { if (!dd.contains(e.target)) teardown(); };
-    setTimeout(() => document.addEventListener('click', close), 0);
-    _unreg = registerMenuDismiss(teardown);
-    dd._dismiss = teardown;   // let bulk removers (reopen sweep) tear down cleanly
+    // One Escape/Back entry. The common dismissal helper also owns keyboard
+    // entry, arrows, Tab boundaries and restoration to the opening control.
+    let sliding = false;
+    const teardown = bindMenuDismiss(dd, () => {
+      if (opts.documentActions) {
+        anchor.setAttribute('aria-expanded', 'false');
+        if (dd.contains(document.activeElement) && anchor.isConnected) anchor.focus({ preventScroll: true });
+      }
+      if (sliding) {
+        dd.inert = true;
+        setTimeout(() => dd.remove(), 160);
+      } else dd.remove();
+    }, ev => !dd.contains(ev.target) && !anchor.contains(ev.target));
 
     // Swipe-down-to-dismiss (mobile). Mirrors the bottom-sheet feel — drag the
     // popup down and release past the threshold to close. Below threshold,
@@ -315,14 +328,12 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
       if (!_swipeStart) return;
       _swipeStart = null;
       if (_swipeDy > 60) {
+        if (opts.documentActions && matchMedia('(prefers-reduced-motion: reduce)').matches) { teardown(); return; }
         dd.style.transition = 'transform 0.15s ease, opacity 0.15s ease';
         dd.style.transform = 'translateY(120px)';
         dd.style.opacity = '0';
-        // Unregister + drop the outside-click listener now; defer the DOM
-        // removal so the slide-out animation can play.
-        _unreg(); _unreg = () => {};
-        document.removeEventListener('click', close);
-        setTimeout(() => dd.remove(), 160);
+        sliding = true;
+        teardown();
       } else {
         dd.style.transition = 'transform 0.18s ease, opacity 0.18s ease';
         dd.style.transform = '';
@@ -2368,6 +2379,10 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
               <button class="memory-toolbar-btn danger" id="doclib-arc-bulk-delete"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px;"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>Delete</button>
               <button class="memory-toolbar-btn" id="doclib-arc-bulk-cancel" title="Cancel (Esc)" style="margin-left:4px;padding:3px 6px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
             </div>
+            <div id="doclib-arc-feedback">
+              <span role="status"></span>
+              <button type="button" class="memory-toolbar-btn" hidden>Refresh archive</button>
+            </div>
             <div id="doclib-arc-grid" class="doclib-grid"></div>
           </div>
           <div id="doclib-panel-research" data-doclib-panel="research" class="admin-card" style="display:none;flex:1;flex-direction:column;overflow:hidden;">
@@ -3074,8 +3089,10 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
     // last load. Empty is the normal case; a non-empty list is said out
     // loud rather than rendered as an absence.
     let _arcLoadFailures = [];
+    let _arcRequest = 0;
 
     function _renderLibArchive() {
+      const request = ++_arcRequest;
       const grid = document.getElementById('doclib-arc-grid');
       if (!grid) return;
       grid.innerHTML = '';
@@ -3106,11 +3123,12 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
       // `B1275`: and with Deep Research switched off, archived research went
       // with it, for the same reason.
       const _arcAsked = 1 + (_docsShown ? 1 : 0) + (_researchShown ? 1 : 0);
-      Promise.all([
+      return Promise.all([
         _arcSource('Chats', API_BASE + '/api/sessions/archived?limit=100&sort=recent'),
         _docsShown ? _arcSource('Documents', API_BASE + '/api/documents/library?archived=true&limit=50') : {},
         _researchShown ? _arcSource('Research', '/api/research/library?archived=true') : {},
       ]).then(([s, d, r]) => {
+        if (request !== _arcRequest || modal.isConnected === false) return;
         // These are all archived by definition — flag them so the expanded
         // chat preview hides its (redundant) "Archive" button.
         _arcSessions = (s.sessions || []).map(x => ({ ...x, archived: true }));
@@ -3131,6 +3149,7 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
         _renderArcGrid();
         _renderArcChips();
       }).catch((e) => {
+        if (request !== _arcRequest || modal.isConnected === false) return;
         uiModule.renderEmptyState(grid, {
           kind: 'error',
           className: 'doclib-empty',
@@ -3140,6 +3159,117 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
           onRetry: _renderLibArchive,
         });
       });
+    }
+
+    // The preview and the menu are two entrances to the same operation.
+    // Keep the caller's identity while the transient menu disappears.
+    const feedback = modal.querySelector('#doclib-arc-feedback');
+    const notice = feedback.querySelector('[role="status"]');
+    const refresh = feedback.querySelector('button');
+    let changingDocument = false;
+    refresh.addEventListener('click', async () => {
+      if (changingDocument) return;
+      refresh.hidden = true;
+      notice.textContent = '';
+      modal.querySelector('#doclib-arc-search').focus();
+      await _renderLibArchive();  // A read only. A missing row is not a receipt.
+    });
+
+    async function _confirmArchivedDelete(doc, opener) {
+      opener.focus({ preventScroll: true });
+      const answer = window.styledConfirm(doc.title || 'Untitled', {
+        title: 'Delete this document?', confirmText: 'Delete', danger: true, focusCancel: true,
+        details: { heading: 'Archive', footnote: 'Anyone you shared this document with will lose access.' },
+      });
+      const overlay = document.getElementById('styled-confirm-overlay');
+      overlay.classList.add('doclib-archive-confirm');
+      const dialog = overlay.querySelector('[role="dialog"]');
+      const description = dialog.getAttribute('aria-describedby');
+      overlay.querySelector('.styled-confirm-details').id = 'doclib-arc-effect';
+      dialog.setAttribute('aria-describedby', description + ' doclib-arc-effect');
+      const wasInert = modal.inert;
+      modal.inert = true;
+      // The styled dialog already handles Escape and Tab. Phone/browser Back
+      // must answer Cancel before it can close the Library underneath.
+      const cancel = overlay.querySelector('#styled-confirm-cancel');
+      cancel.setAttribute('data-close', '');  // Swipe and closeWindow must settle the same promise.
+      const release = registerMenuDismiss(() => cancel.click());
+      // styledConfirm answers backdrop clicks itself. The generic mousedown
+      // handler would also arm a delayed hide on this reusable overlay,
+      // closing the next question if the person opens it straight away.
+      const keepBackdropLocal = ev => { if (ev.target === overlay) ev.stopPropagation(); };
+      overlay.addEventListener('mousedown', keepBackdropLocal);
+      try {
+        return await answer;
+      } finally {
+        overlay.removeEventListener('mousedown', keepBackdropLocal);
+        cancel.removeAttribute('data-close');
+        release();
+        dialog.setAttribute('aria-describedby', description);
+        overlay.classList.remove('doclib-archive-confirm');
+        modal.inert = wasInert;
+        if (opener.isConnected && (document.activeElement === document.body || overlay.contains(document.activeElement))) {
+          opener.focus({ preventScroll: true });
+        }
+      }
+    }
+
+    // One request shape for the preview, the menu and the document arm
+    // of the bulk controls. Only single-item callers supply a timeout.
+    function _writeArchivedDocument(id, restore, signal) {
+      if (restore) return fetch(API_BASE + '/api/document/' + id + '/archive?archived=false', {
+        method: 'POST', credentials: 'same-origin', signal,
+      });
+      return fetch(API_BASE + '/api/document/' + id, { method: 'DELETE', credentials: 'same-origin', signal });
+    }
+
+    async function _changeArchivedDocument(doc, opener, action) {
+      if (changingDocument || !opener.isConnected) return;
+      if (!refresh.hidden) { refresh.focus(); return; }
+      const restore = action === 'restore';
+      const name = doc.title || 'Untitled';
+      const grid = modal.querySelector('#doclib-arc-grid');
+      const card = opener.closest('.memory-item');
+      changingDocument = true;
+      try {
+        if (!restore && !await _confirmArchivedDelete(doc, opener)) return;
+        if (!opener.isConnected || _activeLibTab !== 'archive') return;
+        opener.focus({ preventScroll: true });
+        notice.textContent = (restore ? 'Restoring ' : 'Deleting ') + name + '…';
+        const response = await _writeArchivedDocument(doc.id, restore, globalThis.AbortSignal?.timeout?.(30000));
+        if (!response.ok) {
+          if (response.status >= 500) throw new Error('Unconfirmed response');
+          notice.textContent = `Could not ${action} “${name}” (HTTP ${response.status}).` +
+            (response.status === 403 ? ' Check access before retrying.' : '');
+          return;
+        }
+        const receipt = await response.json();
+        if (receipt.id !== doc.id || (restore ? receipt.ok !== true || receipt.archived !== false : receipt.status !== 'deleted')) {
+          throw new Error('Unconfirmed response');
+        }
+      } catch {
+        notice.textContent = `Could not confirm the ${action} request for “${name}”. Refresh before trying again.`;
+        refresh.hidden = false;
+        return;
+      } finally {
+        changingDocument = false;
+      }
+      if (!modal.isConnected) return;
+      notice.textContent = (restore ? 'Restored ' : 'Deleted ') + name + '.';
+      _arcSelected.delete('documents:' + doc.id);
+      _updateArcCount();
+      if (restore) libraryFetch(false);
+      if (_activeLibTab !== 'archive') return;
+      const index = Array.from(grid.querySelectorAll('.memory-item')).indexOf(card);
+      const ownedFocus = card.contains(document.activeElement);
+      const scroll = grid.scrollTop;
+      await _renderLibArchive();
+      if (!ownedFocus || !modal.isConnected || _activeLibTab !== 'archive' || document.activeElement !== document.body) return;
+      grid.scrollTop = scroll;
+      const rows = grid.querySelectorAll('.memory-item');
+      const next = rows[Math.min(index, rows.length - 1)];
+      (next?.querySelector('.memory-item-actions button') || grid.querySelector('button') ||
+        modal.querySelector('#doclib-arc-search')).focus();
     }
 
     // Inline expand/collapse for an archived DOCUMENT card (chat-style). Loads
@@ -3187,17 +3317,12 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
           '<button class="doclib-chat-delete-btn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>Delete</button>' +
           '<button class="doclib-chat-restore-btn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M4 9h11a5 5 0 0 1 5 5v0a5 5 0 0 1-5 5H9"/></svg>Restore</button>' +
           '<button class="doclib-chat-open-btn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 5l7 7-7 7"/></svg>Open</button>';
-        actions.querySelector('.doclib-chat-delete-btn').addEventListener('click', async (ev) => {
-          ev.stopPropagation();
-          if (!await window.styledConfirm('Delete this document?', { confirmText: 'Delete', danger: true })) return;
-          await fetch(`${API_BASE}/api/document/${d.id}`, { method: 'DELETE', credentials: 'same-origin' });
-          _renderLibArchive();
-        });
-        actions.querySelector('.doclib-chat-restore-btn').addEventListener('click', async (ev) => {
-          ev.stopPropagation();
-          await fetch(`${API_BASE}/api/document/${d.id}/archive?archived=false`, { method: 'POST', credentials: 'same-origin' });
-          _renderLibArchive();
-        });
+        for (const action of ['delete', 'restore']) {
+          actions.querySelector('.doclib-chat-' + action + '-btn').addEventListener('click', ev => {
+            ev.stopPropagation();
+            _changeArchivedDocument(d, ev.currentTarget, action);
+          });
+        }
         // Open = clone the doc into the active session and surface it in the editor.
         actions.querySelector('.doclib-chat-open-btn').addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -3353,21 +3478,39 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
           '</div>' +
           '<div class="doclib-chat-preview" style="display:none;"></div>';
         const _dcbEl = card.querySelector('.memory-select-cb');
-        if (_dcbEl) { _dcbEl.addEventListener('click', e => e.stopPropagation()); _dcbEl.addEventListener('change', () => { if (_dcbEl.checked) _arcSelected.add('documents:' + d.id); else _arcSelected.delete('documents:' + d.id); _updateArcCount(); }); }
+        if (_dcbEl) {
+          _dcbEl.setAttribute('aria-label', 'Select ' + (d.title || 'Untitled'));
+          _dcbEl.addEventListener('click', e => e.stopPropagation());
+          _dcbEl.addEventListener('change', () => {
+            if (_dcbEl.checked) _arcSelected.add('documents:' + d.id);
+            else _arcSelected.delete('documents:' + d.id);
+            _updateArcCount();
+          });
+        }
         card.addEventListener('click', (e) => {
+          if (card._suppressNextClick) { card._suppressNextClick = false; return; }
           if (e.target.closest('._arc-doc-menu') || e.target.closest('.memory-select-cb')) return;
           if (_arcSelectMode) { const c = card.querySelector('.memory-select-cb'); if (c) { c.checked = !c.checked; if (c.checked) _arcSelected.add('documents:' + d.id); else _arcSelected.delete('documents:' + d.id); _updateArcCount(); } return; }
           _toggleArcDocPreview(card, d);
         });
-        card.querySelector('._arc-doc-menu').addEventListener('click', (e) => { e.stopPropagation(); _showLibDropdown(e.currentTarget, [
-          { label: 'Restore', action: async () => { await fetch(API_BASE + '/api/document/' + d.id + '/archive?archived=false', { method: 'POST', credentials: 'same-origin' }); _renderLibArchive(); } },
-          { label: 'Delete', danger: true, action: async () => { if (!await window.styledConfirm('Delete this document?', { confirmText: 'Delete', danger: true })) return; await fetch(API_BASE + '/api/document/' + d.id, { method: 'DELETE', credentials: 'same-origin' }); _renderLibArchive(); } },
-        ], { onSelect: () => {
-          _arcSelectMode = true;
-          _arcSelected.add('documents:' + d.id);
-          document.getElementById('doclib-arc-bulk')?.classList.remove('hidden');
-          _renderArcGrid();
-        } }); });
+        const trigger = card.querySelector('._arc-doc-menu');
+        trigger.setAttribute('aria-label', 'Actions for ' + (d.title || 'Untitled'));
+        trigger.setAttribute('aria-haspopup', 'menu');
+        trigger.setAttribute('aria-expanded', 'false');
+        trigger.addEventListener('click', e => {
+          e.stopPropagation();
+          _showLibDropdown(trigger, [
+            { label: 'Restore', action: () => _changeArchivedDocument(d, trigger, 'restore') },
+            { label: 'Delete…', icon: 'delete', danger: true, action: () => _changeArchivedDocument(d, trigger, 'delete') },
+          ], { documentActions: true, onSelect: () => {
+            _arcSelectMode = true;
+            _arcSelected.add('documents:' + d.id);
+            document.getElementById('doclib-arc-bulk')?.classList.remove('hidden');
+            _renderArcGrid();
+            _updateArcCount();
+            modal.querySelector('.memory-select-cb[data-arckey="documents:' + CSS.escape(d.id) + '"]')?.focus();
+          } });
+        });
         _attachLongPressMenu(card, '._arc-doc-menu');
         grid.appendChild(card);
       }
@@ -3468,7 +3611,7 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
     // Route a composite "type:id" key to the right restore / delete endpoint.
     function _arcRestoreOne(key) {
       const i = key.indexOf(':'), type = key.slice(0, i), id = key.slice(i + 1);
-      if (type === 'documents') return fetch(API_BASE + '/api/document/' + id + '/archive?archived=false', { method: 'POST', credentials: 'same-origin' });
+      if (type === 'documents') return _writeArchivedDocument(id, true);
       if (type === 'research') return fetch('/api/research/' + id + '/archive?archived=false', { method: 'POST', credentials: 'same-origin' });
       // `B1276`: a template, so `check-unreachable.py` sees the one archive's
       // Restore as this route's caller — the deleted browser was the only one
@@ -3477,7 +3620,7 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
     }
     function _arcDeleteOne(key) {
       const i = key.indexOf(':'), type = key.slice(0, i), id = key.slice(i + 1);
-      if (type === 'documents') return fetch(API_BASE + '/api/document/' + id, { method: 'DELETE', credentials: 'same-origin' });
+      if (type === 'documents') return _writeArchivedDocument(id, false);
       if (type === 'research') return fetch('/api/research/' + id, { method: 'DELETE', credentials: 'same-origin' });
       return fetch(API_BASE + '/api/session/' + id, { method: 'DELETE', credentials: 'same-origin' });
     }

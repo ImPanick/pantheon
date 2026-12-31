@@ -22068,6 +22068,93 @@ body:not(.email-doc-split-active) #email-lib-modal.email-lib-fullscreen:not(.mod
   .doclib-btn-hint { display: none !important; }
 }
 
+/* Archive / Documents. The shared menu and confirmation keep their usual
+   finish everywhere else. Keep Actions visible even when the pointer leaves. */
+#doclib-arc-grid [data-arckey^="documents:"] .memory-item-actions { opacity: 1 !important; }
+#doclib-arc-grid ._arc-doc-menu {
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  transform: none;
+}
+#doclib-arc-grid ._arc-doc-menu[aria-expanded="true"] {
+  background: var(--ck-tint-2, var(--border)) !important;
+  border-color: var(--focus-ring) !important;
+}
+#doclib-arc-grid [data-arckey^="documents:"] .memory-item-meta {
+  opacity: 1 !important;
+  color: var(--ck-text-2, var(--fg));
+  font-size: 12px !important;
+}
+#doclib-arc-grid [data-arckey^="documents:"] .doclib-chat-preview-actions {
+  flex-wrap: wrap;
+  top: 0;
+  padding-top: 8px;
+}
+#doclib-arc-grid [data-arckey^="documents:"] .doclib-chat-preview-actions button {
+  min-height: 32px;
+  font-size: 12px;
+}
+#doclib-arc-grid [data-arckey^="documents:"] .doclib-chat-delete-btn { color: var(--red); }
+._lib-dd.doclib-archive-menu {
+  min-width: min(184px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  padding: 6px;
+}
+._lib-dd.doclib-archive-menu .dropdown-item-compact {
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+._lib-dd.doclib-archive-menu .dropdown-icon { opacity: 1; }
+#doclib-arc-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--fg);
+}
+#doclib-arc-feedback [role="status"]:not(:empty) {
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: 8px;
+  margin-block: 6px;
+  overflow-wrap: anywhere;
+  max-height: 20dvh;
+  overflow-y: auto;
+}
+#doclib-arc-feedback button { flex: none; }
+#doclib-arc-feedback button[hidden] { display: none !important; }
+#styled-confirm-overlay.doclib-archive-confirm .styled-confirm-box {
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+}
+#styled-confirm-overlay.doclib-archive-confirm .modal-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+#styled-confirm-overlay.doclib-archive-confirm #styled-confirm-msg {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+#styled-confirm-overlay.doclib-archive-confirm .confirm-btn { min-height: 36px; }
+#styled-confirm-overlay.doclib-archive-confirm .confirm-btn-danger {
+  background: var(--color-danger-surface) !important;
+  color: white !important;
+}
+#styled-confirm-overlay.doclib-archive-confirm .confirm-btn-danger:hover {
+  background: var(--color-error-surface) !important;
+}
+@media (pointer: coarse), (max-width: 768px) {
+  #doclib-arc-grid ._arc-doc-menu { min-width: 44px; }
+  #doclib-arc-grid ._arc-doc-menu,
+  #doclib-arc-grid [data-arckey^="documents:"] .doclib-chat-preview-actions button,
+  #doclib-arc-feedback button,
+  ._lib-dd.doclib-archive-menu .dropdown-item-compact,
+  #styled-confirm-overlay.doclib-archive-confirm .confirm-btn { min-height: 44px; }
+}
+
 /* Chat row expand preview — matches the documents-tab expand style. */
 .doclib-chat-row { flex-direction: column; align-items: stretch; }
 .doclib-chat-row .doclib-card-chevron {
