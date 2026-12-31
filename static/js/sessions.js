@@ -2762,16 +2762,16 @@ export async function selectSession(id, { keepSidebar = false, showLoading = tru
       // but it used the default" bug after a restart / stale cache).
       const pickedHere = window.__pantheonLastPickedRoute?.session_id === id
         && (window.__pantheonLastPickedRoute !== pickAtStart || window.__pantheonModelSwitchPromise);
-      if (modelName && !(pinnedAssistant && pickedHere)) {
+      const pinnedHistory = pinnedAssistant && res.ok && Array.isArray(data.history);
+      if ((modelName || pinnedHistory) && !(pinnedAssistant && pickedHere)) {
         const sMeta = sessions.find(s => s.id === id);
-        if (!sMeta && pinnedAssistant) {
+        if (!sMeta && pinnedHistory) {
           // A just-created, empty Assistant chat can be absent from the
-          // sidebar until first opened. Its authorized history already
-          // carries the exact route. Use the usual session list for both
-          // the picker and goal staffing, without another navigation.
-          sessions.push({ id, folder: 'Assistant', name: data.name, model: modelName, endpoint_url: data.endpoint_url });
+          // sidebar. Even an unassigned chat needs a row for the picker
+          // to update when the person chooses its first model.
+          sessions.push({ id, folder: 'Assistant', name: data.name, model: modelName || '', endpoint_url: data.endpoint_url });
           updateModelPicker();
-        } else if (sMeta && sMeta.model !== modelName) {
+        } else if (sMeta && modelName && sMeta.model !== modelName) {
           sMeta.model = modelName;
           updateModelPicker();
         }

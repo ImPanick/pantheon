@@ -491,6 +491,9 @@ const toChat = () => press('Apollo to Chat', click('#pan-mode-switch .pan-mode-b
   const first = await context.newPage();
   await first.request.post(BASE + '/api/auth/setup', { data: creds });
   await first.request.post(BASE + '/api/auth/login', { data: { ...creds, remember: true } });
+  // Reproduce a scheduler that seeds the empty chat before the owner
+  // connects the first provider. Never rely on an implicit model choice.
+  const pinned = await (await first.request.get(BASE + '/api/assistant/session')).json();
   await first.request.post(BASE + '/api/model-endpoints', {
     form: { name: 'Scripted', base_url: MODEL_BASE, supports_tools: 'true', require_models: 'true' } });
   await first.close();
@@ -498,11 +501,25 @@ const toChat = () => press('Apollo to Chat', click('#pan-mode-switch .pan-mode-b
 
   // ── the switch, both ways, and New chat while Apollo is up ───────────────
   await toApollo();
-  await until('the new Apollo chat shows its own model', () =>
-    window.sessionModule.getCurrentModel() === 'scripted-local'
-    && document.getElementById('model-picker-btn')?.textContent.includes('scripted-local'), null, 10000);
+  const historyOf = async id => (await page.request.get(BASE + '/api/history/' + id + '?limit=1')).json();
+  const modelVisible = () => window.sessionModule.getCurrentModel() === 'scripted-local'
+    && document.getElementById('model-picker-btn')?.textContent.includes('scripted-local');
+  if ((await historyOf(pinned.session_id)).model || await page.evaluate(() => window.sessionModule.getCurrentModel())) {
+    throw new Error('The unassigned Apollo chat already had a model.');
+  }
+  await press('Choose a local model', click('#model-picker-btn'), () =>
+    Array.from(document.querySelectorAll('.model-switch-item .mp-model-name'))
+      .some(n => n.textContent === 'scripted-local' && n.offsetWidth), null, 10000);
+  await press('Use the sample model', () => page.locator('.model-switch-item:visible')
+    .getByText('scripted-local', { exact: true }).first().click({ timeout: 5000 }), modelVisible, null, 5000);
+  await page.evaluate(() => window.__pantheonModelSwitchPromise);
+  const chosen = await historyOf(pinned.session_id);
+  if (chosen.model !== 'scripted-local' || new URL(chosen.endpoint_url).origin !== new URL(MODEL_BASE).origin) {
+    throw new Error('The local choice did not persist on this Apollo chat.');
+  }
   await toChat();
   await toApollo();
+  await until('the new Apollo chat shows its own model', modelVisible, null, 10000);
   await press('New chat in Apollo', click('#apollo-new-btn'), inApollo, null, 3000);
   await toChat();
   await toApollo();
@@ -952,7 +969,8 @@ def test_no_press_froze_the_page_and_every_press_showed_what_it_is_for(driven):
     assert driven["unseen"] == [], (
         f"pressed and nothing showed in time: {driven['unseen']}; all presses: {driven['presses']}")
     pressed = {p[0] for p in driven["presses"]}
-    for control in ("Chat to Apollo", "Apollo to Chat", "New chat in Apollo", "New goal", "Cancel", "Home",
+    for control in ("Chat to Apollo", "Apollo to Chat", "Choose a local model", "Use the sample model",
+                    "New chat in Apollo", "New goal", "Cancel", "Home",
                     "A goal in the rail", "The goal row in the thread", "Allow once", "Stop", "Send an answer",
                     "Mark done", "Run again", "Earlier", "Spaces", "Apollo's pane", "Text", "An activity row",
                     "Back", "What Apollo knows", "Briefings and check-ins", "Apollo's pane on a phone"):

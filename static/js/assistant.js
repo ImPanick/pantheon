@@ -28,6 +28,7 @@ async function _fetchJSON(url, opts = {}) {
 let _sessionChange = 0;
 
 let _opening = null;
+let _modeSwitch = null;  // the control returned by mountModeSwitch, when enabled
 // Share only module promises, never a session, permission or response.
 // Re-importing already loaded modules can wait behind the entire startup queue.
 let _viewModules;
@@ -52,7 +53,7 @@ export async function openAssistantChat() {
   const from = getCurrentSessionId();
   if (_opening?.token === opening && !_opening.cleared) return;
   const door = _opening = { token: opening };
-  const button = Array.from(document.getElementById('pan-mode-switch')?.querySelectorAll('.pan-mode-btn') || [])
+  const button = Array.from(_modeSwitch?.querySelectorAll('.pan-mode-btn') || [])
     .find((el) => el.dataset.mode === 'apollo');
   if (button) {
     button.setAttribute('aria-busy', 'true');
@@ -618,8 +619,8 @@ async function _mountModeSwitch() {
   if (!(await toolPollMayAsk('assistant'))) return;   // Apollo off for this person: no switch
   try {
     const M = await import('./modeSwitch.js');
-    const control = M.mountModeSwitch({ toChat: _backToChat, toApollo: () => openAssistantChat() });
-    if (control && !globalThis.navigator?.connection?.saveData) {
+    _modeSwitch = M.mountModeSwitch({ toChat: _backToChat, toApollo: () => openAssistantChat() });
+    if (_modeSwitch && !globalThis.navigator?.connection?.saveData) {
       globalThis.requestIdleCallback?.(_prepareApollo);
     }
   } catch (e) {
