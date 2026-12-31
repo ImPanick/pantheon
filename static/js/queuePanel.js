@@ -463,7 +463,7 @@ function entries() {
   }
   const sid = safeSessionId();
   const launched = _launched
-    .filter(l => !sid || l.homeSessionId === sid)
+    .filter(l => sid && l.homeSessionId === sid)
     .map(l => ({
       queueId: l.id,
       taskName: l.message,
@@ -496,13 +496,17 @@ function _steerKeyLabel() {
 
 // ── Render ──────────────────────────────────────────────────────────────────
 
+function dragInProgress() {
+  return _els.list?.querySelector('.queue-row.dragging, .queue-row.touch-dragging');
+}
+
 export function render() {
   if (!_els || !_els.root) return;
   // A rebuild under a drag detaches the row in hand: dragSort's document-level
   // mouseup then lands on a placeholder with no parent and the drop is lost.
   // A run starting or ending (`pantheon:chat-busy-change`) can ask for one
   // mid-drag, so the render waits for the drop.
-  if (_els.list && _els.list.querySelector('.queue-row.dragging, .queue-row.touch-dragging')) {
+  if (dragInProgress()) {
     if (!_renderAfterDrag) {
       _renderAfterDrag = setTimeout(() => { _renderAfterDrag = null; render(); }, 200);
     }
@@ -691,6 +695,16 @@ function commitRow(row) {
 function wire() {
   if (_wired) return;
   _wired = true;
+
+  // An empty destination can replace history without any queue bubbles to
+  // redraw. Read the active chat from the driver even in that case.
+  const showCurrentQueue = () => {
+    // Keep the drop target attached but out of view until render can rebuild.
+    if (dragInProgress()) _els.root.hidden = true;
+    render();
+  };
+  document.addEventListener('pantheon:session-changed', showCurrentQueue);
+  document.addEventListener('pantheon:session-cleared', showCurrentQueue);
 
   _els.fold.addEventListener('click', () => {
     _folded = !_folded;

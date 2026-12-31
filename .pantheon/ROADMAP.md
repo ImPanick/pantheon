@@ -242,7 +242,7 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ### Apollo keeps earlier results when you revise a goal — in progress (2026-12-31)
 
-**2711 tracked, 2433 done.** `B3323` and `B3324`. The walkthrough requires the lead to read its sample. The board restores selection and keeps revision history. Regenerated the default finish after the first CI failure. On `32be2bb7` a delayed Stop check could undo a restart. The replay now keeps both stopped receipts, honors a newer Stop and accepts only work with evidence. Startup tests distinguish labeled and ordinary chats. Timeout notices use the send’s mode. Terminal errors can use the current round if the first reply body is missing. Full CI and review remain open.
+**2711 tracked, 2433 done.** `B3323` and `B3324`. The walkthrough requires the lead to read its sample. The board restores selection and keeps revision history. Regenerated the default finish after the first CI failure. On `32be2bb7` a delayed Stop check could undo a restart. The replay now keeps both stopped receipts, honors a newer Stop and accepts only work with evidence. Startup tests distinguish labeled and ordinary chats. Timeout notices use the send’s mode. Terminal errors can use the current round if the first reply body is missing. The queue panel follows chat changes even when the next chat is empty. Full CI and review remain open.
 
 ### Apollo keeps a correction with its run — in progress (2026-12-30)
 

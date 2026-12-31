@@ -1590,9 +1590,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     }
   }
 
-  /** Nothing in this app broadcasts a session switch, and `#chat-history` is
-   *  owned by sessions.js. Watching its child list is the one hook chat.js has
-   *  that catches every wipe — switch, new chat, delete, history re-page. */
+  /** The panel follows session events. Transcript bubbles also need to
+   *  survive history replacements that leave the same chat open. */
   function _watchChatHistoryForQueue() {
     if (_queuedHistoryObserver) return true;
     const box = document.getElementById('chat-history');

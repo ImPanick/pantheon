@@ -179,8 +179,10 @@ globalThis.document = {
   getElementById: (id) => byId.get(id) || null,
   querySelector: (sel) => panelRoot.querySelector(sel),
   querySelectorAll: (sel) => panelRoot.querySelectorAll(sel),
-  addEventListener() {},
+  addEventListener(t, fn) { (docListeners[t] = docListeners[t] || []).push(fn); },
+  dispatchEvent(ev) { (docListeners[ev.type] || []).forEach(fn => fn(ev)); return true; },
 };
+const docListeners = {};
 const winListeners = {};
 globalThis.window = {
   addEventListener(t, fn) { (winListeners[t] = winListeners[t] || []).push(fn); },
@@ -295,6 +297,69 @@ mod.refresh();
 console.log(JSON.stringify(rows().map(r => [r.pos, r.text])));
 """)
     assert out == [["1.", "first"], ["2.", "second"]], out
+
+
+def test_session_events_repaint_the_panel_even_when_history_has_no_bubbles():
+    out = _run("""
+let sid = 's1';
+driver.getSessionId = () => sid;
+const original = [queued('q1', 'first', {position: 1})];
+queue = original;
+mod.noteLaunched({id: 'run', message: 'running'}, 'child', sid);
+const read = () => [panelRoot.hidden, rows().map(r => r.text)];
+const before = read();
+document.getElementById('queue-panel-fold').click();
+const change = (next, items) => {
+  sid = next;
+  queue = items;
+  document.dispatchEvent(new CustomEvent(next ? 'pantheon:session-changed' : 'pantheon:session-cleared',
+                                            {detail: {sessionId: next}}));
+  return read();
+};
+const empty = change('s2', []);
+const other = change('s3', [queued('q3', 'third', {position: 1})]);
+const cleared = change('', []);
+const back = change('s1', original);
+console.log(JSON.stringify({before, empty, other, cleared, back, calls}));
+""")
+    assert out["before"] == [False, ["first", "running"]]
+    assert out["empty"] == out["cleared"] == [True, []]
+    assert out["other"] == [False, ["third"]]
+    assert out["back"] == out["before"]
+    assert out["calls"] == []
+
+
+def test_a_session_switch_hides_an_active_drag_until_the_panel_can_redraw():
+    out = _run("""
+queue = [queued('q1', 'first', {position: 1})];
+mod.refresh();
+const old = list().querySelector('.queue-row');
+old.classList.add('dragging');
+driver.getSessionId = () => 's2';
+queue = [queued('q2', 'second', {position: 1})];
+document.dispatchEvent(new CustomEvent('pantheon:session-changed', {detail: {sessionId: 's2'}}));
+const hidden = panelRoot.hidden;
+const attached = list().contains(old);
+old.classList.remove('dragging');
+mod.refresh();
+console.log(JSON.stringify({hidden, attached, visible: !panelRoot.hidden, texts: rows().map(r => r.text), calls}));
+""")
+    assert out == {"hidden": True, "attached": True, "visible": True, "texts": ["second"], "calls": []}
+
+
+def test_the_same_chat_refresh_preserves_an_open_editor_without_applying_the_edit():
+    out = _run("""
+queue = [queued('q1', 'first', {position: 1})];
+mod.refresh();
+list().querySelector('.queue-row-edit').click();
+const input = list().querySelector('.queue-row-input');
+input.value = 'work in progress';
+input.setSelectionRange(3, 5);
+document.dispatchEvent(new CustomEvent('pantheon:session-changed', {detail: {sessionId: 's1'}}));
+const next = list().querySelector('.queue-row-input');
+console.log(JSON.stringify([next.value, next.selectionStart, next.selectionEnd, next === document.activeElement, calls]));
+""")
+    assert out == ["work in progress", 3, 5, True, []]
 
 
 # ── Steer now only while a steer is on offer ────────────────────────────────
