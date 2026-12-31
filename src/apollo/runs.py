@@ -1141,12 +1141,33 @@ def _doubted(db, task, why: str, outcome: str, *, planned: bool, steps=None,
     return {"state": "needs_you", "start": [], "line": f"“{task.title}” needs you: {line}"}
 
 
+def _revision_at(db, task):
+    """Keep the latest revision boundary even if the person marked it
+    done without ever starting a new run."""
+    from core.database import ApolloMessage
+    if not getattr(task, "done_at", None):
+        return None
+    revision = db.query(ApolloMessage.created_at).filter(
+        ApolloMessage.owner == task.owner, ApolloMessage.goal_id == task.id,
+        ApolloMessage.task_id == task.id, ApolloMessage.kind == "revision",
+    ).order_by(ApolloMessage.created_at.desc()).first()
+    return revision[0] if revision else None
+
+
+def _evidence_since(db, task):
+    """A child can be closed after the root. Its old work cannot vouch
+    for a later revision. Keep the original completion time intact."""
+    done = getattr(task, "done_at", None)
+    revision = _revision_at(db, task)
+    return max(done, revision) if revision else done
+
+
 def goal_steps(db, task) -> List[Dict[str, Any]]:
     """The kept record of every run on `task`: its lead's, and those of anyone
     it handed work to. A goal opened again counts from when it was last done."""
     from core.database import TaskRun
     from src.apollo import fleet as F
-    since, queue, out = getattr(task, "done_at", None), [task], []
+    since, queue, out = _evidence_since(db, task), [task], []
     while queue:
         t = queue.pop(0)
         ids = run_task_ids(db, t)
@@ -1166,17 +1187,21 @@ def _vouched_for(db, task) -> bool:
     it done. A draft is words, and passed words are the work."""
     from core.database import ApolloFleetLink, ApolloMessage
     from src.apollo import fleet as F
-    since, queue = getattr(task, "done_at", None), list(F.children(db, task.owner, task))
+    since, queue = _evidence_since(db, task), list(F.children(db, task.owner, task))
     while queue:
         t = queue.pop(0)
         queue.extend(F.children(db, task.owner, t))
-        if t.state != "done" or (since is not None and t.done_at is not None and t.done_at < since):
+        if t.state != "done" or (since is not None and (t.done_at is None or t.done_at < since)):
             continue
         link = db.query(ApolloFleetLink).filter(ApolloFleetLink.task_id == t.id).first()
         if link is not None and link.review_by:
             return True
-        if db.query(ApolloMessage.id).filter(ApolloMessage.child_id == t.id, ApolloMessage.kind == "report",
-                                             ApolloMessage.body.startswith(MARKED_BY)).first():
+        marks = db.query(ApolloMessage.id).filter(
+            ApolloMessage.owner == task.owner, ApolloMessage.child_id == t.id,
+            ApolloMessage.kind == "report", ApolloMessage.body.startswith(MARKED_BY))
+        if since is not None:
+            marks = marks.filter(ApolloMessage.created_at >= since)
+        if marks.first():
             return True
     return False
 
@@ -1298,7 +1323,38 @@ def held(db, hire) -> Optional[str]:
     return None
 
 
-def run_now(db, task) -> Dict[str, Any]:
+def attempts(db, task) -> Dict[str, Any]:
+    """A bounded view of the lead's records, never a judgement of Done.
+
+    Do not return step contents, error strings, prompts, reasoning or
+    carry-forward notes. A report is the lead's own claim, not verification.
+    """
+    from core.database import ScheduledTask, TaskRun
+    ids = run_task_ids(db, task)
+    limit = 10
+    rows = (db.query(TaskRun).join(ScheduledTask, ScheduledTask.id == TaskRun.task_id)
+            .filter(ScheduledTask.owner == task.owner, ScheduledTask.id.in_(ids))
+            .order_by(TaskRun.started_at.desc(), TaskRun.id.desc()).limit(limit + 1).all()) if ids else []
+    items = []
+    for run in rows[:limit]:
+        recorded = [s for s in V.kept_steps(run.steps) if isinstance(s, dict) and s.get("kind") == "tool"]
+        report = ""
+        if run.status == "success" and not T.held_back(task):
+            section, _ = V.last_words(run.result, None)
+            if section:
+                report = _first_line(V.answer_in(section, task.title), 300)
+        items.append({
+            "run_id": run.id, "status": run.status,
+            "started_at": run.started_at.isoformat() + "Z" if run.started_at else None,
+            "finished_at": run.finished_at.isoformat() + "Z" if run.finished_at else None,
+            "calls": len(recorded), "failed": sum(1 for s in recorded if s.get("status") == "error"),
+            "blocked": sum(1 for s in recorded if s.get("status") == "blocked"),
+            "report": report,
+        })
+    return {"task_id": task.id, "attempts": items, "older_omitted": len(rows) > limit}
+
+
+def run_now(db, task, *, current_revision: bool = False) -> Dict[str, Any]:
     """Where this task's lead's run is, read from the run table:
 
       * `going` / `queued` — a run is under way, or in line;
@@ -1312,8 +1368,14 @@ def run_now(db, task) -> Dict[str, Any]:
     ids = run_task_ids(db, task)
     if not ids:
         return {"status": "none", "run_id": None, "run_task_id": None, "words": ""}
-    rows = (db.query(TaskRun).filter(TaskRun.task_id.in_(ids))
-            .order_by(TaskRun.started_at.desc()).limit(12).all())
+    query = db.query(TaskRun).filter(TaskRun.task_id.in_(ids))
+    # The scheduler still needs the last result for settlement. The board
+    # must never present it as a revision that has yet to start.
+    if current_revision:
+        since = _revision_at(db, task)
+        if since is not None:
+            query = query.filter(TaskRun.started_at >= since)
+    rows = query.order_by(TaskRun.started_at.desc()).limit(12).all()
 
     def out(status, run, words="", **more):
         return {"status": status, "run_id": getattr(run, "id", None),
@@ -1499,7 +1561,7 @@ def live(db, task, scheduler=None, *, whole: bool = False) -> Dict[str, Any]:
     rather than draws it (`scripts/apollo_goal_suite.py`)."""
     import json as _json
     from core.database import TaskRun
-    now = run_now(db, task)
+    now = run_now(db, task, current_revision=True)
     out: Dict[str, Any] = {"status": now["status"], "run_id": now["run_id"],
                            "run_task_id": now["run_task_id"], "words": now["words"],
                            "ended": now.get("ended"), "saying": "", "thinking": False,
@@ -1542,16 +1604,33 @@ def _step_words(step: Dict[str, Any], *, whole: bool = False) -> Dict[str, Any]:
 STOPPED = "You stopped it. Run it again?"
 
 
-def open_under(db, owner: str, task) -> List[Any]:
-    """`task` and every task under it that isn't done, the goal first."""
+def _tree(db, owner: str, task):
     from src.apollo import fleet as F
-    out, queue = [], [task]
+    queue = [task]
     while queue:
         t = queue.pop(0)
-        if t.state != "done":
-            out.append(t)
+        yield t
         queue.extend(F.children(db, owner, t))
-    return out
+
+
+def open_under(db, owner: str, task) -> List[Any]:
+    """`task` and every task under it that isn't done, the goal first."""
+    return [t for t in _tree(db, owner, task) if t.state != "done"]
+
+
+def team_at_rest(db, task) -> bool:
+    """Mark done closes tasks before cancellation reaches the scheduler.
+    Even a parked approval from that team must finish before a revision."""
+    from core.database import AgentHireTask, TASK_RUN_IN_FLIGHT_STATUSES, TaskRun
+    hires = []
+    for member in _tree(db, task.owner, task):
+        if member.state != "done":
+            return False
+        if member.hire_id:
+            hires.append(member.hire_id)
+    return db.query(TaskRun.id).join(AgentHireTask, AgentHireTask.task_id == TaskRun.task_id).filter(
+        AgentHireTask.hire_id.in_(hires), TaskRun.status.in_(TASK_RUN_IN_FLIGHT_STATUSES),
+    ).first() is None
 
 
 def stopped(db, owner: str, task_id: Any) -> Dict[str, Any]:

@@ -698,3 +698,42 @@ def test_a_goal_that_asks_says_why_on_the_board_and_under_needs_you(box):
     assert o["board"] == ["Potentially destructive", "apo-ask-kind apo-ask-destructive"]
     assert o["side"] == ["Potentially destructive", "apo-ask-kind apo-ask-destructive"]
     assert o["plain"] is None, "a question with no reason on it draws no flag"
+
+
+def test_working_poll_before_the_revision_reply_does_not_lock_the_next_revision(box):
+    o = _run(box, _PREAMBLE, """
+        const done = { ...GOAL, state: 'done', done_at: GOAL.updated_at, outcome: 'Reviewed.',
+                       run: { status: 'ended' } };
+        const team = { ...SOLO, members: [{ ...SOLO.members[0], state: 'done' }] };
+        server.tasks = [done]; server.team = team;
+        D.mountDeck();
+        await D.openGoal('g1');
+        await settle();
+        const fetch = globalThis.fetch;
+        let finish, posted;
+        globalThis.fetch = async (url, opts) => {
+          if (!url.endsWith('/start')) return fetch(url, opts);
+          posted = JSON.parse(opts.body);
+          return new Promise(resolve => { finish = () => resolve({ ok: true, json: async () => ({...GOAL, started: true}) }); });
+        };
+        button(board(), 'Request a revision').click();
+        const form = board().querySelector('.apo-revision');
+        form.querySelector('.apo-input').value = 'Add a comparison.';
+        form.dispatchEvent({type: 'submit', preventDefault() {}});
+        await settle();
+        server.tasks = [GOAL]; server.team = SOLO; server.live = { g1: LIVE };
+        await D.refresh();
+        const detached = !board().querySelector('.apo-revision');
+        finish();
+        await settle();
+        server.tasks = [{ ...done, outcome: 'Compared.', updated_at: '2026-11-25T10:15:00Z' }];
+        server.team = team;
+        await D.refresh();
+        button(board(), 'Request a revision').click();
+        const next = board().querySelector('.apo-revision');
+        out({ posted, detached, opened: !next.hidden, draft: next.querySelector('.apo-input').value,
+              ready: !button(next, 'Start revision').disabled && !next.querySelector('.apo-input').readOnly });
+        D.unmountDeck();
+    """)
+    assert o == {"posted": {"revision": "Add a comparison.", "expected_updated_at": "2026-11-25T09:10:00Z"},
+                 "detached": True, "opened": True, "draft": "", "ready": True}

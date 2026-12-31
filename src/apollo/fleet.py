@@ -45,7 +45,7 @@ from src.utc_clock import utcnow_naive  # `B2173`: the one clock
 MAX_DEPTH = 3
 MAX_CHILDREN = 8
 REVIEW_ROUNDS = 2
-KINDS = ("ask", "delegate", "review", "report", "escalate", "gap")
+KINDS = ("ask", "delegate", "review", "report", "escalate", "gap", "revision")
 VIAS = ("delegate", "ask", "review")
 BODY_MAX = 6000
 PERSON = "person"

@@ -39,6 +39,26 @@ These examples use a scripted model and sample data.
 
 <img src="screenshots/apollo-correction-mobile.png" alt="Phone view showing a held correction and its Review button above the composer" width="390">
 
+### Return to a goal or revise its result
+
+Open **Apollo** and select a goal. **Run history** shows the lead’s ten most recent
+attempts, newest first. Use the short run ID and start time to tell similar attempts
+apart. **Run finished** describes one attempt. Check **Outcome** for the result of
+the whole goal. If the list fails to load, **Retry history** reads it again without
+starting more work.
+
+On a stopped goal, **Run again** starts another attempt on the same goal.
+On a completed goal with its original lead, choose **Request a revision**, describe
+the change and select **Start revision**. The lead keeps the goal’s model settings
+and remaining budget. If the result changes while you type, review it and reopen
+the form to confirm your draft. Escape returns focus to the button.
+
+These examples use a scripted local model and a sample log.
+
+![Apollo goal with the lead’s earlier results, tool step counts and run IDs](screenshots/apollo-goal-runs-desktop.png)
+
+<img src="screenshots/apollo-goal-runs-mobile.png" alt="Run history on a phone with separate entries for each attempt on the same goal" width="390">
+
 ## Computer use
 - The workstation: desktop, live stream with take-over, a saved starting point and Reset, per-person
   homes and projects folders, sudo by default, networks declared per person

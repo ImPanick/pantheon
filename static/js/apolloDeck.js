@@ -214,7 +214,7 @@ function _card(task) {
   return b;
 }
 
-function _newGoalForm() {
+function _newGoalForm(close) {
   const form = _el('form', 'apo-newgoal');
   form.hidden = true;
   const title = _el('input', 'apo-input');
@@ -231,28 +231,52 @@ function _newGoalForm() {
   const go = _el('button', 'apo-btn apo-primary', 'Start it');
   go.type = 'submit';
   acts.appendChild(go);
-  acts.appendChild(_btn('', 'Cancel', () => { form.hidden = true; }));
+  const dismiss = _btn('', 'Cancel', close);
+  acts.appendChild(dismiss);
+  let dismissed = 0;
   form.appendChild(title);
   form.appendChild(brief);
   form.appendChild(acts);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (go.disabled) return;
     const words = title.value.trim();
     if (!words) { title.focus(); return; }
     // Staffing a goal takes a second or two (its lead is written and hired):
     // the button says so at once, so the press is never met with nothing.
     go.disabled = true;
     go.textContent = 'Starting…';
+    const context = _deck;
+    const session = () => window.sessionModule?.getCurrentSessionId?.();
+    const sid = session();
+    const space = Sp.currentSpace();
+    const selection = _boardGen;
+    const active = dismissed;
+    const details = brief.value.trim();
+    const here = () => context === _deck && sid === session() && space === Sp.currentSpace()
+      && selection === _boardGen && active === dismissed;
+    const unchanged = () => title.value.trim() === words && brief.value.trim() === details;
     try {
       const pick = await _goalPick();
+      if (!here() || !unchanged()) return;
+      // Once dispatched, hiding the form does not cancel work on the server.
+      dismiss.textContent = 'Hide';
       const t = await _api('/api/apollo/tasks', {
         method: 'POST',
-        body: { title: words, brief: brief.value.trim() || null, space_id: Sp.currentSpace(), start: true,
+        body: { title: words, brief: details || null, space_id: space, start: true,
           ...(pick || {}) },
       });
+      if (!here()) {
+        if (unchanged()) { title.value = ''; brief.value = ''; }
+        return;
+      }
+      if (!unchanged()) {
+        _say('The previous goal was created. Your new draft is here.');
+        return;
+      }
       title.value = '';
       brief.value = '';
-      form.hidden = true;
+      close();
       // "On it" only when a run did start: a goal whose lead could not be
       // started comes back asking, and the toast says why instead.
       const stalled = t.started === false || t.state === 'needs_you';
@@ -262,11 +286,12 @@ function _newGoalForm() {
     } catch (err) {
       _say(err.message);
     } finally {
+      dismiss.textContent = 'Cancel';
       go.disabled = false;
       go.textContent = 'Start it';
     }
   });
-  return { form, title };
+  return { form, title, onDismiss: () => { dismissed++; } };
 }
 
 function _drawRail(tasks) {
@@ -342,6 +367,8 @@ export async function openBoard(id = '', { card = '' } = {}) {
   if (!_deck) { _pending = { board: id || '', card }; return; }
   if (_bv && id && id === _boardId) { if (card) _bv.openCard(card); return; }
   _goal = null;
+  _deck.restore = null;
+  _selection(null);
   _stopLive();
   _parts = null;
   if (_chat) { _chat.destroy(); _chat = null; }
@@ -635,8 +662,7 @@ function _drawNeeds(tasks, approvals) {
 
 // ── the board ──────────────────────────────────────────────────────────────
 
-function _drawHome(tasks, approvals) {
-  const h = D.home(tasks, approvals, _seenAt);
+function _drawHome(h) {
   const sig = JSON.stringify(['home', h]);
   if (_sigs.board === sig) return;
   _sigs.board = sig;
@@ -713,6 +739,192 @@ async function _markDone(task) {
     _say('Marked done.');
   } catch (err) { _say(err.message); }
   await refresh();
+}
+
+// A run that returned successfully can still be waiting for evidence or the
+// person's decision. Keep the goal's verdict above, and label these as runs.
+function _attemptList(task) {
+  const box = _el('div', 'apo-deck-sec-b apo-attempts');
+  const list = _el('ol', 'apo-plan');
+  list.id = 'apo-attempt-list';
+  list.hidden = true;
+  list.setAttribute('aria-label', 'Lead runs, newest start first');
+  let pending = false;
+  const status = _el('p', 'apo-deck-none');
+  status.setAttribute('role', 'status');
+  const button = _btn('apo-attempt-toggle', 'Run history', () => {
+    if (!list.hidden) { close(); return; }
+    list.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    button.textContent = 'Hide run history';
+    load();
+  });
+  button.setAttribute('aria-controls', list.id);
+  button.setAttribute('aria-expanded', 'false');
+  const retry = _btn('', 'Retry history', () => { button.focus(); load(); });
+  function close() {
+    seq++;
+    list.hidden = status.hidden = retry.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    button.textContent = 'Run history';
+    list.replaceChildren();
+  }
+  let seq = 0;
+  close();
+  for (const child of [button, status, list, retry]) box.appendChild(child);
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !list.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      button.focus();
+    }
+  });
+  async function load() {
+    const request = ++seq;
+    pending = false;
+    const current = () => request === seq && box.isConnected && task.id === _goal;
+    retry.hidden = true;
+    status.hidden = false;
+    status.textContent = 'Reading lead runs…';
+    list.setAttribute('aria-busy', 'true');
+    try {
+      const data = await _api('/api/apollo/tasks/' + encodeURIComponent(task.id) + '/run?attempts=1');
+      if (!current()) return;
+      if (data?.task_id !== task.id || !Array.isArray(data.attempts)) throw new Error('Run history is unavailable.');
+      const rows = data.attempts.map((run) => {
+        const li = _el('li', 'apo-deck-sec-b');
+        const label = { success: 'Run finished', error: 'Failed', failed: 'Failed', aborted: 'Stopped',
+          skipped: 'Skipped', running: 'Running', waiting: 'Waiting', queued: 'Queued' }[run.status] || 'Status unavailable';
+        const start = run.started_at && new Date(run.started_at);
+        const valid = start && Number.isFinite(start.getTime());
+        const head = _el('span', 'apo-attempt-head');
+        const state = _el('strong', 'apo-card-line', label);
+        li.dataset.state = run.status;
+        head.appendChild(state);
+        const stamp = _el('time', 'apo-deck-none', valid ? start.toLocaleString() : 'Start time unavailable');
+        if (valid) stamp.dateTime = start.toISOString();
+        head.appendChild(stamp);
+        li.appendChild(head);
+        if (run.report) li.appendChild(_el('span', 'apo-card-line', 'Lead report · ' + run.report));
+        const footer = _el('span', 'apo-attempt-meta');
+        const count = run.calls + (run.calls === 1 ? ' tool step' : ' tool steps');
+        footer.appendChild(_el('span', 'apo-deck-none', count + (run.failed ? ' · ' + run.failed + ' failed' : '')
+          + (run.blocked ? ' · ' + run.blocked + ' blocked' : '')));
+        const id = _el('span', 'apo-attempt-id apo-deck-none', 'Run ' + run.run_id.slice(0, 8));
+        id.title = run.run_id;
+        footer.appendChild(id);
+        li.appendChild(footer);
+        return li;
+      });
+      list.replaceChildren(...rows);
+      pending = data.attempts.some((r) => ['running', 'queued', 'waiting'].includes(r.status));
+      status.textContent = !rows.length ? 'No lead runs recorded yet.'
+        : (data.older_omitted ? 'Last 10 lead runs' : 'Lead runs') + ' · newest start first';
+    } catch (err) {
+      if (!current()) return;
+      list.replaceChildren();
+      status.textContent = 'Could not load this goal’s runs. ' + err.message;
+      retry.hidden = false;
+    } finally {
+      if (current()) list.removeAttribute('aria-busy');
+    }
+  }
+  let previous;
+  return { box, refresh: (signature) => {
+    const changed = signature !== previous;
+    previous = signature;
+    if (!list.hidden && (changed || pending)) load();
+  } };
+}
+
+function _revision(task) {
+  let version = task.updated_at;
+  let latest = task;
+  const host = _el('div', 'apo-deck-sec-b');
+  const edit = _btn('apo-revise', 'Request a revision', () => {
+    if (!form.hidden) { close(); return; }
+    version = latest.updated_at;
+    status.textContent = '';
+    edit.setAttribute('aria-expanded', 'true');
+    form.hidden = false;
+    input.focus();
+  });
+  const form = _el('form', 'apo-deck-sec apo-revision');
+  form.id = 'apo-revision';
+  edit.setAttribute('aria-controls', form.id);
+  edit.setAttribute('aria-expanded', 'false');
+  form.hidden = true;
+  const label = _el('label', 'apo-card-line', 'What should the lead change?');
+  const input = _el('textarea', 'apo-input');
+  input.id = 'apo-revision-text';
+  label.htmlFor = input.id;
+  input.rows = 3;
+  input.maxLength = 600;
+  input.required = true;
+  const hint = _el('p', 'apo-deck-none', 'Adds to this goal’s brief. Keeps previous runs and uses the goal’s model settings and remaining budget.');
+  hint.id = 'apo-revision-hint';
+  input.setAttribute('aria-describedby', hint.id);
+  const status = _el('p', 'apo-deck-none');
+  status.setAttribute('role', 'status');
+  const actions = _el('div', 'apo-acts');
+  const go = _el('button', 'apo-btn apo-primary', 'Start revision');
+  go.type = 'submit';
+  function close() {
+    if (go.disabled) return;
+    form.hidden = true;
+    edit.setAttribute('aria-expanded', 'false');
+    edit.focus();
+  }
+  const cancel = _btn('', 'Cancel', close);
+  actions.appendChild(go);
+  actions.appendChild(cancel);
+  for (const child of [label, input, hint, status, actions]) form.appendChild(child);
+  form.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (go.disabled || _goal !== task.id) return;
+    if (version !== latest.updated_at) {
+      status.textContent = 'Review the latest outcome. Close and reopen this form to use it with your draft.';
+      return;
+    }
+    const words = input.value.trim();
+    if (!words) { input.focus(); status.textContent = 'Describe your change first.'; return; }
+    input.readOnly = go.disabled = cancel.disabled = true;
+    status.textContent = 'Starting revision…';
+    try {
+      const result = await _api('/api/apollo/tasks/' + encodeURIComponent(task.id) + '/start', {
+        method: 'POST', body: { revision: words, expected_updated_at: version },
+      });
+      if (result?.id !== task.id) throw new Error('Could not confirm which goal started.');
+      const news = result.started ? 'Revision started.' : result.question || result.why || 'Revision saved. The lead did not start.';
+      status.textContent = news;
+      input.value = '';
+      const returnFocus = document.activeElement && (host.contains(document.activeElement) || document.activeElement === document.body);
+      input.readOnly = go.disabled = cancel.disabled = false;
+      form.hidden = true;
+      edit.setAttribute('aria-expanded', 'false');
+      // An intervening Working poll detaches this host. Settle its controls
+      // before deciding whether this is still the board to update.
+      if (_goal !== task.id || _parts?.revision?.host !== host) return;
+      _say(news);
+      await refresh();
+      if (returnFocus && task.id === _goal && document.activeElement === document.body) _focusBoard();
+    } catch (err) {
+      status.textContent = err.message;
+      input.readOnly = go.disabled = cancel.disabled = false;
+    }
+  });
+  host.appendChild(edit);
+  host.appendChild(form);
+  return { host, update: (current) => {
+    latest = current;
+    if (version !== current.updated_at && !form.hidden && !go.disabled) {
+      status.textContent = 'The goal changed. Review the latest outcome, then close and reopen this form. Your draft stays here.';
+    }
+  } };
 }
 
 /** The open goal's board, made once per goal: a header and one section each
@@ -824,6 +1036,8 @@ function _drawNow(task, team, live) {
 
 function _drawGoal(task, team, live) {
   const P = _boardOf(task);
+  P.head.dataset.runs = String(task.progress?.runs || 0);
+  P.head.dataset.state = task.state;
   const c = D.cardOf(task);
   // Busy is anyone on the goal working, the lead or a teammate under it: Stop
   // reaches all of them, and Run again waits until they have let go.
@@ -856,6 +1070,11 @@ function _drawGoal(task, team, live) {
     P.acts.hidden = !P.acts.firstChild;
   });
 
+  if (task.hire_id && !P.history) {
+    P.history = _attemptList(task);
+    P.plan.sec.appendChild(P.history.box);
+  }
+  P.history?.refresh(JSON.stringify([task.hire_id, task.state, task.progress?.runs, task.run?.status, task.run?.run_id]));
   _part('note', [task.state, task.question, task.ask_kind, task.outcome, task.next_step], () => {
     const p = P.note;
     p.body.replaceChildren();
@@ -867,10 +1086,10 @@ function _drawGoal(task, team, live) {
       if (task.ask_words) p.body.appendChild(_askKind(task));
       p.body.appendChild(_el('p', 'apo-q', task.question));
       p.body.appendChild(_answerBox(task));
-    } else if (task.state === 'done' && task.outcome) {
+    } else if (task.state === 'done') {
       p.sec.className = 'apo-deck-sec apo-deck-outcome';
       p.title.textContent = 'Outcome';
-      p.body.appendChild(renderText(_el('div', 'apo-card-line'), task.outcome));
+      p.body.appendChild(renderText(_el('div', 'apo-card-line'), task.outcome || 'Marked done.'));
     } else if (task.next_step) {
       p.title.textContent = 'Next';
       p.body.appendChild(_el('p', 'apo-card-line', task.next_step));
@@ -878,6 +1097,15 @@ function _drawGoal(task, team, live) {
       p.sec.hidden = true;
     }
   });
+
+  // The result may change in another tab. Keep the draft outside the
+  // portion that polling redraws and never silently change its version.
+  if (task.state === 'done' && task.lead_agent && task.hire_id && task.updated_at
+      && task.done_at && !task.parent_id && !busy) {
+    if (!P.revision) P.revision = _revision(task);
+    if (!P.revision.host.parentNode) P.note.sec.appendChild(P.revision.host);
+    P.revision.update(task);
+  } else P.revision?.host.remove();
 
   const ticks = D.planTicks(task);
   _part('plan', [ticks, task.state], () => {
@@ -1085,6 +1313,7 @@ function _followCode(tasks) {
 export async function refresh() {
   if (!_deck) return;
   const gen = ++_gen;
+  const sid = window.sessionModule?.getCurrentSessionId?.();
   const space = Sp.spaceParam();
   let tasks = [];
   let approvals = [];
@@ -1101,7 +1330,16 @@ export async function refresh() {
   }
   if (gen !== _gen || !_deck) return;
   _deck.status.textContent = '';
+  if (_deck.restore && _deck.restore === _selection() && !_goal && !_boardOn) {
+    const id = _deck.restore;
+    _deck.restore = null;
+    if (tasks.some((t) => t.id === id && !t.parent_id)) _goal = id;
+    else _selection(null);
+  }
   _lastTasks = tasks;
+  // Keep only the readout that belongs to this authorized list. Home
+  // can paint it synchronously without retaining cards or tool arguments.
+  _deck.overview = { sid, space, view: D.home(tasks, approvals, _seenAt) };
   _showLines(tasks);
   _drawRail(tasks);
   _drawNeeds(tasks, approvals);
@@ -1143,23 +1381,60 @@ export async function refresh() {
     _sigs.board = `goal:${task.id}`;
     _drawGoal(task, team, live);
   } else {
-    _drawHome(tasks, approvals);
+    _drawHome(_deck.overview.view);
   }
 }
 
+// This tab remembers only a selection, scoped to the Apollo chat and space.
+// Restoration is allowed only from the freshly authorized list for that space.
+function _selection(id) {
+  try {
+    const sid = window.sessionModule?.getCurrentSessionId?.();
+    if (!sid) return null;
+    const key = 'pantheon.apollo.goal.' + encodeURIComponent(sid) + '.' + encodeURIComponent(Sp.spaceParam());
+    if (id === undefined) return sessionStorage.getItem(key);
+    if (id) sessionStorage.setItem(key, id); else sessionStorage.removeItem(key);
+  } catch (_) { /* a private window can still navigate */ }
+  return null;
+}
+
+function _focusBoard() {
+  const title = _deck?.board?.querySelector?.('.apo-board-t');
+  if (!title) return;
+  title.tabIndex = -1;
+  title.focus?.({ preventScroll: true });
+}
+
 /** Open a goal on the board; `null` is home. */
-export async function openGoal(id) {
-  if (!_deck && id) { _pending = { goal: id }; return; }
+export async function openGoal(id, fromHome = false) {
+  if (!_deck) { if (id) _pending = { goal: id }; return; }
   _closeBoard();
   _sigs.boards = null;
+  const from = document.activeElement;
+  _deck.restore = null;
   _goal = id || null;
+  _selection(_goal);
   _sigs.rail = null;
   _sigs.board = null;
   _parts = null;
   _stopLive();
   if (!_goal && _chat) { _chat.destroy(); _chat = null; }
+  if (!_goal && fromHome) {
+    const snapshot = _deck.overview;
+    const sid = window.sessionModule?.getCurrentSessionId?.();
+    if (sid && snapshot?.sid === sid && snapshot.space === Sp.spaceParam()) {
+      _drawRail(_lastTasks);
+      _drawHome(snapshot.view);
+      _showBoard();
+    } else {
+      _deck.board.replaceChildren();
+    }
+    _deck.status.textContent = 'Refreshing goals…';
+  }
   await refresh();
+  if (!_deck || _goal !== (id || null)) return;
   _showBoard();
+  if (from && (document.activeElement === from || document.activeElement === document.body)) _focusBoard();
 }
 
 /** In one column (a phone, or the workspace wide open) the board sits under
@@ -1411,11 +1686,39 @@ function _loop() {
 }
 
 /** Put the deck on the page, before the chat thread. */
+// Apollo’s top bar wraps as the available width and text size change.
+// Keep temporary messages clear of the mode, space and settings controls.
+let _noticeOffset = null;
+function _placeNotices() {
+  if (!globalThis.ResizeObserver) return;
+  const bar = document.querySelector('.chat-top-bar');
+  const notice = document.getElementById('toast');
+  if (!bar || !notice) return;
+  const history = document.getElementById('chat-history');
+  const observer = new ResizeObserver(() => {
+    const header = bar.getBoundingClientRect().bottom;
+    const chat = history?.getBoundingClientRect();
+    // A narrow goal fills the width below the bar. Keep its title and
+    // actions clear when the conversation has room for a transient notice.
+    const fits = chat && chat.width <= 720 && chat.height >= notice.offsetHeight + 16;
+    const edge = fits ? Math.max(header, chat.top) : header;
+    notice.style.setProperty('--apo-bar-end', Math.ceil(edge) + 'px');
+  });
+  observer.observe(bar);
+  observer.observe(notice);
+  if (history) observer.observe(history);
+  _noticeOffset = () => {
+    observer.disconnect();
+    notice.style.removeProperty('--apo-bar-end');
+  };
+}
+
 export function mountDeck() {
   if (_deck) return _deck.root;
   const host = document.getElementById('chat-container');
   const history = document.getElementById('chat-history');
   if (!host) return null;
+  _placeNotices();
   _seenAt = _readSeen();
   _writeSeen(new Date().toISOString());
 
@@ -1427,8 +1730,20 @@ export function mountDeck() {
   const control = _el('aside', 'apo-deck-rail apo-control');
   control.id = 'apollo-control';
   control.setAttribute('aria-label', 'Apollo');
-  const { form, title } = _newGoalForm();
-  const newGoal = _btn('apo-primary apo-newgoal-b', 'New goal', () => { form.hidden = !form.hidden; if (!form.hidden) title.focus(); });
+  const { form, title, onDismiss } = _newGoalForm(() => toggleForm(false));
+  const newGoal = _btn('apo-primary apo-newgoal-b', 'New goal', () => toggleForm(form.hidden));
+  form.id = 'apollo-new-goal';
+  newGoal.setAttribute('aria-controls', form.id);
+  newGoal.setAttribute('aria-expanded', 'false');
+  function toggleForm(open) {
+    if (!open) onDismiss();
+    form.hidden = !open;
+    newGoal.setAttribute('aria-expanded', String(open));
+    if (open) title.focus(); else newGoal.focus?.();
+  }
+  form.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggleForm(false); }
+  });
   newGoal.insertBefore(_icon(PLUS), newGoal.firstChild);
   control.appendChild(newGoal);
   control.appendChild(form);
@@ -1437,7 +1752,7 @@ export function mountDeck() {
   home.setAttribute('aria-label', 'Apollo home');
   home.appendChild(_icon(HOME));
   home.appendChild(_el('span', 'apo-nav-t', 'Home'));
-  home.addEventListener('click', () => openGoal(null));
+  home.addEventListener('click', () => openGoal(null, true));
   control.appendChild(home);
   const goalsSec = _el('section', 'apo-ctl-sec');
   goalsSec.appendChild(_el('h4', 'apo-ctl-t', 'Goals'));
@@ -1488,6 +1803,23 @@ export function mountDeck() {
   control.appendChild(mail);
 
   const board = _el('div', 'apo-deck-board');
+  // A browser can put a focused control just inside the scroller but
+  // underneath the sticky goal header. Account for the actual wrapped
+  // heading in both the desktop board and the phone's shared scroller.
+  board.addEventListener('focusin', (e) => {
+    const target = e.target;
+    if (!target?.closest?.('.apo-board-secs')) return;
+    requestAnimationFrame(() => {
+      if (target !== document.activeElement || !board.isConnected) return;
+      const header = board.querySelector('.apo-board-h');
+      if (!header) return;
+      const overlap = header.getBoundingClientRect().bottom + 6 - target.getBoundingClientRect().top;
+      if (overlap > 0) {
+        const scroller = board.scrollHeight > board.clientHeight && getComputedStyle(board).overflowY !== 'visible' ? board : root;
+        scroller.scrollTop = Math.max(0, scroller.scrollTop - overlap);
+      }
+    });
+  });
   board.setAttribute('aria-live', 'polite');
 
   const needs = _el('aside', 'apo-deck-needs apo-needs');
@@ -1520,13 +1852,15 @@ export function mountDeck() {
   _pending = null;
   if (want && want.goal) openGoal(want.goal);
   else if (want) openBoard(want.board || '', { card: want.card || '' });
-  else refresh();
+  else { _deck.restore = _selection(); refresh(); }
   _loop();
   return root;
 }
 
 /** Take the deck off the page. */
 export function unmountDeck() {
+  _noticeOffset?.();
+  _noticeOffset = null;
   clearTimeout(_timer);
   _timer = null;
   _stopLive();

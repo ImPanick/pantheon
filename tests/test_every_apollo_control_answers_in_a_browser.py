@@ -108,7 +108,9 @@ class _Model:
     TIDY_STEPS = ["Look at the notes folder", "Say what was kept"]
     SLOW_STEPS = ["Read the logs", "Say what they show"]
 
-    def __init__(self):
+    def __init__(self, sample):
+        self.sample = sample
+        self.read_sample = False
         self.calls = 0
         self.closing = threading.Event()
         model = self
@@ -205,8 +207,18 @@ class _Model:
             return {"content": "Noted."}
         if SLOW in everything:
             if CARRY_ON in everything:
-                return (_plan(self.SLOW_STEPS, 2) if seen == 0
-                        else _report("The logs are quiet; nothing needs doing."))
+                # B3103. Ticking a plan alone sends the lead back to work.
+                # Require a real read of this run's temporary log before the
+                # scripted lead can report a result.
+                if seen == 0:
+                    return {"name": "read_file", "arguments": {"path": self.sample.name}}
+                if seen == 1:
+                    self.read_sample = any(self.sample.read_text().strip() in _text(m.get("content"))
+                                           for m in msgs if m.get("role") == "tool")
+                    return _plan(self.SLOW_STEPS, 2)
+                if self.read_sample:
+                    return _report("The logs are quiet; nothing needs doing.")
+                return _report("I could not read the sample log.")
             return _plan(self.SLOW_STEPS, 0) if seen == 0 else {"hold": True}
         if TALK in everything:
             return {"content": "It is 42."}
@@ -230,8 +242,12 @@ class _Model:
 
 @pytest.fixture(scope="module")
 def app(tmp_path_factory):
-    model = _Model()
     data = tmp_path_factory.mktemp("apollo-click-through")
+    from workstation.protocol import project_folder
+    sample = data / "projects" / project_folder(CREDS["username"]) / "sample.log"
+    sample.parent.mkdir(parents=True)
+    sample.write_text(f"No warnings in batch {uuid.uuid4().hex}.", encoding="utf-8")
+    model = _Model(sample)
     port = _free_port()
     env = dict(os.environ, PANTHEON_DATA_DIR=str(data), APP_BIND="127.0.0.1", APP_PORT=str(port),
                PANTHEON_DISABLE_MCP="1", DATABASE_URL=f"sqlite:///{data / 'app.db'}")
@@ -312,7 +328,7 @@ async function until(what, fn, arg, timeout = 60000) {
 const goalState = (title) => page.evaluate(async (t) => {
   const r = await (await fetch('/api/apollo/tasks?space=all', { credentials: 'same-origin' })).json();
   const g = (r.tasks || []).find((x) => x.title === t && !x.parent_id);
-  return g ? { id: g.id, state: g.state, question: g.question, outcome: g.outcome, lead: g.lead_name,
+  return g ? { id: g.id, state: g.state, runs: (g.progress || {}).runs, question: g.question, outcome: g.outcome, lead: g.lead_name,
                plan: ((g.progress || {}).plan || []).map((s) => s.done), tokens: (g.progress || {}).tokens } : null;
 }, title);
 
@@ -325,6 +341,47 @@ async function newGoal(title) {
     (t) => { const b = document.querySelector('.apo-newgoal button[type=submit]'); const h = document.querySelector('.apo-deck-board .apo-board-t');
              return (!!b && b.textContent === 'Starting…') || (!!h && h.textContent.includes(t)); }, title);
   await until('the board opens on ' + title, opened, title, 10000);
+}
+
+// Check the actual goal and the scheduler records on both sides of a reload.
+// An unchanged global count would also pass if the old goal were replaced.
+async function repeatStopped(id) {
+  const path = '/api/apollo/tasks/' + encodeURIComponent(id) + '/run?attempts=1';
+  const records = () => page.evaluate(async url => {
+    const r = await (await fetch(url)).json();
+    return { goal: r.task_id, rows: r.attempts.map(a => [a.run_id, a.status]) };
+  }, path);
+  const before = await records();
+  await press('Run again on the stopped goal', byWords('.apo-board-h', 'Run again'), (goal) => {
+    const h = document.querySelector('.apo-board-h');
+    return h?.dataset.taskId === goal && h.dataset.state === 'working';
+  }, id, 6000);
+  await page.waitForFunction(async ([url, old]) => {
+    const live = await (await fetch(url.split('?')[0])).json();
+    return live.run_id && live.run_id !== old && live.status === 'going' && live.steps.length > 0;
+  }, [path, before.rows[0][0]], { polling: 250, timeout: 20000 });
+  await press('Stop the second attempt', byWords('.apo-board-h', 'Stop'),
+    () => /^Needs you/.test(document.querySelector('.apo-board-h .apo-board-meta')?.textContent || ''), null, 6000);
+  const stopped = await records();
+  await page.reload({ waitUntil: 'load' });
+  // A transient Apollo chat deliberately leaves the regular chat URL
+  // alone. Return through the switch, without reselecting the goal.
+  await page.waitForFunction(() => window.__pantheonAppStarted === true && !document.getElementById('app-loader'),
+    null, { timeout: 90000 });
+  if (!await page.evaluate(inApollo)) await toApollo();
+  await page.waitForFunction(goal => document.querySelector('.apo-board-h')?.dataset.taskId === goal, id,
+    { timeout: 60000 });
+  const restored = await records();
+  const roots = await page.evaluate(async title => {
+    const { tasks } = await (await fetch('/api/apollo/tasks?space=all')).json();
+    return tasks.filter(t => !t.parent_id && t.title === title).map(t => t.id);
+  }, SLOW);
+  const history = page.locator('.apo-attempt-toggle');
+  await history.press('Enter');
+  await page.waitForFunction(() => document.querySelectorAll('#apo-attempt-list li').length === 2);
+  const shown = await page.locator('#apo-attempt-list li span[title]').evaluateAll(nodes => nodes.map(n => n.title));
+  await history.press('Escape');
+  return { before, stopped, restored, roots, shown };
 }
 
 /** No two things drawn over each other, nothing wider than the page, and the
@@ -441,6 +498,9 @@ const toChat = () => press('Apollo to Chat', click('#pan-mode-switch .pan-mode-b
 
   // ── the switch, both ways, and New chat while Apollo is up ───────────────
   await toApollo();
+  await until('the new Apollo chat shows its own model', () =>
+    window.sessionModule.getCurrentModel() === 'scripted-local'
+    && document.getElementById('model-picker-btn')?.textContent.includes('scripted-local'), null, 10000);
   await toChat();
   await toApollo();
   await press('New chat in Apollo', click('#apollo-new-btn'), inApollo, null, 3000);
@@ -538,10 +598,15 @@ const toChat = () => press('Apollo to Chat', click('#pan-mode-switch .pan-mode-b
     () => /^Needs you/.test(document.querySelector('.apo-board-h .apo-board-meta')?.textContent || ''), null, 6000);
   out.facts.stopped = await goalState(SLOW);
   out.facts.stoppedButtons = await page.evaluate(() => Array.from(document.querySelectorAll('.apo-board-h .apo-acts button')).map((b) => b.textContent));
+  out.facts.repeatStopped = await repeatStopped(out.facts.stopped.id);
   await page.fill('.apo-deck-needs .apo-answer .apo-input', CARRY_ON);
   await press('Send an answer', byWords('.apo-deck-needs .apo-answer', 'Send'),
     () => !document.querySelector('.apo-deck-needs .apo-answer'), null, 6000);
-  await until('the slow goal done', () => /^Done/.test(document.querySelector('.apo-board-h .apo-board-meta')?.textContent || ''));
+  if (!await until('the slow goal done', id => {
+    const h = document.querySelector('.apo-board-h');
+    return h?.dataset.taskId === id && h.dataset.state === 'done'
+      && /^Done/.test(h.querySelector('.apo-board-meta')?.textContent || '');
+  }, out.facts.stopped.id)) throw new Error('The resumed goal did not reach Done. Check its plan and tool result.');
   out.facts.slow = await goalState(SLOW);
 
   // ── a lead that only talked: Run again, then Mark done ──────────────────
@@ -554,8 +619,12 @@ const toChat = () => press('Apollo to Chat', click('#pan-mode-switch .pan-mode-b
   await press('Run again', byWords('.apo-board-h', 'Run again'),
     () => /lead is on it/.test(document.getElementById('toast')?.textContent || '')
       || !/^Needs you/.test(document.querySelector('.apo-board-h .apo-board-meta')?.textContent || ''), null, 6000);
-  await sleep(600);
-  await until('the talking goal asks again', asks, null, 30000);
+  // Seeing the old question while the next run opens isn't a new answer.
+  await until('the talking goal asks again', ({ id, runs }) => {
+    const h = document.querySelector('.apo-board-h');
+    return h?.dataset.taskId === id && Number(h.dataset.runs) > runs && h.dataset.state === 'needs_you'
+      && Array.from(h.querySelectorAll('.apo-acts button')).some((b) => b.textContent === 'Mark done' && b.offsetParent !== null);
+  }, out.facts.talked, 30000);
   out.facts.goalsAfterRunAgain = [callsBefore, await page.evaluate(async () => (await (await fetch('/api/apollo/tasks?space=all', { credentials: 'same-origin' })).json()).tasks.length)];
   await press('Mark done', byWords('.apo-board-h', 'Mark done'),
     () => /^Done/.test(document.querySelector('.apo-board-h .apo-board-meta')?.textContent || ''), null, 6000);
@@ -774,7 +843,12 @@ const toChat = () => press('Apollo to Chat', click('#pan-mode-switch .pan-mode-b
   // Nothing said yet, a goal open, a short window: Earlier is shown whole.
   await wide(1280, 560);
   await press('A goal in the rail', click('.apo-goal'), () => !!document.querySelector('.apo-deck-board .apo-board-h'), null, 3000);
-  await press('New chat in Apollo', click('#apollo-new-btn'), inApollo, null, 3000);
+  const previousChat = await page.evaluate(() => window.sessionModule.getCurrentSessionId());
+  await press('New chat in Apollo', click('#apollo-new-btn'),
+    (old) => document.documentElement.classList.contains('apollo-view')
+      && window.sessionModule.getCurrentSessionId() && window.sessionModule.getCurrentSessionId() !== old
+      && document.getElementById('chat-container').classList.contains('welcome-active')
+      && !document.querySelector('#chat-history .msg'), previousChat, 3000);
   await sleep(500);
   out.facts.emptyGoal = await split();
   await press('Earlier', click('#apollo-earlier-btn'), () => { const e = document.getElementById('apollo-earlier'); return !!e && !e.hidden && e.offsetParent !== null; });
@@ -833,7 +907,14 @@ const toChat = () => press('Apollo to Chat', click('#pan-mode-switch .pan-mode-b
     const had = await page.evaluate(() => document.querySelectorAll('#chat-history .msg').length);
     await page.fill('#message', line);
     await page.click('.send-btn', { timeout: 5000 });
-    await until('a reply on the phone', (n) => document.querySelectorAll('#chat-history .msg').length >= n + 2, had, 20000);
+    // The empty reply bubble appears before a word has arrived. While the
+    // reply is still streaming, the same button is Stop, not Send.
+    await until('a reply on the phone', ({ had, line }) => {
+      const rows = Array.from(document.querySelectorAll('#chat-history .msg'));
+      return rows.length >= had + 2 && !window.__pantheonChatBusy
+        && rows.slice(had).some((r) => r.textContent.includes(line))
+        && rows.at(-1).querySelector('.body')?.textContent.includes('Noted.');
+    }, { had, line }, 20000);
     await sleep(700);
   }
   await sleep(800);
@@ -860,6 +941,7 @@ def driven(app):
     assert proc.returncode == 0, proc.stderr[-3000:]
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     out["model_calls"] = model.calls
+    out["read_sample"] = model.read_sample
     return out
 
 
@@ -925,13 +1007,26 @@ def test_stop_an_answer_and_mark_done_each_move_their_goal(driven):
     f = driven["facts"]
     assert f["stopped"]["state"] == "needs_you" and f["stopped"]["question"] == "You stopped it. Run it again?"
     assert f["stoppedButtons"] == ["Run again", "Mark done"]
+    goal = f["stopped"]["id"]
+    retry = f["repeatStopped"]
+    assert retry["roots"] == [goal] and f["slow"]["id"] == goal
+    assert retry["before"]["goal"] == retry["stopped"]["goal"] == goal
+    (first, status), = retry["before"]["rows"]
+    assert first and status == "aborted"
+    (second, later), previous = retry["stopped"]["rows"]
+    assert second and second != first and later == "aborted" and previous == [first, status]
+    assert retry["restored"] == retry["stopped"] and retry["shown"] == [second, first]
+    assert driven["read_sample"], "The resumed lead never received the log it reported on."
     assert f["slow"]["state"] == "done" and f["slow"]["plan"] == [True, True], f["slow"]
     assert f["slow"]["outcome"] == "The logs are quiet; nothing needs doing."
     # A lead that only talked is never Done on its own word; the person takes it.
     assert f["talked"]["state"] == "needs_you"
-    assert f["talked"]["question"].startswith("Goal lead answered without writing a plan or using a tool")
+    assert f["talked"]["question"] == (
+        "Goal lead only answered, with no plan and no tool, even when sent back to it: “It is 42.” "
+        "Is that answer enough, or what should it do instead?")
     assert f["talkedButtons"] == ["Run again", "Mark done"]
     assert f["goalsAfterRunAgain"][0] == f["goalsAfterRunAgain"][1], "Run again runs the same goal, never a copy"
+    assert f["talked"]["id"] == f["talk"]["id"] and f["talk"]["runs"] > f["talked"]["runs"]
     assert f["talk"]["state"] == "done" and f["talk"]["outcome"] == "It is 42."
     assert f["talkButtons"] == []
     assert f["leadChat"] is True

@@ -73,7 +73,8 @@ const markUnreached = (p) => p, quietIfUnreached = () => true;
 const _updateRailBadge = () => {}, _startReminderLoop = () => {};
 // assistant.js
 const API = '/api/assistant';
-let _cachedSettings = null;
+let _cachedSettings = null, _opening = null, _sessionChange = 0;
+const getSessionNavigationToken = () => 0, getCurrentSessionId = () => 's1';
 """
 
 

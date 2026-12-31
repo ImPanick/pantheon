@@ -19,7 +19,7 @@ from src.apollo import runs as R
 from src.apollo import tasks as T
 from src.apollo import verdict as V
 from tests.helpers.apollo_world import (APOLLO_URL, OWNER, bash, down, fleet, goal_world,  # noqa: F401
-                                        plan, report)
+                                        hold, plan, report)
 
 GOAL = "Get the service answering again"
 STEPS = ("Fix the config", "Restart the service", "Check it answers")
@@ -409,3 +409,135 @@ def test_what_the_log_did_not_keep_counts_as_a_change():
     assert V.changes({"kind": "capped", "dropped": 3})
     assert not V.changes({"kind": "tool", "tool": "bash", "status": "error", "detail": "rm x"})
     assert not V.changes({"kind": "tool", "tool": "read_file", "status": "ok", "detail": "a"})
+
+
+@pytest.mark.asyncio
+async def test_request_a_revision_preserves_the_first_attempt_and_only_starts_once(goal_world):
+    w = goal_world
+    w.says("Goal lead",
+           [plan("Read"), bash("cat sample.txt"), plan("Read", done=1), report("The total is 2.")],
+           [hold(plan("Recount")), bash("cat added.txt"), plan("Recount", done=1), report("The total is 4.")])
+    tid = await w.go("Read the sample totals")
+    path = f"/api/apollo/tasks/{tid}"
+    first = await w.task(tid)
+    assert first["state"] == "done"
+    initial = await w.get(path + "/run?attempts=1")
+    run, = initial["attempts"]
+    assert run["report"] == "The total is 2."
+    assert run["calls"] == 3 and run["failed"] == 0
+    assert run["run_id"] == (await w.get(path + "/run"))["run_id"]
+    assert all(part not in str(initial) for part in ["sample.txt", "Carry forward", "update_plan"])
+    change = {"revision": "Include the extra samples.", "expected_updated_at": first["updated_at"]}
+    await w.post(path + "/start", dict(change, revision=" "), expect=400)
+    await w.post(path + "/start", dict(change, expected_updated_at=None), expect=409)
+    await w.post(path + "/start", dict(change, model="different"), expect=400)
+    assert (await w.task(tid))["state"] == "done"
+    dispatch = await w.post(path + "/start", change)
+    try:
+        assert dispatch["started"] and dispatch["run"] == {"status": "none", "words": ""}
+        await w.until(lambda: w.holding)
+        active = await w.task(tid)
+        assert active["state"] == "working" and not active["outcome"] and not active["progress"]["plan"]
+        assert active["progress"]["tokens"] >= first["progress"]["tokens"] > 0
+        assert active["progress"]["runs"] == first["progress"]["runs"]
+        await w.post(path + "/start", change, expect=409)
+        assert (await w.get(path + "/run?attempts=1"))["attempts"][-1] == run
+    finally:
+        w.release()
+    await w.quiet()
+    second = await w.task(tid)
+    assert second["state"] == "done" and second["outcome"] == "The total is 4."
+    assert first["id"] == second["id"] and first["hire_id"] == second["hire_id"]
+    assert "Include the extra samples." in w.told("Goal lead", run=1)
+    await w.post(path + "/start", change, expect=409)
+    current, previous = (await w.get(path + "/run?attempts=1"))["attempts"]
+    assert current["run_id"] != previous["run_id"] and current["report"] == second["outcome"]
+    assert previous == run
+    assert w.commands() == ["cat sample.txt", "cat added.txt"]
+
+
+@pytest.mark.asyncio
+async def test_a_report_from_the_previous_attempt_cannot_finish_a_revision(goal_world):
+    w = goal_world
+    w.says("Goal lead", [plan("Check"), bash("cat a.txt"), plan("Check", done=1), report("Total 2.")],
+           [report("Still 2.")], [report("Still 2.")])
+    tid = await w.go("Count the samples")
+    path = f"/api/apollo/tasks/{tid}"
+    first = await w.task(tid)
+    assert first["state"] == "done"
+    await w.post(path + "/start", {"revision": "Check the other samples.",
+                                   "expected_updated_at": first["updated_at"]})
+    await w.quiet()
+    assert (await w.task(tid))["state"] == "needs_you"
+    assert (await w.get(path + "/run?attempts=1"))["attempts"][-1]["report"] == "Total 2."
+
+
+@pytest.mark.asyncio
+async def test_a_changed_lead_cannot_replace_a_completed_goals_run_history(goal_world):
+    w = goal_world
+    w.says("Goal lead", [plan("Count"), bash("cat a.txt"), plan("Count", done=1), report("Total 2.")])
+    tid = await w.go("Count the samples")
+    path = f"/api/apollo/tasks/{tid}"
+    initial = await w.get(path + "/run?attempts=1")
+    changed = await w.patch(path, {"lead_agent": "outbound-writer"})
+    await w.post(path + "/start", {"revision": "Check a third sample.",
+                                   "expected_updated_at": changed["updated_at"]}, expect=409)
+    assert (await w.task(tid))["state"] == "done"
+    assert await w.get(path + "/run?attempts=1") == initial
+    assert w.commands() == ["cat a.txt"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retry", [True, False])
+async def test_revision_that_cannot_start_keeps_prior_run_and_asks_for_help(goal_world, monkeypatch, retry):
+    w = goal_world
+    w.says("Goal lead", [plan("Count"), bash("cat a.txt"), plan("Count", done=1), report("Total 2.")],
+           [plan("Recheck"), bash("cat b.txt"), plan("Recheck", done=1), report("Total 4.")])
+    tid = await w.go("Count the samples")
+    path = f"/api/apollo/tasks/{tid}"
+    first = await w.task(tid)
+    initial = await w.get(path + "/run?attempts=1")
+
+    async def failed(run):
+        return False
+
+    change = {"revision": "Check a third sample.", "expected_updated_at": first["updated_at"]}
+    with monkeypatch.context() as patch:
+        patch.setattr("src.apollo.tool.start_run", failed)
+        reply = await w.post(path + "/start", change)
+    assert not reply["started"] and reply["state"] == "needs_you" and reply["question"]
+    assert not reply["outcome"] and not reply["progress"]["plan"]
+    await w.post(path + "/start", change, expect=409)
+    assert await w.get(path + "/run?attempts=1") == initial
+    assert w.commands() == ["cat a.txt"]
+    current = await w.get(path + "/run")
+    assert current["status"] == "none" and not current["run_id"]
+    assert not current["steps"] and not current["words"]
+    if not retry:
+        closed = await w.patch(path, {"state": "done", "outcome": "Checked it myself."})
+        assert closed["state"] == "done" and closed["outcome"] == "Checked it myself."
+        shown = await w.get(path + "/run")
+        assert shown["status"] == "none" and not shown["run_id"] and not shown["steps"] and not shown["words"]
+        assert await w.get(path + "/run?attempts=1") == initial
+        return
+    assert (await w.post(path + "/start", {}))["started"]
+    await w.quiet()
+    assert w.commands() == ["cat a.txt", "cat b.txt"]
+    latest, old = (await w.get(path + "/run?attempts=1"))["attempts"]
+    assert old == initial["attempts"][0] and latest["report"] == "Total 4."
+    assert (await w.get(path + "/run"))["run_id"] == latest["run_id"]
+
+
+def test_advice_is_a_receipt_not_a_successful_step_on_the_goal():
+    failed = {"kind": "tool", "tool": "web_fetch", "status": "error", "output": "Source unavailable."}
+    advice = {"kind": "tool", "tool": "ask_teacher", "status": "ok", "output": "Try reading the sample."}
+    checked = {"kind": "tool", "tool": "read_file", "status": "ok", "output": "Total 2."}
+    words = dict(report="Total 2.", words="Total 2.", outcome="Total 2.", heard=True)
+    assert not V.worked([advice])
+    assert not V.changes(advice)
+    assert V.read(**words, steps=[advice]) == V.TALKED
+    assert V.last_failure([failed, failed, failed, advice]) == failed
+    assert V.read(**words, steps=[failed, failed, failed, advice]) == V.FAILED
+    assert V.read(**words, steps=[failed, failed, failed, advice, checked]) is None
+    refused = dict(advice, status="blocked")
+    assert V.last_failure([checked, refused]) == refused

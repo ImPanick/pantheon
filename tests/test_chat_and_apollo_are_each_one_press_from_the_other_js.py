@@ -82,9 +82,15 @@ export function page() {
 _SESSIONS = r"""
 import { document, state, rows } from './shim.js';
 export function getSessions() { return rows; }
+let generation = 0;
+export function getSessionNavigationToken() { return state.restored && generation === 1 ? 0 : generation; }
 export function getCurrentSessionId() { return state.current; }
-export async function selectSession(id) {
+export async function selectSession(id, { restore = false } = {}) {
+  const token = ++generation;
+  if (token === 1 && restore) state.restored = true;
   state.current = id; state.selected.push(id);
+  if (state.loading) await state.loading;
+  if (token !== generation) return;
   document.dispatchEvent(new CustomEvent('pantheon:session-changed', { detail: { sessionId: id } }));
 }
 export default { getSessions, getCurrentSessionId, selectSession };
@@ -101,7 +107,10 @@ _STUBS = {
         "export function noteSpace() {}\n"
         "export function createSwitcher() { return { el: document.createElement('span') }; }\n"
     ),
-    "apolloConversations.js": "export function barButtons() { return []; }\n",
+    "apolloConversations.js": (
+        "export function barButtons() { return []; }\n"
+        "export function closeEarlier() { document.getElementById('apollo-earlier')?.remove(); }\n"
+    ),
     "apolloOrb.js": "export function setApolloChat() {}\n",
     "apolloDeck.js": "export function mountDeck() {}\nexport function unmountDeck() {}\n",
     "apolloPane.js": (
@@ -208,3 +217,184 @@ def test_the_switch_is_styled_in_both_themes():
     style = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
     assert re.search(r"html\.cockpit \.pan-mode-btn\.active \{", cockpit)
     assert ".pan-mode-btn.active {" in style
+
+
+@node
+def test_a_slow_apollo_open_does_not_replace_a_newer_chat_selection(box):
+    o = _run(box, _PREAMBLE, """
+        await settle();
+        const { selectSession } = await import('./sessions.js');
+        const fetch = globalThis.fetch;
+        let finish;
+        globalThis.fetch = (url) => url.endsWith('/api/assistant/session')
+          ? new Promise(resolve => { finish = () => resolve(fetch(url)); }) : fetch(url);
+        const opening = A.openAssistantChat();
+        await selectSession('rack');
+        await settle();
+        finish();
+        await opening;
+        await settle();
+        out({ current: state.current, ...view() });
+    """)
+    assert o == {"current": "rack", "apollo": False, "bar": False, "lit": ["chat"]}
+
+
+@node
+def test_a_late_apollo_settings_response_cannot_remount_after_chat_is_cleared(box):
+    o = _run(box, _PREAMBLE, """
+        await settle();
+        const { selectSession } = await import('./sessions.js');
+        const fetch = globalThis.fetch;
+        let finish;
+        globalThis.fetch = (url) => url.endsWith('/api/assistant/settings')
+          ? new Promise(resolve => { finish = () => resolve(fetch(url)); }) : fetch(url);
+        await selectSession(APOLLO);
+        await settle();
+        document.getElementById('rail-new-session').click();
+        finish();
+        await settle();
+        out({ current: state.current, ...view() });
+    """)
+    assert o == {"current": None, "apollo": False, "bar": False, "lit": ["chat"]}
+
+
+@node
+def test_an_opening_switch_names_the_wait_and_uses_the_one_resolved_session(box):
+    o = _run(box, _PREAMBLE, """
+        await settle();
+        const prior = globalThis.fetch;
+        let finish;
+        let asks = 0, settings = 0;
+        globalThis.fetch = (url) => {
+          if (url.endsWith('/api/assistant/settings')) settings++;
+          if (!url.endsWith('/api/assistant/session')) return prior(url);
+          asks++;
+          return new Promise(resolve => { finish = () => resolve(prior(url)); });
+        };
+        const b = btn('apollo');
+        b.click();
+        b.click();
+        const pending = [b.getAttribute('aria-busy'), b.getAttribute('aria-label'), b.textContent];
+        finish();
+        await settle();
+        out({ asks, settings, pending, label: b.textContent, busy: b.getAttribute('aria-busy'), ...view() });
+    """)
+    assert o == {"asks": 1, "settings": 0, "pending": ["true", "Opening Apollo", "Opening…"],
+                 "label": "Apollo", "busy": "false", "apollo": True, "bar": True, "lit": ["apollo"]}
+
+
+@node
+def test_an_unavailable_session_preserves_chat_and_restores_an_operable_switch(box):
+    o = _run(box, _PREAMBLE, """
+        await settle();
+        const prior = globalThis.fetch;
+        globalThis.fetch = async () => ({ ok: false, status: 503 });
+        const b = btn('apollo');
+        b.click();
+        await settle();
+        const failed = [b.getAttribute('aria-busy'), b.textContent, state.toasts, ...lit()];
+        globalThis.fetch = prior;
+        b.click();
+        await settle();
+        out({ failed, ...view() });
+    """)
+    assert o == {"failed": ["false", "Apollo", ["Could not open assistant"], "chat"],
+                 "apollo": True, "bar": True, "lit": ["apollo"]}
+
+
+@node
+def test_a_new_selection_wins_even_before_its_history_arrives(box):
+    o = _run(box, _PREAMBLE, '''
+        await settle();
+        const { selectSession } = await import('./sessions.js');
+        const fetch = globalThis.fetch;
+        let resolved, painted;
+        globalThis.fetch = (url) => url.endsWith('/api/assistant/session')
+          ? new Promise(resolve => { resolved = () => resolve(fetch(url)); }) : fetch(url);
+        const opening = A.openAssistantChat();
+        state.loading = new Promise(resolve => { painted = resolve; });
+        const later = selectSession('rack');
+        resolved();
+        await settle();
+        const during = state.current;
+        painted();
+        await Promise.all([later, opening]);
+        await settle();
+        out({ during, selected: state.selected, ...view() });
+    ''')
+    assert o == {"during": "rack", "selected": ["rack"], "apollo": False, "bar": False, "lit": ["chat"]}
+
+
+@node
+def test_earlier_selection_finishing_does_not_cancel_a_later_apollo_press(box):
+    o = _run(box, _PREAMBLE, '''
+        await settle();
+        const { selectSession } = await import('./sessions.js');
+        const fetch = globalThis.fetch;
+        let resolved, painted;
+        globalThis.fetch = (url) => url.endsWith('/api/assistant/session')
+          ? new Promise(resolve => { resolved = () => resolve(fetch(url)); }) : fetch(url);
+        state.loading = new Promise(resolve => { painted = resolve; });
+        const prior = selectSession('rack');
+        const open = A.openAssistantChat();
+        painted();
+        await prior;
+        await settle();
+        resolved();
+        await open;
+        await settle();
+        out({ current: state.current, selected: state.selected, ...view() });
+    ''')
+    assert o == {"current": "apollo-chat-id", "selected": ["rack", "apollo-chat-id"],
+                 "apollo": True, "bar": True, "lit": ["apollo"]}
+
+
+@node
+def test_a_cold_hash_restore_does_not_supersede_the_first_press_and_earlier_leaves_with_apollo(box):
+    o = _run(box, _PREAMBLE, """
+        await settle();
+        const { selectSession } = await import('./sessions.js');
+        const fetch = globalThis.fetch;
+        let release;
+        globalThis.fetch = url => url.endsWith('/api/assistant/session')
+          ? new Promise(resolve => { release = () => resolve(fetch(url)); }) : fetch(url);
+        btn('apollo').click();
+        await selectSession('rack', { restore: true });
+        await settle();
+        release();
+        await settle();
+        const opened = view().apollo;
+        const box = document.createElement('section');
+        box.id = 'apollo-earlier';
+        document.body.appendChild(box);
+        btn('chat').click();
+        await settle();
+        out({ opened, current: state.current, earlier: !!document.getElementById('apollo-earlier'), ...view() });
+    """)
+    assert o == {"opened": True, "current": "rack", "earlier": False, "apollo": False, "bar": False, "lit": ["chat"]}
+
+
+@node
+def test_return_to_same_chat_before_history_wins_over_a_pending_open(box):
+    o = _run(box, _PREAMBLE, '''
+        await settle();
+        const { selectSession } = await import('./sessions.js');
+        await selectSession('rack');
+        await settle();
+        const fetch = globalThis.fetch;
+        let resolved, painted;
+        globalThis.fetch = (url) => url.endsWith('/api/assistant/session')
+          ? new Promise(resolve => { resolved = () => resolve(fetch(url)); }) : fetch(url);
+        const open = A.openAssistantChat();
+        state.loading = new Promise(resolve => { painted = resolve; });
+        const late = [selectSession('another'), selectSession('rack')];
+        resolved();
+        await settle();
+        const during = state.current;
+        painted();
+        await Promise.all([open, ...late]);
+        await settle();
+        out({ during, current: state.current, selected: state.selected, ...view() });
+    ''')
+    assert o == {"during": "rack", "current": "rack", "selected": ["rack", "another", "rack"],
+                 "apollo": False, "bar": False, "lit": ["chat"]}

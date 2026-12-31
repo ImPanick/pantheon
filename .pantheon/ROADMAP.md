@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2214 | 79 | 0 | **1958** |
-| **Total** | | **2709** | **96** | **3** | **2433** |
+| Backlog | Bugs and hardening found in flight | 2216 | 79 | 0 | **1958** |
+| **Total** | | **2711** | **96** | **3** | **2433** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Apollo keeps earlier results when you revise a goal — in progress (2026-12-31)
+
+**2711 tracked, 2433 done.** `B3323` and `B3324`. The browser walkthrough on `eeb1fcb1` first stalled when the resumed lead reported a result without doing the work. The fixture now requires a read of its own sample. The board distinguishes earlier lead runs from a new revision and restores the selected goal. Full CI and review remain open.
 
 ### Apollo keeps a correction with its run — in progress (2026-12-30)
 
@@ -25609,3 +25613,7 @@ this is the same thing happening to the row that corrected the store.
 - [·] **B3312** **A passive sign-in policy read must retain newer password feedback.** A late two-factor status response could overwrite the idle-timeout password warning. Invalidate older feedback when either shared-card control is used; only an accepted second-factor write invalidates older switch data. Preserve current reads, password checks, rollback and valid saves. `CI:` `tests/test_a_browser_nobody_is_at_signs_out_js.py`, `tests/test_an_idle_browser_and_a_lapsing_token_in_a_browser.py`. `Verify:` both response orders, blank/wrong/right password feedback, initial enforcement on/off, second-factor success and reads begun during its pending save, original idle/token and audit browser assertions, focused backend controls. Private candidate only; final verification, exact-head CI and required review pending. — agent:`codex`
 
 - [·] **B3311** **Keep Apollo corrections and status with the selected run.** Codex. Reconcile a queued instruction after reconnect, update the chosen Network target before continuing, and explain when a response stops making progress. Preserve productive local generation, Stop and each existing approval. Verify with `tests/test_apollo_generation_progress.py`, `tests/test_chat_steer_route.py`, `tests/test_run_receipt.py` and a browser replay that corrects the target while a response is active.
+
+- [·] **B3323** **A stopped Apollo goal should resume on the same board.** Preserve the explicit chat selection during startup. Check the chosen model, the plan, the approval card and the evidence behind Done. `Verify:` stop a goal, run it again, reload and compare both run IDs against the same root. Answer it and confirm the lead saw its own sample. Drive the full desktop and phone walkthrough. — agent:`codex-apollo`
+
+- [·] **B3324** **Keep completed attempts when a person revises an Apollo goal.** Show the lead’s recent runs beside the goal and start a revision on its existing lead, model and budget. `Verify:` check a changed result, a late reply, a parked teammate and a failed start. Reopen the goal by keyboard and on a narrow screen. Verify that earlier work and advisor messages cannot finish a new attempt. — agent:`codex-apollo`

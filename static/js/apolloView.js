@@ -119,8 +119,17 @@ function _buildBar() {
   return bar;
 }
 
+// Fetch only the module. The authenticated session change owns the mount.
+let _deckModule;
+export function prepareDeck() {
+  if (!_deckModule) {
+    _deckModule = import('./apolloDeck.js').catch((err) => { _deckModule = null; throw err; });
+  }
+  return _deckModule;
+}
+
 function _mountDeck() {
-  import('./apolloDeck.js').then((m) => { if (_on) m.mountDeck(); }).catch(() => { /* the bar and the chat still work */ });
+  prepareDeck().then((m) => { if (_on) m.mountDeck(); }).catch(() => { /* the bar and the chat still work */ });
 }
 
 function _syncSwitch() {
@@ -128,7 +137,7 @@ function _syncSwitch() {
 }
 
 function _unmountDeck() {
-  import('./apolloDeck.js').then((m) => m.unmountDeck()).catch(() => { /* nothing was mounted */ });
+  prepareDeck().then((m) => { if (!_on) m.unmountDeck(); }).catch(() => { /* nothing was mounted */ });
 }
 
 function _agentMode() {

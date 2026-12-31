@@ -100,3 +100,78 @@ def test_run_again_sends_the_model_picked(board_box):
         out({{ writes }});
     """)
     assert o["writes"] == [["/api/apollo/tasks/g1/start", {"model": GEMMA, "endpoint_url": URL}]]
+
+
+def test_escape_while_the_model_pick_is_loading_cancels_before_dispatch(box):
+    o = _run(box, _PREAMBLE, """
+        D.mountDeck();
+        await settle();
+        const deck = document.getElementById('apollo-deck');
+        const show = deck.querySelector('.apo-newgoal-b');
+        show.click();
+        const form = deck.querySelector('.apo-newgoal');
+        form.querySelector('.apo-input').value = GOAL.title;
+        form.dispatchEvent({ type: 'submit', preventDefault() {} });
+        form.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {} });
+        show.click();
+        await settle();
+        out({ draft: form.querySelector('.apo-input').value === GOAL.title, open: !form.hidden,
+              posts: log.calls.filter(c => c.method === 'POST').length });
+        D.unmountDeck();
+    """)
+    assert o == {"draft": True, "open": True, "posts": 0}
+
+
+def test_once_dispatched_a_late_goal_never_takes_over_a_new_selection_in_the_same_space(box):
+    o = _run(box, _PREAMBLE, """
+        server.tasks = [GOAL, ASK];
+        D.mountDeck();
+        await settle();
+        const deck = document.getElementById('apollo-deck');
+        deck.querySelector('.apo-newgoal-b').click();
+        const form = deck.querySelector('.apo-newgoal');
+        form.querySelector('.apo-input').value = GOAL.title;
+        const fetch = globalThis.fetch;
+        let finish;
+        globalThis.fetch = (url, opts) => {
+          if (url !== '/api/apollo/tasks' || opts.method !== 'POST') return fetch(url, opts);
+          return new Promise(resolve => { finish = () => resolve({ ok: true, json: async () => GOAL }); });
+        };
+        form.dispatchEvent({ type: 'submit', preventDefault() {} });
+        await settle();
+        const hide = form.querySelectorAll('button').map(b => b.textContent);
+        await D.openGoal(ASK.id);
+        finish();
+        await settle();
+        out({ hide, current: D.openGoalId(), toast: log.toasts.some(t => t.startsWith('On it')) });
+        D.unmountDeck();
+    """)
+    assert o == {"hide": ["Starting…", "Hide"], "current": "g2", "toast": False}
+
+
+def test_a_late_goal_response_cannot_take_the_person_back_to_a_different_space(box):
+    o = _run(box, _PREAMBLE, """
+        D.mountDeck();
+        await settle();
+        const deck = document.getElementById('apollo-deck');
+        const form = deck.querySelector('.apo-newgoal');
+        const [title] = form.querySelectorAll('.apo-input');
+        title.value = GOAL.title;
+        const fetch = globalThis.fetch;
+        let finish, posted;
+        globalThis.fetch = async (url, opts) => {
+          if (url !== '/api/apollo/tasks' || opts.method !== 'POST') return fetch(url, opts);
+          posted = JSON.parse(opts.body);
+          return new Promise(resolve => { finish = () => resolve({ ok: true, json: async () => GOAL }); });
+        };
+        form.dispatchEvent({ type: 'submit', preventDefault() {} });
+        await settle();
+        space.id = 'another-space';
+        await D.refresh();
+        finish();
+        await settle();
+        out({ posted: posted.space_id, board: !!deck.querySelector('.apo-board-h'), chats: log.chats,
+              toast: log.toasts.some(t => t.startsWith('On it')) });
+        D.unmountDeck();
+    """)
+    assert o == {"posted": "sp-work", "board": False, "chats": [], "toast": False}

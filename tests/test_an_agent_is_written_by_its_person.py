@@ -277,3 +277,23 @@ def test_a_declined_agent_is_not_offered_again_and_the_route_answers(client):
     r = call(client, "POST", "/api/agents/suggest", json={"text": "I'm planning a trip to Rome"}).json()
     assert r["agent"]["id"] == "trip-planner" and r["why"].startswith("Trip Planner does this")
     assert call(client, "POST", "/api/agents/suggest", json={"text": "hello"}).json() == {}
+
+
+def test_goal_matching_reads_the_section_label_and_never_the_runbook():
+    from types import SimpleNamespace
+
+    from src.agents.suggest import SECTION_WEIGHT, _stems, score
+
+    class Candidate:
+        id, name, tagline = "counter", "Counter", "Count entries"
+
+        def section_label(self):
+            return "Libraries"
+
+        def __repr__(self):
+            return "Runbook: coral emerald indigo"
+
+    fields = SimpleNamespace(id="counter", name="Counter", tagline="Count entries", section_label="Libraries")
+    for candidate in (Candidate(), fields):
+        assert score(_stems("coral emerald indigo"), candidate) == {"score": 0, "words": []}
+        assert score(_stems("Libraries"), candidate)["score"] == SECTION_WEIGHT

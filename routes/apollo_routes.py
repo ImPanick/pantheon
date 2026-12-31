@@ -58,6 +58,8 @@ class StartIn(BaseModel):
     the goal's own."""
     model: Optional[str] = None
     endpoint_url: Optional[str] = None
+    revision: Optional[str] = None
+    expected_updated_at: Optional[str] = None
 
 
 class TaskPatch(BaseModel):
@@ -294,7 +296,7 @@ def setup_apollo_routes() -> APIRouter:
         d["progress"] = (kept.get(task.id) if kept is not None else None) or (
             progress.to_dict(None) if kept is not None else progress.of(db, task.id))
         if task.state == "working" and task.hire_id:
-            now = runs.run_now(db, task)
+            now = runs.run_now(db, task, current_revision=True)
             d["run"] = {"status": now["status"], "words": now["words"]}
             d["progress"] = _note_now(d["progress"], now["status"])
         return d
@@ -384,18 +386,21 @@ def setup_apollo_routes() -> APIRouter:
         return await _call(lambda db: _shown(db, owner, tasks.get(db, owner, task_id)))
 
     @router.get("/tasks/{task_id}/run")
-    async def task_run(request: Request, task_id: str, whole: bool = False):
+    async def task_run(request: Request, task_id: str, whole: bool = False, attempts: bool = False):
         """Where this task's lead's run is right now, for the board's *On it
         now*: going, in line, waiting on a card, put off for room, or over;
         the model's last words and whether it is thinking; the last steps it
         took; and the task's plan and tokens so far. `?whole=1` answers every
-        step with all its lines, for the goal suite's runner."""
-        owner = _owner(request)
+        step with all its lines, for the goal suite's runner. The board asks
+        separately for a short history of this lead's attempts."""
+        owner = _by_hand(request, "read goal history") if attempts else _owner(request)
 
         def read(db):
             from src.apollo import progress, runs
             from src.event_bus import get_task_scheduler
             task = tasks.get(db, owner, task_id)
+            if attempts:
+                return runs.attempts(db, task)
             out = runs.live(db, task, get_task_scheduler(), whole=bool(whole))
             out["task_id"] = task.id
             out["state"] = task.state
@@ -500,6 +505,12 @@ def setup_apollo_routes() -> APIRouter:
     @router.post("/tasks/{task_id}/start")
     async def start_task(request: Request, task_id: str, body: Optional[StartIn] = None):
         owner = _owner(request)
+        if body and (body.revision is not None or body.expected_updated_at is not None):
+            owner = _by_hand(request, "request a revision")
+            if body.model or body.endpoint_url:
+                raise HTTPException(400, "A revision uses the goal’s current model.")
+            return await _start(request, owner, task_id, before=lambda db: tasks.revise(
+                db, owner, task_id, body.revision, body.expected_updated_at))
         if body is None or not body.model:
             return await _start(request, owner, task_id)
 
@@ -547,12 +558,12 @@ def setup_apollo_routes() -> APIRouter:
         owner = _owner(request)
         return await _call(lambda db: {"passbacks": _passback.views(db, owner, [x for x in ids.split(",") if x])})
 
-    def _by_hand(request: Request) -> str:
+    def _by_hand(request: Request, action: str = "say who your words were for") -> str:
         """Only the person moves their own words: not a token, not an agent."""
         from src.auth_helpers import only_a_person_can, request_is_a_person
         owner = _owner(request)
         if not request_is_a_person(request):
-            raise HTTPException(403, only_a_person_can("say who your words were for"))
+            raise HTTPException(403, only_a_person_can(action))
         return owner
 
     @router.post("/passbacks/{pid}/pass")

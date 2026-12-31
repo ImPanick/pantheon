@@ -480,3 +480,49 @@ def test_a_lead_that_asked_or_escalated_during_its_run_stays_on_needs_you(db, mo
                               post=lambda o, ln, meta: posted.append(ln))
     assert goal.state == "needs_you" and goal.question == "Send it to all 4,000 subscribers?"
     assert line == posted[0] == "“Launch the newsletter” needs you: Send it to all 4,000 subscribers?"
+
+
+@pytest.mark.parametrize("status", ["running", "queued", "waiting"])
+def test_revision_waits_for_the_whole_team_to_stop_even_after_mark_done(db, status):
+    from core.database import TaskRun
+    from src.apollo import runs
+    goal = _goal(db)
+    scheduled = _lead_run(db, goal)
+    db.add(TaskRun(id="done", task_id=scheduled, status="success", result="Initial draft."))
+    child = _delegate(db, goal, "writer")
+    prior = TaskRun(id="prior", task_id=_lead_run(db, child, n=2), status=status)
+    db.add(prior)
+    db.flush()
+    runs.marked_done(db, ADA, goal.id, {"state": "done", "outcome": "Initial draft."})
+    assert child.state == "done"
+    version = goal.updated_at.isoformat() + "Z"
+    with pytest.raises(ApolloRefused) as exc:
+        T.revise(db, ADA, goal.id, "Check again.", version)
+    assert exc.value.status == 409 and goal.state == "done"
+    prior.status = "aborted"
+    db.flush()
+    assert T.revise(db, ADA, goal.id, "Check again.", version).state == "working"
+
+
+def test_revision_keeps_the_persons_result_and_requires_fresh_work_after_a_team_closure(db):
+    from core.database import TaskRun
+    from src.apollo import runs, verdict
+    goal = _goal(db)
+    scheduled = _lead_run(db, goal)
+    db.add(TaskRun(id="old-draft", task_id=scheduled, status="success", result="Initial draft."))
+    db.flush()
+    child = _delegate(db, goal, "writer", review_by="checker")
+    saved = "I finished this version myself."
+    runs.marked_done(db, ADA, goal.id, {"state": "done", "outcome": saved})
+    assert child.state == "done" and child.done_at >= goal.done_at
+    version = goal.updated_at.isoformat() + "Z"
+    finished = goal.done_at
+    T.revise(db, ADA, goal.id, "Check another example.", version)
+    assert not goal.outcome and goal.done_at == finished
+    log = F.team(db, ADA, goal)["messages"][-1]
+    assert log["kind"] == "revision" and log["body"] == saved + "\nSaved version " + version
+    assert not F.reports_for(db, ADA, goal)
+    advice = {"kind": "tool", "tool": "ask_teacher", "status": "ok"}
+    assert verdict.read(report="Total 2.", words="Total 2.", outcome="Total 2.", heard=True,
+                        steps=[advice], everyones=runs.goal_steps(db, goal),
+                        vouched=runs._vouched_for(db, goal)) == verdict.TALKED
