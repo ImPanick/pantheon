@@ -656,8 +656,8 @@ function build() {
   // The shared empty shape (`ui.renderEmptyState`), built without a host so
   // the panes beside it stay where they are.
   empty = renderEmptyState(null, {
-    kind: 'empty', className: 'ck-ws-empty', title: 'Nothing open',
-    message: 'Open Documents, Workstation, Browser or Mobile Emulator above.',
+    kind: 'empty', className: 'ck-ws-empty', title: 'Work beside your chat',
+    message: 'Choose a tool above. Use the layout controls to arrange open panes.',
   });
   grid.appendChild(empty);
   cc.insertAdjacentElement('afterend', resizer);

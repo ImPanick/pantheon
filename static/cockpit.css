@@ -4864,3 +4864,175 @@ html.cockpit :is(.overflow-menu-item, .export-dropdown-item, .dropdown-item, .mo
   .composer-submenu [role="menuitem"], .composer-submenu button, .context-menu-item, .dropdown-menu-item,
   .settings-nav-item, .wb-menu-item, .ck-stab, .sidebar .session-item):is(:hover, :focus-visible) { transition-duration: 0s !important; }
 html.cockpit .icon-rail-btn:hover { transition: background 0s, color 0s, transform var(--ck-t) var(--ck-spring) !important; }
+
+/* Chat setup shares the composer's column. Only the old floating welcome
+   needed to fade on focus. These six buttons stay in the scroll flow. */
+html.cockpit:not(.apollo-view) body.welcome-ready .chat-container.welcome-active #welcome-screen {
+  opacity: 1 !important; pointer-events: auto !important;
+  padding-block: clamp(24px, 7vh, 80px) 24px !important;
+  scroll-padding-block: 24px; mask-image: none; -webkit-mask-image: none;
+}
+html.cockpit .ck-ready-in { display: flex; flex-direction: column; gap: 20px; }
+html.cockpit #ck-ready .ck-ready-word { font-size: clamp(36px, 5vh, 48px); }
+html.cockpit #ck-ready .ck-ready-head .ck-wave i { background: var(--ck-hue, var(--ck-accent)); }
+html.cockpit #ck-ready .ck-pf { align-items: stretch; gap: 5px; padding: 14px; }
+html.cockpit #ck-ready .ck-pf .k { gap: 6px; color: var(--ck-text-2); }
+html.cockpit #ck-ready .ck-pf .k svg { width: 15px; height: 15px; flex: none; }
+html.cockpit #ck-ready .ck-pf .k svg:last-child { margin-inline-start: auto; color: var(--ck-text-3); }
+html.cockpit #ck-ready .ck-pf .k .ck-led:not(.warn) { display: none; }
+html.cockpit #ck-ready .ck-pf .v { margin-block-start: 4px; font-size: 16px; }
+html.cockpit #ck-ready .ck-pf .s { display: block; overflow-wrap: anywhere; color: var(--ck-text-2); }
+html.cockpit #ck-ready .ck-pf[data-cell="model"]:has(.warn) {
+  background: color-mix(in oklab, var(--ck-hue, var(--ck-accent)) 9%, var(--ck-glass));
+  border-color: color-mix(in oklab, var(--ck-hue, var(--ck-accent)) 46%, var(--ck-edge));
+}
+html.cockpit #ck-ready .ck-pf:is(:hover, :focus-within) {
+  border-color: var(--ck-accent); background: var(--ck-tint-2);
+}
+html.cockpit #ck-ready .ck-left-open { padding-block-start: 16px; border-top: 1px solid var(--ck-edge-lo); }
+html.cockpit #ck-ready .ck-left-open .h { color: var(--ck-text-2); font-weight: 500; }
+html.cockpit #ck-ready .ck-lo .go { padding: 6px 12px; }
+
+/* Preserve the original rail and menu order. Align all three entry points
+   and give the adjacent fold its own target. */
+html.cockpit #sidebar :is(#sidebar-new-chat-btn, #sidebar-new-labeled-chat-btn, #sidebar-search-btn) .grow { font-size: 13px !important; }
+html.cockpit #sidebar :is(#sidebar-new-chat-btn, #sidebar-new-labeled-chat-btn, #sidebar-search-btn) {
+  margin-inline: 8px; padding-inline: 10px !important; gap: 10px; min-height: 38px;
+  font-size: 13px !important; justify-content: flex-start;
+}
+html.cockpit #sidebar #sidebar-new-labeled-chat-btn { width: auto; }
+html.cockpit #sidebar #sidebar-new-labeled-chat-btn svg { width: 16px; }
+html.cockpit #sidebar #sidebar-new-labeled-chat-btn .grow { text-align: start; }
+html.cockpit #sidebar #sidebar-new-chat-btn {
+  background: var(--ck-accent-wash) !important; outline-color: var(--ck-accent-line);
+}
+html.cockpit #sidebar #sidebar-new-chat-btn:hover { background: var(--ck-tint-2) !important; }
+html.cockpit #sidebar :is(.section-collapse-btn, .section-header-btn) { min-height: 28px; min-width: 28px; }
+html.cockpit #sidebar .section-header-flex { padding-inline-end: 0 !important; }
+html.cockpit #sidebar #tool-boards-btn { flex: 1; min-width: 0; justify-content: flex-start; min-height: 32px; }
+html.cockpit #sidebar #boards-side-list { padding-inline-start: 10px; }
+html.cockpit #sidebar .door-page { color: var(--ck-text-2); opacity: 1; font-size: 12px; }
+html.cockpit #sidebar .door-name { color: var(--ck-text); font-size: 13px; font-weight: 500; }
+
+/* Keep the control attached to the message, including for a long model id. */
+html.cockpit:not(.apollo-view) .chat-input-top { align-items: center; padding: 10px 10px 6px 16px; }
+html.cockpit:not(.apollo-view) .chat-input-top #message { min-width: 0; }
+html.cockpit:not(.apollo-view) .chat-input-top .model-picker-wrap { min-width: 0; max-width: 48%; }
+html.cockpit:not(.apollo-view) #model-picker-btn {
+  max-width: 100%; color: var(--ck-text) !important;
+  box-shadow: inset 0 0 0 1px var(--ck-edge-lo) !important;
+}
+/* Preserve the measured 21px desktop pill and extend its hit target. */
+@media (min-width: 769px) and (pointer: fine) {
+  html.cockpit:not(.apollo-view) #model-picker-btn { position: relative; }
+  html.cockpit:not(.apollo-view) #model-picker-btn::after { content: ""; position: absolute; inset: -4px -2px; }
+}
+html.cockpit:not(.apollo-view) #model-picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit:not(.apollo-view) .chat-input-actions { padding: 6px 10px 10px; }
+html.cockpit:not(.apollo-view) .chat-input-actions :is(#overflow-plus-btn, .composer-voice-btn) {
+  min-width: 36px; min-height: 36px;
+}
+
+@media (max-width: 768px) {
+  html.cockpit #sidebar .doors-list { border-top: 1px solid var(--ck-edge-lo); padding-block-start: 8px; }
+  html.cockpit #sidebar :is(#tool-assistant-btn, #tool-tasks-btn) { padding-inline: 18px !important; gap: 10px; }
+  html.cockpit #sidebar #boards-section { margin-top: 0; }
+  html.cockpit #sidebar #tool-boards-btn { padding: 0; gap: 10px; }
+  html.cockpit #sidebar #tool-boards-btn svg.section-icon { margin: 0 !important; }
+  html.cockpit #sidebar :is(#tool-assistant-btn, #tool-tasks-btn, #tool-boards-btn) svg {
+    display: block; width: 16px; height: 16px; color: var(--ck-text-2); opacity: 1 !important;
+  }
+  html.cockpit #sidebar .door-name { font-size: 14px; }
+  html.cockpit #sidebar #boards-side-list { padding-inline-start: 36px; }
+  html.cockpit #sidebar :is(.section-collapse-btn, .section-header-btn, #tool-boards-btn) {
+    min-height: 44px; min-width: 44px;
+  }
+  html.cockpit #sidebar :is(#sidebar-new-chat-btn, #sidebar-new-labeled-chat-btn, #sidebar-search-btn) {
+    min-height: 46px; font-size: 14px !important;
+  }
+  html.cockpit:not(.apollo-view) body.welcome-ready .chat-container.welcome-active #welcome-screen {
+    padding: 20px 14px !important;
+  }
+  html.cockpit #ck-ready .ck-ready-in { gap: 16px; }
+  html.cockpit #ck-ready .ck-ready-head { gap: 10px; }
+  html.cockpit #ck-ready .ck-ready-head .ck-wave { height: 20px; }
+  html.cockpit #ck-ready .ck-ready-state { font-size: 14px; }
+  html.cockpit #ck-ready .ck-preflight { gap: 8px; }
+  html.cockpit #ck-ready .ck-pf { padding: 12px; }
+  html.cockpit:not(.apollo-view) .chat-input-bar { width: calc(100% - 28px) !important; }
+  html.cockpit:not(.apollo-view) .chat-input-top { padding: 6px 6px 0 12px; }
+  html.cockpit:not(.apollo-view) .chat-input-actions { padding: 4px 6px 6px; }
+  html.cockpit:not(.apollo-view) .chat-input-bar :is(#model-picker-btn, #overflow-plus-btn, .composer-voice-btn, .send-btn) {
+    min-height: 44px; min-width: 44px;
+  }
+  html.cockpit:not(.apollo-view) .chat-input-bar :is(#model-picker-btn, #overflow-plus-btn)::after { inset: 0; }
+}
+@media (max-width: 520px) {
+  html.cockpit #ck-ready .ck-preflight { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html.cockpit:not(.apollo-view) .chat-top-bar {
+    flex-wrap: wrap; height: auto; gap: 0 6px; padding: 12px 54px 4px 14px !important;
+  }
+  html.cockpit:not(.apollo-view) .chat-top-bar .chat-meta-overlay { display: contents !important; }
+  html.cockpit:not(.apollo-view) .chat-top-bar #current-meta { flex: 1; line-height: 24px; }
+  html.cockpit:not(.apollo-view) .chat-top-bar .ck-grow { flex: 0 0 100%; height: 0; }
+  html.cockpit:not(.apollo-view) .chat-top-bar .pan-modes { order: 11; margin-inline-start: auto; }
+  html.cockpit:not(.apollo-view) .chat-top-bar .export-dropdown-wrap { margin-left: 0; }
+  html.cockpit:not(.apollo-view) .chat-top-bar #incognito-btn { min-height: 44px; }
+}
+@media (max-width: 360px) {
+  html.cockpit #ck-ready .ck-pf { padding: 10px; }
+  html.cockpit #ck-ready .ck-pf .k { gap: 4px; letter-spacing: normal; }
+  html.cockpit #ck-ready .ck-pf .k svg:last-child { display: none; }
+  html.cockpit:not(.apollo-view) .chat-top-bar #incognito-btn { padding-inline: 4px !important; }
+}
+@media (pointer: coarse) {
+  html.cockpit #sidebar .ck-kbd { display: none; }
+}
+
+@media (min-width: 769px) and (max-width: 1100px) {
+  html.cockpit.ck-ws-off:not(.apollo-view) body.welcome-ready #chat-container.welcome-active #welcome-screen {
+    padding-inline-end: 44px !important;
+  }
+  html.cockpit #ck-ready .ck-pf { padding: 10px; }
+  html.cockpit #ck-ready .ck-pf .k { gap: 4px; }
+}
+
+/* Width follows the actual column, including when the drawer opens. */
+@media (min-width: 769px) {
+  html.cockpit:not(:is(.apollo-view, .code-paged)) #chat-container { container: chat-column / inline-size; }
+}
+@container chat-column (max-width: 448px) {
+  html.cockpit .chat-top-bar { height: auto; flex-wrap: wrap; gap: 0 6px; padding-block: 6px !important; }
+  html.cockpit .chat-top-bar .chat-meta-overlay { display: contents !important; }
+  html.cockpit .chat-top-bar #current-meta { flex: 1; line-height: 24px; }
+  html.cockpit .chat-top-bar .ck-grow { flex: 0 0 100%; height: 0; }
+  html.cockpit .chat-top-bar .pan-modes { order: 11; margin-inline-start: auto; }
+  html.cockpit .chat-top-bar .export-dropdown-wrap { margin-left: 0; }
+  html.cockpit #ck-ready .ck-preflight { grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr)); }
+  html.cockpit #ck-ready .ck-pf .k svg:last-child { display: none; }
+  html.cockpit:not(.apollo-view) body.welcome-ready .chat-container.welcome-active #welcome-screen {
+    padding-block-start: 22px !important;
+  }
+}
+
+/* The same workspace buttons, with their names visible before a pane
+   occupies the space. Once a pane opens, fitTabs takes over as usual. */
+@container ckworkspace (min-width: 385px) {
+  html.cockpit:not(.apollo-chat) #ck-workspace:has(.ck-ws-empty:not([hidden])) .ck-ws-head {
+    display: grid; grid-template-columns: 1fr auto auto; align-items: center;
+    padding: 10px 16px 16px; height: auto; gap: 12px; border-bottom: 1px solid var(--ck-edge-lo);
+    & .lbl { display: block; font: 500 14px/1.4 var(--ck-font-ui); }
+    & .grow, & .ck-switch-rule { display: none; }
+    & .ck-switch { display: contents; }
+    & .ck-layouts { grid-area: 1 / 2; background: var(--ck-tint); padding: 3px; }
+    & #ck-ws-tuck { grid-area: 1 / 3; }
+    & .ck-surf-list { grid-row: 2; grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+    & .ck-surf:not([data-surf="apollo"]) {
+      height: auto; flex-direction: column; gap: 8px; justify-content: start; padding: 10px 2px;
+      border-radius: var(--ck-r-s); border: 1px solid var(--ck-edge-lo); color: var(--ck-text);
+    }
+    & .ck-surf:not([data-surf="apollo"]) .tx { display: block; white-space: normal; overflow-wrap: anywhere; font-size: clamp(11px, 2.5cqi, 12px); line-height: 1.3; }
+    & .ck-surf[data-surf="phone"] .tx { max-width: 7em; }
+    & .ck-surf > svg:first-child { color: var(--ck-text-2); width: 18px; height: 18px; }
+  }
+}

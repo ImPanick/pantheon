@@ -28,9 +28,19 @@ export function initSectionCollapse(Storage) {
       section.classList.add('collapsed');
     }
 
+    const chevronBtn = header.querySelector('.section-collapse-btn');
+    const setFold = (collapsed) => {
+      if (!chevronBtn) return;
+      const label = header.querySelector('.section-title')?.textContent.trim() || 'section';
+      chevronBtn.title = (collapsed ? 'Expand ' : 'Collapse ') + label;
+      chevronBtn.setAttribute('aria-expanded', String(!collapsed));
+    };
+    setFold(section.classList.contains('collapsed'));
+
     function toggleCollapse() {
       const wasCollapsed = section.classList.contains('collapsed');
       const willCollapse = !wasCollapsed;
+      setFold(willCollapse);
       const state = Storage.getJSON('section-collapsed') || {};
       state[section.id] = willCollapse;
       Storage.setJSON('section-collapsed', state);
@@ -99,7 +109,6 @@ export function initSectionCollapse(Storage) {
     }
 
     // Click chevron button
-    const chevronBtn = header.querySelector('.section-collapse-btn');
     if (chevronBtn) {
       chevronBtn.addEventListener('click', (e) => {
         e.stopPropagation();

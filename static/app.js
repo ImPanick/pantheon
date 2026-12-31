@@ -2741,6 +2741,9 @@ function initializeEventListeners() {
       }
     }
 
+    // A touch draft can be cleared without changing the row's height.
+    // The resize observer alone then leaves the model picker under the text.
+    if (_isMobile && textarea) textarea.addEventListener('input', checkPickerOverflow);
     const ro = new ResizeObserver(() => requestAnimationFrame(checkPickerOverflow));
     ro.observe(inputTop);
     // `B1726`. Dictation's pill takes the model picker's place while it shows,

@@ -257,8 +257,8 @@ function buildTopBar() {
 /* ───────────────────────── 9 · ready: a preflight ───────────────────────── */
 
 const READY = {
-  model: { k: 'Model' }, workstation: { k: 'Workstation' }, brain: { k: 'Brain' },
-  workspace: { k: 'Workspace' }, tools: { k: 'Tools' }, approval: { k: 'Approval' },
+  model: { k: 'Model', icon: 'agents' }, workstation: { k: 'Workstation', icon: 'monitor' }, brain: { k: 'Brain', icon: 'brain' },
+  workspace: { k: 'Workspace', icon: 'folder' }, tools: { k: 'Tools', icon: 'sliders' }, approval: { k: 'Approval', icon: 'hand' },
 };
 const _readyData = {};
 
@@ -359,11 +359,9 @@ function readyCells() {
   return cells;
 }
 
-function readySentence() {
-  const cells = readyCells();
+function readySentence(cells) {
   const model = cells[0];
   const ws = _readyData.workstation;
-  const wsOn = ws && ws.state && ws.state !== 'off' && ws.enabled !== false;
   const ctx = contextFigures();
   if (model.led === 'warn') {
     return { led: 'warn', html: '<b>Not ready.</b> No model is set up yet; add one in Settings and Pantheon is ready to go.' };
@@ -371,15 +369,15 @@ function readySentence() {
   const where = /local/.test(model.s) ? 'on this machine' : (model.s.includes('API') ? 'through its API' : '');
   const parts = [`${esc(model.v)}${where ? ' ' + where : ''}`];
   if (ctx) parts.push(`${esc(ctx)} context`);
-  parts.push(ws ? `workstation ${wsOn ? 'online' : 'off'}` : 'checking the workstation');
+  parts.push(ws ? `workstation ${esc(cells[1].v.toLowerCase())}` : 'checking the workstation');
   return { led: 'ok', html: `<b>Ready.</b> ${parts.join(', ')}.` };
 }
 
 function renderReady({ animate = false } = {}) {
   const host = byId('ck-ready');
   if (!host) return;
-  const st = readySentence();
   const cells = readyCells();
+  const st = readySentence(cells);
   const sentence = $('.ck-ready-state', host);
   const sentenceHtml = `<span class="ck-led ${st.led}"></span><span>${st.html}</span>`;
   if (sentence.innerHTML !== sentenceHtml) sentence.innerHTML = sentenceHtml;
@@ -391,9 +389,9 @@ function renderReady({ animate = false } = {}) {
     let b = $(`.ck-pf[data-cell="${c.key}"]`, grid);
     if (!b) {
       b = document.createElement('button');
-      b.type = 'button'; b.className = 'ck-pf'; b.setAttribute('role', 'listitem');
+      b.type = 'button'; b.className = 'ck-pf';
       b.dataset.cell = c.key;
-      b.innerHTML = `<span class="k"><span class="ck-led"></span>${READY[c.key].k}</span><span class="v"></span><span class="s"></span>`;
+      b.innerHTML = `<span class="k">${icon(READY[c.key].icon)}${READY[c.key].k}<span class="ck-led"></span>${icon('chev')}</span><span class="v"></span><span class="s"></span>`;
       b.addEventListener('click', () => readyCells().find((cell) => cell.key === b.dataset.cell)?.go?.());
     }
     const led = $('.ck-led', b), value = $('.v', b), detail = $('.s', b);
@@ -424,22 +422,37 @@ function renderLeftOpen() {
     .sort((a, b) => Date.parse(b.last_message_at || b.updated_at || 0) - Date.parse(a.last_message_at || a.updated_at || 0))
     .slice(0, 2)
     .forEach((s) => rows.push({
-      ic: s.mode === 'agent' ? 'agents' : 'chat', t: s.name || 'Untitled chat',
+      key: 'chat:' + s.id, ic: s.mode === 'agent' ? 'agents' : 'chat', t: s.name || 'Untitled chat',
       sub: `${s.mode === 'agent' ? 'Agent chat' : 'Chat'} · ${Number(s.message_count || 0)} messages · ${ago(s.last_message_at || s.updated_at)}`,
       go: 'Resume', act: () => window.sessionModule?.selectSession?.(s.id),
     }));
   const doc = (_readyData.documents || [])[0];
   if (doc) {
     rows.push({
-      ic: 'doc', t: doc.title || doc.name || 'Untitled document',
+      key: 'doc:' + doc.id, ic: 'doc', t: doc.title || doc.name || 'Untitled document',
       sub: `Document · edited ${ago(doc.updated_at || doc.created_at)}`.replace(/ · edited $/, ''),
       go: 'Open', act: () => { if (doc.session_id) window.sessionModule?.selectSession?.(doc.session_id); else byId('rail-archive')?.click(); },
     });
   }
   box.hidden = !rows.length;
-  box.innerHTML = rows.length ? '<div class="h">Left open</div>' + rows.map((r, i) =>
-    `<button type="button" class="ck-lo" data-i="${i}">${icon(r.ic)}<span class="t">${esc(r.t)}<small>${esc(r.sub)}</small></span><span class="go">${r.go}</span></button>`).join('') : '';
-  $$('.ck-lo', box).forEach((b) => b.addEventListener('click', () => rows[Number(b.dataset.i)].act()));
+  if (!rows.length) { box.replaceChildren(); return; }
+  if (!box.firstChild) box.innerHTML = '<div class="h">Left open</div>';
+  const old = $$('.ck-lo', box);
+  rows.forEach((r, i) => {
+    let b = old.find((btn) => btn.dataset.key === r.key);
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button'; b.className = 'ck-lo'; b.dataset.key = r.key;
+      b.innerHTML = `${icon(r.ic)}<span class="t"><span></span><small></small></span><span class="go"></span>`;
+    }
+    for (const [sel, value] of [['.t span', r.t], ['small', r.sub], ['.go', r.go]]) {
+      const el = $(sel, b);
+      if (el.textContent !== value) el.textContent = value;
+    }
+    b.onclick = r.act;
+    if (box.children[i + 1] !== b) box.insertBefore(b, box.children[i + 1] || null);
+  });
+  old.forEach((b) => { if (!rows.some((r) => r.key === b.dataset.key)) b.remove(); });
 }
 
 async function refreshReadyData() {
@@ -473,11 +486,11 @@ function buildReady() {
   const ready = document.createElement('section');
   ready.id = 'ck-ready';
   ready.className = 'ck-ready';
-  ready.setAttribute('aria-label', 'System ready');
-  ready.innerHTML = '<div class="ck-ready-in ck-run-in" style="display:flex;flex-direction:column;gap:20px">'
+  ready.setAttribute('aria-label', 'Chat setup');
+  ready.innerHTML = '<div class="ck-ready-in ck-run-in">'
     + '<div class="ck-ready-head"><span class="ck-wave lg" aria-hidden="true"><i></i><i></i><i></i></span><h2 class="ck-ready-word">Pantheon</h2></div>'
     + '<div class="ck-ready-state" role="status" aria-live="polite"></div>'
-    + '<div class="ck-preflight" role="list"></div>'
+    + '<div class="ck-preflight" role="group" aria-label="Chat controls"></div>'
     + '<div class="ck-left-open" hidden></div></div>';
   screen.insertBefore(ready, screen.firstChild);
   renderReady();
