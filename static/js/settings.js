@@ -4272,6 +4272,7 @@ function initAll() {
   });
 
   bindSettingsSearch(modalEl, {
+    bindMenuDismiss,
     isAdmin: () => viewerIsAdmin(),
     runsInstance: () => viewerRunsInstance(),   // `B1563`
     openPanel(tab) {

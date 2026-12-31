@@ -2615,6 +2615,8 @@
           ></div>
 
           <div class="settings-sidebar-content">
+          <button type="button" id="settings-find-toggle" class="ctl-pill" aria-label="Find settings"
+            aria-expanded="false" aria-controls="settings-nav-search">Find</button>
           <div class="settings-nav-search-wrap">
             <svg class="settings-nav-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <circle cx="11" cy="11" r="7"></circle>
@@ -2627,6 +2629,7 @@
               placeholder="Find settings…"
               autocomplete="off"
               aria-label="Find settings"
+              role="combobox" aria-autocomplete="list" aria-expanded="false"
               aria-controls="settings-nav-search-results"
             />
             <div
@@ -2635,6 +2638,7 @@
               role="listbox"
               aria-label="Settings search results"
             ></div>
+            <span class="a11y-visually-hidden" id="settings-find-status" role="status"></span>
           </div>
           <!-- P9-02. The Settings navigation is drawn from
                `static/js/settings/registry.js` by `renderSettingsNav()` in

@@ -104,31 +104,60 @@ export function bindSettingsSearch(modalEl, options = {}) {
     ? options.openPanel
     : () => {};
 
+  const toggle = modalEl.querySelector('#settings-find-toggle');
+  const status = modalEl.querySelector('#settings-find-status');
   let activeIndex = -1;
+  let dismiss = null;
+
+  function hideResults() {
+    activeIndex = -1;
+    clearResults(resultsEl);
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute?.('aria-activedescendant');
+    if (status) status.textContent = '';
+  }
 
   function reset() {
     input.value = '';
-    activeIndex = -1;
-    clearResults(resultsEl);
+    hideResults();
   }
+
+  // Narrow Settings uses the same field, role-aware registry and navigation
+  // as the desktop. The existing menu stack owns Back, Escape and click-away.
+  function setCompact(open) {
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-label', open ? 'Close settings search' : 'Find settings');
+    toggle.textContent = open ? 'Close' : 'Find';
+  }
+  toggle?.addEventListener('click', () => {
+    if (dismiss) { dismiss(); return; }
+    setCompact(true);
+    input.focus();
+    dismiss = options.bindMenuDismiss(input.parentElement, () => {
+      const restore = document.activeElement === input;
+      dismiss = null;
+      reset();
+      setCompact(false);
+      if (restore) toggle.focus({ preventScroll: true });
+    }, ev => !input.parentElement.contains(ev.target) && !toggle.contains(ev.target));
+  });
 
   function activateResult(button) {
     const panelId = button?.dataset?.settingsSearchResult;
     if (!panelId || !getSettingsPanel(panelId)) return;
 
+    if (dismiss) dismiss(); else reset();
     openPanel(panelId);
-    reset();
+    // Integrations opens its own Workbench room. Only focus an actual
+    // Settings selection, never a navigation link through to another tool.
+    const current = modalEl.querySelector('[data-settings-tab].active');
+    if (current?.dataset.settingsTab === panelId) current.focus?.({ preventScroll: true });
   }
 
   function render() {
     const query = input.value.trim();
-    activeIndex = -1;
-    resultsEl.replaceChildren();
-
-    if (!query) {
-      resultsEl.classList.add('hidden');
-      return;
-    }
+    hideResults();
+    if (!query) return;
 
     const viewer = { isAdmin: isAdmin(), runsInstance: runsInstance() };
     const matches = searchSettingsPanels(query, {
@@ -136,6 +165,9 @@ export function bindSettingsSearch(modalEl, options = {}) {
       controlText: controlTextFor(modalEl, viewer),   // `B1570`: this viewer's cards' words
     });
 
+    input.setAttribute('aria-expanded', 'true');
+    if (status) status.textContent = matches.length
+      ? matches.length + (matches.length === 1 ? ' result' : ' results') : 'No settings found';
     if (!matches.length) {
       const empty = document.createElement('div');
       empty.className = 'settings-search-empty';
@@ -151,6 +183,8 @@ export function bindSettingsSearch(modalEl, options = {}) {
       button.className = 'settings-search-result';
       button.setAttribute('data-settings-search-result', panel.id);
       button.setAttribute('role', 'option');
+      button.setAttribute('tabindex', '-1');
+      button.id = 'settings-match-' + panel.id;
       button.setAttribute('aria-selected', 'false');
 
       const label = document.createElement('span');
@@ -162,6 +196,7 @@ export function bindSettingsSearch(modalEl, options = {}) {
       group.textContent = groupLabelFor(panel, isAdmin(), runsInstance());
 
       button.append(label, group);
+      button.addEventListener('mousedown', event => event.preventDefault());
       button.addEventListener('click', () => activateResult(button));
       resultsEl.appendChild(button);
     }
@@ -176,8 +211,12 @@ export function bindSettingsSearch(modalEl, options = {}) {
   });
 
   input.addEventListener('keydown', event => {
+    if (event.isComposing) return;
     const buttons = getResultButtons(resultsEl);
-
+    if (event.key === 'Tab') {
+      if (dismiss) dismiss(); else hideResults();
+      return;
+    }
     if (event.key === 'Escape') {
       if (!input.value && resultsEl.classList.contains('hidden')) return;
       event.preventDefault();
@@ -188,15 +227,10 @@ export function bindSettingsSearch(modalEl, options = {}) {
 
     if (!buttons.length) return;
 
-    if (event.key === 'ArrowDown') {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      activeIndex = setActiveResult(resultsEl, activeIndex + 1);
-      return;
-    }
-
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      activeIndex = setActiveResult(resultsEl, activeIndex - 1);
+      activeIndex = setActiveResult(resultsEl, activeIndex + (event.key === 'ArrowDown' ? 1 : -1));
+      input.setAttribute('aria-activedescendant', buttons[activeIndex].id);
       return;
     }
 
@@ -210,8 +244,7 @@ export function bindSettingsSearch(modalEl, options = {}) {
 
   modalEl.addEventListener('mousedown', event => {
     if (event.target === input || resultsEl.contains(event.target)) return;
-    clearResults(resultsEl);
-    activeIndex = -1;
+    if (!dismiss) hideResults();
   });
 
   return { reset, render };

@@ -47824,7 +47824,36 @@ body.theme-frosted .modal {
   overflow-x: hidden;
 }
 
+#settings-find-toggle { display: none; }
+/* A raised control sits on tint, not on the panel against which the base
+   border was measured. Derive its edge from the same palette. */
+#settings-find-toggle, #settings-modal .settings-nav-search:not(:focus) {
+  border-color: color-mix(in oklab, var(--ctl-text) 32%, var(--border-control, var(--border))) !important;
+}
+@media (prefers-reduced-transparency: reduce) {
+  #settings-find-toggle, #settings-modal .settings-nav-search,
+  #settings-modal .settings-nav-search-results {
+    background: var(--panel) !important;
+    backdrop-filter: none !important;
+  }
+}
+#settings-modal .settings-sidebar-content { min-height: 0; overflow: visible; }
+#settings-modal .settings-nav-list {
+  overflow: auto;
+  scroll-padding: calc(var(--focus-ring-width) + var(--focus-ring-offset));
+  overscroll-behavior: contain;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+#settings-modal .settings-nav-item { flex: none; }
+/* Cockpit sets the active item's weight and shadow with !important.
+   Keep the selection marker distinct from the global keyboard ring. */
+#settings-modal .settings-nav-item[aria-current="page"] {
+  box-shadow: inset 3px 0 var(--ctl-accent) !important;
+  font-weight: 600 !important;
+}
 .settings-nav-search-wrap {
+  flex: none;
   position: relative;
   margin: 0 0 8px;
 }
@@ -47833,14 +47862,14 @@ body.theme-frosted .modal {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  height: 32px;
-  padding: 5px 9px 5px 29px;
+  height: 36px;
+  padding: 5px 9px 5px 32px;
   border: 1px solid var(--border-control, var(--border));
   border-radius: 6px;
   background: var(--bg);
   color: var(--fg);
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .settings-nav-search:focus {
@@ -47855,10 +47884,11 @@ body.theme-frosted .modal {
 .settings-nav-search-icon {
   position: absolute;
   z-index: 2;
-  top: 9px;
-  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  left: 10px;
   pointer-events: none;
-  opacity: 0.5;
+  opacity: 0.8;
 }
 
 .settings-nav-search-results {
@@ -47868,7 +47898,8 @@ body.theme-frosted .modal {
   left: 0;
   right: 0;
   min-width: 100%;
-  max-height: 300px;
+  max-height: min(320px, 42dvh);
+  overscroll-behavior: contain;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 4px;
@@ -47878,51 +47909,32 @@ body.theme-frosted .modal {
   box-shadow: 0 8px 24px var(--shadow-ink-3);
 }
 
-.settings-search-result {
+#settings-modal .settings-search-result {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  justify-items: start;
+  align-content: center;
   width: 100%;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 9px;
+  min-height: 38px;
+  padding: 7px 10px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--ck-r-s, 5px);
   background: transparent;
   color: var(--fg);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-
-.settings-search-result:hover,
-.settings-search-result.active {
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
+#settings-modal .settings-search-result:is(:hover, .active) {
+  background: var(--ctl-tint-2);
 }
-
-.settings-search-result-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
+#settings-modal .settings-search-result.active {
+  box-shadow: inset 3px 0 var(--focus-ring);
+  font-weight: 600;
 }
-
-.settings-search-result-group {
-  flex: 0 0 auto;
-  max-width: 92px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 9px;
-  color: color-mix(in oklab, var(--fg) 50%, var(--fg-muted));
-}
-
-.settings-search-empty {
-  padding: 8px;
-  color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted));
-  font-size: 10px;
-  text-align: center;
-}
+.settings-search-result-label { font-size: 13px; overflow-wrap: anywhere; }
+.settings-search-result-group { font-size: 12px; color: var(--ctl-text-2); }
+.settings-search-result-group:empty { display: none; }
+.settings-search-empty { padding: 12px; font-size: 13px; color: var(--fg); }
 
 .settings-sidebar-resize-handle {
   position: absolute;
@@ -48045,6 +48057,30 @@ body.settings-sidebar-resize-active {
   .settings-sidebar-toggle {
     display: none;
   }
+
+  #settings-modal .settings-sidebar { overflow: visible; }
+  #settings-modal .settings-sidebar-content { align-items: stretch; gap: 6px; }
+  #settings-modal .settings-nav-list { flex-direction: row; overflow-y: hidden; }
+  #settings-modal .settings-nav-item { min-height: 44px; }
+  #settings-modal .settings-nav-item[aria-current="page"] {
+    box-shadow: inset 0 -3px var(--ctl-accent) !important;
+  }
+  #settings-find-toggle {
+    display: inline-flex;
+    min-width: 56px;
+    min-height: 44px;
+    flex: none;
+    padding: 0 10px;
+  }
+  #settings-find-toggle[aria-expanded="true"] + .settings-nav-search-wrap {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+  }
+  #settings-find-toggle[aria-expanded="true"] ~ .settings-nav-list { display: none; }
+  #settings-modal .settings-nav-search { height: 44px; font-size: 16px; }
+  #settings-modal .settings-search-result { min-height: 44px; }
 
   .settings-sidebar.settings-sidebar-collapsed {
     width: auto;
