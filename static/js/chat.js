@@ -3136,10 +3136,13 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     // round's reasoning in its own <think>…</think> instead of leaking rounds 2+ as text.
     let _thinkOpen = false;
     let holder = null;
+    // A failed stream may need the current round after the try block exits.
+    let roundHolder = null;
     let finalMeta = null;
     let _canonicalTerminalSaved = false;
     let spinner = null;
     let timedOut = false;
+    let timeoutMsg;
     let processingProbeTimer = null;
     let processingProbeAbort = null;
     let _renderStream = () => {};
@@ -3769,7 +3772,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
 	      // needed to lengthen it.
 	      const _isAgent = (_tState.mode || 'chat') === 'agent' || !!_tState.plan_mode;
 
-      // Timeout: 6 min for research and agent mode, 3 min otherwise
+      // Capture this send's mode before a later change to the composer.
+      timeoutMsg = _isAgent
+        ? 'Agent response timed out. Try again, switch to a faster model, or reduce tool usage.'
+        : 'Response timed out. Try again.';
       const timeoutMs = el('research-toggle').checked || _isAgent ? RESEARCH_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
       timeoutId = setTimeout(() => {
         if (!abortCtrl.signal.aborted) {
@@ -3991,7 +3997,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       if (streamingTTS) streamingTTSContext = window.aiTTSManager.streamingStart({ sessionId: streamSessionId });
       _announceReply('start', streamSessionId);
       // Multi-bubble agent tracking
-      let roundHolder = holder;       // Current AI text bubble (changes per round)
+      roundHolder = holder;           // Current AI text bubble (changes per round)
       let roundText = '';             // Text accumulated for current round
       let roundReplyText = null;      // Reply-only text after a thinking transition
       let currentToolBubble = null;   // Current tool execution bubble
@@ -6343,10 +6349,6 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
           const abortReason = abortCtrl._reason || '';
           // Timeout-triggered aborts should remain visible instead of disappearing.
           if (timedOut || abortReason === 'timeout') {
-            const timeoutMsg = _isAgent
-              ? 'Agent response timed out. Try again, switch to a faster model, or reduce tool usage.'
-              : 'Response timed out. Try again.';
-
             if (holder && !accumulated) {
               holder.querySelector('.body').innerHTML =
                 `<div style="color: var(--color-error); font-style: italic; padding: 4px 0;">[${timeoutMsg}]</div>`;
