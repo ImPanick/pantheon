@@ -1458,6 +1458,17 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       _queuePaused = false;
       _pendingSendAttachInfo = _pendingRegenAttachments = null;
       for (const item of _queuedAgentRequests.splice(0)) item.el?.remove();
+      for (const send of _sendStates.values()) send.pendingBubble?.remove();
+      // A cancelled upload can already be back in the composer. Retire it
+      // with this account, including the quoted passages. No chat switch
+      // calls reset. Only a fresh page can bind the next account.
+      const input = uiModule.el('message');
+      if (input) {
+        input.readOnly = true;
+        input.placeholder = 'Account changed or signed out. Reload this tab to continue.';
+        _clearComposerAfterQueue(input);
+      }
+      replyQuotes.clear();
       queuePanel.forgetLaunches();
       fileHandlerModule.clearPending();
     },
@@ -1652,7 +1663,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   }
 
   function _setComposerAndSend(message, item, immediate = false) {
-    if (item && !_queueStore.active()) return false;
+    if (!_queueStore.active()) return false;
     const input = uiModule.el('message');
     if (!input) return false;
     // Every path that carries a queued item must arrive here already checked.
@@ -2742,7 +2753,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       const giveBack = () => {
         window.removeEventListener('pantheon:message-sent', giveBack);
         setTimeout(() => {
-          if (input.value) return;
+          if (input.value || !_queueStore.active()) return;
           input.value = draft;
           input.dispatchEvent(new Event('input', { bubbles: true }));
           if (uiModule.autoResize) uiModule.autoResize(input);
@@ -2845,6 +2856,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
    */
   export async function handleChatSubmit(e) {
     e.preventDefault();
+    if (!_queueStore.active()) {
+      uiModule.showToast?.('Reload this tab to continue with the current account.');
+      return;
+    }
     // Cancel research clarification timeout if active
     if (window._researchTimeoutTimer) {
       clearTimeout(window._researchTimeoutTimer);
@@ -3059,6 +3074,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     }
 
 
+    if (!_queueStore.active()) { _releaseSendFlag(); return; }
     const messageInput = el('message');
     const originalBtnText = submitBtn ? submitBtn.innerHTML : '';
 
@@ -3193,6 +3209,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     let streamingTTS = false;
     let streamingTTSContext = null;
     try {
+      // Model selection may have finished after sign-out. Return inside the
+      // send's finally block so its reservation is released in every case.
+      if (!_queueStore.active()) return;
       // Re-enable auto-scroll when user sends a message
       uiModule.setAutoScroll(true);
       uiModule.scrollHistoryInstant();
@@ -3279,6 +3298,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       let _userMsgEl = null;
       if (!skipBubble) {
         _userMsgEl = addMessage('user', userDisplay, null, _pendingAttachInfo ? { attachments: _pendingAttachInfo } : null);
+        _sendState.pendingBubble = _userMsgEl;
       }
       _sendPerf.mark('user_bubble_visible');
       messageInput.value = approvalForSend ? (approvalForSend.draft || '') : '';
@@ -3295,7 +3315,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         try {
           messageInput.setAttribute('readonly', 'readonly');
           messageInput.blur();
-          const _dropReadonly = () => { try { messageInput.removeAttribute('readonly'); } catch {} };
+          const _dropReadonly = () => {
+            if (_queueStore.active()) messageInput.removeAttribute('readonly');
+          };
           setTimeout(() => {
             // If the blur stuck, the input is no longer the active element —
             // safe to drop readonly now so the next message can be typed.
@@ -3326,6 +3348,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
           _sendPerf.mark('upload_failed');
         }
       }
+      if (!_queueStore.active()) return;
       if (_pendingAttachInfo && !ids.length && !(_pendingRegenAttachments && _pendingRegenAttachments.length)) {
         if (_userMsgEl && _userMsgEl.parentNode) _userMsgEl.remove();
         if (fileHandlerModule.wasLastUploadCancelled && !fileHandlerModule.wasLastUploadCancelled()) {
@@ -3539,6 +3562,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         }
       }
 
+      // A document save can span sign-out. Do not start another save or
+      // submit this account's draft when the original tab has retired.
+      if (!_queueStore.active()) return;
       // Inject document selection context if present
       let finalMsg = msg;
       if (docSel) {
@@ -3613,6 +3639,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
             _sendPerf.mark('doc_silent_save_failed');
           }
         }
+        if (!_queueStore.active()) return;
         fd.append('active_doc_id', activeDocIdForSend);
       }
       // Active email context — when an email reader is open, pass its
@@ -3877,6 +3904,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         catch { return ''; }
       })();
       _sendPerf.mark('chat_stream_post_begin');
+      _sendState.pendingBubble = null;
       const res = await fetch(`${API_BASE}/api/chat_stream`, {
         method: 'POST',
         body: fd,

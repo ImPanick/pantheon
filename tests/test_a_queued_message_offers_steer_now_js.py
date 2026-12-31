@@ -842,3 +842,44 @@ await store2.restore();
 assert.deepEqual(restored.map(it => it.message), ['verified']);
 assert.deepEqual(stored().map(it => it.message), ['verified']);
 """)
+
+
+@pytest.mark.parametrize("replacement", ["second", None])
+def test_the_composer_and_its_queue_share_the_same_account_lifetime(tmp_path, replacement):
+    from tests.helpers.js_source import js_binding, js_function
+
+    chat = CHAT_JS.read_text()
+    clear = "function _clearComposerAfterQueue(input) " + js_function(chat, "function _clearComposerAfterQueue(")
+    _recovery(tmp_path, """
+const input = Object.assign(new EventTarget(), { value: 'draft', readOnly: false });
+let quotes = 1, pending = 1, changes = 0;
+input.addEventListener('input', () => changes++);
+const uiModule = { el: id => id === 'message' ? input : null };
+const queuePanel = { refresh() {}, forgetLaunches() {} };
+const replyQuotes = { clear() { quotes = 0; } };
+const fileHandlerModule = { clearPending() { pending = 0; } };
+const _queuedAgentRequests = [row('s', 'waiting')];
+let removed = 0;
+const _sendStates = new Map([['s', { pendingBubble: { remove() { removed++; } } }], ['t', {}]]);
+function _refreshQueueActivityView() {}
+let _queuedDrainTimer, _queuedPromoteTimer, _queuePaused;
+let _pendingSendAttachInfo, _pendingRegenAttachments;
+""" + clear + "\n" + js_binding(chat, "_queueStore") + ";\n" + """
+const signal = (key, oldValue, newValue) =>
+  window.dispatchEvent(Object.assign(new Event('storage'), { key, oldValue, newValue }));
+signal('currentSessionId', 's', 'other');
+signal(user, 'demo', 'demo');
+assert.equal(_queueStore.active(), true);
+assert.deepEqual([input.value, input.readOnly, quotes, pending, changes], ['draft', false, 1, 1, 0]);
+assert.equal(_queuedAgentRequests.length, 1);
+const replacement = """ + json.dumps(replacement) + """;
+if (replacement) storage.set(user, replacement);
+else storage.delete(user);
+signal(user, 'demo', replacement);
+assert.equal(_queueStore.active(), false);
+assert.deepEqual([input.value, input.readOnly, quotes, pending, changes], ['', true, 0, 0, 1]);
+assert.equal(_queuedAgentRequests.length, 0);
+signal(user, 'demo', replacement);
+assert.equal(changes, 1);
+assert.equal(removed, 1);
+""")
