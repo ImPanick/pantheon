@@ -495,6 +495,11 @@ function buildReady() {
     + '<div class="ck-ready-state" role="status" aria-live="polite"></div>'
     + '<div class="ck-preflight" role="group" aria-label="Chat controls"></div>'
     + '<div class="ck-left-open" hidden></div></div>';
+  const launch = document.createElement('button');
+  launch.type = 'button';
+  launch.id = 'welcome-tour';
+  launch.textContent = 'Take a tour';
+  ready.querySelector('.ck-ready-head').appendChild(launch);
   screen.insertBefore(ready, screen.firstChild);
   renderReady();
   refreshReadyData();

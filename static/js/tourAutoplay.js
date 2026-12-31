@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// tourAutoplay.js — auto-fires the matching `/tour-<x>` slash command the
-// first time the user opens a tool modal. One-shot per modal: dismissed or
-// not, the marker is set so reopens never auto-trigger again.
+// tourAutoplay.js — offer a tool walkthrough the first time its window
+// opens. Only an explicit Start can run it. The general /tour is available
+// on demand on any screen size, independent of first-run preferences.
 //
 // Pairs with the existing tourHints.js (which shows a single global "drag
 // title bar to snap" hint). Tours are richer per-feature walkthroughs.
@@ -109,6 +109,36 @@ let _initialized = false;
 // opening another tool over it, ends the tour so its tip and glowing outline do
 // not linger on the next destination.
 let _activeTourModalId = null;
+const _queued = new WeakSet();
+let _offered = null;
+
+function _dropOffer() {
+  const close = _offered?.close;
+  _offered = null;
+  // A subsequent toast owns its own controls.
+  if (close?.isConnected) close.click();
+}
+
+function _offerTour(input, title, start) {
+  const id = _activeTourModalId;
+  if (!id || input !== '/' + TOUR_FOR_MODAL[id]) return false;
+  const modal = document.getElementById(id);
+  if (!_isVisible(modal)) return true;
+  const toast = document.getElementById('toast');
+  if (toast?.classList.contains('show')) return true;
+  uiModule.showToast(title.split(':')[0], {
+    action: 'Start tour', duration: 9000,
+    onAction() {
+      _offered = null;
+      if (!modal.isConnected || !_isVisible(modal) || !toursEnabled() || _tourActive() || _isMobile() ||
+          _composerHasDraft() || getSetupMode()) return;
+      _activeTourModalId = id;
+      start();
+    },
+  });
+  _offered = { modal, close: toast?.querySelector('.toast-close-btn') };
+  return true;
+}
 // Suppress re-fire if a tour is already active or another modal opens while
 // we're mid-tour. The slash command itself adds `body.tour-active` for the
 // duration of its halos.
@@ -127,6 +157,7 @@ async function _maybeFire(modal) {
   const id = modal.id;
   const tour = TOUR_FOR_MODAL[id];
   if (!tour) return;
+  if (_offered && _offered.modal !== modal) _dropOffer();
   if (_tourActive()) {
     try { window.cancelActiveTour?.('modal-opened'); } catch (_) {}
     _activeTourModalId = null;
@@ -142,13 +173,18 @@ async function _maybeFire(modal) {
   let seen = false;
   try { seen = localStorage.getItem(SEEN_KEY(tour)) === '1'; } catch (_) {}
   if (seen) return;
-  // Mark immediately so a quick double-trigger (e.g. modal-class observer
-  // fires twice during animation) can't queue two tours.
-  try { localStorage.setItem(SEEN_KEY(tour), '1'); } catch (_) {}
-  // Let the modal's own enter-animation settle before halos try to position
-  // off the title bar / first card / etc. ~400ms matches tourHints.
+  if (_queued.has(modal)) return;
+  _queued.add(modal);
   setTimeout(() => {
-    if (_tourActive()) return;
+    _queued.delete(modal);
+    // A tool may have closed, a draft may have arrived or the preference
+    // may have changed during the opening transition. Do not burn the offer.
+    if (modal.isConnected === false || !_isVisible(modal) || !toursEnabled() ||
+        _isMobile() || _composerHasDraft() || _tourActive() || getSetupMode()) return;
+    try {
+      if (localStorage.getItem(SEEN_KEY(tour)) === '1') return;
+      localStorage.setItem(SEEN_KEY(tour), '1');
+    } catch (_) {}
     try {
       // Not conversation: no echoed command, nothing written to the session.
       _activeTourModalId = id;   // `audit-P1-tours`: what this tour is anchored to
@@ -191,6 +227,7 @@ function _watchModals() {
   // …and also for any matching modal added later (research overlay is
   // appended on demand, for example).
   const docObserver = new MutationObserver((muts) => {
+    if (_offered && !_offered.modal.isConnected) _dropOffer();
     for (const m of muts) {
       m.addedNodes.forEach(node => {
         if (!(node instanceof HTMLElement)) return;
@@ -212,6 +249,10 @@ function _watchModals() {
   // separate from the fire path above (which only watches tour-target modals),
   // because the destination a stale halo lands on is often NOT a tour target.
   const cancelObserver = new MutationObserver((muts) => {
+    if (_offered && !_offered.close?.closest('#toast.show')) _offered = null;
+    if (_offered && (!_isVisible(_offered.modal) ||
+        muts.some(m => m.target !== _offered.modal && m.target.classList?.contains('modal') &&
+          /\bhidden\b/.test(m.oldValue || '') && _isVisible(m.target)))) _dropOffer();
     if (!_tourActive()) { _activeTourModalId = null; return; }
     for (const m of muts) {
       if (m.attributeName !== 'class' && m.attributeName !== 'style') continue;
@@ -270,6 +311,16 @@ export function init() {
   // its own guard, so calling `init()` again is safe and does the right thing.
   if (!_initialized) {
     _initialized = true;
+    window.pantheonOfferTour = _offerTour;
+    document.addEventListener('click', e => {
+      const tourOpener = e.target.closest?.('#welcome-tour, #set-start-tour');
+      if (!tourOpener) return;
+      _dropOffer();
+      handleSlashCommand('/tour', { tourOpener });
+    });
+    document.addEventListener('change', e => {
+      if (e.target.dataset?.uiKey === TOURS_ENABLED_KEY && !e.target.checked) _dropOffer();
+    });
     // The observers are always attached; `_maybeFire` decides. Gating here
     // instead would freeze the preference at page load, so a user who turned
     // tours back on would have to reload to see one.

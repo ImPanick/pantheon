@@ -9042,6 +9042,106 @@ li.task-item.task-done .task-check {
       overflow: visible !important;
     }
 
+/* The product tour shares the tool tours' step runner. A native modal keeps
+   keyboard navigation in the guide without changing the page underneath. */
+html.cockpit #ck-ready .ck-ready-head { flex-wrap: wrap; }
+/* On touch screens the empty composer can receive focus at startup. The
+   cockpit welcome area scrolls above it. Keep the invitation reachable
+   until the person starts a draft. */
+@media (max-width: 768px) and (min-height: 480px) {
+  html.cockpit .chat-container.welcome-active:has(#message:focus:placeholder-shown) #welcome-screen:has(#welcome-tour) {
+    opacity: 1; pointer-events: auto;
+  }
+  html.cockpit #ck-ready .ck-ready-head { gap: 6px 10px; }
+  html.cockpit #ck-ready .ck-ready-head .ck-ready-word { font-size: clamp(30px, 8vw, 44px); }
+}
+html.cockpit #welcome-tour {
+  margin-inline-start: auto;
+  min-height: 44px;
+  padding: 0 14px;
+  font: inherit; font-size: 13px; font-weight: 550;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 8px);
+  color: var(--fg);
+  background: transparent;
+  cursor: pointer;
+}
+html.cockpit #set-start-tour { min-height: 44px; }
+html.cockpit #tour-tooltip.tour-guide {
+  font-size: 14px !important; padding: clamp(16px, 2vw, 22px) !important;
+}
+html.cockpit #welcome-tour:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.tour-anchor { outline: 3px solid var(--accent, var(--fg)) !important; outline-offset: 2px; }
+#tour-tooltip.tour-guide {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  margin: 0;
+  width: min(392px, 100vw - 20px);
+  max-width: none;
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 16px 48px color-mix(in srgb, var(--ck-shade, #000) 35%, transparent);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+  transition: opacity 140ms ease-out, transform 140ms ease-out;
+}
+#tour-tooltip.tour-guide::backdrop { background: rgb(12 15 22 / 29%); }
+#tour-tooltip.tour-guide .tour-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-weight: 600; font-size: 13px;
+}
+#tour-tooltip.tour-guide .tour-count { font-variant-numeric: tabular-nums; }
+#tour-tooltip.tour-guide progress {
+  display: block; width: 100%; height: 4px; border: none; border-radius: 4px;
+  margin: 10px 0 22px; overflow: hidden; accent-color: var(--accent, var(--fg));
+}
+#tour-tooltip.tour-guide progress::-webkit-progress-bar { background: var(--border); }
+#tour-tooltip.tour-guide progress::-webkit-progress-value { background: var(--accent, var(--fg)); }
+#tour-tooltip.tour-guide h2 {
+  color: inherit; margin: 0 0 8px; font: inherit; font-size: 21px; font-weight: 620;
+  letter-spacing: -.02em; line-height: 1.23; text-transform: none;
+}
+#tour-tooltip.tour-guide .tour-text { margin: 0; opacity: 1; }
+#tour-tooltip.tour-guide .tour-path {
+  padding-inline-start: 10px; border-inline-start: 3px solid var(--accent, var(--fg));
+  margin: 16px 0 20px; font-size: 13px; font-weight: 550;
+}
+#tour-tooltip.tour-guide .tour-jump {
+  display: flex; align-items: center; gap: 12px; font-size: 13px; white-space: nowrap;
+}
+#tour-tooltip.tour-guide :is(select,button) {
+  box-sizing: border-box;
+  min-height: 44px; min-width: 0; border: 1px solid var(--border);
+  border-radius: 8px; color: var(--fg); background-color: var(--bg);
+  font: inherit; cursor: pointer; padding: 0 12px; transition: none;
+}
+#tour-tooltip.tour-guide select { flex: 1; font-size: 14px; text-overflow: ellipsis; }
+#tour-tooltip.tour-guide .tour-nav { margin-top: 16px; gap: 8px; font-weight: 550; }
+#tour-tooltip.tour-guide button[data-act="skip"] {
+  margin-inline-end: auto; border-color: transparent; padding: 0 5px; font-weight: 450;
+}
+#tour-tooltip.tour-guide button[data-act="next"] {
+  min-width: 76px; background: var(--fg); color: var(--bg); border-color: var(--fg);
+}
+#tour-tooltip.tour-guide button:disabled { color: var(--ck-text-2, var(--fg)); border-style: dashed; cursor: default; }
+#tour-tooltip.tour-guide button:enabled:hover { text-decoration: underline; text-underline-offset: 3px; }
+#tour-tooltip.tour-guide :is(select,button):focus-visible,
+html.cockpit #welcome-tour:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  #tour-tooltip.tour-guide, body.tour-active #tour-tooltip,
+  body.tour-active :is(.tour-halo, .tour-btn-arrow-pulse, .pantheon-highlight, .pantheon-highlight-click) {
+    animation: none !important; transition: none !important; transform: none;
+  }
+}
+
     /* ── Secret tour hint (drag-to-snap on first modal open) ── */
     .tour-hint {
       position: fixed;

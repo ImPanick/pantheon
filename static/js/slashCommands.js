@@ -2312,7 +2312,7 @@ const _TOUR_CSS = `
   .tour-btn-skip{font-size:0.72rem;padding:3px 10px;opacity:0.35;border-color:transparent!important}
   .tour-btn-skip:hover{opacity:0.6}
   .tour-btn-arrow-pulse{opacity:1;border-color:var(--accent,var(--red));color:var(--accent,var(--red));
-    animation:tour-arrow-pulse 1.2s ease-in-out infinite}
+    animation:tour-arrow-pulse 1.2s ease-in-out 2}
   @keyframes tour-arrow-pulse{
     0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent,var(--red)) 50%,transparent)}
     50%    {box-shadow:0 0 0 6px color-mix(in srgb,var(--accent,var(--red)) 0%,transparent)}
@@ -2361,17 +2361,23 @@ function _tourSession(opts = {}) {
   // Body flag lets CSS lift overflow:hidden on parents (e.g. .sidebar) so the
   // highlight halo isn't clipped while the tour is running.
   document.body.classList.add('tour-active');
+  // Keep the tool tooltip and its delegated button handling. The product
+  // guide wraps that content in a dialog so the page beneath is inert.
   const tooltip = document.createElement('div');
-  tooltip.id = 'tour-tooltip';
-  document.body.appendChild(tooltip);
+  const surface = o.guide ? document.createElement('dialog') : tooltip;
+  if (o.guide) surface.appendChild(tooltip);
+  surface.id = 'tour-tooltip';
+  document.body.appendChild(surface);
 
   let halos = [];
   let cancelled = false;
   let pending = null;   // the resolve of the step being waited on
+  let cleanupStep = null;
   const abort = () => {
     cancelled = true;
     const r = pending;
     pending = null;
+    cleanupStep?.();
     if (r) { try { r('cancel'); } catch (_) {} }
   };
   window.__tourAbort = abort;
@@ -2426,14 +2432,18 @@ function _tourSession(opts = {}) {
     document.querySelectorAll('.tour-halo').forEach((e) => e.remove());
   }
   function clear() {
-    if (window.__tourAbort === abort) {
-      try { delete window.__tourAbort; } catch (_) { window.__tourAbort = null; }
+    o.guide?.close(surface);
+    if (window.__tourAbort !== abort) {
+      halos.forEach(h => h.destroy());
+      surface.remove();
+      return;
     }
+    try { delete window.__tourAbort; } catch (_) { window.__tourAbort = null; }
     document.querySelectorAll('.pantheon-highlight, .pantheon-highlight-click').forEach((e) => {
       e.classList.remove('pantheon-highlight', 'pantheon-highlight-click');
     });
     clearHalos();
-    tooltip.remove();
+    surface.remove();
     document.body.classList.remove('tour-active');
   }
 
@@ -2526,7 +2536,15 @@ function _tourSession(opts = {}) {
       const go = () => {
         if (cancelled) return resolve('cancel');
         // Rendered, not merely present (`_tourTargets`, the one rule — `B1346`).
-        const targets = o.allTargets ? _tourTargets(step.sel) : [_tourTarget(step.sel)].filter(Boolean);
+        const targets = (o.guide || o.allTargets) ? _tourTargets(step.sel) : [_tourTarget(step.sel)].filter(Boolean);
+        // A chapter may describe a window the person has not opened.
+        // Its route is useful even when its launch control is off screen.
+        if (o.guide) {
+          o.guide.present(surface, step, nav, targets, (action) => {
+            if (pending === resolve) { pending = null; resolve(action); }
+          });
+          return;
+        }
         if (!targets.length) { pending = null; return resolve('absent'); }
         const target = targets[0];
         const sels = String(step.sel).split(',').map((s) => s.trim()).filter(Boolean);
@@ -2549,24 +2567,33 @@ function _tourSession(opts = {}) {
         tooltip.innerHTML =
           '<div class="tour-text">' + step.text + '</div>' + hint +
           '<div class="tour-nav"' + (breathing ? ' style="justify-content:center"' : '') + '>' +
-            (breathing ? '' : '<button class="tour-btn-arrow' + (nav.isFirst ? ' disabled' : '') + '" data-act="back">←</button>') +
+            (breathing ? '' : '<button class="tour-btn-arrow' + (nav.isFirst ? ' disabled' : '') + '" aria-label="Back" data-act="back"' + (nav.isFirst ? ' disabled' : '') + '>←</button>') +
             '<button class="tour-btn-skip" data-act="skip">' + skipLabel + '</button>' +
             (breathing ? '' : '<button class="tour-btn-arrow' + (step.pulseNext ? ' tour-btn-arrow-pulse' : '') +
-              '" data-act="next">' + (nav.isLast ? '✓' : '→') + '</button>') +
+              '" aria-label="' + (nav.isLast ? 'Done' : 'Next') + '" data-act="next">' + (nav.isLast ? '✓' : '→') + '</button>') +
           '</div>';
         let streaming = null;
+        let done = false;
         requestAnimationFrame(() => {
+          if (cancelled || done) return;
           position(target, step.placement);
           tooltip.classList.add('tour-fade-in');
           const textEl = tooltip.querySelector('.tour-text');
-          if (o.stream && textEl) streaming = stream(textEl, step.text);
+          if (o.stream && textEl && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) streaming = stream(textEl, step.text);
         });
 
-        let done = false;
         const presses = o.eagerClicks ? ['click', 'pointerdown', 'mousedown'] : ['click'];
         let enterListener = null;
         let modelListener = null;
+        const onEscape = (event) => {
+          if (event.key !== 'Escape' || event.isComposing) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          finish('skip');
+        };
         const cleanup = () => {
+          cleanupStep = null;
+          window.removeEventListener?.('keydown', onEscape, true);
           tooltip.removeEventListener('click', onNav);
           presses.forEach((evt) => document.removeEventListener(evt, onPress, true));
           if (enterListener) document.removeEventListener('keydown', enterListener, true);
@@ -2597,6 +2624,8 @@ function _tourSession(opts = {}) {
             || sels.some((s) => { try { return t.closest && t.closest(s); } catch (_) { return false; } });
           if (hit) finish('next');
         };
+        cleanupStep = cleanup;
+        window.addEventListener?.('keydown', onEscape, true);
         tooltip.addEventListener('click', onNav);
         if (advancesOnPress) presses.forEach((evt) => document.addEventListener(evt, onPress, true));
         if (step.advanceOnEnter) {
@@ -2644,7 +2673,12 @@ function _tourSession(opts = {}) {
   async function walk(steps, { first = true, last = true, onAdvance = null } = {}) {
     let dir = 1;
     for (let i = 0; i < steps.length; i++) {
-      const res = await showStep(steps[i], { isFirst: first && i === 0, isLast: last && i === steps.length - 1 });
+      const res = await showStep(steps[i], { steps, index: i, isFirst: first && i === 0, isLast: last && i === steps.length - 1 });
+      if (Number.isInteger(res?.jump) && res.jump >= 0 && res.jump < steps.length) {
+        i = res.jump - 1;
+        dir = 1;
+        continue;
+      }
       if (res === 'cancel') return 'cancelled';
       if (res === 'skip') return 'skipped';
       if (res === 'absent') {
@@ -2664,146 +2698,54 @@ function _tourSession(opts = {}) {
   };
 }
 
-// ── Demo ──
-
+// The product tour uses the same step runner as each tool. It points to
+// controls without clicking them, changing the chat or starting a machine.
 async function _cmdDemo(args, ctx) {
-  const hasModels = await _hasConfiguredModels();
-  if (!hasModels) {
-    await typewriterReply('Before the tour, add your first AI endpoint with /setup or in /settings.');
-    return true;
-  }
-
-  // ── Interactive guided tour ──
-  // Highlights elements with red outline, shows tooltip with pointer arrow.
-  // Navigation: ← back, skip tour, → next.
-
-  // _onTyped / _draftPoll / _draftObserver get bound below; declare so they
-  // can be cleaned up here.
-  let _onTyped = null;
-  let _msgEl = null;
-  let _draftObserver = null;
-  let _draftPoll = null;
-  let tour = null;   // `B1537`: the one step runner, made below
-  const _clearTour = () => {
-    if (tour) tour.clear();
-    // Keep the draft-restore mechanism alive for a few seconds AFTER the
-    // tour visually ends, because the closing `typewriterReply` and any
-    // async stragglers can clear #message in between resolve('next') and
-    // the user actually reading the text. Hand-off to a deferred cleanup.
-    setTimeout(() => {
-      if (_msgEl && _onTyped) _msgEl.removeEventListener('input', _onTyped);
-      if (_draftObserver) _draftObserver.disconnect();
-      if (_draftPoll) clearInterval(_draftPoll);
-    }, 3000);
-  };
-  // Persist anything the user types during the tour. Several actions inside
-  // the flow (createDirectChat, slash-command handling) intentionally clear
-  // #message, which would also wipe what the user typed for the final step.
-  // We watch the textarea for non-tour-driven mutations and restore on the
-  // next tick.
-  let _typedDraft = '';
-  _msgEl = document.getElementById('message');
-  _onTyped = () => { if (_msgEl) _typedDraft = _msgEl.value; };
-  const _restoreIfCleared = () => {
-    if (!_msgEl || !_typedDraft) return;
-    if (_msgEl.value === '' && _typedDraft) {
-      _msgEl.value = _typedDraft;
-      _msgEl.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-  };
-  if (_msgEl) _msgEl.addEventListener('input', _onTyped);
-  _draftObserver = new MutationObserver(() => _restoreIfCleared());
-  if (_msgEl) _draftObserver.observe(_msgEl, { attributes: true, attributeFilter: ['value'] });
-  // Polling fallback — MutationObserver doesn't catch assignment to `.value`.
-  _draftPoll = setInterval(_restoreIfCleared, 200);
-
-  // `B1537`. The tooltip, halos, arrow, typed-in text and every way a step
-  // advances are the one runner's (`_tourSession`); what is this tour's own is
-  // the steps below and what it does between them.
-  tour = _tourSession({ arrow: true, stream: true, highlight: true, allTargets: true,
-                        halos: 'breathing', eagerClicks: true });
-
-  const delay = ms => new Promise(r => setTimeout(r, ms));
-
-  // ── Welcome ──
-  await typewriterReply('A quick tour.');
-  // Beat between the welcome line and the first hint so it doesn't snap in.
-  await delay(900);
-
-  // Reset to a known starting state so the interactive steps (switch to Agent,
-  // turn Web on) actually have something to do.
-  try {
-    const _agentBtn = document.getElementById('mode-agent-btn');
-    const _chatBtn  = document.getElementById('mode-chat-btn');
-    if (_agentBtn && _chatBtn) {
-      _agentBtn.classList.remove('active');
-      _chatBtn.classList.add('active');
-      const _t = _agentBtn.closest('.mode-toggle');
-      if (_t) _t.classList.add('mode-chat');
-    }
-    // Web is persisted per-mode under web_chat / web_agent. Zero both so the
-    // toggle is genuinely off when the user reaches the "turn it on" step.
-    const _st = Storage.getJSON(Storage.KEYS.TOGGLES, {});
-    _st.mode = 'chat';
-    _st.web_chat = false;
-    _st.web_agent = false;
-    Storage.setJSON(Storage.KEYS.TOGGLES, _st);
-    // If the web button is currently on, click it to fully unwind it via the
-    // existing handler (covers any state the click handler tracks that we
-    // can't see from here).
-    const _wbtn = document.getElementById('web-toggle-btn');
-    if (_wbtn && _wbtn.classList.contains('active')) _wbtn.click();
-    _wbtn?.classList.remove('active');
-    const _webCb = document.getElementById('web-toggle');
-    if (_webCb) _webCb.checked = false;
-  } catch {}
-
-  const sidebar = document.getElementById('sidebar');
-
   const steps = [
-    { sel: '#sidebar-new-chat-btn', text: 'Start a new chat. <b>Click it.</b>', mode: 'click',
-      before() { if (sidebar?.classList.contains('hidden')) sidebar.classList.remove('hidden'); } },
-    { sel: '#model-picker-btn',   text: 'Pick a model.', advanceOnClick: true, advanceOnModelPick: true },
-    // Whichever of the two the bar is showing: the segmented toggle on a wide
-    // bar, `#turn-chip` on a phone, where it opens the turn sheet the mode
-    // lives in (`D-2026-10-09-01` §4). The filter above picks the rendered one.
-    { sel: '#mode-agent-btn, #turn-chip',
-      text: '<b>Agent mode</b> lets the model use tools.', mode: 'click' },
-    { sel: '#web-toggle-btn',     text: '<b>Web search</b>, built in.', mode: 'click',
-      // The chip opens a sheet over the composer, and the next three steps are
-      // under it. Closed through the dismissal the sheet registered, so its
-      // Escape-stack entry goes with it rather than being stranded.
-      before() {
-        const sheet = document.getElementById('turn-sheet');
-        if (sheet && typeof sheet._dismiss === 'function') sheet._dismiss();
-      } },
-    { sel: '#overflow-plus-btn',  text: 'More tools. <b>Click to peek.</b>',
-      advanceOnClick: true, pulseNext: true, afterDelay: 2200 },
-    { sel: '#message',            text: 'Write here; drop files to attach them. <b>/help</b> lists the commands.',
-      finishLabel: true, advanceOnEnter: true,
-      before() { document.getElementById('overflow-menu')?.classList.add('hidden'); } },
+    ...(ctx.intro || []),
+    { sel: '#model-picker-btn, [data-cell="model"]', title: 'Choose a model',
+      path: 'Chat · Model', text: ctx.modelHint || 'Choose the model that should answer this chat.' },
+    { sel: '#mode-agent-btn, #turn-chip', title: 'Choose how to work',
+      path: 'Chat · Mode', text: ctx.modeHint || 'Chat answers directly. Agent can use permitted tools.' },
+    { sel: '#overflow-plus-btn', title: 'Bring in context', path: 'Chat · More tools',
+      text: 'Use the plus button to see what you can attach. Check each file before sharing it with the selected model.' },
+    ...(ctx.topics || []),
+    { sel: '#message', title: 'Start with an outcome', path: 'Chat · Message',
+      text: 'Try “Help me plan a small project. Ask me three questions first.” Nothing is sent by this tour. Type /tour any time to revisit it.' },
   ];
+  const tour = _tourSession({ guide: ctx.guide });
+  let outcome;
+  try { outcome = await tour.walk(steps); }
+  finally { tour.clear(); }
+  if (outcome === 'done') await (ctx.finish || typewriterReply)('That’s the tour.');
+  return true;
+}
 
-  const walked = await tour.walk(steps, {
-    last: false,
-    onAdvance: async (step) => {
-      // Breather between steps so the tour doesn't feel like it's racing ahead.
-      await delay(step.afterDelay || 750);
-      // After the message input step, wait for any active stream to finish
-      if (step.sel === '#message' && _isStreamingFn()) {
-        document.querySelectorAll('.pantheon-highlight').forEach(e => e.classList.remove('pantheon-highlight'));
-        tour.tooltip.style.display = 'none';
-        await new Promise(r => {
-          const check = setInterval(() => { if (!_isStreamingFn()) { clearInterval(check); r(); } }, 300);
-        });
-        await delay(400);
-      }
-    },
-  });
-  if (walked !== 'done') { _clearTour(); return true; }
-
-  _clearTour();
-  await typewriterReply('That’s the tour.');
+// Keep the guide out of the boot path. A missed asset or a late import
+// must never submit the command to a model or open over the next page.
+let _tourRequest = 0;
+async function _openProductTour(args, ctx) {
+  const request = ++_tourRequest;
+  const address = location.href;
+  const message = document.getElementById('message');
+  const opener = ctx.tourOpener || message || document.activeElement;
+  const origin = opener?.closest('.modal');
+  const unavailable = err => {
+    console.warn('Tour unavailable', err);
+    uiModule.showToast('The tour could not open. Try /tour again after reloading.');
+  };
+  try {
+    const { productGuide } = await import('./productTour.js');
+    if (request !== _tourRequest || location.href !== address ||
+        (origin && (!origin.isConnected || !origin.getClientRects().length))) return true;
+    if (document.querySelector('dialog[open]:not(#tour-tooltip)')) return true;
+    window.cancelActiveTour?.('replay');
+    // The composer disables itself until a submitted command returns.
+    // Release it once the dialog owns focus so closing can restore focus.
+    _cmdDemo(args, productGuide(opener)).catch(unavailable);
+  } catch (err) {
+    unavailable(err);
+  }
   return true;
 }
 
@@ -4646,8 +4588,9 @@ const COMMANDS = {
   demo: {
     alias: ['tour'],
     category: 'Tours',
-    help: 'Full guided product tour',
-    handler: _cmdDemo,
+    help: 'Take a tour of Pantheon',
+    noUserBubble: true,
+    handler: _openProductTour,
     usage: '/demo'
   },
   'tour-compare': {
@@ -5065,11 +5008,12 @@ function _isCmd(str) { return str.startsWith('/') || str.startsWith('!'); }
  * tour must not put a command into the transcript (`echo`), and none of its
  * bubbles may reach the session (`persist`).
  */
-async function handleSlashCommand(input, { echo = true, persist = true } = {}) {
+async function handleSlashCommand(input, { echo = true, persist = true, accepted = false, tourOpener = null } = {}) {
   const parts = input.slice(1).split(/\s+/);
   const rawCmd = parts[0].toLowerCase();
   let args = parts.slice(1);
   const ctx = _makeCtx();
+  if (tourOpener) ctx.tourOpener = tourOpener;
   let _userShown = false;
   // Tag the echoed command with source:'slash' so it renders in the transcript
   // but is excluded from LLM context (get_context_messages), like the replies.
@@ -5090,6 +5034,12 @@ async function handleSlashCommand(input, { echo = true, persist = true } = {}) {
     // tries, six rows in the chat's history); it runs before the echo, so the
     // command leaves nothing behind.
     if (window.pantheonToolDoor && !window.pantheonToolDoor({ slash: cmdKey || rawCmd })) return true;
+
+    // Opening a tool may offer its walkthrough. Only Start is consent to
+    // move among panels. Release the quiet-command scope while they decide.
+    if (!echo && !persist && !accepted && cmdDef?.category === 'Tours' &&
+        window.pantheonOfferTour?.(input, cmdDef.help, () =>
+          handleSlashCommand(input, { echo: false, persist: false, accepted: true }))) return true;
 
     // --- 2. Try legacy alias ---
     if (!cmdDef && LEGACY_ALIASES[rawCmd]) {
