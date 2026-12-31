@@ -22126,6 +22126,26 @@ body:not(.email-doc-split-active) #email-lib-modal.email-lib-fullscreen:not(.mod
 }
 #doclib-arc-feedback button { flex: none; }
 #doclib-arc-feedback button[hidden] { display: none !important; }
+/* This specific dialog can float above a Glass or Frosted Library.
+   When transparency is reduced, the title and decision sit on the
+   theme's solid panel. The backdrop still separates the inert page. */
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html #styled-confirm-overlay.doclib-archive-confirm,
+  html #styled-confirm-overlay.doclib-archive-confirm .styled-confirm-box {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  html #styled-confirm-overlay.doclib-archive-confirm .styled-confirm-box {
+    --ck-glass-solid: var(--panel);
+    background: var(--panel) !important;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html #styled-confirm-overlay.doclib-archive-confirm .styled-confirm-box {
+    --ck-glass-solid: var(--panel);
+    background: var(--panel) !important;
+  }
+}
 #styled-confirm-overlay.doclib-archive-confirm .styled-confirm-box {
   max-height: calc(100dvh - 16px);
   overflow-y: auto;

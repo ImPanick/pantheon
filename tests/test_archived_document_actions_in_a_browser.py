@@ -32,6 +32,13 @@ const title = 'Studio <inventory> & lighting';
         localStorage.setItem('pantheon-hint-drag-to-snap-seen','1');
       });
       const page = await context.newPage();
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Emulation.setEmulatedMedia', {features:[
+        {name:'prefers-contrast',value:'more'},
+        {name:'prefers-reduced-motion',value:'reduce'},
+        {name:'prefers-reduced-transparency',value:'reduce'},
+        {name:'prefers-color-scheme',value:phone ? 'light' : 'dark'},
+      ]});
       page.setDefaultTimeout(30000);
       page.on('pageerror',e => errors.push(e.message));
       const user = {username:'archivist',password:'invented-studio-93'};
@@ -74,6 +81,17 @@ const title = 'Studio <inventory> & lighting';
         assert.ok((await find('#styled-confirm-overlay [role=dialog]').getAttribute('aria-describedby'))
           .includes('doclib-arc-effect'));
         await focus('#styled-confirm-cancel');
+        const surface = await find('#styled-confirm-overlay [role=dialog]').evaluate(el => {
+          const box = getComputedStyle(el), overlay = getComputedStyle(el.parentElement);
+          const rect = el.getBoundingClientRect();
+          return {blur:box.backdropFilter, backdrop:overlay.backdropFilter,
+            color:box.backgroundColor,
+            inside:rect.left>=0 && rect.top>=0 && rect.right<=innerWidth && rect.bottom<=innerHeight};
+        });
+        assert.ok(surface.inside);
+        assert.equal(surface.blur,'none');
+        assert.equal(surface.backdrop,'none');
+        assert.doesNotMatch(surface.color,/\/|^rgba\(|^transparent$/);
         assert.ok((await find('#styled-confirm-overlay').innerText()).includes(title));
         assert.equal(await find('#styled-confirm-overlay inventory').count(),0);
       };
