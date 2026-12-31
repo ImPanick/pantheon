@@ -2561,7 +2561,21 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
 
     function _switchLibTab(tab) {
       _activeLibTab = tab;
-      _tabBtns.forEach(b => b.classList.toggle('active', b.dataset.doclibTab === tab));
+      _tabBtns.forEach(b => {
+        const active = b.dataset.doclibTab === tab;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-current', active ? 'page' : 'false');
+        if (!active || typeof requestAnimationFrame !== 'function') return;
+        // Reopening a Library address has no launcher. Keep keyboard input
+        // in this window, unless the person has already moved somewhere else.
+        requestAnimationFrame(() => {
+          if (!b.isConnected || !b.classList.contains('active') || !b.getClientRects().length) return;
+          b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          if (document.activeElement?.id === 'message' && location.pathname === '/library/' + tab) {
+            b.focus({ preventScroll: true });
+          }
+        });
+      });
       _tabPanels.forEach(p => {
         if (p.dataset.doclibPanel === tab) {
           p.style.display = 'flex';

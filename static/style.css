@@ -21150,6 +21150,36 @@ span.doclib-folder-crumb { cursor: default; }
   border-radius: 0 !important;
   transform: none !important;
 }
+/* The compact generic tab rule assumes icon-only buttons. Cockpit
+   keeps the Library text visible, so size these buttons to the words.
+   Keep the existing horizontal scroll for longer labels and zoom. */
+@container (max-width: 480px) {
+  #doclib-lib-tabs {
+    box-sizing: border-box;
+    width: 100% !important;
+    gap: 2px;
+    padding: 4px !important;
+  }
+  #doclib-modal #doclib-lib-tabs .lib-tab {
+    flex: 1 0 auto;
+    width: auto;
+    min-width: max-content;
+    height: 44px !important;
+    padding: 0 6px !important;
+    font: 500 13px/1.2 var(--ctl-font) !important;
+    color: var(--ctl-text-2) !important;
+    --focus-ring-offset: -3px;
+  }
+  #doclib-modal #doclib-lib-tabs .lib-tab.active {
+    color: var(--ctl-text) !important;
+    font-weight: 600 !important;
+  }
+  #doclib-lib-tabs .lib-tab svg { display: none; }
+}
+@media (pointer: coarse) {
+  #doclib-lib-tabs .lib-tab { min-height: 44px; }
+}
+
 #doclib-modal.doclib-fullscreen .modal-header,
 #doclib-modal.doclib-fullscreen .lib-tabs,
 #doclib-modal.modal-right-docked .modal-header,
