@@ -49,7 +49,7 @@ import { KEYBIND_DEFAULTS, KEYBIND_LABELS, keybindLayers, mergeKeybinds } from '
 // bug this import was meant to fix. `check-specifiers.py` caught it.
 import { TOGGLE_CHECKBOX_IDS } from './chatStream.js?v=20261009census';
 
-import { scrollBehavior } from './motion.js';
+import { prefersReducedMotion, scrollBehavior } from './motion.js';
 // ── Module state ──────────────────────────────────────────────────────
 
 let API_BASE = '';
@@ -2579,7 +2579,7 @@ function _tourSession(opts = {}) {
           position(target, step.placement);
           tooltip.classList.add('tour-fade-in');
           const textEl = tooltip.querySelector('.tour-text');
-          if (o.stream && textEl && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) streaming = stream(textEl, step.text);
+          if (o.stream && textEl && !prefersReducedMotion()) streaming = stream(textEl, step.text);
         });
 
         const presses = o.eagerClicks ? ['click', 'pointerdown', 'mousedown'] : ['click'];
