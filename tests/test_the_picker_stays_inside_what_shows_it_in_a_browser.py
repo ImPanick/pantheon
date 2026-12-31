@@ -73,3 +73,51 @@ def test_the_list_opened_above_its_button_starts_below_the_windows_title_bar(tmp
     assert r["top"] >= r["bodyTop"], r                     # and is not cut off: was 40 px above it
     assert r["visibleTop"] == r["bodyTop"], r              # what shows it starts where the body does
     assert r["visibleBottom"] <= r["bodyTop"] + 685, r
+
+
+_DURING_ENTRANCE = """
+import { placeNear } from '/static/js/workbench/fieldPicker.js';
+const modal = document.querySelector('.modal-content');
+const animation = modal.getAnimations().find(a => a.animationName === 'modal-enter');
+animation.pause();
+const button = document.getElementById('pick'), field = document.getElementById('field');
+const layer = document.getElementById('layer');
+const box = document.createElement('div');
+box.className = 'wf-picker';
+box.style.height = '600px';
+layer.appendChild(box);
+window.__samples = [];
+for (const offset of [90, 485]) {
+  field.style.top = button.parentElement.style.top = offset + 'px';
+  for (const start of [0, 0.5]) {
+    const duration = animation.effect.getTiming().duration;
+    animation.currentTime = start * duration;
+    placeNear(box, field);
+    // As in the app, the list stays put while the window finishes opening.
+    for (const phase of [start, 1]) {
+      animation.currentTime = phase * duration;
+      const a = button.getBoundingClientRect(), b = box.getBoundingClientRect();
+      const clip = document.getElementById('body').getBoundingClientRect();
+      window.__samples.push({
+        offset, start, phase, gap: offset === 90 ? b.top - a.bottom : a.top - b.bottom,
+        drift: b.left - a.left, clipped: Math.max(clip.top - b.top, b.bottom - clip.bottom),
+        scale: b.width / box.offsetWidth
+      });
+    }
+  }
+}
+"""
+
+
+def test_insert_a_field_stays_beside_its_button_through_the_window_entrance(tmp_path):
+    run = _drive(tmp_path, html=_page(_CLIPPED, _DURING_ENTRANCE),
+                 steps="return await page.evaluate(() => window.__samples);", viewport=(1440, 900))
+    assert not run["errors"], run["errors"]
+    samples = run["result"]
+    assert len(samples) == 8
+    for sample in samples:
+        if sample["phase"] < 1:
+            assert 0 < sample["scale"] < 1, sample
+        assert 0 <= sample["gap"] <= 8, sample
+        assert abs(sample["drift"]) <= 1, sample
+        assert sample["clipped"] <= 1, sample

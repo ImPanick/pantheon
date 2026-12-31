@@ -381,6 +381,16 @@ export function insertAtCaret(input, text) {
 
 // ── the list ───────────────────────────────────────────────────────────────
 
+// Client rectangles include the window's entrance scale. Sizes, borders,
+// scroll offsets and absolute positioning use the unscaled layout instead.
+function _scale(rect, element) {
+  const width = element.offsetWidth, height = element.offsetHeight;
+  return {
+    x: width && rect.width ? rect.width / width : 1,
+    y: height && rect.height ? rect.height / height : 1,
+  };
+}
+
 /**
  * `B1882`. Where the list may go, as `{ top, left, bottom, right }`: 8 px
  * inside the window's frame around `anchor` (`.modal-content`; the screen
@@ -409,11 +419,12 @@ export function visibleBounds(box, anchor) {
     if (!s || ![s.overflow, s.overflowX, s.overflowY].some((v) => v && v !== 'visible')) continue;
     const b = el.getBoundingClientRect();
     // What it shows is inside its border and its scroll bars.
-    const t = b.top + (el.clientTop || 0);
-    const l = b.left + (el.clientLeft || 0);
+    const scale = _scale(b, el);
+    const t = b.top + (el.clientTop || 0) * scale.y;
+    const l = b.left + (el.clientLeft || 0) * scale.x;
     cut({ top: t, left: l,
-      bottom: el.clientHeight > 0 ? t + el.clientHeight : b.bottom,
-      right: el.clientWidth > 0 ? l + el.clientWidth : b.right });
+      bottom: el.clientHeight > 0 ? t + el.clientHeight * scale.y : b.bottom,
+      right: el.clientWidth > 0 ? l + el.clientWidth * scale.x : b.right });
   }
   // Nothing left to show it in (a box measured before it is laid out): the
   // window's frame, as before.
@@ -446,19 +457,24 @@ export function placeNear(box, anchor) {
   if (!host || typeof host.getBoundingClientRect !== 'function') return;
   const h = host.getBoundingClientRect();
   const w = visibleBounds(box, anchor);
+  // Work in the offset parent's padding box. The list then follows its
+  // button through the rest of the animation without a frame callback.
+  const scale = _scale(h, host);
+  const x = (v) => (v - h.left) / scale.x + (host.scrollLeft || 0) - (host.clientLeft || 0);
+  const y = (v) => (v - h.top) / scale.y + (host.scrollTop || 0) - (host.clientTop || 0);
   const gap = 4;
-  const below = w.bottom - at.bottom - gap;
-  const above = at.top - w.top - gap;
+  const below = (w.bottom - at.bottom) / scale.y - gap;
+  const above = (at.top - w.top) / scale.y - gap;
   const down = below >= 200 || below >= above;
   const room = Math.max(120, Math.min(520, down ? below : above));
   box.style.maxHeight = `${Math.round(room)}px`;
   const width = box.offsetWidth || 330;
-  const left = Math.max(w.left, Math.min(at.left, w.right - width));
+  const left = Math.max(x(w.left), Math.min(x(at.left), x(w.right) - width));
   const height = Math.min(box.offsetHeight || 0, room);
-  const top = down ? at.bottom + gap : at.top - gap - height;
+  const top = down ? y(at.bottom) + gap : y(at.top) - gap - height;
   box.style.right = 'auto';
-  box.style.left = `${Math.round(left - h.left + (host.scrollLeft || 0))}px`;
-  box.style.top = `${Math.round(top - h.top + (host.scrollTop || 0))}px`;
+  box.style.left = `${Math.round(left)}px`;
+  box.style.top = `${Math.round(top)}px`;
 }
 
 /**
