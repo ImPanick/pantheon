@@ -451,6 +451,48 @@ async def test_a_run_put_off_for_room_starts_once_when_a_slot_frees_and_never_ag
     assert [l for _who, l, _meta in w.posted if l.startswith("Done:")] == [f"Done: {DISK}. The disk is 40% full."]
 
 
+@pytest.mark.parametrize("stop", [True, False])
+async def test_a_delayed_scheduler_check_respects_a_newer_choice(goal_world, monkeypatch, stop):
+    """The scheduler saw Working, but the person had time to stop or edit it."""
+    from src.apollo import runs, tasks
+    w = goal_world
+    _room(monkeypatch)
+    _cast_disk(w)
+    tid = (await w.post("/api/apollo/tasks", {"title": DISK, "start": True}))["id"]
+    await w.until(lambda: _line(w, tid)["put_off"])
+    await w.quiet()
+    sid = _line(w, tid)["id"]
+    original = runs.run_now
+    observed, posted = [], []
+    with w.factory() as checking:
+        def act_between_reads(db, task, **kwargs):
+            if db is checking and task.id == tid and not observed:
+                assert task.state == "working"
+                with w.factory() as other:
+                    if stop:
+                        runs.stopped(other, OWNER, tid)
+                    else:
+                        tasks.update(other, OWNER, tid, {"title": "Check the revised sample"})
+                        runs.disarm(other, [sid])   # a deferred start that got lost
+                    other.commit()
+                observed.append(task.id)
+            return original(db, task, **kwargs)
+
+        monkeypatch.setattr(runs, "run_now", act_between_reads)
+        result = runs.settle(checking, sid, patient=False, post=lambda *args: posted.append(args))
+    assert observed == [tid] and not result["start"] and not result["again"]
+    assert w.heard == [] and not _line(w, tid)["put_off"]
+    with w.factory() as fresh:
+        if stop:
+            assert not posted
+            assert not runs.prepare_all(fresh, OWNER, [tid])
+            assert runs.report_failed(fresh, sid, "Timed out after 20 minutes", starts=[]) is None
+            assert (await w.task(tid))["question"] == runs.STOPPED
+        else:
+            assert len(posted) == 1
+            assert (await w.task(tid))["question"] == "The lead's run stopped: It never started. Run it again?"
+
+
 async def test_stop_holds_for_a_goal_whose_run_was_waiting_for_room(goal_world, monkeypatch):
     """Nothing was running, so Stop stopped nothing, and the scheduler's retry
     ran the lead minutes after the person had said stop."""

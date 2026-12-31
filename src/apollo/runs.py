@@ -248,6 +248,10 @@ def _hand_back_after(db, task, scheduled_task_id: Optional[str]) -> None:
 OUT_OF_TIME = re.compile(r"^\s*Timed out after\b")
 
 
+def _person_stopped(task) -> bool:
+    return task.state == "needs_you" and task.question == STOPPED
+
+
 def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
                   post: Optional[Callable[[str, str, Dict[str, Any]], None]] = None,
                   starts: Optional[List[str]] = None) -> Optional[str]:
@@ -263,7 +267,7 @@ def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
     from src.agents import hires as H
     hire = H.hire_for_task(db, scheduled_task_id)
     task = apollo_task_for_hire(db, getattr(hire, "id", None))
-    if task is None or task.state == "done":
+    if task is None or task.state == "done" or _person_stopped(task):
         return None
     reason = _first_line(why, 480) or "It stopped before it said why."
     if starts is not None and OUT_OF_TIME.match(str(why or "")):
@@ -271,7 +275,7 @@ def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
         open_steps, of = P.left(db, task)
         if open_steps and keep_going(db, task, open_steps, of):
             _hand_back_after(db, task, scheduled_task_id)
-            db.commit()
+            db.flush()  # prepare_all commits the continuation with its reason
             starts.extend(prepare_all(db, task.owner, [task.id]))
             return None
     T.set_state(task, "needs_you", question=f"The lead's run stopped: {reason} Run it again?",
@@ -794,7 +798,7 @@ def prepare_all(db, owner: str, task_ids: List[str], endpoint_url: Optional[str]
             t = T.get(db, owner, tid)
         except ApolloRefused:
             continue
-        if t.state == "done":
+        if t.state == "done" or _person_stopped(t):
             continue
         try:
             run, _why = prepare(db, owner, t, endpoint_url=endpoint_url)
@@ -1318,7 +1322,7 @@ def held(db, hire) -> Optional[str]:
     name = getattr(hire, "name", None) or "its lead"
     if task.state == "done":
         return DONE_NO_RUN.format(title=task.title, name=name)
-    if task.state == "needs_you" and task.question == STOPPED:
+    if _person_stopped(task):
         return STOPPED_NO_RUN.format(title=task.title, name=name)
     return None
 
@@ -1466,13 +1470,37 @@ def settle(db, scheduled_task_id: Optional[str], *,
     room, a next run on its way). Nothing for a run that is not an Apollo
     goal's."""
     from src.agents import hires as H
-    from src.apollo import progress as P
+    from core.database import ApolloTask
     hire = H.hire_for_task(db, scheduled_task_id)
     task = apollo_task_for_hire(db, getattr(hire, "id", None))
     if task is None:
         return {"start": [], "again": None}
-    again = None
     restarted: List[str] = []      # a lead sent back to its plan (`report_failed`)
+    why, again = _settlement(db, task, patient)
+    if why:
+        # Stop can disarm a deferred start between reading Working and
+        # looking up the run. Claim only this lead's still-active goal
+        # until its failure is recorded. A no-op write locks it on SQLite
+        # too. Recheck once under that lock, even on the last scheduler
+        # pass: an edit can leave a real failure to report.
+        current = db.query(ApolloTask).filter(
+            ApolloTask.id == task.id, ApolloTask.owner == task.owner, ApolloTask.hire_id == hire.id,
+            ApolloTask.state.in_(("working", "waiting")),
+        ).update({ApolloTask.updated_at: ApolloTask.updated_at}, synchronize_session=False)
+        if current:
+            db.expire_all()
+            why, again = _settlement(db, task, patient)
+            if why:
+                report_failed(db, scheduled_task_id, why, post=post, starts=restarted)
+    db.commit()
+    return {"start": restarted + [r for r in waiting_for_room(db) if r not in restarted],
+            "again": again}
+
+
+def _settlement(db, task, patient):
+    """Return a possible failure and the delay before another check."""
+    from src.apollo import progress as P
+    again = None
     if task.state == "working":
         now = run_now(db, task)
         if now["status"] in ("going", "queued"):
@@ -1497,8 +1525,7 @@ def settle(db, scheduled_task_id: Optional[str], *,
                     why = "It ended without a report."
                 else:
                     why = now["words"] or "It stopped before it said why."
-                db.commit()
-                report_failed(db, scheduled_task_id, why, post=post, starts=restarted)
+                return why, None
     elif task.state == "waiting":
         # A lead that handed work on and waits on its team. Its teammate's
         # report starts it again (`fleet._done`), unless its own run was still
@@ -1513,15 +1540,10 @@ def settle(db, scheduled_task_id: Optional[str], *,
             P.note(db, task, None)
             if (now["status"] == "ended" and now.get("ended") != "success"
                     and not _team_still_open(db, task)):
-                db.commit()
-                report_failed(db, scheduled_task_id,
-                              now["words"] or "It stopped before it said why.", post=post,
-                              starts=restarted)
+                return now["words"] or "It stopped before it said why.", None
     else:
         P.note(db, task, None)
-    db.commit()
-    return {"start": restarted + [r for r in waiting_for_room(db) if r not in restarted],
-            "again": again}
+    return None, again
 
 
 def _team_still_open(db, task) -> bool:
