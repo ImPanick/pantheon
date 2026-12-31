@@ -2724,7 +2724,7 @@ async function _cmdDemo(args, ctx) {
 // Keep the guide out of the boot path. A missed asset or a late import
 // must never submit the command to a model or open over the next page.
 let _tourRequest = 0;
-async function _openProductTour(args, ctx) {
+async function _cmdProductTour(args, ctx) {
   const request = ++_tourRequest;
   const address = location.href;
   const message = document.getElementById('message');
@@ -4590,7 +4590,7 @@ const COMMANDS = {
     category: 'Tours',
     help: 'Take a tour of Pantheon',
     noUserBubble: true,
-    handler: _openProductTour,
+    handler: _cmdProductTour,
     usage: '/demo'
   },
   'tour-compare': {
