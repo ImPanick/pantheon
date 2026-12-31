@@ -4315,6 +4315,22 @@ html.cockpit .page-close { flex: 0 0 auto; gap: 8px; }
 /* What is said on a page is said under its bar, not over Close. */
 html.cockpit:is(.network-paged, .boards-paged, .code-paged) .toast { top: 64px; }
 @media (max-width: 768px) {
+  /* Mobile chat and Apollo share a wrapping header. init.js measures the
+     real header and the current notice, including a second line or action. */
+  html.cockpit:not(.network-paged, .boards-paged, .code-paged) .chat-top-bar {
+    margin-bottom: var(--notice-room, 0px) !important;
+  }
+  html.cockpit:not(.network-paged, .boards-paged, .code-paged) .toast {
+    top: max(12px, var(--notice-top, 0px));
+    padding: 0 0 0 30px !important;
+    min-height: 44px;
+    overflow-wrap: anywhere;
+  }
+  html.cockpit:not(.network-paged, .boards-paged, .code-paged) .toast > span { padding-block: 6px; }
+  html.cockpit:not(.network-paged, .boards-paged, .code-paged) .toast button {
+    min-width: 44px;
+    min-height: 44px;
+  }
   html.cockpit:is(.network-paged, .boards-paged, .code-paged) .toast { top: 118px; }
   html.cockpit .toast:not(.show) { pointer-events: none; }   /* on its way out, it takes no press */
 }

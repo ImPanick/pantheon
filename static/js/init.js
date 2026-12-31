@@ -197,6 +197,39 @@ document.addEventListener('DOMContentLoaded', markComposerUserEdited, { once: tr
   window.addEventListener('resize', _syncComposerClearance);
 }
 
+/* Keep the single live notice in its top-level stacking context. On a phone
+   the header can wrap while the notice is up, including on a mode change.
+   Reserve the notice's own height below it so the first action stays clear. */
+{
+  const bar = document.querySelector('#chat-container > .chat-top-bar');
+  const toast = document.getElementById('toast');
+  if (bar && toast && typeof MutationObserver !== 'undefined') {
+    const place = () => {
+      if (window.innerWidth > 768 || !toast.classList.contains('show')) {
+        bar.style.removeProperty('--notice-room');
+        return;
+      }
+      const gap = 6;
+      const bottom = Math.ceil(bar.getBoundingClientRect().bottom);
+      const height = Math.ceil(toast.getBoundingClientRect().height);
+      toast.style.setProperty('--notice-top', (bottom + gap) + 'px');
+      bar.style.setProperty('--notice-room', (height + 2 * gap) + 'px');
+    };
+    const sizes = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
+    const sync = () => {
+      sizes?.disconnect();
+      if (toast.classList.contains('show')) {
+        sizes?.observe(bar, { box: 'border-box' });
+        sizes?.observe(toast, { box: 'border-box' });
+      }
+      place();
+    };
+    new MutationObserver(sync).observe(toast, { attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('resize', place);
+    if (toast.classList.contains('show')) sync();
+  }
+}
+
 /* ---- Resizable sidebar — drag edge to resize, collapse if small, drag rail edge to expand ---- */
 {
   const sidebar = document.getElementById('sidebar');
