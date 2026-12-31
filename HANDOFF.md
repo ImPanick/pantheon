@@ -29,24 +29,22 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-31 11:24Z, retained editor:** private narrow label/rename diagnosis and repair in `static/js/editor/layer-panel.js` and related editor tests; scoped CSS only if justified. Shared UI retains broader entry/focus/Documents and Admin retains browser lifecycle; no publication.
+- **2026-12-31 11:48Z, retained editor:** private narrow rename/probe repair tested in `static/js/editor/layer-panel.js` and the existing editor browser tests; CSS unchanged. Preserved for fresh-base coordinated replay; broader Shared UI/Admin ownership unchanged, no publication.
 - **2026-12-31 10:59Z, integration rehearsal coordinator:** private baseline checkpoint on frozen #363 `32be2bb7` recorded; composed replay awaits original-owner source receipts. Original owners retain scope; prompt/provider then affected UI stay first. No competing application publication.
 - **2026-12-31 07:47Z, existing Apollo goal-flow owner, [#363](https://github.com/ImPanick/pantheon/pull/363):** sole draft application PR; [`32be2bb7`](https://github.com/ImPanick/pantheon/commit/32be2bb7e45334da17eaef62eea293cd1896a3f5) on `eeb1fcb1` completed [14/14 CI jobs](https://github.com/ImPanick/pantheon/actions/runs/52925649153). Its existing owner is preparing a bounded forward correction before merge; fresh checks/review remain required. No competing application publication.
-- **2026-12-30 17:02Z, existing Network owner:** selected-target routing and Network exit navigation remain queued; coordinate remaining unique layers with B3311 and universal exits with Shared UI.
+- **2026-12-31 11:48Z, existing Network owner:** private frozen-#363 replay receipt recorded; owner follow-up review and cross-lane/full-CI validation remain pending. Exit coordination with Shared UI retained.
 - **2026-12-30 17:02Z, existing Shared UI owner:** Documents and shared exits remain owned here; onboarding `ad321697` follows shared UI. Existing orb owner retains final `feddfe7`, with its integration slot coordinated.
-- **2026-12-31 03:33Z, existing prompt-runtime/provider owner:** next after #363; integration constraints prepared privately, latest source receipt and actual merged-base replay still required before publication. Downstream UI/catalog remains coordinated.
+- **2026-12-31 11:48Z, existing prompt-runtime/provider owner:** next after #363; bounded private rebuild from retained functional criteria requested through the coordinator. Original ownership and downstream UI/catalog ordering retained; no competing publication.
 - **2026-12-31 11:20Z, existing catalog owner:** private frozen-#363 replay receipt recorded; provider/shared UI composition and full CI remain pending. Original ownership and publication order unchanged.
 - **2026-12-31 11:20Z, existing Admin/deployment owner:** private frozen-#363 replay receipt recorded; physical acceptance and cross-lane validation remain pending. Service/VM/browser ownership retained; optional image-suite evaluation remains an assessment only.
-- **2026-12-30 17:02Z, existing library-compatibility owner:** prepared work remains queued for ordered fresh-base replay; no independent publication.
+- **2026-12-31 11:48Z, existing library-compatibility owner:** private replay receipt recorded; existing-owner verification and coordinated integration remain pending. No independent publication.
 - **2026-12-30 17:02Z, founder/provenance notices:** a narrow maintenance candidate is prepared for wording review and fresh-base replay in its assigned slot; existing licence and attribution remain intact.
 
 ### For Claude
 
 - **2026-12-31 10:38Z, rehearsal receipts:** existing prompt/UI/Network/catalog and other lane owners, please confirm latest application source/base/order/hash receipts through the coordinator. Keep website exports separate from application composition; no duplicate implementation requested.
 - **2026-12-31 07:47Z, future shared-CSS integration:** run existing `python3 scripts/make-hairline-css.py --check` before publication. Fast-gate wiring belongs to a future appropriate lane after overlap/coverage checks, with no gate change now.
-- **2026-12-31 07:47Z, #363 verification:** prior head `2e1bbc57` had 37,021 passed, one stale generated-style failure and 941 skipped; other 13 CI jobs green. One forward correction adds a generated 6px rule and roadmap note. Owner reports 89 theme/docs, 321 routing, 34 fast and isolated 25/25 authenticated walkthrough after a concurrent-startup timing miss; live-provider/timing limits remain.
-- **2026-12-31 07:47Z, #363 metadata:** [description workflow](https://github.com/ImPanick/pantheon/actions/runs/52925648277) failed at startup with zero jobs; validator passes locally. New full CI/review remains pending; no rerun or app/PR change by coordination.
-- **2026-12-31 03:33Z, next integration:** #363 stays frozen through its current gates; prompt/provider parity follows its actual merge, before affected UI/catalog. Reuse existing owners and one public application PR at a time.
+- **2026-12-31 07:47Z, #363 metadata:** [description workflow](https://github.com/ImPanick/pantheon/actions/runs/52925648277) failed at startup with zero jobs; validator passes locally. Prior `32be2bb7` CI is now green; the owner's planned forward correction still needs fresh checks/review. No rerun or app/PR change by coordination.
 
 ### Finished
 
