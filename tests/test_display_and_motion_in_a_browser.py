@@ -301,6 +301,10 @@ def test_with_motion_allowed_the_dock_still_whirls(tmp_path):
 
 # ── the drawer's dim layer takes no tap while the drawer is shut ────────────
 
+# Like index.html, let B2612 derive the actual body and run-panel classes
+# from the markup. Supplying the flags by hand would miss a broken observer.
+_BRIDGE = 'import "/static/js/hasBridge.js";'
+
 _DRAWER = """
 <div class="icon-rail" id="icon-rail"></div>
 <nav class="sidebar right-side hidden" id="sidebar"></nav>
@@ -315,12 +319,12 @@ _HIT = r"""
 
 
 def test_a_shut_drawer_leaves_no_layer_over_the_page(tmp_path):
-    out = _drive(tmp_path, html=_page(_DRAWER), steps=_HIT)
+    out = _drive(tmp_path, html=_page(_DRAWER, _BRIDGE), steps=_HIT)
     assert out["result"] == "hamburger-btn", out
 
 
 def test_the_rail_over_the_chat_still_has_its_dim_layer(tmp_path):
-    html = _page(_DRAWER.replace('class="icon-rail"', 'class="icon-rail mobile-mini"'))
+    html = _page(_DRAWER.replace('class="icon-rail"', 'class="icon-rail mobile-mini"'), _BRIDGE)
     out = _drive(tmp_path, html=html, steps=_HIT)
     assert out["result"] == "sidebar-backdrop", out
 
@@ -517,20 +521,26 @@ _WORKBENCH_STEPS = r"""
   })`);
   await page.evaluate(() => document.getElementById('bar').classList.add('wf-bar-more-open'));
   one.rungroupOpen = await page.evaluate(() => getComputedStyle(document.getElementById('rungroup')).display);
+  one.reopened = await page.evaluate(async () => {
+    document.getElementById('runcanvas').classList.remove('wb-panel-open');
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return getComputedStyle(document.getElementById('runword')).display;
+  });
   return one;
 """
 
 
 def test_the_workbench_on_a_desktop(tmp_path):
-    r = _drive(tmp_path, html=_page(_WORKBENCH), steps=_WORKBENCH_STEPS, viewport=(1440, 900))["result"]
+    r = _drive(tmp_path, html=_page(_WORKBENCH, _BRIDGE), steps=_WORKBENCH_STEPS, viewport=(1440, 900))["result"]
     assert r["toolsMax"] == "none", r          # WB-M-7: was a 200 px box inside the room
     assert r["runsW"] == 44 and r["word"] == "none", r   # WB-U-4: the run list folds beside a panel
+    assert r["reopened"] != "none", r         # closing the panel restores the full run label
     assert r["more"] == "none" and r["rungroup"] != "none" and r["switchword"] != "none", r
     assert r["footShown"] != "none" and r["footHidden"] == "none", r   # WB-U-13: Remove step under the form
 
 
 def test_the_workbench_on_a_phone(tmp_path):
-    r = _drive(tmp_path, html=_page(_WORKBENCH), steps=_WORKBENCH_STEPS, viewport=(390, 844))["result"]
+    r = _drive(tmp_path, html=_page(_WORKBENCH, _BRIDGE), steps=_WORKBENCH_STEPS, viewport=(390, 844))["result"]
     assert r["more"] != "none" and r["rungroup"] == "none" and r["switchword"] == "none", r  # name, switch, ⋯
     assert r["rungroupOpen"] != "none", r       # ⋯ shows the rest
     assert r["word"] != "none", r               # the phone keeps its run list as it is
