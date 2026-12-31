@@ -59,7 +59,7 @@ pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="node binary no
 # with the product.
 _STUBS = {
     "research/jobs.js": "export function formatElapsed(ms) { return Math.round(ms / 1000) + 's'; }\n",
-    "dragSort.js": "export default { enable() {} };\n",
+    "dragSort.js": "export default { enable(id, selector, opts) { globalThis.dropRows = opts.onReorder; } };\n",
     "runModePicker.js": "export function promptRunMode() { return null; }\n",
 }
 
@@ -329,22 +329,29 @@ console.log(JSON.stringify({before, empty, other, cleared, back, calls}));
     assert out["calls"] == []
 
 
-def test_a_session_switch_hides_an_active_drag_until_the_panel_can_redraw():
+def test_a_session_switch_hides_an_active_drag_and_ignores_its_drop():
     out = _run("""
+driver.reorder = ids => calls.push(['reorder', ids]);
 queue = [queued('q1', 'first', {position: 1})];
 mod.refresh();
 const old = list().querySelector('.queue-row');
+const oldDrop = globalThis.dropRows;
 old.classList.add('dragging');
 driver.getSessionId = () => 's2';
-queue = [queued('q2', 'second', {position: 1})];
+queue = [queued('q2', 'second', {position: 1}), queued('q3', 'third', {position: 2})];
 document.dispatchEvent(new CustomEvent('pantheon:session-changed', {detail: {sessionId: 's2'}}));
 const hidden = panelRoot.hidden;
 const attached = list().contains(old);
 old.classList.remove('dragging');
-mod.refresh();
-console.log(JSON.stringify({hidden, attached, visible: !panelRoot.hidden, texts: rows().map(r => r.text), calls}));
+oldDrop([old]);
+const texts = rows().map(r => r.text);
+const visible = !panelRoot.hidden;
+globalThis.dropRows(list().querySelectorAll('.queue-row').reverse());
+console.log(JSON.stringify({hidden, attached, visible, texts, calls}));
 """)
-    assert out == {"hidden": True, "attached": True, "visible": True, "texts": ["second"], "calls": []}
+    assert out["hidden"] and out["attached"] and out["visible"]
+    assert out["texts"] == ["second", "third"]
+    assert out["calls"] == [["reorder", ["q3", "q2"]]], out
 
 
 def test_the_same_chat_refresh_preserves_an_open_editor_without_applying_the_edit():

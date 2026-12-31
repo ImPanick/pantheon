@@ -653,13 +653,15 @@ function enableDrag() {
   if (!_els || !_els.list) return;
   const editable = _els.list.querySelectorAll('.queue-row[data-queue-id] .queue-row-grip');
   if (!editable.length) return;
+  const home = safeSessionId();
   try {
     dragSortModule.enable('queue-panel-list', '.queue-row', {
       instanceKey: 'queue-panel-list',
       handleSelector: '.queue-row-grip',
       onReorder: (items) => {
         const ids = items.map(el => el.dataset.queueId).filter(Boolean);
-        if (_driver && _driver.reorder) _driver.reorder(ids);
+        // A drop can finish after the user has moved to a different chat.
+        if (home && home === safeSessionId() && _driver?.reorder) _driver.reorder(ids);
         render();
       },
     });
