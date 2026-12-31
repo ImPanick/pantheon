@@ -1667,6 +1667,30 @@ html.cockpit .search-popup input#search-input {
   border: 0 !important; border-bottom: 1px solid var(--ck-edge-lo) !important; border-radius: 0 !important; box-shadow: none !important;
 }
 html.cockpit .search-popup input#search-input::placeholder { color: var(--ck-text-3) !important; }
+/* The finish is a saved preference. A temporary system preference for
+   less transparency takes precedence without replacing that choice. */
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html.cockpit:not(:is(.apollo-view, .code-paged)) #ck-field { display: none; }
+  html.cockpit:not(:is(.apollo-view, .code-paged)) :is(
+    #sidebar, #icon-rail, #chat-container, #ck-workspace,
+    #chat-container .chat-input-box, #model-picker-menu, #overflow-menu, #search-overlay .search-popup[role="dialog"]
+  ) {
+    background: var(--panel) !important;
+    -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  }
+  html.cockpit:not(:is(.apollo-view, .code-paged)) #overflow-menu::before,
+  html.cockpit:not(:is(.apollo-view, .code-paged)) #search-overlay {
+    -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  /* The frosted sidebar can otherwise override the glass token fallback. */
+  html.cockpit:not(:is(.apollo-view, .code-paged)) :is(
+    #sidebar, #icon-rail, #chat-container, #ck-workspace,
+    #chat-container .chat-input-box, #model-picker-menu, #overflow-menu, #search-overlay .search-popup[role="dialog"]
+  ) { background: var(--panel) !important; }
+}
+
 html.cockpit .search-results { padding: 4px 0 !important; }
 html.cockpit .search-group-header { font: 500 11.5px/1 var(--ck-font-ui) !important; color: var(--ck-text-3) !important; text-transform: none !important; letter-spacing: 0 !important; padding: 10px 12px 4px !important; }
 html.cockpit .search-result-item { border-radius: 12px !important; margin: 0 2px; padding: 8px 12px !important; border: 0 !important; font-family: var(--ck-font-ui) !important; }
