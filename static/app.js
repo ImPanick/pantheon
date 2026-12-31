@@ -5,7 +5,7 @@
 // ============================================
 import Storage from './js/storage.js';
 import uiModule from './js/ui.js';
-import { whenShut } from './js/motion.js';
+import { prefersReducedMotion, whenShut } from './js/motion.js';
 import workspaceModule from './js/workspace.js';
 import summonModule from './js/summon.js';
 import composerMenuModule from './js/composerMenu.js';
@@ -2378,6 +2378,7 @@ function initializeEventListeners() {
     // open so its fixed position + z-index apply against the viewport, then
     // restore it to its wrapper on close.
     const ownerWrap = menu.parentElement;
+    let finishClose = null;
     const pickerWrap = el('model-picker-wrap');
     let _vvReposition = null;
     // Pin the menu's bottom 8px above the chevron (viewport-relative, since it's
@@ -2417,11 +2418,13 @@ function initializeEventListeners() {
         closeOverflowMenu();
         return;
       }
-      // Re-opening while a fold-in is mid-animation: cancel it cleanly.
+      // Settle the old listener and fallback before showing the same
+      // node again. Otherwise an old close can hide the new menu.
       menu.classList.remove('closing');
+      if (finishClose) finishClose();
       menu.classList.remove('hidden');
       plusBtn.classList.add('expanded');
-      document.body.appendChild(menu);  // escape the composer's container-type trap
+      if (menu.parentElement !== document.body) document.body.appendChild(menu);
       // Hide pill bar label so it doesn't show through the menu
       if (pickerWrap) pickerWrap.style.visibility = 'hidden';
       // Keep the textarea focused so the keyboard stays up if it was open (the
@@ -2442,18 +2445,21 @@ function initializeEventListeners() {
         window.visualViewport.removeEventListener('scroll', _vvReposition);
         _vvReposition = null;
       }
-      // Play the fold-in animation (items peel top-down, then container
-      // scales back into the chevron) before flipping to display:none.
+      if (menu.contains(document.activeElement)) plusBtn.focus({ preventScroll: true });
+      menu.inert = true;
       menu.classList.add('closing');
       plusBtn.classList.remove('expanded');
       if (pickerWrap) pickerWrap.style.visibility = '';
-      // Item delays max at 0.18s + 0.20s anim = 0.38s for items, container
-      // delay 0.16s + 0.22s = 0.38s. 400ms covers both with margin.
-      setTimeout(() => {
+      const finish = () => {
+        finishClose = null;
+        menu.inert = false;
+        if (!menu.classList.contains('closing')) return; // reopened, keep the portal
         menu.classList.add('hidden');
         menu.classList.remove('closing');
         if (ownerWrap) ownerWrap.appendChild(menu);  // restore from <body> portal
-      }, 400);
+      };
+      if (prefersReducedMotion()) finish();
+      else finishClose = whenShut(menu, finish, 400);
     }
     // Close menu when clicking any item inside it. preventDefault on pointerdown
     // so tapping an item (e.g. Attach files) doesn't steal focus from the message

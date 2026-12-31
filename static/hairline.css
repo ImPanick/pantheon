@@ -421,7 +421,7 @@ html.cockpit[data-ck-finish="hairline"] .send-btn {
 html.cockpit[data-ck-finish="hairline"] .send-btn:hover { transform: none; filter: brightness(1.08); box-shadow: none !important; }
 html.cockpit[data-ck-finish="hairline"] .send-btn[data-mode="streaming"] { animation: none; }
 html.cockpit[data-ck-finish="hairline"] :is(.overflow-plus-btn, .composer-voice-btn, .model-picker-action-btn, .model-picker-refresh-btn) { border-radius: 6px !important; }
-html.cockpit[data-ck-finish="hairline"] .overflow-plus-btn:is([aria-expanded="true"], .active, .open) { transform: rotate(45deg); }
+html.cockpit[data-ck-finish="hairline"] .overflow-plus-btn:is([aria-expanded="true"], .active, .open) { transform: none; }
 
 /* ───────────────────────── floating things: menus, windows, toasts ───────────────────────── */
 html.cockpit[data-ck-finish="hairline"] :is(.overflow-menu, .model-picker-menu, .export-dropdown-menu, .ctx-usage.chat-context-popup,

@@ -1052,13 +1052,18 @@ html.cockpit .overflow-wrapper { position: static !important; flex: none; }
 html.cockpit .overflow-plus-btn {
   width: 32px !important; height: 32px !important; min-width: 32px; border-radius: 50% !important; display: grid !important; place-items: center; padding: 0 !important;
   color: var(--ck-text-2) !important; background: var(--ck-tint) !important; border: 0 !important; box-shadow: none !important;
-  transition: transform var(--ck-t-slow) var(--ck-spring), background var(--ck-t) var(--ck-ease);
+  transition: background var(--ck-t-fast) var(--ck-ease);
 }
-html.cockpit .overflow-plus-btn svg { width: 16px; height: 16px; stroke-width: 1.6; }
+/* style.css turns the plus into a cross. Rotate only that glyph so the
+   measured anchor, focus ring and touch target stay where they were. */
+html.cockpit .overflow-plus-btn svg {
+  width: 16px; height: 16px; stroke-width: 1.6;
+  transition: transform var(--ck-t-fast) var(--ck-ease);
+}
 html.cockpit .overflow-plus-btn:hover { background: var(--ck-tint-2) !important; color: var(--ck-text) !important; }
 html.cockpit .overflow-plus-btn[aria-expanded="true"],
 html.cockpit .overflow-plus-btn.active,
-html.cockpit .overflow-plus-btn.open { transform: rotate(135deg); background: var(--ck-accent-wash) !important; color: var(--ck-accent) !important; }
+html.cockpit .overflow-plus-btn.open { transform: none; background: var(--ck-accent-wash) !important; color: var(--ck-accent) !important; }
 html.cockpit .overflow-plus-btn .plus-active-dot { display: none !important; }
 /* `B1730`. A switch that is on but folded into the + menu for room
    (Conversation folds first, `app.js`) lights a lamp on the + itself, the
@@ -1259,8 +1264,33 @@ html.cockpit .overflow-menu::before {
   content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: -1; pointer-events: none;
   -webkit-backdrop-filter: blur(34px) saturate(1.6); backdrop-filter: blur(34px) saturate(1.6);
 }
-html.cockpit .overflow-menu:not(.hidden) { animation: ck-pop-in var(--ck-t-slow) var(--ck-spring) backwards; transform-origin: bottom left; }
-html.cockpit .model-picker-menu:not(.hidden) { animation: ck-pop-in var(--ck-t-slow) var(--ck-spring) backwards; transform-origin: bottom right; }
+/* An anchored surface must be usable on the first frame. A moving or
+   filtered menu also changes the containing block of its fixed submenu. */
+@media (prefers-reduced-motion: no-preference) {
+  html.cockpit :is(.overflow-menu, .model-picker-menu):not(.hidden, .closing),
+  html.cockpit .search-popup {
+    animation: ck-reveal var(--ck-t-fast) var(--ck-ease);
+  }
+  html.cockpit :is(.overflow-menu, .model-picker-menu).closing {
+    animation: ck-dismiss var(--ck-t-fast) var(--ck-ease) forwards;
+  }
+}
+/* The base sheet still scales the first frame of a reduced entry.
+   Keep the close event for callers that wait for it. */
+@media (prefers-reduced-motion: reduce) {
+  html.cockpit :is(.overflow-menu, .model-picker-menu):not(.closing) { animation-name: none; }
+  html.cockpit .model-picker-menu.closing { animation-name: ck-dismiss; }
+  html.cockpit .overflow-plus-btn svg { transition: none; }
+}
+@keyframes ck-reveal { from { opacity: .8; } }
+@keyframes ck-dismiss { to { opacity: 0; } }
+/* A single reveal keeps all rows readable and reachable together. */
+html.cockpit .overflow-menu .overflow-menu-item { animation-name: none; }
+html.cockpit :is(.overflow-menu-item, .composer-submenu button) { --focus-ring-offset: -3px; }
+@media (pointer: coarse) {
+  html.cockpit .overflow-menu .overflow-menu-item,
+  html.cockpit .overflow-menu .composer-submenu button { min-height: 44px; }
+}
 @keyframes ck-pop-in { from { opacity: 0; transform: translateY(10px) scale(.96); filter: blur(6px); } }
 html.cockpit .overflow-menu { width: 272px !important; min-width: 0 !important; }
 html.cockpit .overflow-menu-item,
@@ -1273,6 +1303,14 @@ html.cockpit .composer-submenu button {
   font: 400 13px/1.4 var(--ck-font-ui) !important; text-align: left; color: var(--ck-text) !important; background: transparent !important; border: 0 !important;
   box-shadow: none !important; transition: background var(--ck-t-fast) var(--ck-ease);
 }
+/* The two long device descriptions need the width under their labels.
+   Keep both the explanation and the action inside the existing popover. */
+html.cockpit .overflow-menu-item:where([data-open-agent-browser], [data-open-phone]) {
+  display: grid !important; grid-template-columns: 16px minmax(0, 1fr); row-gap: 2px;
+}
+html.cockpit .overflow-menu-item:where([data-open-agent-browser], [data-open-phone]) .overflow-hint {
+  grid-column: 2; margin-left: 0; white-space: normal; overflow-wrap: anywhere;
+}
 /* A row the page has put away stays away: the flex above is `!important`,
    and would otherwise draw folded rows (RAG lives under Modes) and rows a
    switch or `ui_visibility.js` hid inline. */
@@ -1283,7 +1321,7 @@ html.cockpit .model-switch-item:hover, html.cockpit .model-switch-item.active, h
 html.cockpit .composer-submenu button:hover { background: var(--ck-tint) !important; }
 html.cockpit .overflow-menu-item > svg:first-child, html.cockpit .export-dropdown-item svg { color: var(--ck-text-2); width: 16px; height: 16px; stroke-width: 1.6; flex: none; }
 html.cockpit .overflow-menu-item > span:not([class]), html.cockpit .overflow-menu-item > span.overflow-label { flex: 1; }
-html.cockpit .overflow-hint { margin-left: auto; font-size: 11.5px !important; color: var(--ck-text-3) !important; opacity: 1 !important; }
+html.cockpit .overflow-hint { margin-left: auto; font-size: 11.5px !important; color: var(--ck-text-2) !important; opacity: 1 !important; }
 html.cockpit .overflow-active-dot { width: 6px !important; height: 6px !important; border-radius: 50%; background: var(--ck-accent) !important; box-shadow: none !important; margin-left: auto; }
 html.cockpit .overflow-chevron { margin-left: auto; color: var(--ck-text-3); }
 html.cockpit .overflow-menu-sep, html.cockpit .sort-dropdown-sep { height: 1px !important; background: var(--ck-edge-lo) !important; margin: 5px 8px !important; border: 0 !important; }
@@ -1663,9 +1701,12 @@ html.cockpit #settings-modal :is(.admin-btn-sm, .admin-btn):disabled:hover { bac
 
 /* the palette */
 html.cockpit .search-overlay { background: color-mix(in srgb, #000 28%, transparent) !important; -webkit-backdrop-filter: blur(6px) saturate(1.1); backdrop-filter: blur(6px) saturate(1.1); }
-html.cockpit .search-popup { width: 600px !important; border-radius: var(--ck-r-l) !important; padding: 6px !important; animation: ck-pop-in var(--ck-t-slow) var(--ck-spring) backwards; }
+html.cockpit .search-popup { width: 600px !important; border-radius: var(--ck-r-l) !important; padding: 6px !important; }
 html.cockpit .search-popup input#search-input {
-  font: 400 16px/1.4 var(--ck-font-ui) !important; color: var(--ck-text) !important; padding: 12px 14px !important; background: transparent !important;
+  --ck-text-3: var(--ck-text-2);
+  --ck-accent-line: color-mix(in oklab, var(--ck-accent) 65%, var(--ck-text));
+  font: 400 16px/1.4 var(--ck-font-ui) !important; color: var(--ck-text) !important; padding: 10px 14px !important; background: transparent !important;
+  min-height: 44px; flex-shrink: 0; text-overflow: ellipsis;
   border: 0 !important; border-bottom: 1px solid var(--ck-edge-lo) !important; border-radius: 0 !important; box-shadow: none !important;
 }
 html.cockpit .search-popup input#search-input::placeholder { color: var(--ck-text-3) !important; }
@@ -1694,12 +1735,56 @@ html.cockpit .search-popup input#search-input::placeholder { color: var(--ck-tex
 }
 
 html.cockpit .search-results { padding: 4px 0 !important; }
-html.cockpit .search-group-header { font: 500 11.5px/1 var(--ck-font-ui) !important; color: var(--ck-text-3) !important; text-transform: none !important; letter-spacing: 0 !important; padding: 10px 12px 4px !important; }
-html.cockpit .search-result-item { border-radius: 12px !important; margin: 0 2px; padding: 8px 12px !important; border: 0 !important; font-family: var(--ck-font-ui) !important; }
+html.cockpit .search-group-header {
+  font: 600 12px/1.3 var(--ck-font-ui) !important; color: var(--ck-text-2) !important;
+  text-transform: none !important; letter-spacing: 0 !important; padding: 10px 12px 4px !important;
+  overflow-wrap: anywhere;
+}
+html.cockpit .search-result-item {
+  border-radius: 12px !important; margin: 0 2px; padding: 8px 12px !important;
+  border: 0 !important; font-family: var(--ck-font-ui) !important; transition: none;
+}
 html.cockpit .search-result-item:hover, html.cockpit .search-result-item.selected { background: var(--ck-tint) !important; }
-html.cockpit .search-result-item.selected { box-shadow: inset 2px 0 0 var(--ck-accent) !important; }
-html.cockpit .search-result-role { color: var(--ck-text-3) !important; }
-html.cockpit .search-palette-status { color: var(--ck-text-3); font-size: 11.5px; padding: 4px 12px; }
+html.cockpit .search-result-item.selected { box-shadow: inset 3px 0 0 var(--ck-accent) !important; }
+html.cockpit .search-palette-label { font-size: 13px; font-weight: 500; min-width: 0; }
+html.cockpit :is(.search-palette-detail, .search-result-role, .search-result-time, .search-result-match) {
+  color: var(--ck-text-2) !important; font-size: 12px;
+}
+html.cockpit .search-palette-row:not([data-palette-kind="command"]) .search-palette-detail {
+  text-align: end; font-variant-numeric: tabular-nums;
+}
+html.cockpit .search-palette-status {
+  position: relative; flex: none; overflow-wrap: anywhere; overflow: auto; max-height: 24vh;
+  color: var(--ck-text-2); font: 400 12px/1.4 var(--ck-font-ui); padding: 8px 12px;
+}
+html.cockpit .search-palette-status[data-state="error"] { color: var(--ck-text); }
+@media (pointer: coarse) {
+  html.cockpit .search-result-item { min-height: 44px; align-items: center; }
+}
+@media (max-width: 600px) {
+  html.cockpit .search-palette-row[data-palette-kind="command"] {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px;
+  }
+  html.cockpit .search-palette-row[data-palette-kind="command"] .search-palette-label { max-width: none; }
+}
+@media (forced-colors: active) {
+  html.cockpit .search-result-item.selected { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+/* The existing live region carries the words. A single light crosses its
+   divider on a slower lookup. Never animate the text, options or scroll. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  html.cockpit .search-palette-status[data-state="searching"]::before {
+    content: ""; position: absolute; top: 0; left: 0; width: 33%; height: 2px;
+    pointer-events: none; opacity: 0;
+    background: linear-gradient(90deg, transparent, var(--ck-accent), transparent);
+    animation: ck-lookup var(--ck-t-slow) ease-in-out var(--ck-t-fast);
+  }
+  @keyframes ck-lookup {
+    from { transform: translateX(0); }
+    25%, 75% { opacity: 1; }
+    to { transform: translateX(200%); }
+  }
+}
 
 /* toasts, confirm sheets, menus */
 html.cockpit .toast {
