@@ -1599,6 +1599,42 @@ html.cockpit .modal-content table { border-color: var(--ck-edge-lo) !important; 
 html.cockpit .modal-content :is(th, td) { border-color: var(--ck-edge-lo) !important; }
 html.cockpit .modal-content th { color: var(--ck-text-3) !important; font-weight: 500 !important; }
 
+/* Keep each Audit filter next to its label. The panel can be narrow in a
+   floating Settings window even when the screen is wide. */
+html.cockpit [data-settings-panel="audit"] {
+  container: audit-panel / inline-size;
+}
+html.cockpit [data-settings-panel="audit"] .usage-controls {
+  display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.7fr) minmax(64px, .55fr);
+  margin-inline: 0; gap: 6px 10px; padding-block: 12px; border-block: 1px solid var(--ck-edge-lo);
+}
+html.cockpit [data-settings-panel="audit"] .usage-controls label { grid-row: 1; color: var(--ck-text-2); }
+html.cockpit [data-settings-panel="audit"] .usage-controls :is(select, input) {
+  grid-row: 2; width: 100%; min-width: 0; min-height: 34px;
+}
+html.cockpit [data-settings-panel="audit"] .usage-controls :is(button, a) {
+  display: inline-flex; justify-content: center; align-items: center; min-height: 34px; margin-top: 4px;
+}
+html.cockpit #audit-summary { color: var(--ck-text-2); font-size: 13px; }
+html.cockpit #audit-body { margin: 8px 0 12px; }
+html.cockpit #audit-body .audit-field { display: none; }
+html.cockpit #audit-body td { padding-block: 8px; }
+@container audit-panel (max-width: 640px) {
+  html.cockpit [data-settings-panel="audit"] .usage-controls { grid-template-columns: auto minmax(0, 1fr); }
+  html.cockpit [data-settings-panel="audit"] .usage-controls :is(label, select, input) { grid-row: auto; }
+  html.cockpit [data-settings-panel="audit"] .usage-controls :is(button, a, select, input) { min-height: 44px; }
+  html.cockpit #audit-body thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  html.cockpit #audit-body :is(table, tbody) { display: block; }
+  html.cockpit #audit-body tbody tr {
+    display: block; padding-block: 10px; border-top: 1px solid var(--ck-edge);
+  }
+  html.cockpit #audit-body tbody td {
+    display: grid; grid-template-columns: 7em minmax(0, 1fr); min-width: 0;
+    padding: 4px 0; border: none; white-space: normal; overflow-wrap: anywhere;
+  }
+  html.cockpit #audit-body .audit-field { display: block; color: var(--ck-text-2); }
+}
+
 /* settings: a quiet nav on the left, the page on the right */
 html.cockpit .settings-nav-item {
   border-radius: 10px !important; border: 0 !important; background: transparent !important; color: var(--ck-text-2) !important;
