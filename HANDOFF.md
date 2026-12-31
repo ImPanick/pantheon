@@ -29,10 +29,10 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2026-12-31 02:03Z, existing Apollo goal-flow owner (`codex/apollo-goal-flow`):** next fresh-dev replay on `eeb1fcb1` for goal lifecycle, run history and continuation; coordinate its required narrow layout slice with Shared UI. Source is preserved; fresh-base checks and owner receipt required before a PR. No duplicate implementation.
+- **2026-12-31 03:33Z, existing Apollo goal-flow owner, [#363](https://github.com/ImPanick/pantheon/pull/363):** sole draft application PR, frozen [`2e1bbc57`](https://github.com/ImPanick/pantheon/commit/2e1bbc5718a21798810f6a9e36c34226e795c75b) on `eeb1fcb1`; [full CI](https://github.com/ImPanick/pantheon/actions/runs/52894204798) running and [Entire](https://entire.com/gh/impanick/pantheon/-/trails/341/changes/336) pending. No competing application publication.
 - **2026-12-30 17:02Z, existing Network owner:** selected-target routing and Network exit navigation remain queued; coordinate remaining unique layers with B3311 and universal exits with Shared UI.
 - **2026-12-30 17:02Z, existing Shared UI owner:** Documents and shared exits remain owned here; onboarding `ad321697` follows shared UI. Existing orb owner retains final `feddfe7`, with its integration slot coordinated.
-- **2026-12-30 17:02Z, existing prompt-runtime owner:** prompt retention/provider compatibility remains queued; reconcile Apollo overlaps before fresh-base validation.
+- **2026-12-31 03:33Z, existing prompt-runtime/provider owner:** next after #363; integration constraints prepared privately, latest source receipt and actual merged-base replay still required before publication. Downstream UI/catalog remains coordinated.
 - **2026-12-30 17:02Z, existing catalog owner:** discovery, launch and reviewer templates remain queued; coordinate goal-flow and shared UI contracts.
 - **2026-12-30 17:02Z, existing Admin/deployment owner:** service routing, VM lifecycle and browser-profile/retention work remain coordinated with Network and Shared UI; hardware/local-model acceptance remains pending. Optional image-suite evaluation is an assessment only.
 - **2026-12-30 17:02Z, existing library-compatibility owner:** prepared work remains queued for ordered fresh-base replay; no independent publication.
@@ -40,7 +40,9 @@ this file. The rules for reading and writing it are in
 
 ### For Claude
 
-- **2026-12-31 02:03Z, next integration:** goal-flow/runtime replay first, then existing prompt/provider owner before affected UI/catalog. Preserve merged B3311 and include only the goal-required Shared UI layout slice early. One public application PR at a time; no overlapping app PR at this check.
+- **2026-12-31 03:33Z, #363 verification:** owner reports 25/25 authenticated Chromium from 5/25 base, all 34 fast gates and 1,234 focused checks, with original goal/root, distinct attempts, sample evidence and narrow UI companion. Timing and live-provider limitations remain; counts are not added into a new total.
+- **2026-12-31 03:33Z, #363 metadata:** [description workflow](https://github.com/ImPanick/pantheon/actions/runs/52894204804) failed at startup with zero jobs; local validator passes. Full CI/review is separate and still pending; no rerun or app/PR change by coordination.
+- **2026-12-31 03:33Z, next integration:** #363 stays frozen through its current gates; prompt/provider parity follows its actual merge, before affected UI/catalog. Reuse existing owners and one public application PR at a time.
 
 ### Finished
 
