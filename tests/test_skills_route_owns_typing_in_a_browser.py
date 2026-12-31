@@ -62,6 +62,28 @@ const base = process.argv[2];
     await p.keyboard.press('Enter');
     await at('#skills-modal:not(.hidden)').waitFor();
     await p.waitForFunction(inside);
+    // A phone has no visible move handle. Verify that its fallback
+    // still keeps an attached keyboard inside the restored window.
+    const phone = await browser.newContext({
+      viewport:{width:320,height:660}, hasTouch:true, isMobile:true,
+      storageState:await context.storageState(), serviceWorkers:'block',
+      reducedMotion:'reduce', colorScheme:'light',
+    });
+    await phone.route('**/*', r=>new URL(r.request().url()).origin===base ? r.continue() : r.abort());
+    const small = await phone.newPage();
+    small.on('pageerror',e=>errors.push(e.message));
+    await small.goto(base+'/skills',{waitUntil:'domcontentloaded',timeout:60000});
+    await small.locator('#skills-modal:not(.hidden)').waitFor();
+    await small.waitForFunction(inside);
+    await small.evaluate(()=>document.fonts.ready);
+    await small.keyboard.press('z');
+    assert.equal(await small.locator('#message').inputValue(),'');
+    await small.keyboard.press('Tab');
+    assert.ok(await small.evaluate(inside));
+    await small.keyboard.press('Escape');
+    await small.waitForURL(base+'/');
+    await small.locator('#message:focus').waitFor();
+    await phone.close();
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

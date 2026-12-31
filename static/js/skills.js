@@ -4416,11 +4416,22 @@ export async function openSkillsWindow(view, { from = null, tab = null } = {}) {
     if (from) nav.from = from;
     if (from && tab != null) nav.tab = tab;
     Modals.showWindow('skills-modal', nav);
-    // A restored /skills has no opener. Leave a user's own field alone,
-    // but don't let the chat autofocus swallow typing behind this window.
-    if (!from && location.pathname === '/skills' && document.activeElement?.id === 'message') {
-      _skillsReturnFocus = document.activeElement;
-      Modals.focusWindowHandle('skills-modal');
+    // A direct visit can open before the composer receives autofocus.
+    // Remember the chat return target even when the window already has
+    // focus. A field the user picked elsewhere always wins.
+    if (!from) {
+      const focusRestored = () => {
+        if (location.pathname !== '/skills' || modal.inert ||
+            !modal.getClientRects().length || modal.querySelector('.modal-closing')) return;
+        const active = document.activeElement;
+        const inside = modal.contains(active);
+        if (!inside && active !== document.body && active?.id !== 'message') return;
+        _skillsReturnFocus = document.getElementById('message');
+        if (!inside) Modals.focusWindowHandle('skills-modal');
+      };
+      focusRestored();
+      // The route and move handle can settle just after showWindow.
+      if (!modal.contains(document.activeElement)) requestAnimationFrame(focusRestored);
     }
   } catch (_) {
     modal.classList.remove('hidden');
@@ -4442,9 +4453,12 @@ export function closeSkillsWindow() {
     modal.classList.add('hidden');
     if (content) content.classList.remove('modal-closing');
     if (opener) requestAnimationFrame(() => {
-      // The window is hidden before Chromium drops focus from its child.
-      if ((document.activeElement === document.body || modal.contains(document.activeElement)) &&
-          modal.classList.contains('hidden') && location.pathname === '/' &&
+      // Escape can hide the window one frame before history lands on
+      // chat. Never reclaim focus from another page, field or dialog.
+      const returning = location.pathname === '/' || location.pathname === '/skills';
+      if (returning && !location.hash.startsWith('#/') && opener.isConnected &&
+          (document.activeElement === document.body || modal.contains(document.activeElement)) &&
+          modal.classList.contains('hidden') &&
           !document.querySelector('dialog[open], .modal:not(.hidden):not(.modal-minimized)')) {
         opener.focus({ preventScroll: true });
       }

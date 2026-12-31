@@ -4405,9 +4405,12 @@ function startPantheonApp() {
   // Initial icon state
   _updateSendBtnIcon();
 
-  // Auto-focus input on load
+  // A restored window or a field the user picked can already own focus
+  // when the startup fallback runs. Keep typing with that target.
   if (messageInput) {
-    setTimeout(() => messageInput.focus(), 100);
+    setTimeout(() => {
+      if (document.activeElement === document.body) messageInput.focus();
+    }, 100);
   }
 
   // Add drag and drop handlers for the chat container
