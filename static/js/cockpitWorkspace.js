@@ -35,16 +35,18 @@ const LS = 'pantheon-cockpit-workspace';
 const reduced = prefersReducedMotion;
 const EASE = 'cubic-bezier(.22,.9,.24,1)';
 
+// Look up the same IDs the window manager raises. An unopened window
+// should be a cheap miss, even beside a long conversation.
 const SURFACES = {
   doc: { label: 'Documents', icon: 'doc', node: () => byId('doc-editor-pane') },
-  vm: { label: 'Workstation', icon: 'monitor', node: () => document.querySelector('.modal.wsv-modal') },
-  browser: { label: 'Browser', icon: 'browser', node: () => document.querySelector('.modal.abw-modal') },
-  phone: { label: 'Mobile Emulator', icon: 'phone', node: () => document.querySelector('.modal.phw-modal') },
+  vm: { label: 'Workstation', icon: 'monitor', node: () => byId(MODAL_IDS.vm) },
+  browser: { label: 'Browser', icon: 'browser', node: () => byId(MODAL_IDS.browser) },
+  phone: { label: 'Mobile Emulator', icon: 'phone', node: () => byId(MODAL_IDS.phone) },
   // Apollo's pane. Its tab shows only while the Apollo chat is open
   // (`html.apollo-chat`, set by `assistant.js`); agent chats keep the rest.
-  apollo: { label: 'Apollo', icon: 'spark', node: () => document.querySelector('.modal.apo-modal') },
+  apollo: { label: 'Apollo', icon: 'spark', node: () => byId(MODAL_IDS.apollo) },
   // The Code window (`codeWindow.js`, `code-ide` P2): a project's files in the workstation.
-  code: { label: 'Code', icon: 'code', node: () => document.querySelector('.modal.cde-modal') },
+  code: { label: 'Code', icon: 'code', node: () => byId(MODAL_IDS.code) },
 };
 const ORDER = ['apollo', 'doc', 'code', 'vm', 'browser', 'phone'];
 const LAYOUTS = [['one', 'l1', 'One at a time'], ['cols', 'lcols', 'Side by side'], ['rows', 'lrows', 'Stacked'], ['main', 'lmain', 'One large, the rest below']];
@@ -189,14 +191,24 @@ function syncHeader(key) {
   } else if (key === 'vm') {
     const give = $('.wsv-give', node);
     const statusText = $('.ws-status-text', node)?.textContent?.trim() || '';
-    if (give && !give.hidden) { hold = 'You have control'; cls = 'you'; }
+    const state = $('.wsv-status', node)?.dataset.state;
+    if (state !== 'up') {
+      hold = { off: 'Off', powered_off: 'Off', down: 'Unavailable', not_permitted: 'No access' }[state] || 'Checking';
+    } else if (give && !give.hidden) { hold = 'You have control'; cls = 'you'; }
     else if (/agent/i.test(statusText) && /driv|work|using/i.test(statusText)) { hold = 'Agent driving'; cls = 'agent'; }
     else hold = 'Watching';
     title = 'Workstation';
   } else if (key === 'browser') {
     const t = $('.modal-header h4, .modal-header .abw-title, .modal-header [class*="title"]', node)?.textContent?.trim();
     if (t) title = t;
-    if (node.classList.contains('abw-agent-busy')) { hold = 'Agent browsing'; cls = 'agent'; }
+    // An individual action can fail while the browser is still connected.
+    // The address field is enabled precisely when the window is up.
+    const state = $('.abw-status', node)?.dataset.state;
+    const address = $('.abw-address', node);
+    const give = $('.abw-give', node);
+    if (!address || address.disabled) hold = state === 'down' ? 'Unavailable' : 'Checking';
+    else if (give && !give.hidden) { hold = 'You have control'; cls = 'you'; }
+    else if (node.classList.contains('abw-agent-busy')) { hold = 'Agent browsing'; cls = 'agent'; }
     else hold = 'Watching';
   } else if (key === 'phone') {
     title = $('.phw-title', node)?.textContent?.trim() || title;
@@ -219,9 +231,10 @@ function syncHeader(key) {
     if (st?.classList.contains('apo-tone-needs')) cls = 'you';
     else if (st?.classList.contains('apo-tone-working')) cls = 'agent';
   }
-  ttl.textContent = title;
-  holder.textContent = hold;
-  holder.className = 'ck-holder' + (cls ? ' ' + cls : '');
+  if (ttl.textContent !== title) ttl.textContent = title;
+  if (holder.textContent !== hold) holder.textContent = hold;
+  const style = 'ck-holder' + (cls ? ' ' + cls : '');
+  if (holder.className !== style) holder.className = style;
 }
 
 /** Put a surface's node in its pane (docked) or back on the body (floating). */
@@ -742,7 +755,24 @@ function build() {
   if (cc2) mo.observe(cc2, { childList: true });
   ORDER.forEach((k) => {
     // Watch the windows' own state (hidden, minimized, holder) once they exist.
-    const watch = () => { const n = SURFACES[k].node(); if (n && !n.dataset.ckWatched) { n.dataset.ckWatched = '1'; mo.observe(n, { attributes: true, subtree: true, attributeFilter: ['class', 'hidden', 'style'] }); } };
+    const watch = () => {
+      const n = SURFACES[k].node();
+      if (!n || n.dataset.ckWatched) return;
+      n.dataset.ckWatched = '1';
+      mo.observe(n, { attributes: true, subtree: true, attributeFilter: ['class', 'hidden', 'style'] });
+      // Connection changes need only a header refresh. Observe the status
+      // itself, never attribute churn throughout the editor or display.
+      if (['vm', 'browser', 'phone'].includes(k)) {
+        const status = $('.wsv-status, .abw-status, .phw-bezel', n);
+        if (status) {
+          const header = new MutationObserver((changes) => {
+            if (changes.some((c) => c.oldValue !== status.dataset.state)) syncHeader(k);
+          });
+          header.observe(status, { attributes: true, attributeFilter: ['data-state'], attributeOldValue: true });
+          syncHeader(k);
+        }
+      }
+    };
     setInterval(watch, 1500);
   });
   render();
