@@ -1528,18 +1528,20 @@ html.cockpit :is(.admin-tab, .memory-tab, .gallery-tab, .lib-tab, .cookbook-tab,
 html.cockpit :is(.admin-tab, .memory-tab, .gallery-tab, .lib-tab, .cookbook-tab, .compare-mode-tab)::after { display: none !important; }
 html.cockpit :is(.admin-tab, .memory-tab, .gallery-tab, .lib-tab, .cookbook-tab, .compare-mode-tab) svg { width: 14px; height: 14px; }
 
+/* The picker converts its colour inputs to read-only text boxes. Their
+   background remains the selected colour, including on hover and focus. */
 /* fields: a tinted well with a hairline; focus lights the hairline */
 html.cockpit :is(.modal-content, .notes-pane, .research-pane, .doc-pane-floating, .email-reader, .cp-popover, .gallery-detail-menu)
-  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), textarea, select) {
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not(:where(.cp-swatch-input)), textarea, select) {
   background-color: var(--ck-tint) !important; border: 1px solid var(--ck-edge-lo) !important; border-radius: 10px !important;
   color: var(--ck-text) !important; font-family: var(--ck-font-ui) !important; box-shadow: none !important;
   transition: border-color var(--ck-t-fast) var(--ck-ease), background-color var(--ck-t-fast) var(--ck-ease), box-shadow var(--ck-t-fast) var(--ck-ease);
 }
 html.cockpit :is(.modal-content, .notes-pane, .research-pane, .doc-pane-floating, .email-reader) :is(input, textarea, select)::placeholder { color: var(--ck-text-3) !important; opacity: 1; }
 html.cockpit :is(.modal-content, .notes-pane, .research-pane, .doc-pane-floating, .email-reader, .cp-popover, .gallery-detail-menu)
-  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), textarea, select):is(:hover) { background-color: var(--ck-tint-2) !important; }
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not(:where(.cp-swatch-input)), textarea, select):is(:hover) { background-color: var(--ck-tint-2) !important; }
 html.cockpit :is(.modal-content, .notes-pane, .research-pane, .doc-pane-floating, .email-reader, .cp-popover, .gallery-detail-menu)
-  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), textarea, select):focus {
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not(:where(.cp-swatch-input)), textarea, select):focus {
   border-color: var(--ck-accent-line) !important; background-color: var(--ck-tint-2) !important; box-shadow: 0 0 0 3px var(--ck-accent-wash) !important; outline: none;
 }
 /* The Code window sets its own field height (`code-ide` P18), one 28px row with its buttons. */
@@ -2737,6 +2739,26 @@ html.cockpit #session-sort-dropdown :is(.sort-check, .rearrange-check) {
 }
 /* The Theme window's tab pill lines up with the panel under it, not the window's border. */
 html.cockpit #theme-popup .admin-tabs { margin: 0 0 8px; }
+/* Theme has two named tabs. Keep their labels at widths where larger
+   tool windows collapse their strips to icon-only buttons. */
+html.cockpit #theme-tabs > .admin-tab { width: auto; min-width: max-content; }
+/* Seven choices shared a single unwrappable row. Reflow the existing
+   groups inside the window, including when the window itself is narrow. */
+html.cockpit #theme-popup .theme-fd-row[hidden] { display: none; }
+html.cockpit #theme-popup .theme-fd-row:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+html.cockpit #theme-popup .theme-fd-group { min-width: 0; }
+html.cockpit #theme-popup .theme-fd-select { min-width: 0; width: 100%; }
+@media (pointer: coarse), (max-width: 768px) {
+  html.cockpit #theme-popup .theme-fd-row input.cp-swatch-input,
+  html.cockpit #theme-popup .theme-fd-row .color-reset-btn { width: 44px; height: 44px; }
+  html.cockpit #theme-tabs > .admin-tab,
+  html.cockpit #theme-popup .theme-fd-select { min-height: 44px; }
+}
 /* The search palette's field draws no square ring inside the rounded palette; its hairline lights instead. */
 html.cockpit #search-input { --focus-ring-width: 0px; }
 html.cockpit .search-popup input#search-input:focus-visible { border-bottom-color: var(--ck-accent-line) !important; }
