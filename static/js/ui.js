@@ -771,7 +771,7 @@ function _renderConfirmDetails(overlay, msgEl, details) {
  * name, which is the shape `Law 10` is about — so the list is what a person
  * reads, and the answer is still yes or no.
  */
-export function styledConfirm(message, { confirmText = 'Confirm', cancelText = 'Cancel', alternateText = '', alternateDanger = false, title = 'Confirm', danger = false, details = null, focusCancel = false } = {}) {
+export function styledConfirm(message, { confirmText = 'Confirm', cancelText = 'Cancel', alternateText = '', alternateDanger = false, title = 'Confirm', danger = false, details = null, focusCancel = false, prepare = null, returnFocus = null } = {}) {
   return new Promise(resolve => {
     // Reuse or create the modal
     let overlay = document.getElementById('styled-confirm-overlay');
@@ -822,7 +822,10 @@ export function styledConfirm(message, { confirmText = 'Confirm', cancelText = '
     const _answers = () => [cancelBtn, altBtn, okBtn].filter((b) => b.style.display !== 'none');
 
     // Remember what had focus so we can restore it when the dialog closes.
+    // Apply the caller's description and background state before focusing.
+    // Release both in the same layout pass that restores the trigger.
     const _prevFocus = document.activeElement;
+    const release = prepare?.(overlay, cancelBtn);
     overlay.classList.remove('hidden');
     overlay.style.display = '';
 
@@ -834,7 +837,14 @@ export function styledConfirm(message, { confirmText = 'Confirm', cancelText = '
       altBtn.removeEventListener('click', onAlt);
       overlay.removeEventListener('click', onBackdrop);
       document.removeEventListener('keydown', onKey);
-      try { _prevFocus && _prevFocus.focus && _prevFocus.focus(); } catch {}
+      release?.();
+      try {
+        if (returnFocus) {
+          if (returnFocus.isConnected && (document.activeElement === document.body || overlay.contains(document.activeElement))) {
+            returnFocus.focus({ preventScroll: true });
+          }
+        } else { _prevFocus && _prevFocus.focus && _prevFocus.focus(); }
+      } catch {}
       resolve(result);
     }
     function onOk() { cleanup(true); }

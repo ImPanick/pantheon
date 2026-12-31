@@ -17,9 +17,8 @@ export function bindProviderPicker(button, menu, select, label, redraw) {
   menu.setAttribute('role', 'listbox');
   menu.setAttribute('aria-label', label);
 
-  function move(row) {
+  function focusRow(row) {
     if (!row) return;
-    for (const option of rows()) option.classList.toggle('kb-active', option === row);
     row.focus({ preventScroll: true });
     row.scrollIntoView({ block: 'nearest' });
   }
@@ -29,20 +28,29 @@ export function bindProviderPicker(button, menu, select, label, redraw) {
     const options = rows();
     if (!options.length) return;
     const selected = options.find(row => row.dataset.value === select.value);
+    const active = selected || options[0];
+    // Both menus fill the picker's padding box. Read it before showing
+    // the rows to avoid laying out a second, unlifted copy of the list.
+    const width = menu.parentElement.clientWidth;
+    const previousWidth = menu.style.width;
+    if (width) menu.style.width = width + 'px';
     for (const option of options) {
-      option.tabIndex = -1;
-      option.setAttribute('aria-selected', String(option === selected));
+      if (!option.hasAttribute('tabindex')) option.tabIndex = -1;
+      const picked = String(option === selected);
+      if (option.getAttribute('aria-selected') !== picked) option.setAttribute('aria-selected', picked);
+      option.classList.toggle('kb-active', option === active);
     }
     button.setAttribute('aria-expanded', 'true');
     menu.classList.remove('hidden');
     // Focus inside before binding. The listbox uses pickerKeys' roving
     // focus, while bindMenuDismiss owns outside clicks, Escape and Back.
-    const placement = anchorFloat(button, menu, { align: 'start' });
-    move(selected || options[0]);
+    const placement = anchorFloat(button, menu, { align: 'start', keepWidth: !width });
+    focusRow(active);
     close = bindMenuDismiss(menu, () => {
       const restore = menu.contains(document.activeElement);
       close = null;
       placement.release();
+      menu.style.width = previousWidth;
       menu.classList.add('hidden');
       button.setAttribute('aria-expanded', 'false');
       if (restore) button.focus({ preventScroll: true });
@@ -64,7 +72,9 @@ export function bindProviderPicker(button, menu, select, label, redraw) {
     if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
       const options = rows();
-      move(options[event.key === 'Home' ? 0 : options.length - 1]);
+      const row = options[event.key === 'Home' ? 0 : options.length - 1];
+      for (const option of options) option.classList.toggle('kb-active', option === row);
+      focusRow(row);
       return;
     }
     handlePickerKeydown(event, menu, item, close, { roving: true });

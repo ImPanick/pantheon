@@ -7,6 +7,7 @@
 
 import { topPortalZ } from './toolWindowZOrder.js';
 import uiModule from './ui.js';
+import { prefersReducedMotion } from './motion.js';
 import { documentLanguage, ingestKindFromName, INGEST_KIND_BINARY, OFFICE_EXTS } from './attachmentLanguage.js';
 import sessionModule from './sessions.js';
 import spinnerModule from './spinner.js';
@@ -275,12 +276,12 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
         button.querySelector('.dropdown-icon')?.setAttribute('aria-hidden', 'true');
       }
     }
-    document.body.appendChild(dd);
     const rect = anchor.getBoundingClientRect();
     dd.style.right = (window.innerWidth - rect.right) + 'px';
     dd.style.top = (rect.bottom + 2) + 'px';
     dd.style.display = 'block';
     dd.style.zIndex = String(topPortalZ());
+    document.body.appendChild(dd);
     requestAnimationFrame(() => {
       const mr = dd.getBoundingClientRect();
       if (mr.bottom > window.innerHeight - 8) {
@@ -328,7 +329,7 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
       if (!_swipeStart) return;
       _swipeStart = null;
       if (_swipeDy > 60) {
-        if (opts.documentActions && matchMedia('(prefers-reduced-motion: reduce)').matches) { teardown(); return; }
+        if (opts.documentActions && prefersReducedMotion()) { teardown(); return; }
         dd.style.transition = 'transform 0.15s ease, opacity 0.15s ease';
         dd.style.transform = 'translateY(120px)';
         dd.style.opacity = '0';
@@ -3189,43 +3190,35 @@ let _libraryFolderCounts = { unfiled: 0, all: 0 };
       await _renderLibArchive();  // A read only. A missing row is not a receipt.
     });
 
-    async function _confirmArchivedDelete(doc, opener) {
-      opener.focus({ preventScroll: true });
-      const answer = window.styledConfirm(doc.title || 'Untitled', {
+    function _confirmArchivedDelete(doc, opener) {
+      return window.styledConfirm(doc.title || 'Untitled', {
         title: 'Delete this document?', confirmText: 'Delete', danger: true, focusCancel: true,
         details: { heading: 'Archive', footnote: 'Anyone you shared this document with will lose access.' },
+        returnFocus: opener,
+        prepare(overlay, cancel) {
+          overlay.classList.add('doclib-archive-confirm');
+          const dialog = overlay.querySelector('[role="dialog"]');
+          const description = dialog.getAttribute('aria-describedby');
+          overlay.querySelector('.styled-confirm-details').id = 'doclib-arc-effect';
+          dialog.setAttribute('aria-describedby', description + ' doclib-arc-effect');
+          const wasInert = modal.inert;
+          modal.inert = true;
+          // Back, swipe and the existing Cancel button answer the same question.
+          cancel.setAttribute('data-close', '');
+          const release = registerMenuDismiss(() => cancel.click());
+          // The generic mousedown animation would hide the next question.
+          const keepBackdropLocal = ev => { if (ev.target === overlay) ev.stopPropagation(); };
+          overlay.addEventListener('mousedown', keepBackdropLocal);
+          return () => {
+            overlay.removeEventListener('mousedown', keepBackdropLocal);
+            cancel.removeAttribute('data-close');
+            release();
+            dialog.setAttribute('aria-describedby', description);
+            overlay.classList.remove('doclib-archive-confirm');
+            modal.inert = wasInert;
+          };
+        },
       });
-      const overlay = document.getElementById('styled-confirm-overlay');
-      overlay.classList.add('doclib-archive-confirm');
-      const dialog = overlay.querySelector('[role="dialog"]');
-      const description = dialog.getAttribute('aria-describedby');
-      overlay.querySelector('.styled-confirm-details').id = 'doclib-arc-effect';
-      dialog.setAttribute('aria-describedby', description + ' doclib-arc-effect');
-      const wasInert = modal.inert;
-      modal.inert = true;
-      // The styled dialog already handles Escape and Tab. Phone/browser Back
-      // must answer Cancel before it can close the Library underneath.
-      const cancel = overlay.querySelector('#styled-confirm-cancel');
-      cancel.setAttribute('data-close', '');  // Swipe and closeWindow must settle the same promise.
-      const release = registerMenuDismiss(() => cancel.click());
-      // styledConfirm answers backdrop clicks itself. The generic mousedown
-      // handler would also arm a delayed hide on this reusable overlay,
-      // closing the next question if the person opens it straight away.
-      const keepBackdropLocal = ev => { if (ev.target === overlay) ev.stopPropagation(); };
-      overlay.addEventListener('mousedown', keepBackdropLocal);
-      try {
-        return await answer;
-      } finally {
-        overlay.removeEventListener('mousedown', keepBackdropLocal);
-        cancel.removeAttribute('data-close');
-        release();
-        dialog.setAttribute('aria-describedby', description);
-        overlay.classList.remove('doclib-archive-confirm');
-        modal.inert = wasInert;
-        if (opener.isConnected && (document.activeElement === document.body || overlay.contains(document.activeElement))) {
-          opener.focus({ preventScroll: true });
-        }
-      }
     }
 
     // One request shape for the preview, the menu and the document arm
