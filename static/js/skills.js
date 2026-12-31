@@ -4376,6 +4376,8 @@ function _drawGrowth(m) {
   });
 }
 
+let _skillsReturnFocus = null;
+
 function _wireSkillsWindow() {
   if (_windowWired) return;
   const modal = document.getElementById('skills-modal');
@@ -4414,6 +4416,12 @@ export async function openSkillsWindow(view, { from = null, tab = null } = {}) {
     if (from) nav.from = from;
     if (from && tab != null) nav.tab = tab;
     Modals.showWindow('skills-modal', nav);
+    // A restored /skills has no opener. Leave a user's own field alone,
+    // but don't let the chat autofocus swallow typing behind this window.
+    if (!from && location.pathname === '/skills' && document.activeElement?.id === 'message') {
+      _skillsReturnFocus = document.activeElement;
+      Modals.focusWindowHandle('skills-modal');
+    }
   } catch (_) {
     modal.classList.remove('hidden');
     modal.style.display = '';
@@ -4426,11 +4434,21 @@ export function closeSkillsWindow() {
   const modal = document.getElementById('skills-modal');
   if (!modal || modal.classList.contains('hidden')) return;
   const m = _windowMount();
+  const opener = _skillsReturnFocus;
+  _skillsReturnFocus = null;
   if (m.selectMode) _exitSelectMode(m);
   const content = modal.querySelector('.modal-content');
   const done = () => {
     modal.classList.add('hidden');
     if (content) content.classList.remove('modal-closing');
+    if (opener) requestAnimationFrame(() => {
+      // The window is hidden before Chromium drops focus from its child.
+      if ((document.activeElement === document.body || modal.contains(document.activeElement)) &&
+          modal.classList.contains('hidden') && location.pathname === '/' &&
+          !document.querySelector('dialog[open], .modal:not(.hidden):not(.modal-minimized)')) {
+        opener.focus({ preventScroll: true });
+      }
+    });
   };
   if (!content) { done(); return; }
   content.classList.add('modal-closing');
