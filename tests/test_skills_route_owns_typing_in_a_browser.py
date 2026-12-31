@@ -98,7 +98,15 @@ const base = process.argv[2];
         t.left>=r.left-.5 && t.right<=r.right+.5 &&
         [t.left+1,t.right-1].every(x=>b.contains(document.elementFromPoint(x,r.y+r.height/2)));
     })));
-    await tabs.first().focus();
+    const first = small.locator('#skills-list .skill-card-toggle').first();
+    const name = await first.innerText();
+    await first.tap();
+    const back = small.locator('#skills-list .doclib-card-expanded .skill-back-to-list');
+    await back.tap();
+    await back.waitFor({state:'hidden'});
+    assert.equal(await first.innerText(),name);
+    assert.equal(await first.getAttribute('aria-expanded'),'false');
+    assert.ok(await first.evaluate(e=>document.activeElement===e));
     await small.keyboard.press('Escape');
     await small.waitForURL(base+'/');
     await small.locator('#message:focus').waitFor();

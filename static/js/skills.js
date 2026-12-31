@@ -859,7 +859,9 @@ function _syncCardToggle(card) {
   const open = card.classList.contains('doclib-card-expanded');
   toggle.setAttribute('aria-expanded', String(open));
   const body = card.querySelector('.doclib-card-preview');
-  if (!open && body && body.contains(document.activeElement)) {
+  // The header's Back button disappears on collapse too.
+  const active = document.activeElement;
+  if (!open && active && (body?.contains(active) || active === card.querySelector('.skill-back-to-list'))) {
     try { toggle.focus(); } catch (_) {}
   }
 }
