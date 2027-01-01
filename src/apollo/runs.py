@@ -841,8 +841,8 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
                   steps: Optional[List[Dict[str, Any]]] = None,
                   last: Optional[str] = None) -> Optional[str]:
     """A lead's run finished. Charge its tokens, move the task on, and say one
-    line in Apollo's chat. Returns that line, or `None` for a run that is not
-    an Apollo task's.
+    line in Apollo's chat. Returns that line, or `None` when the run has
+    nothing to announce.
 
     `steps`: the scheduler's record of what this run did, when the caller has
     it. With it, a lead that only talked is told from one that worked
@@ -864,8 +864,29 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
                 endpoint_url, _m, _h = resolve_task_endpoint(owner=task.owner)
             except Exception:
                 endpoint_url = None
+    from core.database import ApolloTask
     from src.apollo import fleet as F
     from src.apollo import progress as P
+    # Stop (including Take it back) can commit while the lead is finishing.
+    # As in settle, lock only this hire's goal and re-read it under the lock,
+    # including on SQLite. A cached Working row must not undo the person's choice.
+    db.flush()
+    current = db.query(ApolloTask).filter(
+        ApolloTask.id == task.id, ApolloTask.owner == task.owner, ApolloTask.hire_id == hire.id,
+    ).update({ApolloTask.updated_at: ApolloTask.updated_at}, synchronize_session=False)
+    if not current:
+        db.commit()
+        return None
+    db.refresh(task)
+    if task.state == "done" or _person_stopped(task) or (run_id and run_id == task.restart_after_run):
+        # The person's Stop, restart or Mark done already settled this attempt.
+        # Keep its accounting once. Its words cannot answer for a new attempt,
+        # replace the acknowledgement, or start work.
+        if not run_id or P.landed_run(db, task) != run_id:
+            _charge(db, task, run_tokens(db, run_id), endpoint_url)
+            P.took(db, task, run_id)
+        db.commit()
+        return None
     if task.state == "working" and P.unheard(db, task):
         # The person answered while this run was still going: it had asked and
         # was saying its last words. Those are not the goal's report, and it
@@ -882,13 +903,6 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
                 start(run)
             except Exception:
                 logger.warning("Could not run %s's lead again with the answer", task.id, exc_info=True)
-        return None
-    if task.state == "done":
-        # Closed while this run was on its last words (Mark done, or the goal
-        # above it). What it spent counts; what it says moves nothing.
-        _charge(db, task, run_tokens(db, run_id), endpoint_url)
-        P.took(db, task, run_id)
-        db.commit()
         return None
     ran_on = getattr(scheduled_task, "model", None)
     nothing = model_gave_nothing(answer, ran_on)

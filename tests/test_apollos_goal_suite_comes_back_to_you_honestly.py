@@ -173,6 +173,55 @@ async def test_stop_ends_every_run_on_the_goal_and_the_goal_asks(goal_world):
     await w.post(f"/api/apollo/tasks/{tid}/stop", expect=409)
 
 
+@pytest.mark.parametrize("timing", ["after_stop", "during_lookup", "failed_check"])
+async def test_a_late_report_cannot_speak_or_restart_for_a_stopped_attempt(goal_world, monkeypatch, timing):
+    """Take it back and Stop both stop the goal before cancelling the lead.
+    Its final words can still arrive. Only the person's acknowledgement belongs in chat."""
+    from core.database import ScheduledTask
+    from src.apollo import progress, runs, tasks
+
+    w = goal_world
+    w.says("Goal lead", [hold(report("Started."))])
+    tid = (await w.post("/api/apollo/tasks", {"title": VENUE, "start": True}))["id"]
+    path = f"/api/apollo/tasks/{tid}"
+    await w.until(lambda: w.holding == 1)
+    with w.factory() as db:
+        attempt = runs.run_now(db, tasks.get(db, OWNER, tid))
+    assert attempt["status"] == "going"
+    rid = attempt["run_id"]
+    posted, starts = [], []
+    lookup = runs.apollo_task_for_hire
+
+    def stop_between_read_and_report(db, hire_id):
+        task = lookup(db, hire_id)
+        monkeypatch.setattr(runs, "apollo_task_for_hire", lookup)
+        with w.factory() as other:
+            runs.stopped(other, OWNER, tid)
+            other.commit()
+        return task
+
+    if timing == "during_lookup":
+        monkeypatch.setattr(runs, "apollo_task_for_hire", stop_between_read_and_report)
+    else:
+        await w.post(path + "/stop")
+        await w.quiet()
+    with w.factory() as db:
+        lead = db.get(ScheduledTask, attempt["run_task_id"])
+        checks = [] if timing == "after_stop" else [{"ok": False, "detail": "Missing proof"}]
+        line = runs.report_landed(db, lead, rid, "Started.", checks, steps=[], last="Started.",
+                                  post=lambda *args: posted.append(args), start=starts.append)
+        task = tasks.get(db, OWNER, tid)
+        state = (task.state, task.question, progress.landed_run(db, task))
+    if timing == "during_lookup":
+        await w.s.stop_task(attempt["run_task_id"])
+        await w.quiet()
+    assert (line, posted, starts) == (None, [], [])
+    assert state == ("needs_you", runs.STOPPED, rid)
+    history = await w.get(path + "/run?attempts=1")
+    assert history["task_id"] == tid
+    assert [(r["run_id"], r["status"]) for r in history["attempts"]] == [(rid, "aborted")]
+
+
 async def test_a_run_that_is_refused_leaves_the_goal_asking_with_the_reason(goal_world, monkeypatch):
     """Agents paused by the admin: the run is skipped, never errors, and the
     goal used to read Working for good."""
@@ -466,6 +515,36 @@ async def _stopped_twice(w, *resumed):
     assert [r["status"] for r in receipts] == ["aborted", "aborted"]
     assert len({r["run_id"] for r in receipts}) == 2
     return tid, path, receipts
+
+
+async def test_a_stopped_attempts_last_words_do_not_belong_to_its_replacement(goal_world, monkeypatch):
+    from core.database import ScheduledTask
+    from src.apollo import budget, runs, tasks
+    w = goal_world
+    tid, path, prior = await _stopped_twice(w, [hold(report("Replacement"))])
+    await w.post(path + "/start")
+    await w.until(lambda: w.holding == 1)
+    current = (await w.get(path + "/run?attempts=1"))["attempts"]
+    assert current[1:] == prior and current[0]["status"] == "running"
+    rid = prior[0]["run_id"]
+    posted, started = [], []
+    with w.factory() as db:
+        task = tasks.get(db, OWNER, tid)
+        lead = db.get(ScheduledTask, runs.run_task_ids(db, task)[0])
+        before = task.spent_tokens
+        with monkeypatch.context() as patch:
+            patch.setattr(budget, "billed", lambda url: True)
+            patch.setattr(runs, "run_tokens", lambda db, run_id: 7)
+            for _ in range(2):
+                runs.report_landed(db, lead, rid, "Old report", checks=[{"ok": False}],
+                                   post=lambda *args: posted.append(args), start=started.append)
+        db.refresh(task)
+        result = (task.state, task.question, task.spent_tokens - before)
+    after = (await w.get(path + "/run?attempts=1"))["attempts"]
+    await w.post(path + "/stop")
+    await w.quiet()
+    assert result == ("working", None, 7)
+    assert posted == started == [] and after == current
 
 
 @pytest.mark.parametrize("action", ["answer", "start", "unsupported_report"])

@@ -22,7 +22,7 @@ Driven under node with the canvas's and the Automations room's own harnesses
   * **WB-M-10.** A workflow's start has no ports on the chains canvas.
   * **WB-M-14.** The task form takes `chain: false`: no Chain selects, and a
     save leaves the canvas's arrows alone.
-  * **WB-U-4.** A run's time reads "Sep 30, 8:00 AM" — no seconds.
+  * **WB-U-4.** Run times omit seconds and show the year only across years.
 """
 
 from __future__ import annotations
@@ -212,19 +212,30 @@ def test_no_runs_yet_is_said_in_the_run_list_and_leaves_with_the_tab(rbox):
     assert o["roomLineAfterEdit"] is False, o
 
 
-def test_a_run_says_its_day_and_time_without_seconds(rbox):
+@pytest.mark.parametrize("now, year", [
+    ("2026-12-31T23:59:59Z", ""),
+    ("2027-01-01T00:00:00Z", " 2026,"),
+])
+def test_a_run_says_its_day_and_time_without_seconds(rbox, monkeypatch, now, year):
+    # The room's September runs are fixed. Drive the real rendered list on
+    # both sides of New Year, regardless of the runner's clock and locale.
+    monkeypatch.setenv("TZ", "UTC")
+    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
     o = _room(rbox, """
+        const fixed = Date.parse(%s);
+        globalThis.Date = class extends Date {
+            constructor(...args) { super(...(args.length ? args : [fixed])); }
+            static now() { return fixed; }
+        };
         const { root } = await room();
         await openW(root);
         fire(root.querySelectorAll('.wf-tab').find((t) => t.textContent === 'Runs'), 'click'); await settle(15);
         out({ when: root.querySelectorAll('.wf-run-when').map((s) => s.textContent),
               title: root.querySelector('.wf-run-item').title });
-    """)
-    import re
-    assert o["when"], o
-    for w in o["when"]:
-        # A day in another month this year: "Sep 30, 8:00 AM" — never the full date with seconds.
-        assert re.fullmatch(r"[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M", w), w
+    """ % json.dumps(now))
+    # ICU versions use different spaces before AM.
+    assert [" ".join(w.split()) for w in o["when"]] == [
+        f"Sep {day},{year} 8:00 AM" for day in (30, 29, 28)]
     assert o["title"].startswith("Failed, "), o   # folded to its mark beside a panel, a run still says itself
 
 
