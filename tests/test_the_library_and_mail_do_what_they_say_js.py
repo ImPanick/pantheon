@@ -266,6 +266,7 @@ globalThis.setTimeout = (fn, ms) => realTimeout(fn, Math.min(ms || 0, 5));
 const API_BASE = '';
 let activeDocId = null, _lastSessionId = '', _blankDoc = null, isOpen = false;
 let _viewTurn = 0, _createFailed = false, _leavingEditor = false;
+let _versionView = null, _activeSuggestions = [];
 let _autoSaveDebounce = null, _creatingFromInput = null, _isEditingTabTitle = false, _diffModeActive = false;
 const docs = new Map();
 const calls = [], nav = [];
@@ -323,6 +324,7 @@ const helpers = () => JSON.parse(localStorage.getItem(_HELPER_CHATS_KEY) || '{}'
 """ + _HELPERS + "\n" + cut(
     DOCJS, "async function newDocument(", "async function _openBlankDocument(",
     "function _dropUntouchedEmptyDoc(", "function showEmptyState(", "function renderTabs(",
+    "function _leaveDocumentOverlays(", "function _applySharedMode(",
     "function _autoCreateFromInput(", "async function _storeFirstEdit(", "async function _autoCreateSession(",
     "function _queueTextSave(", "function _pendingEdits(", "function _saveNotice(", "async function _settleEdits(",
     "function addDocToTabs(", "function _detachDocFromSession(", "async function closeTab(")
@@ -370,6 +372,21 @@ def test_keys_typed_while_the_first_save_is_out_still_name_it(page):
         console.log(JSON.stringify({ titled }));
     """)
     assert out["titled"] == ["Packing list"]
+
+
+def test_the_delayed_title_uses_its_own_tab_after_a_switch(page):
+    out = run(page, _CREATE + """
+        const title = document.createElement('input'); title.id = 'doc-title-input';
+        title.value = 'Older title'; document.body.appendChild(title);
+        await newDocument();
+        ta.value = 'First heading';
+        await _autoCreateFromInput(ta.value);
+        switchToDoc('other');
+        ta.value = 'Other heading';
+        await settle();
+        console.log(JSON.stringify({ titled, title: title.value }));
+    """)
+    assert out == {"titled": ["First heading"], "title": ""}
 
 
 def test_create_beside_open_documents_draws_the_blank_tab_and_saves_the_last_one(page):

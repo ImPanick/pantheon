@@ -193,7 +193,7 @@ function syncHeader(key) {
     if (t) title = t;
     const streaming = byId('doc-stream-indicator');
     if (streaming && streaming.style.display !== 'none') { hold = 'Agent editing'; cls = 'agent'; }
-    else { const v = byId('doc-version-badge')?.textContent?.trim(); hold = v ? `Saved · ${v}` : ''; }
+    else { const v = byId('doc-version-badge')?.textContent?.trim(); hold = v || ''; }
   } else if (key === 'vm') {
     const give = $('.wsv-give', node);
     const statusText = $('.ws-status-text', node)?.textContent?.trim() || '';

@@ -92,6 +92,7 @@ let isOpen = false, activeDocId = null, _blankDoc = null, _lastSessionId = '', _
 let _diffModeActive = false, _activeSuggestions = [], _autoSaveDebounce = null;
 let _lastAutoSaveErrorAt = 0, _streamDocId = null;
 let _viewTurn = 0, _creatingFromInput = null, _createFailed = false, _leavingEditor = false;
+let _versionView = null;
 let _autoTitleDebounce = null, _autoDetectDebounce = null;
 const scrollBehavior = () => 'smooth';
 const docs = new Map();
@@ -146,6 +147,7 @@ _FUNCTIONS = "\n".join([
     cut("const _docOpenKey", "const _docMinimizedKey", "function _markDocVisibleState(",
         "function _isFormBackedDoc(", "function showEmptyState(", "function saveCurrentToMap(",
         "function _dropUntouchedEmptyDoc(", "function switchToDoc(", "function _detachDocFromSession(",
+        "function _leaveDocumentOverlays(", "function _applySuggestion(",
         "async function closeTab(", "function _ensureDocChipRegistered(", "function closePanel(",
         "async function loadSessionDocs(", "function addDocToTabs(", "async function saveDocument(",
         "async function _writeDocument(", "function _queueTextSave(", "function _pendingEdits(",
@@ -308,3 +310,17 @@ def test_failed_save_does_not_hide_or_minimize_the_editor(page):
         console.log(JSON.stringify({ allowed, open: isOpen, chip: Modals.isMinimized('doc-panel'), text: shown() }));
     """)
     assert out == {"allowed": False, "open": True, "chip": False, "text": "keep this draft"}
+
+
+def test_accepting_two_suggestions_saves_both_even_when_closed_immediately(page):
+    out = run(page, """
+        await loadSessionDocs('A', { restoreMode: true });
+        Modals.restore('doc-panel');
+        const editor = document.getElementById('doc-editor-textarea');
+        editor.value = 'Iris and fern';
+        _applySuggestion({find:'Iris', replace:'Birch'});
+        _applySuggestion({find:'fern', replace:'pine'});
+        await closePanel();
+        console.log(JSON.stringify({ open: isOpen, writes: writes() }));
+    """)
+    assert out == {"open": False, "writes": ['PUT /api/document/D1 <- "Birch and pine"']}
