@@ -14027,7 +14027,14 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     } finally {
       if (target._writing === write) target._writing = null;
     }
-    if (restored && _ownsHistory(view)) await loadVersionHistory(view);
+    if (restored && _ownsHistory(view)) {
+      // Refresh replaces the Restore button. Keep focus in the drawer
+      // unless the person already moved to a different part of the editor.
+      if (document.getElementById('doc-version-list')?.contains(document.activeElement)) {
+        document.getElementById('doc-version-close')?.focus({ preventScroll: true });
+      }
+      await loadVersionHistory(view);
+    }
   }
 
   async function _restoreVersionContent(view, target, num) {

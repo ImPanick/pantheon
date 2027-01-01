@@ -106,6 +106,19 @@ const base = process.argv[2];
     assert.deepEqual(histories, [root+'/'+first+'/versions', root+'/'+first+'/versions']);
     histories.length = 0;
 
+    // Keep the drawer open this time. Replacing its list must not
+    // leave the keyboard on the page behind it.
+    await chip(first).press('Enter');
+    await restore.waitFor();
+    const refreshed = page.waitForResponse(root+'/'+first+'/versions');
+    await restore.press('Enter');
+    await refreshed;
+    await focused('#doc-version-close');
+    await page.keyboard.press('Escape');
+    await focused('.doc-tab.active .doc-tab-version');
+    assert.deepEqual(histories, [root+'/'+first+'/versions', root+'/'+first+'/versions']);
+    histories.length = 0;
+
     // Now refuse a save. Never open the other history over a failed draft.
     await page.route(root+'/'+first, r => r.fulfill({status:503, json:{}}), {times:1});
     await editor.fill('Still editing');
