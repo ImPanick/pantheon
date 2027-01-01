@@ -240,6 +240,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ## Progress
 
+### Shared navigation, document exits and the optional guide — in progress (2027-01-01)
+
+**2712 tracked, 2433 done.** The shared controls and Workbench picker are staged with document return paths and a role-aware guide. Check keyboard and touch navigation, drafts, motion settings and the chat stream together before release.
+
 ### Prompt assembly, provider compatibility and the four-panel README — in progress (2027-01-01)
 
 **2712 tracked, 2433 done.** `B3313`. Check the request that reaches each selected model and the result shown to the person. Full CI remains open.
