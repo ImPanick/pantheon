@@ -5338,7 +5338,11 @@ def _build_system_prompt(
             # The compact route already supplies schemas. Make room for
             # the written results by shortening only the action examples,
             # preserving domain rules, roles and permission directives.
-            agent_prompt += "\n" + _BRIEF_ACTION_RULES
+            agent_prompt += (
+                "\n" + _BRIEF_ACTION_RULES
+                + " Use the results already in hand. Keep doing the requested work until done or blocked."
+                " Verify completion from the evidence and report the result."
+            )
 
     # Dynamic parts that change per request
     mcp_schemas = []
