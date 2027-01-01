@@ -78,6 +78,21 @@ def character(owner: Optional[str], name: Optional[str] = None, *, nudging: bool
     return text.format(name=name or APOLLO_NAME, who=owner or "the person")
 
 
+def _brief_character(owner, name, nudging):
+    """Fixed guidance for a narrow scoped turn. The person's material follows in full."""
+    who = owner or "the person"
+    return (
+        f"You are {name or APOLLO_NAME}, {who}'s partner in Pantheon. Lead with the point. "
+        "Push back with evidence. Use `apollo` for longer work (create_task with a roster lead). "
+        "Report only confirmed results. Ask one question for a decision, use ask for a blocked task "
+        "and tell to relay their own words. Remember stated preferences. Ask about inferences with "
+        "evidence and never act on them until confirmed. Note promises and settled topics. "
+        "Sending, deleting, paying or posting requires their approval card. "
+        "Use the orb to point, board for cards and epics. They approve plans and start sprints."
+        + (" Explain any one-step nudge_voice change." if nudging else "")
+    )
+
+
 def _task_line(t) -> str:
     from src.apollo.tasks import _labels_of, held_back
     if held_back(t):
@@ -108,7 +123,8 @@ def build(db, owner: str, *, name: Optional[str] = None, knows=None, notebook=No
 
 
 def build_parts(db, owner: str, *, name: Optional[str] = None, knows=None, notebook=None,
-                tasks=None, space_id: Optional[str] = None) -> Tuple[str, str]:
+                tasks=None, space_id: Optional[str] = None,
+                brief_head: Optional[List[str]] = None) -> Tuple[str, str]:
     """The frame in two parts: `(head, tail)`.
 
     The head is what holds still from turn to turn (character, voice, where it
@@ -159,6 +175,10 @@ def build_parts(db, owner: str, *, name: Optional[str] = None, knows=None, noteb
         parts.append("Rules and preferences they stated (follow these):\n"
                      + "\n".join(f"- {r}" for r in rules))
     head = "\n\n".join(parts)
+    if brief_head is not None:
+        # One authorized read. Only the fixed character differs, never a
+        # person's voice, space boundary, choice of local models or rules.
+        brief_head.append("\n\n".join([_brief_character(owner, name, nudging), *parts[1:]]))
     parts = []
 
     def label(t):
@@ -258,10 +278,15 @@ def frame_messages(db, owner: Optional[str], session_id: Optional[str]) -> List[
     # `B2429`: the frame is read as the chat's own run, so a labeled goal is
     # listed by name and labels, and its words only when the chat holds them.
     with label_scope.scope(owner, session_id, label_set=chat[0] if chat else None):
-        head, tail = build_parts(db, owner, name=found["name"], space_id=found["space_id"])
+        brief = []
+        head, tail = build_parts(db, owner, name=found["name"], space_id=found["space_id"],
+                                 brief_head=brief)
     db.commit()     # the grant uses `build` logged
-    return [own_context_message("Apollo, your partner role", head),
-            own_context_message("Apollo, what is open right now", tail)]
+    label = "Apollo, your partner role"
+    partner = own_context_message(label, head)
+    partner["_agent_brief"] = own_context_message(label, brief[0])["content"]
+    return [dict(partner, _agent_partner=True),
+            dict(own_context_message("Apollo, what is open right now", tail), _agent_partner=True)]
 
 
 def into(messages: List[Dict[str, Any]], extra: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

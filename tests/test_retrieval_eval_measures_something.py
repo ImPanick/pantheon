@@ -13,6 +13,7 @@ checked against engines whose answers are known in advance.
 """
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -346,16 +347,28 @@ def test_their_scorer_uses_the_vectors_it_is_given():
 
 
 def test_the_readmes_memory_table_says_what_the_ledger_says():
-    """The front page restates these figures, and nothing compared them (`B2990`)."""
+    """Follow the README to the published comparison and verify both rows (`B2990`)."""
+    from bs4 import BeautifulSoup
+    from markdown import markdown
+
     sys.path.insert(0, str(_REPO / ".pantheon" / "ledger"))
     try:
         import claims
     finally:
         sys.path.pop(0)
     by_id = {c.id: c for c in claims.CLAIMS}
-    rows = [line for line in (_REPO / "README.md").read_text(encoding="utf-8").splitlines()
-            if line.startswith(("| Odysseus, as it installs", "| Pantheon, as it installs"))]
-    said = {line.split(",")[0].strip("| "): [c.strip() for c in line.split("|")[2:4]] for line in rows}
-    for who, side in (("Odysseus", "before"), ("Pantheon", "after")):
-        assert said[who] == [getattr(by_id["retrieval-mrr"], side).split()[-1],
-                             getattr(by_id["retrieval-recall"], side).split()[-1]], who
+
+    def page(path):
+        return BeautifulSoup(markdown(path.read_text(encoding="utf-8"), extensions=["tables"]), "html.parser")
+
+    link = page(_REPO / "README.md").find("a", href="docs/features.md")
+    assert link, "The README lost the feature guide"
+    guide = page(_REPO / link["href"])
+    assert guide.find("a", href="../LEDGER.md#memory-and-retrieval")
+    rows = [[cell.get_text(strip=True) for cell in row.find_all("td")] for row in guide.select("table tr")]
+    for who, side, description in (("Odysseus", "before", "stock"), ("Pantheon", "after", "pantheon")):
+        [said] = [row for row in rows if row and row[0] == f"{who}, as it installs"]
+        assert said[1:3] == [getattr(by_id["retrieval-mrr"], side).split()[-1],
+                              getattr(by_id["retrieval-recall"], side).split()[-1]], who
+        [share] = re.findall(r"\b\d+%", getattr(by_id["retrieval-recall"], description))
+        assert said[3] == share

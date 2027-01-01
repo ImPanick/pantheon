@@ -70,18 +70,46 @@ def _local_media(text: str):
     return [p for _, p, _ in _pictures(text) if p.startswith("docs/media/")]
 
 
+def _gallery_media():
+    """The wider tour lives in its existing guide, beside the capture recipe."""
+    return [f"docs/media/{path.name}"
+            for _, rel, _ in _pictures((MEDIA_DIR / "README.md").read_text(encoding="utf-8"))
+            if (path := (MEDIA_DIR / rel).resolve()).parent == MEDIA_DIR.resolve()]
+
+
+def _gallery_linked_screenshots():
+    """A retained full-size capture may be a guide link instead of an embed."""
+    text = (MEDIA_DIR / "README.md").read_text(encoding="utf-8")
+    links = re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", text)
+    folder = (ROOT / "docs" / "screenshots").resolve()
+    return [path.relative_to(ROOT.resolve()).as_posix() for rel in links
+            if (path := (MEDIA_DIR / rel).resolve()).parent == folder
+            and path.suffix in (".png", ".webp", ".gif")]
+
+
 def test_the_readme_shows_the_showcase():
     """The ask: pictures near the top. The hero sits before the first section."""
     text = README.read_text(encoding="utf-8")
     first_section = text.index("\n## ")
     head = text[:first_section]
     assert _local_media(head), "no showcase picture before the first section of the README"
-    assert len(set(_local_media(text))) >= 10
+    # The owner's four-panel front page, in the requested reading order.
+    # Count displayed images, not a dark/light source pair as two screenshots.
+    screens = [path for kind, path, _ in _pictures(text)
+               if kind in ("img", "md")
+               and path.startswith(("docs/media/", "docs/screenshots/"))]
+    assert len(screens) == 4, "the front page is a four-panel tour; keep the wider gallery in its guide"
+    assert [Path(path).name for path in screens] == [
+        "chat-light.webp", "readme-apollo-light.webp", "readme-network-light.webp", "workbench-light.webp",
+    ], "show Chat, Apollo Kanban, Network and Workbench in that order"
 
 
 def test_every_picture_the_readme_shows_is_here_and_within_budget():
     text = README.read_text(encoding="utf-8")
-    shown = _local_media(text)
+    shown = [path for _, path, _ in _pictures(text)
+             if path.startswith(("docs/media/", "docs/screenshots/"))]
+    shown += _gallery_media()
+    shown += _gallery_linked_screenshots()
     assert shown
     for rel in shown:
         path = ROOT / rel
@@ -93,10 +121,33 @@ def test_every_picture_the_readme_shows_is_here_and_within_budget():
             f"{rel} is {path.stat().st_size} bytes, over its {budget}-byte budget")
 
 
+def test_a_gallery_link_cannot_hide_a_missing_or_oversized_screenshot(tmp_path, monkeypatch):
+    """The retired front-page Code pair keeps the same file and size guards."""
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    monkeypatch.setitem(globals(), "README", tmp_path / "README.md")
+    monkeypatch.setitem(globals(), "MEDIA_DIR", tmp_path / "docs" / "media")
+    MEDIA_DIR.mkdir(parents=True)
+    README.write_text("The front page links to the gallery.")
+    (MEDIA_DIR / "README.md").write_text("[Code dark](../screenshots/code.webp)")
+    target = tmp_path / "docs" / "screenshots" / "code.webp"
+    with pytest.raises(AssertionError, match="does not exist"):
+        test_every_picture_the_readme_shows_is_here_and_within_budget()
+    target.parent.mkdir()
+    # Sentinels exercise file/size policy only; they are never rendered as images.
+    target.write_bytes(b"fixture")
+    test_every_picture_the_readme_shows_is_here_and_within_budget()
+    target.write_bytes(b"X" * (media.WEBP_BUDGET + 1))
+    with pytest.raises(AssertionError, match="over its"):
+        test_every_picture_the_readme_shows_is_here_and_within_budget()
+
+
 def test_every_picture_says_what_it_shows():
-    for kind, path, alt in _pictures(README.read_text(encoding="utf-8")):
-        if path.startswith("docs/media/") and kind in ("img", "md"):
-            assert alt and len(alt.strip()) >= 12, f"{path} has no useful alt text: {alt!r}"
+    for document in (README, MEDIA_DIR / "README.md"):
+        for kind, rel, alt in _pictures(document.read_text(encoding="utf-8")):
+            if kind in ("img", "md") and not rel.startswith(("https:", "http:")):
+                path = (document.parent / rel).resolve()
+                if path.suffix in (".webp", ".png", ".gif"):
+                    assert alt and len(alt.strip()) >= 12, f"{path} has no useful alt text: {alt!r}"
 
 
 def test_the_showcase_points_only_at_files_in_this_repository():
@@ -108,7 +159,7 @@ def test_the_showcase_points_only_at_files_in_this_repository():
 
 
 def test_docs_media_holds_only_what_a_page_shows_and_fits_its_budget():
-    shown = set(_local_media(README.read_text(encoding="utf-8")))
+    shown = set(_local_media(README.read_text(encoding="utf-8"))) | set(_gallery_media())
     on_disk = {f"docs/media/{p.name}" for p in MEDIA_DIR.iterdir()
                if p.suffix in (".png", ".webp", ".gif")}
     assert on_disk, "docs/media is empty"
@@ -131,7 +182,7 @@ def test_every_shown_picture_is_one_the_pipeline_makes():
             made.add(f"{base}.webp")
         else:
             made.add(f"{base}.gif")
-    for rel in set(_local_media(README.read_text(encoding="utf-8"))):
+    for rel in set(_local_media(README.read_text(encoding="utf-8"))) | set(_gallery_media()):
         assert Path(rel).name in made, f"{rel} is not made by any scene in scripts/showcase/scenes.py"
 
 
