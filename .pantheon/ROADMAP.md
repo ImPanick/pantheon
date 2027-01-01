@@ -88,8 +88,8 @@ from scratch. Introduced 2026-08-31; the folds are listed in § *What this run l
 | P25 | The + menu, git per account, the agent browser | 13 | 0 | 0 | **13** |
 | P26 | Design — the studio, and notes on the live page | 10 | 0 | 0 | **10** |
 | P27 | Connections — the hub and the private vault | 11 | 1 | 0 | **10** |
-| Backlog | Bugs and hardening found in flight | 2216 | 79 | 0 | **1958** |
-| **Total** | | **2711** | **96** | **3** | **2433** |
+| Backlog | Bugs and hardening found in flight | 2217 | 79 | 0 | **1958** |
+| **Total** | | **2712** | **96** | **3** | **2433** |
 
 **Nothing is waiting on a decision** except one, and it is first: `P0-19` has to settle which of
 `CREDITS.md` and `ACKNOWLEDGMENTS.md` is the credits file. All eighteen ledger calls are answered
@@ -239,6 +239,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 ---
 
 ## Progress
+
+### Prompt assembly and provider compatibility — in progress (2027-01-01)
+
+**2712 tracked, 2433 done.** `B3313`. Check the request that reaches each selected model and the result shown to the person. Integration and full CI remain open.
 
 ### Apollo keeps earlier results when you revise a goal — in progress (2026-12-31)
 
@@ -25611,6 +25615,8 @@ this is the same thing happening to the row that corrected the store.
 - [·] **B3310** **A late Save response must preserve an incoming Code file link.** Async dirty/title status could replace the new address with the previous selected file before its load finished. Only settled acknowledged routes accept Save status; explicit file selection and split-editor edits still follow normally. Preserve B3321, collaboration and every original browser assertion. `CI:` `tests/test_code_is_its_own_page.py`, `tests/test_the_code_page_in_a_browser.py`. `Verify:` controlled delayed Save/file-read interleaving retains the incoming address and opens React, legitimate split edits update both file links, failed-read/project-only routes recover, original Code/Design and explicit Code/Apollo idle checks retain the 60-frame cap. Exact-head full CI and required review pending. — agent:`codex`
 
 - [·] **B3312** **A passive sign-in policy read must retain newer password feedback.** A late two-factor status response could overwrite the idle-timeout password warning. Invalidate older feedback when either shared-card control is used; only an accepted second-factor write invalidates older switch data. Preserve current reads, password checks, rollback and valid saves. `CI:` `tests/test_a_browser_nobody_is_at_signs_out_js.py`, `tests/test_an_idle_browser_and_a_lapsing_token_in_a_browser.py`. `Verify:` both response orders, blank/wrong/right password feedback, initial enforcement on/off, second-factor success and reads begun during its pending save, original idle/token and audit browser assertions, focused backend controls. Private candidate only; final verification, exact-head CI and required review pending. — agent:`codex`
+
+- [·] **B3313** **Keep the assignment and the selected tool channel together.** Verify delivery across model windows and report a clear stop when the request cannot fit. Integration and full CI remain open. — agent:`codex`
 
 - [·] **B3311** **Keep Apollo corrections and status with the selected run.** Codex. Reconcile a queued instruction after reconnect, update the chosen Network target before continuing, and explain when a response stops making progress. Preserve productive local generation, Stop and each existing approval. Verify with `tests/test_apollo_generation_progress.py`, `tests/test_chat_steer_route.py`, `tests/test_run_receipt.py` and a browser replay that corrects the target while a response is active.
 
