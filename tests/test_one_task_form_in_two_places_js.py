@@ -378,6 +378,13 @@ def test_a_one_off_in_a_zone_is_the_instant_on_that_zones_clock(sandbox):
                 .astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"))
     out = _case(sandbox, {"saved": {"id": "new"}}, """
         process.env.TZ = 'America/New_York';
+        // A fresh picker starts at the browser's year. In this Node case
+        // November 2026 is next year, and Sydney's July offset differs from November's.
+        const fixed = Date.parse('2025-07-01T12:00:00Z');
+        globalThis.Date = class extends Date {
+            constructor(...args) { super(...(args.length ? args : [fixed])); }
+            static now() { return fixed; }
+        };
         const host = hostIn();
         mountTaskFields(host, { task: { task_type: 'llm', trigger_type: 'schedule', schedule: 'once',
                                         prompt: 'Renew the domain' }, tasks: [] });
