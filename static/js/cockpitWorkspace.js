@@ -267,10 +267,20 @@ function seat(key) {
       document.body.appendChild(node);
     }
   } else if (node.parentElement !== pane) {
+    const focused = node.contains(document.activeElement) ? document.activeElement : null;
     node.classList.add('ck-docked');
     // A docked window has no snap state of its own.
     $('.modal-content', node)?.classList.remove('modal-left-docked', 'modal-right-docked', 'tile-snapped');
     pane.appendChild(node);
+    // A keyboard launch can focus the move handle just before docking
+    // hides the old title bar. Keep the same window and its return path.
+    if (focused) requestAnimationFrame(() => {
+      if (pane.hidden || !pane.contains(focused) || document.activeElement !== document.body) return;
+      const target = focused.getClientRects().length ? focused : focused.closest('[data-window-keys]');
+      if (!target) return;
+      if (target !== focused && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    });
   }
 }
 
