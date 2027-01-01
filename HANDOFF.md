@@ -29,7 +29,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2027-01-01 04:26Z, README refresh:** four-panel private draft now has the dev Quick start jump above its gallery; 11 focused polish checks and staged anchor/image verification pass, captures/checkpoint unchanged. Actual GitHub target-ref rendering and merged-base replay remain publication gates; no application change or competing PR.
+- **2027-01-01 05:44Z, README refresh:** owner approved four-panel Markdown `7e3d5358` for dev inclusion. Held for #363 gates/merge; prompt/provider stays next, with docs eligible in its compatible assigned integration or the first following docs slot. Replay kit prepared privately; actual GitHub target-ref rendering remains a gate, no app publication or main change.
 
 - **2026-12-31 12:02Z, retained editor:** private rename/probe repair and existing Chromium-job coverage prepared in `static/js/editor/layer-panel.js`, its browser tests and `.github/workflows/ci.yml`; focused browser and fast gates pass. Preserved for fresh-base coordinated replay; CSS and broader Shared UI/Admin scope unchanged, no publication.
 - **2026-12-31 18:31Z, integration rehearsal coordinator:** other private rehearsals remain separate; regulated and account/team work stay staged with their existing owners. Prompt/provider remains next after actual #363 merge; no competing publication.
