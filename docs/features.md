@@ -59,6 +59,24 @@ These examples use a scripted local model and a sample log.
 
 <img src="screenshots/apollo-goal-runs-mobile.png" alt="Run history on a phone with separate entries for each attempt on the same goal" width="390">
 
+## How well memory search works
+
+The [test set](../.pantheon/fixtures/retrieval_probe.json) contains 20 fictional memories.
+For the 30 questions those memories can answer, both systems found a relevant memory in
+their first five results equally often. Pantheon sent fewer unrelated memories to the model.
+The test uses the same embedding model for both systems and scores eight questions with
+no matching memory separately. Results on your own conversations may differ.
+
+| Retrieval test set | MRR | recall@5 | Share of returned memories that were relevant |
+|---|---|---|---|
+| Odysseus, as it installs | 0.933 | 0.93 | 62% |
+| Pantheon, as it installs | 0.917 | 0.93 | 80% |
+
+Mean reciprocal rank (MRR) measures how early the first relevant memory appears.
+With its vector service offline, Odysseus scored 0.633 MRR and 0.63 recall@5.
+Pantheon runs the embedding model in the app. The [ledger](../LEDGER.md#memory-and-retrieval)
+explains how to reproduce the comparison and where each system missed.
+
 ## Computer use
 - The workstation: desktop, live stream with take-over, a saved starting point and Reset, per-person
   homes and projects folders, sudo by default, networks declared per person

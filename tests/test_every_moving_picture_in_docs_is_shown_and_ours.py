@@ -14,9 +14,12 @@ not video, so it never saw these. Deleted, with the encoder; their fingerprints
 are below so the next person can tell them if they come back.
 """
 import hashlib
-import re
 import subprocess
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from bs4 import BeautifulSoup
+from markdown import markdown
 
 ROOT = Path(__file__).resolve().parents[1]
 MOVING = {".webm", ".mp4", ".mov", ".gif", ".apng"}
@@ -45,7 +48,7 @@ def _moving_pictures() -> list:
             if rel.startswith("docs/") and Path(rel).suffix.lower() in MOVING]
 
 
-def _pages() -> str:
+def _pages() -> list:
     """Every page that can show a picture: the docs site and the markdown."""
     texts = []
     for rel in _tracked():
@@ -58,17 +61,32 @@ def _pages() -> str:
     return texts
 
 
+def _shown(page, text):
+    """A local embed is relative to the page that renders it, including a gallery's own README."""
+    html = markdown(text, extensions=["fenced_code", "tables"]) if page.endswith(".md") else text
+    for tag in BeautifulSoup(html, "html.parser").select("img[src], video[src], source[src]"):
+        url = urlsplit(tag["src"])
+        if not url.scheme and not url.netloc and not url.path.startswith("/"):
+            yield (ROOT / page).parent.joinpath(unquote(url.path)).resolve()
+
+
 def test_every_moving_picture_in_docs_is_shown_by_a_page():
-    pages = _pages()
-    unshown = []
-    for rel in _moving_pictures():
-        under_docs = rel[len("docs/"):]
-        shown = any(re.search(rf"(?<![\w/.-])(?:docs/)?{re.escape(under_docs)}\b", text)
-                    for page, text in pages)
-        if not shown:
-            unshown.append(rel)
-    assert _moving_pictures(), "the scan found no moving picture at all — it is reading nothing"
+    clips = _moving_pictures()
+    assert clips, "the scan found no moving picture at all — it is reading nothing"
+    shown = set()
+    for page, text in _pages():
+        if any(ext in text.lower() for ext in MOVING):
+            shown.update(_shown(page, text))
+    unshown = [rel for rel in clips if (ROOT / rel).resolve() not in shown]
     assert unshown == [], unshown
+
+
+def test_a_filename_in_prose_or_a_different_folder_does_not_show_a_recording():
+    clip = (ROOT / "docs/media/clip.gif").resolve()
+    assert list(_shown("docs/media/README.md", '<img src="clip.gif">')) == [clip]
+    assert list(_shown("docs/guide.md", "![Example](media/clip.gif)")) == [clip]
+    for text in ("`media/clip.gif`", "![Elsewhere](clip.gif)", '<img src="https://example.org/media/clip.gif">'):
+        assert clip not in set(_shown("docs/guide.md", text))
 
 
 def test_no_upstream_recording_is_shipped_again():
