@@ -68,6 +68,30 @@ const base = process.argv[2];
     await focused('#sidebar-new-labeled-chat-btn');
     assert.equal(await at('.chat-label-sheet').count(), 0);
 
+    // Loading, unavailable and empty labels must all keep the same
+    // keyboard boundary, even before there is a checkbox to focus.
+    for (const reply of [{ status: 503, json: {} }, { json: { labels: [] } }]) {
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await p.route('**/api/labels', async r => {
+        await held;
+        await r.fulfill(reply);
+      }, { times: 1 });
+      await start.focus();
+      await press('Enter');
+      await focused('.chat-label-sheet button');
+      await press('Tab');
+      await focused('.chat-label-sheet button');
+      assert.equal(await at(':focus').innerText(), 'Cancel');
+      release();
+      await at('.chat-label-picks').filter({ hasText: reply.status ? 'Could not load' : 'No labels' }).waitFor();
+      await press('Shift+Tab');
+      await focused('.chat-label-sheet button');
+      assert.equal(await at(':focus').innerText(), 'Cancel');
+      await press('Escape');
+      await focused('#sidebar-new-labeled-chat-btn');
+    }
+
     await at('#rail-notes').click();
     const card = at('.notes-shared-card');
     await card.focus();
