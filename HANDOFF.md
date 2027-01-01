@@ -29,7 +29,7 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2027-01-01 03:02Z, README refresh:** compact private draft, existing light/dark SVG and authenticated Workbench/Code captures validated; 54 focused docs checks and 34 fast steps pass. Private current-PR replay passes focused contracts; publication and matching-UI recapture wait the merged-base queue, no application PR.
+- **2027-01-01 03:13Z, README refresh:** owner-requested four-panel private gallery: Chat, Apollo board, synthetic three-server Network topology and Workbench; current dev UI captures only, no application changes or competing PR. Publication remains queued.
 
 - **2026-12-31 12:02Z, retained editor:** private rename/probe repair and existing Chromium-job coverage prepared in `static/js/editor/layer-panel.js`, its browser tests and `.github/workflows/ci.yml`; focused browser and fast gates pass. Preserved for fresh-base coordinated replay; CSS and broader Shared UI/Admin scope unchanged, no publication.
 - **2026-12-31 18:31Z, integration rehearsal coordinator:** other private rehearsals remain separate; regulated and account/team work stay staged with their existing owners. Prompt/provider remains next after actual #363 merge; no competing publication.
