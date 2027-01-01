@@ -242,7 +242,7 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ### Shared navigation, document exits and the optional guide — in progress (2027-01-01)
 
-**2712 tracked, 2433 done.** The shared controls and Workbench picker are staged with document return paths and a role-aware guide. Review caught a delayed save opening the wrong history and a batch of suggested edits saving only the first change. Recheck both tabs after a write, including a refusal. Keep keyboard focus in version history after a restore and inside the label picker while its choices load. Full CI remains open.
+**2712 tracked, 2433 done.** The shared controls and Workbench picker are staged with document return paths and a role-aware guide. Review caught a delayed save opening the wrong history and a batch of suggested edits saving only the first change. Recheck both tabs after a write, including a refusal. Retire stale version buttons during a refresh and keep keyboard focus in the history drawer or label picker as its choices load. Full CI remains open.
 
 ### Prompt assembly, provider compatibility and the four-panel README — in progress (2027-01-01)
 

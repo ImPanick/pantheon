@@ -13820,7 +13820,6 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         id, editor, parent: panel.parentElement, original: editor.value, request: 0,
       };
       document.querySelector('.doc-tab.active .doc-tab-version')?.setAttribute('aria-expanded', 'true');
-      document.getElementById('doc-version-list').textContent = 'Loading versions…';
       panel.style.zIndex = String(topPortalZ());
 
       // Position next to sidebar on desktop
@@ -13941,6 +13940,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const list = document.getElementById('doc-version-list');
     if (!list) return;
 
+    // Retire the old buttons before the request. Otherwise Tab can land
+    // on one during a slow refresh, then lose focus when it disappears.
+    if (list.contains(document.activeElement)) {
+      document.getElementById('doc-version-close')?.focus({ preventScroll: true });
+    }
+    list.textContent = 'Loading versions…';
+
     try {
       const res = await fetch(`${API_BASE}/api/document/${view.id}/versions`);
       if (!res.ok) throw new Error('Version history unavailable');
@@ -14027,14 +14033,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     } finally {
       if (target._writing === write) target._writing = null;
     }
-    if (restored && _ownsHistory(view)) {
-      // Refresh replaces the Restore button. Keep focus in the drawer
-      // unless the person already moved to a different part of the editor.
-      if (document.getElementById('doc-version-list')?.contains(document.activeElement)) {
-        document.getElementById('doc-version-close')?.focus({ preventScroll: true });
-      }
-      await loadVersionHistory(view);
-    }
+    if (restored && _ownsHistory(view)) await loadVersionHistory(view);
   }
 
   async function _restoreVersionContent(view, target, num) {

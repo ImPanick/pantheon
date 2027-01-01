@@ -110,9 +110,20 @@ const base = process.argv[2];
     // leave the keyboard on the page behind it.
     await chip(first).press('Enter');
     await restore.waitFor();
-    const refreshed = page.waitForResponse(root+'/'+first+'/versions');
+    const versions = root+'/'+first+'/versions';
+    let sendHistory;
+    const delayed = new Promise(r => { sendHistory = r; });
+    await page.route(versions, async r => { await delayed; await r.continue(); }, {times:1});
+    const refreshing = page.waitForRequest(versions);
+    const refreshed = page.waitForResponse(versions);
     await restore.press('Enter');
-    await refreshed;
+    await refreshing;
+    await focused('#doc-version-close');
+    // Tab must not reach stale preview or restore buttons during the wait.
+    assert.equal(await panel.locator('#doc-version-list button').count(), 0);
+    sendHistory();
+    assert.ok((await refreshed).ok());
+    await restore.waitFor();
     await focused('#doc-version-close');
     await page.keyboard.press('Escape');
     await focused('.doc-tab.active .doc-tab-version');
