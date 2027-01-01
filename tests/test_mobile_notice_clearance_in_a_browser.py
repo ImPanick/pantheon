@@ -21,6 +21,7 @@ const base = process.argv[2];
       isMobile:true, serviceWorkers:'block', reducedMotion:'reduce'});
     await ctx.route('**/*', r => new URL(r.request().url()).origin === base ? r.continue() : r.abort());
     await ctx.addInitScript(() => {
+      if (window !== window.top) return;  // editor previews have a sandboxed origin
       localStorage.setItem('pantheon-ui-visibility', JSON.stringify({'first-run-tours':false}));
       localStorage.setItem('pantheon-hint-drag-to-snap-seen','1');
     });
@@ -100,6 +101,45 @@ const base = process.argv[2];
       await notice.waitFor({state:'hidden'});
       assert.equal((await read()).margin,0);
     }
+    // Documents replaces the phone header. Keep its exit available
+    // even when a notice has no reason to be dismissed first.
+    await p.locator('#hamburger-btn').tap();
+    await p.locator('#tool-library-btn').tap();
+    await p.emulateMedia({reducedMotion:'no-preference'});
+    await p.locator('#doclib-create-btn').tap();
+    const exit = p.locator('#doc-panel-exit');
+    await exit.waitFor();
+    await p.evaluate(async () => (await import('/static/js/ui.js')).showToast('Restored to v1', {duration:15000}));
+    await notice.waitFor();
+    const checkEditor = async button => {
+      const measured = await button.evaluate(async b => {
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const r = b.getBoundingClientRect();
+        const t = document.querySelector('#toast.show').getBoundingClientRect();
+        return {id:b.id,bottom:r.bottom,top:t.top,inside:t.bottom<=innerHeight,
+          hit:b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
+      });
+      assert.ok(measured.hit && measured.inside && measured.bottom<=measured.top,
+        JSON.stringify({width:p.viewportSize().width,...measured}));
+    };
+    await p.waitForFunction(()=>!document.querySelector('#doc-editor-pane').getAnimations().some(a=>a.playState==='running'));
+    await checkEditor(exit);
+    await p.setViewportSize({width:320,height:660});
+    await checkEditor(exit);
+    await p.route(base+'/api/document', r=>r.fulfill({status:503,json:{}}), {times:1});
+    await p.locator('#doc-editor-textarea').fill('Fern inventory');
+    const retry = p.locator('#doc-save-retry');
+    await retry.waitFor();
+    await checkEditor(retry);
+    const created = p.waitForResponse(r=>r.url()===base+'/api/document'&&r.request().method()==='POST');
+    await retry.tap();
+    assert.ok((await created).ok());
+    await retry.waitFor({state:'hidden'});
+    await p.locator('#doc-save-row').waitFor({state:'hidden'});
+    assert.equal(await p.locator('#doc-editor-textarea').inputValue(), 'Fern inventory');
+    await checkEditor(exit);
+    await exit.tap({timeout:2000});
+    await exit.waitFor({state:'hidden'});
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 })().catch(e => {console.error(e);process.exitCode=1;});

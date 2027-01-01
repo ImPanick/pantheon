@@ -19348,7 +19348,7 @@ textarea.brand-kit-input { resize: vertical; font: inherit; }
 }
 /* Diff preview lines — small and muted so they don't dominate the item. */
 .doc-version-diff {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.5;
   color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted));
   margin-top: 2px;
@@ -19356,13 +19356,13 @@ textarea.brand-kit-input { resize: vertical; font: inherit; }
   word-break: break-word;
 }
 .doc-version-diff .diff-del {
-  color: #f2cc60;
-  background: color-mix(in srgb, #f2cc60 16%, transparent);
+  color: var(--fg);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
   opacity: 1;
 }
 .doc-version-diff .diff-add {
-  color: #58a6ff;
-  background: color-mix(in srgb, #58a6ff 16%, transparent);
+  color: var(--fg);
+  background: color-mix(in srgb, var(--green) 14%, transparent);
 }
 
 /* Mobile: doc editor takes over full screen as toggle */

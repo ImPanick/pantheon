@@ -522,11 +522,11 @@ export function applyColors(colors) {
   if (colors.red) s.setProperty('--red', colors.red);
   // P1-01. Never in `:root`. The fallback in `var(--accent, var(--red))` fires
   // only while `--accent` is undefined, so a `:root` definition retires it at
-  // all 555 of those sites in `style.css` at once and hands all sixteen themes
+  // all 555 of those sites in `style.css` at once and hands every theme
   // the same accent. Per theme instead, beside `--red` and guarded the same
   // way: `THEMES` carries no `accent` key and `generateHarmonyColors()` returns
   // none, so every accent is its own theme's red today. Those 555 keep the
-  // colour they already had; the 200 bare `var(--accent)` sites, voided at
+  // colour they already had; the 201 bare `var(--accent)` sites, voided at
   // computed-value time for as long as nothing defined the token, resolve for
   // the first time. An `accent:` key parts a theme from its red.
   //
@@ -536,7 +536,7 @@ export function applyColors(colors) {
   // `initThemeUI()` returns at its missing `#themeGrid` on the login page,
   // above the `applyColors()` call below.
   //
-  // Counts re-derived from `style.css` 2026-08-30 and they move as it grows;
+  // Counts re-derived from `style.css` 2027-01-01 and they move as it grows;
   // `tests/test_accent_token_js.py` measures rather than trusts them.
   const _accent = colors.accent || colors.red;
   if (_accent) s.setProperty('--accent', _accent);
