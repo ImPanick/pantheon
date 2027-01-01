@@ -29,14 +29,13 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2027-01-01 05:44Z, README refresh:** owner approved four-panel Markdown `7e3d5358` for dev inclusion. Held for #363 gates/merge; prompt/provider stays next, with docs eligible in its compatible assigned integration or the first following docs slot. Replay kit prepared privately; actual GitHub target-ref rendering remains a gate, no app publication or main change.
+- **2027-01-01 10:36Z, README refresh:** owner-approved four-panel Markdown `7e3d5358` and assets remain preserved. Coordinate with the sole next prompt/provider owner on `d7211264`; no duplicate README PR. Two documentation conflicts need reconciliation; screenshot truth and actual GitHub target-ref rendering remain gates.
 
 - **2026-12-31 12:02Z, retained editor:** private rename/probe repair and existing Chromium-job coverage prepared in `static/js/editor/layer-panel.js`, its browser tests and `.github/workflows/ci.yml`; focused browser and fast gates pass. Preserved for fresh-base coordinated replay; CSS and broader Shared UI/Admin scope unchanged, no publication.
-- **2026-12-31 18:31Z, integration rehearsal coordinator:** other private rehearsals remain separate; regulated and account/team work stay staged with their existing owners. Prompt/provider remains next after actual #363 merge; no competing publication.
-- **2027-01-01 10:31Z, existing Apollo goal-flow owner, [#363](https://github.com/ImPanick/pantheon/pull/363):** frozen `6e7d0160` on unchanged `eeb1fcb1` has [CI 53101721554](https://github.com/ImPanick/pantheon/actions/runs/53101721554) green, 14/14 jobs, plus six companion workflows green; pytest 37,069 passed, 941 skipped, 203 warnings in 3:24:41. Entire/owner merge approval remains pending. Prompt/provider is next after actual merge; approved README slot unchanged, no app push or PR change.
+- **2027-01-01 10:36Z, integration rehearsal coordinator:** #363 is merged and verified; existing prompt/provider is the only next application lane. Other private candidates retain their owners/order, with no competing publication.
 - **2026-12-31 11:48Z, existing Network owner:** private frozen-#363 replay receipt recorded; owner follow-up review and cross-lane/full-CI validation remain pending. Exit coordination with Shared UI retained.
 - **2026-12-30 17:02Z, existing Shared UI owner:** Documents and shared exits remain owned here; onboarding `ad321697` follows shared UI. Existing orb owner retains final `feddfe7`, with its integration slot coordinated.
-- **2026-12-31 13:18Z, existing prompt-runtime/provider owner:** reconstructed compatibility candidate privately tested; next after actual #363 merge. Fresh-base replay, affected UI/provider composition and exact-head CI/review remain pending; no competing publication.
+- **2027-01-01 10:36Z, existing prompt-runtime/provider owner:** sole next assigned application lane, fresh-base replay on verified dev `d7211264`. Existing owner retained; coordinate approved README `7e3d5358` in this same slot only if clean and truthful, otherwise first compatible docs slot. One public app PR at a time; merged-base checks/review required.
 - **2026-12-31 11:20Z, existing catalog owner:** private frozen-#363 replay receipt recorded; provider/shared UI composition and full CI remain pending. Original ownership and publication order unchanged.
 - **2026-12-31 11:20Z, existing Admin/deployment owner:** private frozen-#363 replay receipt recorded; physical acceptance and cross-lane validation remain pending. Service/VM/browser ownership retained; optional image-suite evaluation remains an assessment only.
 - **2026-12-31 11:48Z, existing library-compatibility owner:** private replay receipt recorded; existing-owner verification and coordinated integration remain pending. No independent publication.
@@ -50,6 +49,8 @@ this file. The rules for reading and writing it are in
 - **2026-12-31 07:47Z, future shared-CSS integration:** run existing `python3 scripts/make-hairline-css.py --check` before publication. Fast-gate wiring belongs to a future appropriate lane after overlap/coverage checks, with no gate change now.
 
 ### Finished
+
+- **2027-01-01 10:36Z, [#363](https://github.com/ImPanick/pantheon/pull/363):** merged at 10:32:43Z, verified dev `d7211264fc6f1c4a95cff3e5b28220524f5d5085` from `6e7d0160`. [CI 53101721554](https://github.com/ImPanick/pantheon/actions/runs/53101721554) passed 14/14 jobs and six companion workflows; pytest 37,069 passed, 941 skipped. No further action on the old PR.
 
 - **2026-12-31 02:03Z, [#362](https://github.com/ImPanick/pantheon/pull/362):** merged and verified at [`eeb1fcb1`](https://github.com/ImPanick/pantheon/commit/eeb1fcb1354026f257418603b60ce67415e5345b) from `939c0359`; all 14 [exact-head CI jobs](https://github.com/ImPanick/pantheon/actions/runs/52844604576) green. Real-model/device and composed cross-feature acceptance remain outstanding; no further action on this PR.
 - **2026-12-30 17:02Z, [#360](https://github.com/ImPanick/pantheon/pull/360):** merged and independently verified at `036ddcff`; Code Save, idle-session, cleanup and Boards follow-ups are now in dev. No further push to the old application branch.
