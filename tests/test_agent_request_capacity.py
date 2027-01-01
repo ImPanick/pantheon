@@ -58,6 +58,51 @@ def failures(events):
             if e.startswith("data: {") and json.loads(e[6:]).get("type") == "agent_terminal"]
 
 
+def test_a_written_result_cannot_lose_its_guard_even_if_the_last_call_was_native():
+    from src.context_compactor import trim_for_context
+    from src.prompt_security import GUARD_OPEN, untrusted_context_message
+
+    earlier = [{"role": "assistant", "content": '```manage_documents\n{"action":"list"}\n```'},
+               untrusted_context_message("tool execution results", "LIST " * 4000)]
+    loop._mark_in_turn(earlier)
+    latest = [{"role": "assistant", "tool_calls": [
+        {"id": "two", "type": "function", "function": {"name": "manage_documents",
+                                                       "arguments": '{"action":"list_folders"}'}}]},
+              {"role": "tool", "tool_call_id": "two", "content": "Two folders"}]
+    source = [{"role": "user", "content": TASK}, *earlier, *latest]
+    fit = trim_for_context(source, 6000, reserve_tokens=1024)
+    assert fit[2]["content"].startswith("[An earlier tool result")
+    checks = dict(window=8192, source=source, assignment=TASK, steers=[], scope=[])
+    # A normal long turn may omit a result already read. An approval cannot.
+    loop._check_agent_request(fit, [], **checks)
+    with pytest.raises(loop.RequestCapacityError):
+        loop._check_agent_request(fit, [], resumed_pairs=loop._fenced_pairs(source), **checks)
+
+    # Reproduce the incomplete wrapper seen on the wire, even if a future
+    # trimmer learns to keep the whole header on a narrow request.
+    broken = [earlier[0], dict(earlier[1], content=earlier[1]["content"].split(GUARD_OPEN, 1)[1][:300])]
+    with pytest.raises(loop.RequestCapacityError):
+        loop._check_agent_request([source[0], *broken, *latest], [], **checks)
+
+
+def test_brief_written_calls_keep_arguments_and_operator_sections(monkeypatch):
+    from tests.helpers.tool_suite_probe import prompt_tool_names
+
+    custom = "- ```manage_settings``` — Only list the preferences for this project."
+    monkeypatch.setattr(loop, "get_builtin_overrides", lambda: {"manage_settings": custom})
+    tools = set(loop._BRIEF_FENCED_GUIDANCE) | {"list_sessions", "manage_memory"}
+    prompt = loop._assemble_prompt(tools, {"manage_memory"}, brief=True)
+    assert custom in prompt and "manage_memory" not in prompt_tool_names(prompt)
+    assert tools - {"manage_memory"} <= prompt_tool_names(prompt)
+    for schema in loop.FUNCTION_TOOL_SCHEMAS:
+        fn = schema["function"]
+        if fn["name"] not in tools - {"manage_memory", "manage_settings", "list_sessions"}:
+            continue
+        line = next(s for s in prompt.splitlines() if s.startswith(f"- ```{fn['name']}```"))
+        for key, prop in fn["parameters"]["properties"].items():
+            assert key in line and all(value in line for value in prop.get("enum", ()))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("url,model", [(PLAN, "gpt-5"), (LOCAL, "pantheon-qwen3-lab")])
 async def test_text_only_adapter_advertises_a_usable_written_call(wire, url, model):

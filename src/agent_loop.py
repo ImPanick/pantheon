@@ -40,6 +40,7 @@ from src.llm_core import (
 )
 from src.model_context import estimate_tokens, is_local_endpoint
 from src.context_compactor import (
+    RESULT_LEFT_OUT_NOTICE,
     apply_compaction_state,
     apply_compaction_state_for_session,
     compacted_frame,
@@ -56,6 +57,9 @@ from src import file_readback as _file_readback   # `B2501`
 from src import command_place as _command_place   # `B2502`
 from src.owner_ids import RunsFor
 from src.prompt_security import (
+    GUARD_CLOSE,
+    GUARD_OPEN,
+    UNTRUSTED_CONTEXT_HEADER,
     capability_manifest_message,
     is_framed_context_content,
     own_context_message,
@@ -2601,6 +2605,50 @@ _COMPACT_PREAMBLE_EITHER = (
 )
 
 
+# A text-only route has no second copy of the tools in the API. In its
+# short prompt keep the JSON signature, including every action and argument,
+# but spend the space used by the extended examples on the actual results.
+# Only tools accepting JSON in a fence belong here. In particular the
+# line-oriented session and memory tools still need their original syntax.
+_BRIEF_FENCED_GUIDANCE = {
+    "manage_documents": (
+        "Use document IDs and folder paths. No shell or curl. List folders before folder changes. "
+        "Delete only documents the user asks to delete. Only apply_plan after they choose “Apply the plan”."
+    ),
+    "manage_settings": "Secrets and API keys are read-only. The user sets them in Settings.",
+    "manage_skills": "Check existing skills first. Add a named draft, report the returned name and leave publishing to the user.",
+    "manage_mcp": "Manage MCP servers and their tools.",
+    "ask_user": (
+        "Look first. Ask only at a real fork, never for approval. This ends the turn. "
+        "Offer 2–6 options with a label each, or group up to five questions."
+    ),
+    "update_plan": "While executing an approved plan send the complete checklist after each step, then keep working.",
+}
+
+
+def _brief_fenced_section(name: str, section: str) -> str:
+    if section != TOOL_SECTIONS[name]:
+        return section  # Keep the operator's instructions intact.
+    if name == "list_sessions":
+        return "- ```list_sessions``` — Optional chat name filter. Newest first. Keep the returned links exactly."
+    guidance = _BRIEF_FENCED_GUIDANCE.get(name)
+    if not guidance:
+        return section
+    for schema in FUNCTION_TOOL_SCHEMAS:
+        fn = schema.get("function") or {}
+        if fn.get("name") != name:
+            continue
+        params = fn["parameters"]
+        fields = []
+        for key, spec in params["properties"].items():
+            field = key + ("*" if key in params.get("required", ()) else "")
+            if spec.get("enum"):
+                field += "=" + "|".join(spec["enum"])
+            fields.append(field)
+        return f"- ```{name}``` — {guidance} JSON (* required) {','.join(fields)}"
+    return section
+
+
 def _assemble_prompt(tool_names: set, disabled_tools: set = None, compact: bool = False,
                      suite_notice: str = "", *, brief: bool = False) -> str:
     """Build the system prompt with only the specified tools included.
@@ -2700,8 +2748,10 @@ def _assemble_prompt(tool_names: set, disabled_tools: set = None, compact: bool 
         # `web_search` section ends "use `trigger_research` instead" — and that
         # is the same promise the domain rules were making, in a block that
         # ships because a *different* tool is available. Same guard.
-        section = prune_rules_to_available_tools(
-            _section_text(name, _default_section), included)
+        section = _section_text(name, _default_section)
+        if brief:
+            section = _brief_fenced_section(name, section)
+        section = prune_rules_to_available_tools(section, included)
         if section.startswith("```") or section.startswith("-"):
             if section.startswith("- "):
                 one_liners.append(section)
@@ -6935,6 +6985,20 @@ def _keeps_every_reasoning(endpoint_url: str) -> bool:
     )
 
 
+_FENCED_RESULT_SOURCE = "tool execution results"
+
+
+def _fenced_pairs(messages):
+    """The turn's own written calls and results, in order, before provider sanitization."""
+    pairs = []
+    for i, msg in enumerate(messages):
+        if (msg.get(_IN_TURN_KEY) and msg.get("role") == "user"
+                and (msg.get("metadata") or {}).get("source") == _FENCED_RESULT_SOURCE):
+            call = messages[i - 1] if i and messages[i - 1].get("role") == "assistant" else {}
+            pairs.append((call.get("content"), msg["content"]))
+    return pairs
+
+
 def _append_tool_results(
     messages: List[Dict],
     round_response: str,
@@ -7067,7 +7131,7 @@ def _append_tool_results(
         )
         messages.append(
             untrusted_context_message(
-                "tool execution results",
+                _FENCED_RESULT_SOURCE,
                 tool_output_text,
                 arm_tool_gate=arm_tool_gate,
             )
@@ -7690,7 +7754,7 @@ def _usage_bucket(
 
 
 def _check_agent_request(messages, tools, *, window, source, assignment, steers, scope, partner=(),
-                         input_limit=0, endpoint_url=""):
+                         input_limit=0, endpoint_url="", resumed_pairs=None):
     """Check the assembled candidate, including its actual schemas, before dispatch.
 
     The model's window is a measured or configured limit. The estimates are
@@ -7719,6 +7783,24 @@ def _check_agent_request(messages, tools, *, window, source, assignment, steers,
     # each original frame in its own role before joining and whole afterward.
     raw_users = [m.get("content") for m in messages if m.get("role") == "user"]
     users = [m.get("content") for m in clean if m.get("role") == "user"]
+    # A fenced result is sent in the user role. Trimming the opening guard
+    # off it would make tool output look like a new instruction. A normal
+    # long turn may retire old results, but the first request after approval
+    # must still contain the paused pairs followed by the approved one.
+    pairs = _fenced_pairs(messages)
+    if resumed_pairs is not None and pairs != resumed_pairs:
+        raise RequestCapacityError()
+    for call, result in pairs:
+        if (result.startswith(f"{UNTRUSTED_CONTEXT_HEADER}\n{GUARD_OPEN}\n")
+                and result.endswith("\n" + GUARD_CLOSE)):
+            continue
+        # B2135 can leave only an application-generated notice for an
+        # earlier result, including when a native call follows it.
+        if resumed_pairs is None and any(
+                call == prior and result == RESULT_LEFT_OUT_NOTICE.format(chars=len(full))
+                for prior, full in _fenced_pairs(source)):
+            continue
+        raise RequestCapacityError()
     required = [m["content"] for m in scope]
     if scope:
         for frame in partner:
@@ -11298,6 +11380,7 @@ async def stream_agent_loop(
     )
 
     _approved_result_injected = False
+    _resumed_pairs = None
     # `B1069`. The saved replies that stood in for the turn this run resumes;
     # none unless the card kept the turn (`_resume_paused_turn`).
     _stand_in_ids: Set[str] = set()
@@ -11717,6 +11800,9 @@ async def stream_agent_loop(
                 tool_result_records=[approved_record],
                 keep_all_reasoning=_replay_keeps_reasoning,
             )
+        else:
+            # Take the reference before any candidate rebuild or steer.
+            _resumed_pairs = _fenced_pairs(messages)
         _approved_result_injected = True
 
     # --- cybertooth custom: lift guardrail caps for local/self-hosted inference ---
@@ -12234,6 +12320,7 @@ async def stream_agent_loop(
                 request_messages, candidate_tools, window=_route_window(candidate_url, candidate_model),
                 source=state["messages"], assignment=_typed_words, steers=_awaiting_output,
                 scope=_infra_said, partner=_partner_frames, endpoint_url=candidate_url,
+                resumed_pairs=_resumed_pairs if round_num == 1 else None,
                 input_limit=_route_input_limits.get((candidate_url, candidate_model)),
             )
             _told_model_call(on_model_call, round_num, request_messages, candidate_tools)

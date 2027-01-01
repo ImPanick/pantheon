@@ -163,18 +163,23 @@ def rung(world):
     set_rung("gate_on_untrusted")
 
 
+def _form(world, key, endpoint):
+    client, endpoints, _ = world
+    sess = seed._ok(client.post("/api/session", data={"endpoint_id": endpoints[endpoint],
+                                                      "model": seed.DEMO_MODEL_ID}), "chat")
+    return {"message": WORDS[key], "session": sess.get("session_id") or sess.get("id"),
+            "mode": "agent", "plan_mode": "false", "selected_model": seed.DEMO_MODEL_ID,
+            "selected_endpoint_id": endpoints[endpoint], "allow_bash": "false",
+            "allow_web_search": "false"}
+
+
 def _turn(world, key, endpoint="native"):
     """The person's turn, each card answered *Allow for this task*. Returns the
     cards, in order, and for each card the first request the model was sent
     after it was answered, and the request in which the model asked for the
     call the card stopped."""
-    client, endpoints, log = world
-    sess = seed._ok(client.post("/api/session", data={"endpoint_id": endpoints[endpoint],
-                                                      "model": seed.DEMO_MODEL_ID}), "chat")
-    form = {"message": WORDS[key], "session": sess.get("session_id") or sess.get("id"),
-            "mode": "agent", "plan_mode": "false", "selected_model": seed.DEMO_MODEL_ID,
-            "selected_endpoint_id": endpoints[endpoint], "allow_bash": "false",
-            "allow_web_search": "false"}
+    client, _, log = world
+    form = _form(world, key, endpoint)
     cards, asked, after = [], [], []
     for _ in range(4):
         start = len(log)
@@ -257,6 +262,9 @@ def test_a_model_sent_no_tools_resumes_with_its_results_still_wrapped(world):
     turn = _turn(world, "fenced", endpoint="plain")
     before = _after_words(turn["asked"][0], "fenced")
     resumed = _after_words(turn["after"][0], "fenced")
+    assert [m["role"] for m in before] == ["assistant", "user"]
+    assert json.dumps(DOCS_LIST) in before[0]["content"]
+    assert [m["role"] for m in resumed] == ["assistant", "user", "assistant", "user"]
     assert resumed[:len(before)] == before
     wrapped = [m for m in resumed if m["role"] == "user"]
     assert len(wrapped) == 2
@@ -267,6 +275,27 @@ def test_a_model_sent_no_tools_resumes_with_its_results_still_wrapped(world):
     assert '"list_folders"' in demo_model._text(
         [m for m in resumed if m["role"] == "assistant"][-1]["content"])
     assert not _stand_ins(turn["after"][0])
+
+
+def test_a_tighter_budget_after_approval_cannot_silently_replace_a_fenced_pair(world):
+    """Leave enough room for the approved call alone, then check the actual socket."""
+    client, _, log = world
+    form = _form(world, "fenced", "plain")
+    response = client.post("/api/chat_stream", data=form)
+    [card] = [e["data"] for e in seed._sse_events(response.text)
+              if e.get("type") == "ask_user" and e["data"].get("kind") == "tool_approval"]
+    assert card["action"]["tool"] == "manage_documents"
+    start = len(log)
+    try:
+        seed._ok(client.post("/api/auth/settings", json={"agent_input_token_budget": 5000}), "budget")
+        response = client.post("/api/chat_stream", data={
+            **form, "message": "", "tool_approval_id": card["approval_id"],
+            "tool_approval_decision": "approve_task",
+        })
+    finally:
+        seed._ok(client.post("/api/auth/settings", json={"agent_input_token_budget": 6000}), "budget")
+    assert not [e for e in log[start:] if e["stream"]]
+    assert any(e.get("code") == "request_capacity" for e in seed._sse_events(response.text))
 
 
 def test_the_card_keeps_the_turn_to_itself(world):
