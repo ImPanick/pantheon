@@ -34,7 +34,7 @@ function chapters() {
   const add = (title, path, sel, text) => topics.push({ title, path, sel, text });
 
   add('New chat', 'Sidebar · New chat', '#sidebar-new-chat-btn, #rail-new-session, #hamburger-btn',
-    'Start a separate chat when the topic changes. Return to a conversation from the sidebar. Type /help in the message box to see commands.');
+    'Start a new chat when the topic changes. Reopen earlier chats from the sidebar. Type /help in the message box to see commands.');
   if (shown('web')) {
     add('Web search', 'Chat · Web search', '#web-toggle-btn, #turn-chip',
       'Use Web search for current information. Check the search terms for sensitive details before sending. Check the sources in the reply.');
@@ -75,7 +75,7 @@ function chapters() {
   }
   if (permitted('can_use_browser')) {
     add('Browser', 'More tools · Browser', '[data-open-agent-browser], #overflow-plus-btn',
-      'Open the browser view to see the current page. Check the address before entering information or handing over control. If a session is unavailable, follow the status shown there.');
+      'Check the address before entering information or handing over control. If the browser is unavailable, look here for its status.');
   }
   if (workstation) {
     add('Mobile Emulator', 'More tools · Mobile Emulator', '[data-open-phone], #overflow-plus-btn',
@@ -97,7 +97,7 @@ function chapters() {
         ? 'No model list is available here yet. Check Add Models in Settings or retry the picker. You can finish the tour without a model.'
         : 'Use the picker to see your available models. If the list is empty, check with the person who manages this workspace. You can tour without a model.',
     modeHint: permitted('can_use_agent')
-      ? 'Chat is for conversation. Agent can use tools you have access to. Open the mode control to check what the next message can do.'
+      ? 'Use Chat to ask questions. Agent can use tools you have access to. Open the mode control to check what the next message can do.'
       : 'Check the current mode before sending. Tool access depends on your account and the workspace settings.',
   };
 }
