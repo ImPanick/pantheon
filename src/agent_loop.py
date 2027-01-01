@@ -3286,6 +3286,13 @@ def _detect_admin_intent(messages: List[Dict]) -> bool:
     return False
 
 
+def _latest_user_turn(messages: List[Dict]) -> Dict:
+    """Keep the typed-text marker and content parts until provider sanitization."""
+    return next((m for m in reversed(messages) if m.get("role") == "user"
+                 and not is_framed_context_content(m.get("content"))),
+                {"role": "user", "content": ""})
+
+
 def _extract_last_user_message(messages: List[Dict]) -> str:
     """Return the most recent user message as plain text.
 
@@ -3298,15 +3305,10 @@ def _extract_last_user_message(messages: List[Dict]) -> str:
     the retrieval query, the direct path's whole request. Same reader as
     `_user_turn_count`, same reason (`Law 7`).
     """
-    for msg in reversed(messages):
-        if msg.get("role") == "user":
-            if is_framed_context_content(msg.get("content")):
-                continue
-            content = msg.get("content", "")
-            if isinstance(content, list):
-                content = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
-            return content
-    return ""
+    content = _latest_user_turn(messages).get("content", "")
+    if isinstance(content, list):
+        return " ".join(b.get("text", "") for b in content if isinstance(b, dict))
+    return content
 
 
 def _user_turn_count(messages: List[Dict]) -> int:
@@ -4508,7 +4510,6 @@ def _minimal_pantheon_doc_messages(messages: List[Dict], active_document, stream
     This model is trained on document tool behavior, so avoid the normal agent
     rule stack and send only the task plus the active document when editing.
     """
-    latest = _extract_last_user_message(messages)
     if stream_create:
         system = (
             "You are Pantheon. Create the requested document by streaming exactly one fenced block:\n"
@@ -4590,7 +4591,7 @@ def _minimal_pantheon_doc_messages(messages: List[Dict], active_document, stream
         )
         active_document_message["_agent_injected"] = "context"
         out.append(active_document_message)
-    out.append({"role": "user", "content": latest})
+    out.append(dict(_latest_user_turn(messages)))
     return out
 
 
@@ -4619,7 +4620,6 @@ def _minimal_pantheon_notes_messages(messages: List[Dict]) -> List[Dict]:
     The finetune is trained to emit Pantheon notes/calendar/task tool calls
     without receiving the full tool schema or saved-context wrapper stack.
     """
-    latest = _extract_last_user_message(messages)
     system = (
         "You are Pantheon. Handle notes, reminders, calendar events, and scheduled tasks.\n"
         "Use manage_notes for notes, todos, checklists, note searches, and one-off reminders. One-off reminders need due_date.\n"
@@ -4637,7 +4637,7 @@ def _minimal_pantheon_notes_messages(messages: List[Dict]) -> List[Dict]:
     tool_context_message = _minimal_recent_notes_tool_context_message(messages)
     if tool_context_message:
         out.append(tool_context_message)
-    out.append({"role": "user", "content": latest})
+    out.append(dict(_latest_user_turn(messages)))
     return out
 
 
@@ -4657,7 +4657,6 @@ def _looks_like_memory_identity_turn(text: str) -> bool:
 
 def _minimal_pantheon_general_messages(messages: List[Dict], include_memory: bool = False) -> List[Dict]:
     """Minimal fallback for Pantheon finetunes outside domain-specific paths."""
-    latest = _extract_last_user_message(messages)
     system = (
         "You are Pantheon. Answer directly and briefly.\n"
         "No tools are available on this step. Never claim to have taken action.\n"
@@ -4673,7 +4672,7 @@ def _minimal_pantheon_general_messages(messages: List[Dict], include_memory: boo
     tool_context_message = _minimal_recent_notes_tool_context_message(messages)
     if tool_context_message:
         out.append(tool_context_message)
-    out.append({"role": "user", "content": latest})
+    out.append(dict(_latest_user_turn(messages)))
     return out
 
 
@@ -9158,10 +9157,13 @@ async def stream_agent_loop(
                 if candidate_is_qwen and (tool_policy is None or tool_policy.allowed_tools is None)
                 else _greeting
             )
+            from src.context_budget import agent_input_budget
             from src.model_context import budget_context_for_model
+            window = budget_context_for_model(_url, candidate_model)
             _check_agent_request(
-                candidate_messages, [], window=budget_context_for_model(_url, candidate_model),
+                candidate_messages, [], window=window,
                 source=messages, assignment=_typed_words, steers=(), scope=(), endpoint_url=_url,
+                input_limit=agent_input_budget(window, get_setting, owner=owner),
             )
             _told_model_call(on_model_call, 1, candidate_messages)
             direct_candidate_messages[_index] = candidate_messages
@@ -10473,7 +10475,17 @@ async def stream_agent_loop(
             if beside_the_tools > 0:
                 effective_budget = min(
                     effective_budget, beside_the_tools + min(max(max_tokens or 1024, 512), 2048))
-            if (_assignment_needs_room and window and before_trim_tokens <= beside_the_tools
+            # A first, explicitly scoped step cannot shed earlier turns or
+            # suggested tools. Keep it whole if the uncalibrated request,
+            # including the schemas and reply reserve, fits the known window.
+            first_step_fits = (
+                _allowed_tools is not None and not _existing_conversation
+                and not extra_reserve_tokens and not _infra_said
+                and not any(m.get(_IN_TURN_KEY) for m in route_messages)
+                and before_trim_tokens + reserve_tokens
+                + _route_schema_tokens.get((candidate_url, candidate_model), 0) <= window
+            )
+            if ((_assignment_needs_room or first_step_fits) and window and before_trim_tokens <= beside_the_tools
                     and before_trim_tokens <= effective_budget
                     and before_trim_tokens * _ESTIMATED_TO_REAL + reserve_tokens <= effective_budget):
                 # The input fits the direct limit and the same calibrated

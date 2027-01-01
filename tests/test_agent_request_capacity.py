@@ -397,3 +397,72 @@ async def test_unknown_model_still_obeys_explicit_input_limit(wire, monkeypatch)
     events = await ask(wire, tools=("read_file",), system="Keep all operations private.")
     assert not wire.requests and not wire.told
     assert failures(events)[0]["code"] == "request_capacity"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", [
+    "Explain the attached sample.",
+    "Create a document using the attached text.",
+    "Make a note from the attached sample.",
+])
+@pytest.mark.parametrize("multipart", [False, True])
+async def test_finetune_retains_attachment_and_text_until_sanitization(wire, words, multipart):
+    from src.attachment_refs import SAID_WITH_ATTACHMENTS
+
+    sample = "Sample text: hello!"
+    content = ([{"type": "text", "text": words}, {"type": "text", "text": sample}]
+               if multipart else words + "\n\n" + sample)
+    messages = [{"role": "system", "content": "Use only the supplied sample."},
+                {"role": "user", "content": content, "metadata": {SAID_WITH_ATTACHMENTS: words}}]
+    events = [e async for e in loop.stream_agent_loop(
+        LOCAL, "pantheon-qwen3-general", messages, owner="local", max_rounds=4)]
+    assert not failures(events)
+    [(_, model, sent, tools)] = wire.requests
+    assert model == "pantheon-qwen3-general" and not tools
+    assert sent[-1] == {"role": "user", "content": content}
+    assert all("metadata" not in message for message in sent)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [120, 2048, 0])
+async def test_direct_greeting_respects_the_operators_input_limit(wire, monkeypatch, limit):
+    from src import context_budget
+
+    wire.window = None
+    monkeypatch.setattr(context_budget, "resolve_agent_input_budget_setting",
+                        lambda owner: SimpleNamespace(value=limit))
+    messages = [{"role": "system", "content": "Keep this role only. " * 100},
+                {"role": "user", "content": "hello"}]
+    events = [e async for e in loop.stream_agent_loop(
+        LOCAL, MODEL, messages, owner="local", max_rounds=4,
+        on_model_call=lambda *a: wire.told.append(a))]
+    if limit == 120:
+        assert not wire.requests and not wire.told
+        assert failures(events)[0]["code"] == "request_capacity"
+    else:
+        assert not failures(events)
+        [(_, _, sent, tools)] = wire.requests
+        assert sent == messages and not tools and len(wire.told) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cap", [None, 4096])
+async def test_a_single_step_can_keep_a_fitting_table_with_its_chosen_tool(wire, monkeypatch, cap):
+    from src import context_budget
+
+    wire.window = 8192
+    if cap:
+        monkeypatch.setattr(context_budget, "resolve_agent_input_budget_setting",
+                            lambda owner: SimpleNamespace(value=cap))
+    task = ("Report the exact total across every row in this table. No other actions.\n"
+            + "12.50 lunch, 3.10 coffee, 40.00 train.\n" * 300)
+    events = await ask(wire, task=task, tools=("read_file",), max_tokens=2048)
+    if cap:
+        assert not wire.requests and not wire.told
+        assert failures(events)[0]["code"] == "request_capacity"
+        return
+    assert not failures(events)
+    [(_, _, sent, tools)] = wire.requests
+    assert sent[-1] == {"role": "user", "content": task}
+    assert [t["function"]["name"] for t in tools] == ["read_file"]
+    assert (len(json.dumps(sent)) + len(json.dumps(tools))) // 4 + 2048 < wire.window
