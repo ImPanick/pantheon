@@ -1029,6 +1029,12 @@ _ACT_RULES = """\
 - YOU DECLARE WHEN THE JOB IS DONE — not a timer. Keep taking concrete steps while the task still needs them, and do not quit just because you have made a few calls. There are exactly three ways to end a turn: (1) DONE — before you declare it, check that every concrete thing the user asked for actually exists or succeeded (file written, edit applied, command exited clean, the answer actually in your reply); then stop calling tools and write the final answer, which IS your "done" signal; (2) BLOCKED — you genuinely cannot proceed (a capability is missing, permission denied, data you cannot obtain), so say plainly what is blocking you, in a sentence or two, and stop; (3) keep going with the single most useful next step. The only wrong moves are trailing off mid-task without one of these, asking a question you could have answered, and repeating a call you already ran.
 """
 
+_BRIEF_ACTION_RULES = (
+    "Stay within the request, selected workspace, available tools and approval gates. "
+    "Do not substitute a different target or guess. Ask about genuine ambiguity. "
+    "Only claim results supported by evidence. Explain any blocker."
+)
+
 _AGENT_RULES = f"""\
 ## Base rules
 - Only use tools when needed. For casual messages like "test", "yo", "thanks", answer normally.
@@ -2668,11 +2674,7 @@ def _assemble_prompt(tool_names: set, disabled_tools: set = None, compact: bool 
                 "Do not claim to have taken any action." + ("\n\n" + suite_notice if suite_notice else ""))
     rules = _API_AGENT_RULES if compact else _AGENT_RULES
     if brief:
-        rules = (
-            "Stay within the request, selected workspace, available tools and approval gates. "
-            "Do not substitute a different target or guess. Ask about genuine ambiguity. "
-            "Only claim results supported by evidence. Explain any blocker."
-        )
+        rules = _BRIEF_ACTION_RULES
 
     if brief and not compact:
         # The fenced parser still needs the examples and the distinction
@@ -5223,6 +5225,7 @@ def _build_system_prompt(
     planning: bool = False,
     inventory_scoped: bool = False,
     brief: bool = False,
+    replay_written: bool = False,
 ) -> List[Dict]:
     """Build agent system prompt, inject MCP/document context, merge consecutive system msgs.
 
@@ -5325,11 +5328,17 @@ def _build_system_prompt(
             _cached_base_prompt = agent_prompt
             _cached_base_prompt_key = cache_key
 
-    if planning:
+    if planning or replay_written:
         # Remove only generated execution rules, after tool pruning and
         # before adding any of the person's instructions or references.
         action = set(_ACT_RULES.splitlines())
-        agent_prompt = "\n".join(line for line in agent_prompt.split("\n") if line not in action)
+        lines = agent_prompt.split("\n")
+        agent_prompt = "\n".join(line for line in lines if line not in action)
+        if not planning and action.intersection(lines):
+            # The compact route already supplies schemas. Make room for
+            # the written results by shortening only the action examples,
+            # preserving domain rules, roles and permission directives.
+            agent_prompt += "\n" + _BRIEF_ACTION_RULES
 
     # Dynamic parts that change per request
     mcp_schemas = []
@@ -10791,6 +10800,8 @@ async def stream_agent_loop(
                 compact=compact,
                 either_channel=either_channel,
                 planning=plan_mode or guide_only,
+                replay_written=(either_channel and not brief and isinstance(_resumed_turn, PausedTurn)
+                                and bool(_fenced_pairs(_resumed_turn.messages))),
                 inventory_scoped=_inventory.restricted,
                 brief=brief,
                 owner=owner,
