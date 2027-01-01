@@ -99,7 +99,7 @@ class GoalWorld:
         """Cast `name` (as its lead is named on the goal): one list per run."""
         self.cast[name] = [list(r) for r in runs]
 
-    def _reply(self, messages) -> str:
+    def _reply(self, messages, tools) -> str:
         system = "\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "system")
         found = _LEADING.search(system)
         who = found.group(1) if found else ""
@@ -112,6 +112,7 @@ class GoalWorld:
         said = (runs[at[0]][at[1]] if at[0] < len(runs) and at[1] < len(runs[at[0]])
                 else report("Nothing more to do."))
         self.heard.append({"who": who, "run": at[0], "turn": at[1],
+                           "tools": [tool["function"]["name"] for tool in tools or []],
                            "messages": [dict(m) for m in messages], "said": said})
         at[1] += 1
         return said
@@ -204,6 +205,15 @@ class GoalWorld:
         raise AssertionError(f"Apollo's runs did not settle: {self.s._executing}")
 
 
+async def primary_request(candidates, kwargs):
+    """Build the request before the scripted provider reads, waits or answers.
+
+    The loop supplies the unshaped conversation and a per-candidate factory.
+    Only the latter checks capacity and tells the run watch what was sent.
+    """
+    return await kwargs["candidate_request_factory"](0, *candidates[0])
+
+
 @pytest.fixture
 def goal_world(monkeypatch, tmp_path):
     import src.agent_loop as agent_loop
@@ -220,7 +230,8 @@ def goal_world(monkeypatch, tmp_path):
     tool_approval_store._pending.clear()
 
     async def model(candidates, messages, **kwargs):
-        said = w._reply(messages)
+        request = await primary_request(candidates, kwargs)
+        said = w._reply(request["messages"], request["kwargs"]["tools"])
         if said.startswith(HOLD):
             if w._gate is None:
                 w._gate = asyncio.Event()
@@ -250,7 +261,6 @@ def goal_world(monkeypatch, tmp_path):
 
     monkeypatch.setattr(agent_loop, "stream_llm_with_fallback", model)
     monkeypatch.setattr(agent_loop, "get_mcp_manager", lambda: None, raising=False)
-    monkeypatch.setattr(agent_loop, "estimate_tokens", lambda *a, **k: 10)
     monkeypatch.setattr(agent_loop, "blocked_tools_for_owner", lambda owner: set(), raising=False)
     monkeypatch.setattr(agent_loop, "workstation_lift_for", lambda owner, **k: bool(w.computer_use))
     monkeypatch.setattr(tool_execution, "_execute_tool_block_impl", far_end)

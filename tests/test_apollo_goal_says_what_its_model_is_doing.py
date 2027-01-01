@@ -23,7 +23,7 @@ import pytest
 import src.agent_loop as agent_loop
 from src.apollo import watch
 from tests.helpers.apollo_world import (APOLLO_URL, bash, goal_world, hold, plan,  # noqa: F401
-                                        report)
+                                        primary_request, report)
 
 GARDEN = "Plan the garden"
 
@@ -43,6 +43,7 @@ async def test_a_model_that_stops_writing_is_cut_and_the_goal_says_so(goal_world
     w = goal_world
 
     async def stops_partway(candidates, messages, **kwargs):
+        await primary_request(candidates, kwargs)
         yield _frame({"delta": "I will start with the beds and then " * 20})
         await asyncio.Event().wait()            # 170 tokens, then nothing
 
@@ -81,8 +82,11 @@ async def test_the_board_says_reading_then_writing_from_the_runs_own_events(goal
     calls = {"n": 0}
 
     async def slow_reader(candidates, messages, **kwargs):
+        request = await primary_request(candidates, kwargs)
         calls["n"] += 1
         if calls["n"] == 1:
+            calls["prompt_tokens"] = (agent_loop.estimate_tokens(request["messages"])
+                                      + len(json.dumps(request["kwargs"]["tools"] or [])) // 4)
             await gate.wait()                   # reading the prompt
             yield _frame({"delta": "Looking at the beds. " * 8})
             wrote.set()
@@ -108,6 +112,7 @@ async def test_the_board_says_reading_then_writing_from_the_runs_own_events(goal
     seen = await phase()
     assert seen["kind"] == "reading", seen
     assert seen["prompt_tokens"] > 0 and seen["round"] == 1, seen
+    assert seen["prompt_tokens"] == calls["prompt_tokens"]
     assert seen["seconds"] >= 0
 
     gate.set()

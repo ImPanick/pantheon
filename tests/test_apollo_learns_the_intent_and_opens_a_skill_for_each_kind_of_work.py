@@ -47,14 +47,23 @@ def _first_call(w, name):
 
 
 @pytest.mark.asyncio
-async def test_a_lead_learns_the_intent_first_and_is_offered_the_skills(goal_world):
+@pytest.mark.parametrize("supports", [False, None], ids=["fenced", "undeclared"])
+async def test_a_lead_learns_the_intent_first_and_is_offered_the_skills(goal_world, monkeypatch, supports):
+    monkeypatch.setattr("src.agent_loop._endpoint_declared_supports", lambda *args: supports)
     w = goal_world
     w.says("Design lead", [plan("Learn what Keystone wants", done=1), report("Done.")])
     await w.go(KEYSTONE)
     told = w.told("Design lead")
     assert f"1. {G.INTENT_STEP}" in told
     assert f"2. {G.SKILLS_STEP}" in told
-    assert "```use_skill```" in told, "the lead can open the skill its runbook names"
+    first = next(h for h in w.heard if h["who"] == "Design lead")
+    if supports is False:
+        assert not first["tools"]
+        assert "```use_skill```" in told, "the lead can open the skill its runbook names"
+    else:
+        # The short prompt for an undeclared endpoint leaves descriptions
+        # to its accompanying schemas. Check the actual first request.
+        assert "use_skill" in first["tools"]
 
 
 @pytest.mark.asyncio
