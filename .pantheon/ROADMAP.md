@@ -240,6 +240,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ## Progress
 
+### README front page — four-panel refresh (2027-01-01)
+The approved `7e3d5358` gallery and Quick start link accompany the prompt and provider checks. Existing Apollo run-history captures remain in the feature guide.
+Review the rendered links and both themes on the GitHub target branch before merge.
+
 ### Prompt assembly and provider compatibility — in progress (2027-01-01)
 
 **2712 tracked, 2433 done.** `B3313`. Check the request that reaches each selected model and the result shown to the person. Integration and full CI remain open.

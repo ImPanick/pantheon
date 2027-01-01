@@ -59,8 +59,8 @@ budgets (400 KB a screenshot, 3 MB a GIF, 15 MB in all) are in `scripts/showcase
 
 ## What each file shows
 
-Each screenshot exists as `-dark.webp` and `-light.webp`; the README shows whichever
-matches the reader's GitHub theme.
+Desktop showcase scenes have `-dark.webp` and `-light.webp` variants. The front page
+uses a small selection; the gallery below keeps the wider tour.
 
 | File | Shows |
 |---|---|
@@ -88,3 +88,91 @@ matches the reader's GitHub theme.
 
 Every name, file and figure in the pictures is invented; the e-mail addresses are at
 `example.com`.
+
+
+## Current README captures
+
+The front-page grid has four panels, in order: Chat, Apollo’s Kanban, Network builder
+and Automation Workbench. Each has a light and dark variant. All are authenticated
+Chromium captures made from `eeb1fcb1` with synthetic data. Chat, Network and Workbench use 1440×900; Kanban uses
+1920×1200 so all six columns fit, in its built-in full-page view. All panels keep
+the same 8:5 aspect ratio. No UI markup or styles were edited for a screenshot.
+
+Chat and Workbench use the existing capture scenes and scripted demo model. Tool
+calls and the Workbench dry-run renderer are real. Apollo’s board contains nine
+fictional operations cards, seeded and moved through the normal board API; the
+states illustrate the UI, not completed work by an AI model. The empty workspace
+and global sidebar are tucked using their normal controls where more room helps.
+
+The Network example has exactly three synthetic servers: a media server running an
+illustrative *Arr suite, a private-cloud server with Nextcloud and a WebDAV data
+endpoint, and a server for Pantheon automation. Nested services and links are saved
+through the real infrastructure API. Addresses use documentation IPs and reserved
+example domains. Nothing is installed, connected, probed or deployed to those hosts.
+
+The extra API seed and capture receipt is retained with the private review kit;
+the application itself is unchanged. Full-resolution variants:
+[Apollo dark](../screenshots/readme-apollo-dark.webp),
+[Apollo light](../screenshots/readme-apollo-light.webp),
+[Network dark](../screenshots/readme-network-dark.webp),
+[Network light](../screenshots/readme-network-light.webp).
+
+The earlier [Code dark](../screenshots/readme-code-dark.webp) and
+[Code light](../screenshots/readme-code-light.webp) captures remain available as
+part of the wider tour. They use the real app and shipped workstation filesystem
+daemon with a disposable project from the existing
+[`test_the_code_page_in_a_browser.py`](../../tests/test_the_code_page_in_a_browser.py)
+fixture. They do not demonstrate a desktop VM, live model or collaboration task.
+
+The SVG wordmark comes from [Pantheon’s existing mark](../brand/README.md), unchanged.
+Its two variants support light and dark backgrounds without external fonts.
+
+## Extended gallery
+
+These existing showcase captures use the fictional world and scripted model described
+above. They are retained as a broader tour; they were not all regenerated with the
+two current README scenes. Hardware-dependent scenes need their documented host.
+
+<table>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="workstation-dark.webp"><img src="workstation-light.webp" alt="Pantheon's cockpit: the agent's chat on the left, where it wrote a web page, listed it in a shell, opened a terminal and started a web server, and on the right the live screen of the Ubuntu desktop it did that in, with Take over and Reset beside it" width="100%"></picture><br><sub><b>The desktop.</b> The agent wrote a page, checked it in a shell and started a server in a terminal, in a Linux desktop of its own, while you watch.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="workbench-dark.webp"><img src="workbench-light.webp" alt="The Workbench: on the left a shelf with Tasks and chains and a workflow; on the canvas a chain of steps with a dashed failure branch, each step saying what a run would do" width="100%"></picture><br><sub><b>The Workbench.</b> Automations as a graph of steps, with a failure branch and a dry run that runs nothing.</sub></td>
+</tr>
+</table>
+
+<table>
+<tr><td colspan="2"><img src="desktop.gif" alt="Animation: a question typed into a new chat asks the agent to build a page and serve it from a terminal; while the trace streams, the docked live desktop beside it opens a terminal, the command is typed into it and the web server starts" width="100%"><br><sub><b>The agent in its desktop.</b> Chat on the left, its live screen on the right, every keystroke as it happens.</sub></td></tr>
+<tr><td colspan="2"><img src="describe.gif" alt="Animation: in the Workbench, New workflow, the example sentence when mail arrives from my bank, summarise it and post it to my chat server is drafted into three steps marked Drafted, check me, switched off; Check them now lists what each step would do, All look right checks them, and Switch on turns the workflow On" width="100%"><br><sub><b>Describe it.</b> One sentence in, three steps out, switched off until you've read what each one would do.</sub></td></tr>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="agents-dark.webp"><img src="agents-light.webp" alt="The Agents window: teams such as Chief of Staff, Code Health, Content Studio, Creator Room, CRM Desk and Engineering Desk above a search over 259 agents in sections from Email and Inbox to Finance and Operations" width="100%"></picture><br><sub><b>The agents.</b> 259 of them in 26 sections and 18 teams.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="chat-dark.webp"><img src="chat-light.webp" alt="A chat where the agent listed the scheduled tasks, read the launch checklist, checked the calendar and booked a slot, each step listed above its answer" width="100%"></picture><br><sub><b>A turn you can follow.</b> Every tool call, the one you approved, and the answer.</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="devices-dark.webp"><img src="devices-light.webp" alt="The Workbench's Devices room: a list of Google Pixel phones and foldables, each drawn in its colour, beside a Pixel 9 Pro drawn with its side keys and a Turn on button" width="100%"></picture><br><sub><b>Devices.</b> Pick a phone, foldable or tablet and it's installed and turned on for you and your agents.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="settings-dark.webp"><img src="settings-light.webp" alt="Settings open on the Workstation panel, saying the workstation is answering, with its address, token, kind of machine and the sudo switch" width="100%"></picture><br><sub><b>Workstation settings.</b> Who can use it, its network, sudo, and what each choice can't undo.</sub></td>
+</tr>
+</table>
+
+<table>
+<tr><td colspan="2"><img src="agent.gif" alt="Animation: a question typed into a new chat, the agent's thinking streaming in, an approval card answered with Allow for this task, two tool calls completing and an answer with a table" width="100%"><br><sub><b>An agent turn, live.</b> Thinking as it streams, the card asking before it reads your files, each tool call, the answer.</sub></td></tr>
+<tr><td colspan="2"><img src="workflow.gif" alt="Animation: on the Workbench canvas a dashed arrow is dragged from a step's if-it-fails port to another step, the step is opened and Show me what this would do lays a plan across the chain" width="100%"><br><sub><b>Wiring a workflow.</b> Drag a step's failure port onto the step that should run next, then ask what the chain would do.</sub></td></tr>
+<tr><td colspan="2"><img src="composer.gif" alt="Animation: typing a slash in the message box opens the skills and commands, typing res narrows them; then typing an at sign opens Summon an agent with the hall's agents, and re narrows them" width="100%"><br><sub><b>The message box.</b> <kbd>/</kbd> for skills and commands, <kbd>@</kbd> for agents.</sub></td></tr>
+<tr>
+<td width="50%" valign="top"><img src="palette.gif" alt="Animation: Ctrl+K opens the command palette; typing work offers the Workstation, the Workbench, settings and a chat, and skills then Enter opens the Skills window" width="100%"><br><sub><b>Command palette.</b> <kbd>Ctrl</kbd>+<kbd>K</kbd>, type, Enter.</sub></td>
+<td width="50%" valign="top"><img src="filing.gif" alt="Animation: two documents are dragged from the list onto the Finance and Personal folder chips, and each folder's count goes up" width="100%"><br><sub><b>Filing.</b> Drag a document onto a folder.</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="skills-dark.webp"><img src="skills-light.webp" alt="The Skills window with the person's own skills, an imported package split into Writing and Research sections, and a group called Launch week" width="100%"></picture><br><sub><b>Skills.</b> Your own, packages imported from skills.sh or GitHub, and groups you switch as one.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="tasks-dark.webp"><img src="tasks-light.webp" alt="The Tasks window listing scheduled tasks with their schedules, retry counts and a Part of a workflow chip on each" width="100%"></picture><br><sub><b>Tasks.</b> Scheduled prompts and actions with retries, time zones and time limits.</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="documents-dark.webp"><img src="documents-light.webp" alt="The Library's documents tab with folder chips for Unfiled, Clients, Finance, Personal and Projects, and documents listed with their folder paths" width="100%"></picture><br><sub><b>Documents.</b> Nested folders, filed by you or by the agent.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="brain-dark.webp"><img src="brain-light.webp" alt="The Brain window listing memories tagged preference, project, contact, fact and identity" width="100%"></picture><br><sub><b>Brain.</b> What the assistant remembers, where each memory came from, and how often it's used.</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="palette-dark.webp"><img src="palette-light.webp" alt="The command palette after typing work, offering the Workstation screen, the Workbench, settings pages, a slash command and a matching chat" width="100%"></picture><br><sub><b>One box for everything.</b> Windows, settings, commands and chats.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="themes-dark.webp"><img src="themes-light.webp" alt="The Theme window with palette swatches over a chat" width="100%"></picture><br><sub><b>Themes.</b> Twenty-two palettes, light and dark.</sub></td>
+</tr>
+<tr><td colspan="2"><img src="themes.gif" alt="Animation: the Theme window switching through the light, paper, forest, ocean, copper and lavender palettes and back to dark" width="100%"><br><sub><b>Switching palettes.</b> One click each.</sub></td></tr>
+<tr><td colspan="2" align="center"><img src="phone-chat.webp" alt="The launch-week chat at phone width" width="31%"> <img src="phone-documents.webp" alt="The Library at phone width" width="31%"> <img src="phone-tasks.webp" alt="The Tasks window at phone width" width="31%"><br><sub><b>At phone width.</b> The same app in one hand.</sub></td></tr>
+</table>

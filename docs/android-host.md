@@ -255,6 +255,24 @@ must not contain a colon on Linux because Docker's volume syntax reserves it.
 
 ### Acceptance status
 
+#### Recorded hardware acceptance
+
+| Where it runs | Accelerator | State |
+|---|---|---|
+| macOS on Apple Silicon | Hypervisor.Framework | Accepted on real hardware: boot, image switching, live input, file transfer |
+| Windows, Docker Desktop on WSL 2 | KVM inside WSL 2 | Tested on real hardware: boot, live input, file transfer, and a local 27B model driving it |
+| Windows, the host worker | WHPX | Google's emulator boots on it. Pantheon's worker isn't signed off there yet |
+| Linux | KVM | Pantheon is tested on a multi-node Proxmox cluster, in Debian LXC containers running Docker. The phone's own checklist isn't signed off there yet |
+| No hardware acceleration | none | No Android. You get a mobile browser view instead, and it says so |
+
+![Android 15 guest beside Pantheon's chat, with the Galaxy S25 Ultra profile and device controls](captures/android-galaxy-s25-ultra.webp)
+
+This existing capture was made from a dev build on a Mac with an accelerated Android
+guest. It is not part of the automated README capture: that environment has no
+hardware hypervisor. Profiles describe device shape; the firmware is Google's
+Android, not a vendor OS. Camera, sound, SIM, location and battery controls remain
+outside the current phone capability described in the [reference](capabilities.md).
+
 The Mac acceptance covers a real accelerated Android boot, image changes,
 viewer input and Android/workstation/project-folder transfers. The portable
 storage test executes the real USB folder code in Linux containers as separate
