@@ -29,13 +29,11 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2027-01-01 17:50Z, README refresh:** owner-approved four-panel gallery and Quick start remain included in [#364](https://github.com/ImPanick/pantheon/pull/364), frozen `1fc60c06`; rendered HTML and assets verified. Actual live visual inspection remains pending; no separate README PR.
 
 - **2026-12-31 12:02Z, retained editor:** private rename/probe repair and existing Chromium-job coverage prepared in `static/js/editor/layer-panel.js`, its browser tests and `.github/workflows/ci.yml`; focused browser and fast gates pass. Preserved for fresh-base coordinated replay; CSS and broader Shared UI/Admin scope unchanged, no publication.
-- **2027-01-01 22:01Z, integration rehearsal coordinator:** #364 exact `1fc60c06` on dev `d7211264` has terminal green full CI and six companion workflows. Draft remains open and unmerged; existing prompt/provider owner verifies Entire/readiness. Hold for owner approval and exact remaining gates; other owners/order unchanged.
+- **2027-01-01 22:06Z, integration rehearsal coordinator:** #364 merged and verified at dev `5974eada`; existing Shared UI owner is the sole next application lane for final actual-dev private replay. Nine open dependency PRs have no application overlap. Other owners/order retained; no competing application publication.
 - **2026-12-31 11:48Z, existing Network owner:** private frozen-#363 replay receipt recorded; owner follow-up review and cross-lane/full-CI validation remain pending. Exit coordination with Shared UI retained.
-- **2026-12-30 17:02Z, existing Shared UI owner:** Documents and shared exits remain owned here; onboarding `ad321697` follows shared UI. Existing orb owner retains final `feddfe7`, with its integration slot coordinated.
-- **2027-01-01 22:01Z, existing prompt-runtime/provider owner, [#364](https://github.com/ImPanick/pantheon/pull/364):** draft open, mergeable, unchanged `1fc60c064246c18124c92675eaa2cc51a6bbd093`, base `d7211264`. [CI 53175637978](https://github.com/ImPanick/pantheon/actions/runs/53175637978) passed all 14 jobs and six companion workflows; pytest 37,117 passed, 941 skipped, 203 warnings in 3:41:29. [Entire review](https://entire.com/gh/impanick/pantheon/-/trails/342/changes/337) and owner readiness gates being verified; no merge or application changes. Auxiliary description startup failure remains separate.
+- **2027-01-01 22:06Z, existing Shared UI owner (`6b321caf-660c-83ea-af9d-0172475181d1`):** next lane, final private replay from actual dev `5974eada9844a68638b5ad0646fbbcb33a3f0538` for existing shared shell, Settings/Library, Documents/exits and onboarding work. Preserve merged prompt/provider behavior and approved README; regenerate CSS/tracker/ledger and verify overlaps before the sole next dev PR. Existing owner only; orb/Network/catalog claims remain separate.
 - **2026-12-31 11:20Z, existing catalog owner:** private frozen-#363 replay receipt recorded; provider/shared UI composition and full CI remain pending. Original ownership and publication order unchanged.
 - **2026-12-31 11:20Z, existing Admin/deployment owner:** private frozen-#363 replay receipt recorded; physical acceptance and cross-lane validation remain pending. Service/VM/browser ownership retained; optional image-suite evaluation remains an assessment only.
 - **2026-12-31 11:48Z, existing library-compatibility owner:** private replay receipt recorded; existing-owner verification and coordinated integration remain pending. No independent publication.
@@ -49,6 +47,9 @@ this file. The rules for reading and writing it are in
 - **2026-12-31 07:47Z, future shared-CSS integration:** run existing `python3 scripts/make-hairline-css.py --check` before publication. Fast-gate wiring belongs to a future appropriate lane after overlap/coverage checks, with no gate change now.
 
 ### Finished
+
+- **2027-01-01 22:06Z, [#364](https://github.com/ImPanick/pantheon/pull/364):** owner approved and merged at 22:04:01Z; verified dev `5974eada9844a68638b5ad0646fbbcb33a3f0538` includes exact `1fc60c06`. Prompt/provider corrections and approved four-panel README are in dev. [CI 53175637978](https://github.com/ImPanick/pantheon/actions/runs/53175637978) passed 14/14 jobs and six companions; pytest 37,117 passed, 941 skipped. No further action on old PR.
+
 
 - **2027-01-01 10:36Z, [#363](https://github.com/ImPanick/pantheon/pull/363):** merged at 10:32:43Z, verified dev `d7211264fc6f1c4a95cff3e5b28220524f5d5085` from `6e7d0160`. [CI 53101721554](https://github.com/ImPanick/pantheon/actions/runs/53101721554) passed 14/14 jobs and six companion workflows; pytest 37,069 passed, 941 skipped. No further action on the old PR.
 
