@@ -4536,7 +4536,7 @@ function _openSharedNote(note) {
   let dirty = false;
   overlay.addEventListener('input', () => { dirty = true; });
   overlay.addEventListener('change', () => { dirty = true; });
-  const close = uiModule.bindDialogDismiss(overlay, async () => {
+  const close = uiModule.bindTransientDialog(overlay, async () => {
     if (!canEdit || !dirty) return true;
     const answer = uiModule.styledConfirm('Close without saving your changes?', {
       title: 'Unsaved changes', confirmText: 'Discard changes', cancelText: 'Keep editing',

@@ -1258,7 +1258,7 @@ export function renderEmptyState(host, spec = {}) {
 // must first ask permission to discard a draft. Escape and browser Back
 // use the existing menu stack. A backdrop press must not also arm the
 // generic modal animation, which can hide the draft after a cancellation.
-function bindDialogDismiss(overlay, mayClose) {
+function bindTransientDialog(overlay, mayClose) {
   const opener = document.activeElement;
   let asking = false;
   let release = registerMenuDismiss(fromStack);
@@ -1320,7 +1320,7 @@ const uiModule = {
   emptyStateIcon,
   renderEmptyState,
   registerMenuDismiss,
-  bindDialogDismiss,
+  bindTransientDialog,
   askBeforeLeaving,   // `P23-01`
 };
 

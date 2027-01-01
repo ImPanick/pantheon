@@ -242,7 +242,7 @@ function _sheet(titleText) {
   sheet.appendChild(h);
   back.appendChild(sheet);
   document.body.appendChild(back);
-  const close = window.uiModule.bindDialogDismiss(back);
+  const close = window.uiModule.bindTransientDialog(back);
   return { sheet, close };
 }
 
