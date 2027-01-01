@@ -541,11 +541,14 @@ def test_the_three_populations_hold_at_their_counts():
     # `--fg`.
     # 986 -> 988, 978 -> 980 bare: how long a host job has run (`B3061`), and what a plan asks for (`B3040`): the line that
     # says what a yes allows, a `color:` rung mixed toward `--fg`. Text.
-    assert len(uses) == 988, f"expected 988 uses of --fg-muted, found {len(uses)}"
+    # 988 -> 986, 980 -> 978 bare: Settings search now uses the control
+    # secondary text token for a result's group and foreground for no matches.
+    # Both were color: sites. No fallback, border or fill changed.
+    assert len(uses) == 986, f"expected 986 uses of --fg-muted, found {len(uses)}"
 
     bare = [expr for _, expr in uses if not _fallback(expr)]
-    assert len(bare) == 980, (
-        f"expected 980 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
+    assert len(bare) == 978, (
+        f"expected 978 bare `var(--fg-muted)` uses, found {len(bare)}. If a site "
         "was legitimately added or removed, move this number and say which in "
         "the commit — do not widen the assertion."
     )
@@ -640,8 +643,9 @@ def test_the_bare_uses_split_across_properties_as_measured():
     # My infrastructure (above): 948 -> 954 in `color:`, 1 -> 3 in `fill:`, and
     # the unchecked mark's fill, ring and two strokes.
     # 955 -> 956: what a yes to a plan allows (above).
+    # 961 -> 959: the two Settings search labels above.
     assert tally == {
-        "color": 961, "border-color": 4, "background": 5, "--ctx-stroke": 3,
+        "color": 959, "border-color": 4, "background": 5, "--ctx-stroke": 3,
         "fill": 3, "border": 1, "stroke": 3,
     }, tally
 
