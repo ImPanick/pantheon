@@ -29,13 +29,13 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
-- **2027-01-01 10:36Z, README refresh:** owner-approved four-panel Markdown `7e3d5358` and assets remain preserved. Coordinate with the sole next prompt/provider owner on `d7211264`; no duplicate README PR. Two documentation conflicts need reconciliation; screenshot truth and actual GitHub target-ref rendering remain gates.
+- **2027-01-01 11:08Z, README refresh:** approved four-panel overlay `7e3d5358` included once in the prompt/provider private candidate `7690dc06` on `d7211264`; assets and Quick start verified, current-view captures reviewed. Actual GitHub target-ref rendering remains a publication gate; no separate README PR.
 
 - **2026-12-31 12:02Z, retained editor:** private rename/probe repair and existing Chromium-job coverage prepared in `static/js/editor/layer-panel.js`, its browser tests and `.github/workflows/ci.yml`; focused browser and fast gates pass. Preserved for fresh-base coordinated replay; CSS and broader Shared UI/Admin scope unchanged, no publication.
-- **2027-01-01 10:36Z, integration rehearsal coordinator:** #363 is merged and verified; existing prompt/provider is the only next application lane. Other private candidates retain their owners/order, with no competing publication.
+- **2027-01-01 11:08Z, integration rehearsal coordinator:** #363 merged and verified; next prompt/provider private replay reviewed with its approved README overlay. Other private candidates retain their owners/order, with no competing publication.
 - **2026-12-31 11:48Z, existing Network owner:** private frozen-#363 replay receipt recorded; owner follow-up review and cross-lane/full-CI validation remain pending. Exit coordination with Shared UI retained.
 - **2026-12-30 17:02Z, existing Shared UI owner:** Documents and shared exits remain owned here; onboarding `ad321697` follows shared UI. Existing orb owner retains final `feddfe7`, with its integration slot coordinated.
-- **2027-01-01 10:36Z, existing prompt-runtime/provider owner:** sole next assigned application lane, fresh-base replay on verified dev `d7211264`. Existing owner retained; coordinate approved README `7e3d5358` in this same slot only if clean and truthful, otherwise first compatible docs slot. One public app PR at a time; merged-base checks/review required.
+- **2027-01-01 11:08Z, existing prompt-runtime/provider owner:** sole next application lane; private `7690dc06` replay and focused checks reviewed on actual dev `d7211264`. Final local commit metadata reconciliation remains before publication; full exact-head hosted CI and review still required. Existing owner retained; no competing application PR.
 - **2026-12-31 11:20Z, existing catalog owner:** private frozen-#363 replay receipt recorded; provider/shared UI composition and full CI remain pending. Original ownership and publication order unchanged.
 - **2026-12-31 11:20Z, existing Admin/deployment owner:** private frozen-#363 replay receipt recorded; physical acceptance and cross-lane validation remain pending. Service/VM/browser ownership retained; optional image-suite evaluation remains an assessment only.
 - **2026-12-31 11:48Z, existing library-compatibility owner:** private replay receipt recorded; existing-owner verification and coordinated integration remain pending. No independent publication.
