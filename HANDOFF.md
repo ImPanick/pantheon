@@ -29,6 +29,8 @@ this file. The rules for reading and writing it are in
 
 ### Working on
 
+- **2027-01-01 02:38Z, README refresh:** private `README.md` rewrite, checking setup/docs links and generated sections against dev and #363; attribution retained, no application PR or frozen-head change. Publication waits the merged-base queue.
+
 - **2026-12-31 12:02Z, retained editor:** private rename/probe repair and existing Chromium-job coverage prepared in `static/js/editor/layer-panel.js`, its browser tests and `.github/workflows/ci.yml`; focused browser and fast gates pass. Preserved for fresh-base coordinated replay; CSS and broader Shared UI/Admin scope unchanged, no publication.
 - **2026-12-31 18:31Z, integration rehearsal coordinator:** other private rehearsals remain separate; regulated and account/team work stay staged with their existing owners. Prompt/provider remains next after actual #363 merge; no competing publication.
 - **2027-01-01 02:20Z, existing Apollo goal-flow owner, [#363](https://github.com/ImPanick/pantheon/pull/363):** [`c843345c`](https://github.com/ImPanick/pantheon/commit/c843345c3aebd931774cf7f00f423c284276a221) stays frozen on `eeb1fcb1`. [CI](https://github.com/ImPanick/pantheon/actions/runs/53040595425) attempt 2 is terminal red: two pytest failures, no setup errors; other 13 jobs and six companions green. Existing owner is preparing a bounded private correction with base/head checks, held for separate push approval. No blind retry, application push or merge.
