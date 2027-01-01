@@ -6423,6 +6423,7 @@ class TaskScheduler:
         run.
         """
         from core.database import Session as DbSession, ChatMessage, CrewMember
+        from src.llm_core import RequestCapacityError
 
         # If this task is wired to a CrewMember (personal assistant, custom
         # crew), prefer the crew member's persona/model/endpoint as overrides.
@@ -6676,7 +6677,7 @@ class TaskScheduler:
             )
         except Exception as e:
             from src.apollo.watch import ModelStalled
-            if isinstance(e, ModelStalled) or (self._runs().get(run_id) or {}).get("goal_model"):
+            if isinstance(e, (ModelStalled, RequestCapacityError)) or (self._runs().get(run_id) or {}).get("goal_model"):
                 # The goal's model stopped, or the run broke under it. A simple
                 # call to the same model would stop the same way, or answer for
                 # a run that did nothing. The goal says that it stopped, and why.
@@ -6755,6 +6756,8 @@ class TaskScheduler:
                             result, from_outside=bool(_trigger_msg) or _agent_rt.read_outside(
                                 self.run_steps(run_id)))],
                     )
+                except RequestCapacityError:
+                    raise
                 except Exception:
                     logger.warning("The repair pass for %s failed", task.name, exc_info=True)
                     break
@@ -7550,6 +7553,13 @@ class TaskScheduler:
                             data = json.loads(event_str[6:])
                             if _watch is not None and isinstance(data, dict):
                                 _watch.saw(data)
+                            if isinstance(data, dict) and data.get("type") == "agent_terminal":
+                                from src.llm_core import RequestCapacityError
+                                failure = (data.get("data") or {}).get("failure") or {}
+                                if failure.get("code") == RequestCapacityError.code:
+                                    if not _live["chars"] and not _live["metered"]:
+                                        _live["noted"] = True  # no model attempt to estimate
+                                    raise RequestCapacityError()
                             # Capture text from all event types, not just delta
                             if "delta" in data:
                                 _n = len(str(data.get("delta") or ""))

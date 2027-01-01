@@ -316,8 +316,6 @@ def build_responses_input(messages: list[dict]) -> list[dict]:
     input_items: list[dict] = []
     for msg in messages or []:
         role = msg.get("role") or "user"
-        if role == "tool":
-            role = "user"
         content = msg.get("content")
         images: list[dict] = []
         if isinstance(content, list):
@@ -336,6 +334,15 @@ def build_responses_input(messages: list[dict]) -> list[dict]:
                             images.append({"type": "input_image", "image_url": url})
         else:
             text = "" if content is None else str(content)
+        if role == "tool":
+            # Responses here accepts text, not native tool history. Preserve
+            # the trust boundary even when changing models after a tool round.
+            from src.prompt_security import untrusted_context_message
+            text = untrusted_context_message("tool execution results", text)["content"]
+            role = "user"
+        elif role == "assistant" and not text.strip() and msg.get("tool_calls"):
+            # Do not replay calls, credentials or arguments as generated prose.
+            text = "I requested the following tool results."
         input_type = "output_text" if role == "assistant" else "input_text"
         input_items.append({"role": role, "content": [{"type": input_type, "text": text}] + images})
     return input_items

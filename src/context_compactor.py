@@ -553,7 +553,17 @@ def trim_for_context(messages: List[Dict], context_length: int, reserve_tokens: 
 
     # Still too big — truncate the first system message (but keep more than 500 chars)
     if essential_system:
-        sys_text = essential_system[0].get("content", "")
+        # A merged role or mode directive can be longer than the generic
+        # prefix cut. Where it fits with the task, give up earlier rounds
+        # before cutting either. The newest tool result still travels with
+        # its call through the existing request-and-rounds policy.
+        first = essential_system[0]
+        if first.get("_agent_base_message") or first.get("_agent_directive"):
+            theirs = _the_persons_message(convo_msgs)
+            if theirs is not None and estimate_tokens(essential_system + [theirs]) <= budget:
+                kept = _the_request_and_its_rounds(essential_system, convo_msgs, theirs, budget)
+                return _sanitize_tool_messages(essential_system + protected_msgs + kept)
+        sys_text = first.get("content", "")
         if len(sys_text) > PROMPT_CUT_CHARS:
             truncated_system = dict(essential_system[0])
             truncated_system["content"] = sys_text[:PROMPT_CUT_CHARS] + PROMPT_CUT_NOTICE
@@ -786,6 +796,10 @@ async def maybe_compact(
     for msg in messages:
         if msg.get("role") == "system":
             system_msgs.append(msg)
+        elif msg.get("_protected") and msg.get("_agent_scope"):
+            # The current, authorized map belongs to this request alone. It is
+            # neither conversation history nor input to a persisted summary.
+            kept.append(msg)
         elif msg.get("_protected") and (msg.get("metadata") or {}).get("research_spinoff_from"):
             # `B1955`. A Discuss chat's report, read out of its system primer
             # row as untrusted context (`Session.get_context_messages`): kept

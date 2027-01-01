@@ -4941,6 +4941,17 @@ def _stream_error_fallback_override(err_chunk: Optional[str]) -> Optional[bool]:
     return None
 
 
+class RequestCapacityError(RuntimeError):
+    """A local preparation failure. Changing routes would change the user's choice."""
+    code = "request_capacity"
+    status_code = 413
+    fallback_eligible = False
+
+    def __init__(self):
+        from src.agent_stops import GENERATION_STOPS
+        super().__init__(GENERATION_STOPS[self.code])
+
+
 def _request_factory_error_chunk(error: Exception, status: Optional[int]) -> str:
     """Convert route-request preparation failures into a safe SSE error."""
 
@@ -5122,6 +5133,12 @@ async def stream_llm_with_fallback(candidates, messages, **kwargs):
                         else status in eligible_statuses
                     )
                 )
+                # A local refusal must not become an automatic model switch,
+                # even for callers that retry every provider failure.
+                if isinstance(error, RequestCapacityError):
+                    from src.agent_stops import ProviderStreamStop
+                    yield ProviderStreamStop(error.code)
+                    return
                 error_chunk = _request_factory_error_chunk(error, status)
                 if not is_last and eligible:
                     last_error = error_chunk

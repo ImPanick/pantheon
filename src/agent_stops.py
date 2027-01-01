@@ -150,6 +150,8 @@ def malformed_tool_output(visible: str, reasoning: str, request: str, *, native:
 
 
 GENERATION_STOPS = {
+    "request_capacity": "This request and its required context do not fit the input budget. "
+                        "Shorten the request or choose a larger context window.",
     "malformed_provider_frame": "The provider sent an unreadable response frame. "
                                 "This response was stopped before any action ran.",
     "provider_transport_error": "The connection to the provider ended during the response. "
