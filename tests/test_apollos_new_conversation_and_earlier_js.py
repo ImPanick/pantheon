@@ -51,7 +51,11 @@ export function page() {
 
 _STUBS = {
     "ui.js": "import { log } from './shim.js';\nexport default { showToast: (m) => log.toasts.push(m) };\n",
-    "sessions.js": "import { log } from './shim.js';\nexport async function selectSession(id) { log.opened.push(id); }\n",
+    "sessions.js": (
+        "import { log } from './shim.js';\n"
+        "export const getSessionNavigationToken = () => log.opened.length;\n"
+        "export async function selectSession(id) { log.opened.push(id); }\n"
+    ),
     "apolloSpaces.js": (
         "import { log, space } from './shim.js';\n"
         "export function currentSpace() { return space.id; }\n"
@@ -87,6 +91,23 @@ def test_new_conversation_posts_the_space_and_opens_the_new_chat(box):
     assert o["posts"] == [{"url": "/api/apollo/conversations/new", "body": {"space_id": "sp-work"}}]
     assert o["fresh"] == ["s-new"] and o["spaces"] == 1 and o["opened"] == ["s-new"]
     assert "New chat" in o["label"]
+
+
+def test_a_late_new_conversation_refreshes_the_list_without_replacing_the_newer_choice(box):
+    o = _run(box, _PREAMBLE, """
+        const { selectSession } = await import('./sessions.js');
+        const fetch = globalThis.fetch;
+        let finish;
+        globalThis.fetch = (...args) => new Promise(resolve => { finish = () => resolve(fetch(...args)); });
+        server.newReply = { session_id: 's-new', earlier_id: 's-old' };
+        newBtn.click();
+        await settle();
+        await selectSession('another');
+        finish();
+        await settle();
+        out({ fresh: log.fresh, spaces: log.spacesLoaded, opened: log.opened });
+    """)
+    assert o == {"fresh": ["s-new"], "spaces": 1, "opened": ["another"]}
 
 
 def test_an_empty_chat_is_left_alone_and_said_so(box):
@@ -147,3 +168,22 @@ def test_earlier_with_none_says_where_they_come_from_and_toggles_shut(box):
     """)
     assert "No earlier chats yet" in o["text"]
     assert o["shut"] is True and o["expanded"] == "false"
+
+
+def test_new_chat_ignores_a_second_press_and_earlier_returns_to_its_button(box):
+    o = _run(box, _PREAMBLE, """
+        server.newReply = { session_id: 'fresh', earlier_id: 'last', unchanged: false };
+        newBtn.click();
+        const during = [newBtn.getAttribute('aria-busy'), newBtn.textContent];
+        newBtn.click();
+        await settle();
+        earlierBtn.click();
+        await settle();
+        const panel = document.getElementById('apollo-earlier');
+        panel.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {} });
+        out({ during, sent: log.posts.length, opened: log.opened, label: newBtn.getAttribute('aria-label'),
+              idle: newBtn.getAttribute('aria-busy'), closed: !document.getElementById('apollo-earlier'),
+              focus: earlierBtn.focused });
+    """)
+    assert o == {"during": ["true", "Starting…"], "sent": 1, "opened": ["fresh"], "label": "New chat",
+                 "idle": "false", "closed": True, "focus": True}

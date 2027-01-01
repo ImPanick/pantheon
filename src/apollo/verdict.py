@@ -64,8 +64,8 @@ HEADED = {
     TALKED: "(Reported with its plan ticked and no tool doing anything.)",
 }
 
-#: Tools that keep the run's own books. None of them is work on a goal.
-_BOOKS = frozenset({"update_plan", "ask_user", "use_skill", "manage_skills"})
+#: Planning and advice never establish that the goal was carried out.
+_BOOKS = frozenset({"update_plan", "ask_user", "use_skill", "manage_skills", "ask_teacher"})
 _FLEET_RESEARCH = re.compile(r'"action"\s*:\s*"research"', re.I)
 
 #: A lead is told to open its report with this when any part isn't met
@@ -167,7 +167,11 @@ def last_failure(steps: Optional[Iterable[Any]]) -> Optional[Dict[str, Any]]:
     steps = list(steps or ())
     if any(isinstance(s, dict) and s.get("kind") == "capped" for s in steps):
         return None
-    last = next((s for s in reversed(steps) if works(s)), None)
+    # A successful consultation cannot erase an earlier failure. Keep
+    # treating a failed or refused consultation as a failure in its own right.
+    last = next((s for s in reversed(steps) if works(s) or (
+        isinstance(s, dict) and s.get("kind") == "tool" and s.get("tool") == "ask_teacher"
+        and s.get("status") in ("error", "blocked"))), None)
     return last if last is not None and last.get("status") in ("error", "blocked") else None
 
 

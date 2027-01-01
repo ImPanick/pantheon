@@ -310,11 +310,12 @@ def act(db, user: str, goal_id: Any, action: str, words: Any = None, *,
         if moved is not None:
             to_start += runs.prepare_all(db, owner, moved["start"], None)
         if goal.lead_agent and (moved is None or moved["run_this"]):
-            run, why = runs.prepare(db, owner, goal, auth_manager=auth_manager)
+            run, why = runs.prepare(db, owner, goal, by_person=True, auth_manager=auth_manager)
             if run:
                 to_start.append(run)
     db.flush()
-    return {"goal": _goal_row(goal, me, False), "runs": to_start, "why": why, "_keeper": owner}
+    return {"goal": _goal_row(goal, me, False), "runs": to_start, "why": why,
+            "_keeper": owner, "_restart_id": goal.restart_id}
 
 
 # ── what a group's budget counts ────────────────────────────────────────────

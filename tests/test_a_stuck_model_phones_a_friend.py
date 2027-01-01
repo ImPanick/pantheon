@@ -360,3 +360,57 @@ def test_going_round_in_circles_phones_a_friend_before_the_run_is_stopped(monkey
     first_friend = next(i for i, e in enumerate(events)
                         if e.get("type") == "tool_start" and e.get("tool") == "ask_teacher")
     assert first_friend < events.index(stops[0])
+
+
+def test_local_advice_has_its_own_receipt_and_only_the_current_problem(monkeypatch):
+    from src import events, llm_core, route_locality
+    from src.agent_tools.model_interaction_tools import ask_teacher
+    _settings(monkeypatch)
+    # The other tests stub route selection. Exercise the real guard here,
+    # with an inventory and completions implemented wholly in memory.
+    monkeypatch.setattr(paf, "_route_allowed", route_locality.allowed)
+    _reachable(monkeypatch, [(CLOUD, "cloud-model", "External"), (LOCAL, "primary-local", "Lab"),
+                             (LOCAL, "second-local", "Lab")])
+    calls, receipts = [], []
+
+    async def consult(url, model, messages, headers=None, timeout=None, **options):
+        calls.append((url, model, messages, options))
+        return "Read the current sample and check the total."
+
+    monkeypatch.setattr(llm_core, "llm_call_async", consult)
+    monkeypatch.setattr(events, "record_event", lambda kind, **row: receipts.append((kind, row)) or True)
+    ctx = paf.FriendContext(owner="sample-owner", session_id="sample-chat", student_url=LOCAL,
+                            student_model="primary-local", messages=[
+                                {"role": "system", "content": "Unrelated system context"},
+                                {"role": "user", "content": "Unrelated earlier request"},
+                                {"role": "assistant", "content": "Earlier response"},
+                                {"role": "user", "content": "Check the sample total."}])
+    for _ in range(3):
+        ctx.note("web_fetch", "sample", {"error": "Source unavailable", "exit_code": 1})
+    blocked = ctx.stuck()
+    assert blocked
+    paf.bind_friend_context(ctx)
+    try:
+        guard = route_locality.RouteGuard(local_only=True, external_tools=False)
+        with route_locality.guard_scope(guard):
+            reply = asyncio.run(ask_teacher("auto\nHow can I check the total?", ctx.session_id, owner=ctx.owner))
+            ctx.note("ask_teacher", "auto", reply)
+            assert ctx.stuck() == blocked
+            assert route_locality.current_guard() is guard and not route_locality.allowed(CLOUD)
+            paf.forget_picks()
+            _reachable(monkeypatch, [(CLOUD, "cloud-model", "External"), (LOCAL, "primary-local", "Lab")])
+            missing = asyncio.run(ask_teacher("auto\nCheck again.", ctx.session_id, owner=ctx.owner))
+            assert missing.get("exit_code") == 1
+    finally:
+        paf.bind_friend_context(None)
+    (url, model, messages, options), = calls
+    assert (url, model) == (LOCAL, "second-local")
+    assert [m["role"] for m in messages] == ["system", "user"]
+    text = messages[-1]["content"]
+    assert "Check the sample total." in text and text.count("FAILED:") == 3
+    assert "Unrelated" not in text and "Earlier response" not in text
+    assert not options.get("tools") and reply.get("teacher") and not reply["friend"]["billed"]
+    (kind, receipt), = receipts
+    assert kind == "friend_call" and receipt["outcome"] == "ok"
+    assert (receipt["owner"], receipt["session_id"], receipt["name"]) == ("sample-owner", "sample-chat", model)
+    assert all(value not in str(receipt) for value in [LOCAL, CLOUD, "Source unavailable", reply["response"]])

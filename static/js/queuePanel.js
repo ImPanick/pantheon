@@ -344,7 +344,10 @@ function buildRow(entry) {
     } else {
       force.className = 'task-log-force-run queue-force-run';
       force.title = entry.held ? 'Review before sending as a new message' : 'Send this one now, ahead of the rest';
-      if (entry.held) force.textContent = 'Review';
+      if (entry.uploadFailed) {
+        force.title = 'Return the text to this chat and reattach the files';
+        force.textContent = 'Return to draft';
+      } else if (entry.held) force.textContent = 'Review';
       else force.innerHTML = `${ICON_PLAY}<span>Send now</span>`;
     }
     right.appendChild(force);
@@ -460,7 +463,7 @@ function entries() {
   }
   const sid = safeSessionId();
   const launched = _launched
-    .filter(l => !sid || l.homeSessionId === sid)
+    .filter(l => sid && l.homeSessionId === sid)
     .map(l => ({
       queueId: l.id,
       taskName: l.message,
@@ -493,13 +496,17 @@ function _steerKeyLabel() {
 
 // ── Render ──────────────────────────────────────────────────────────────────
 
+function dragInProgress() {
+  return _els.list?.querySelector('.queue-row.dragging, .queue-row.touch-dragging');
+}
+
 export function render() {
   if (!_els || !_els.root) return;
   // A rebuild under a drag detaches the row in hand: dragSort's document-level
   // mouseup then lands on a placeholder with no parent and the drop is lost.
   // A run starting or ending (`pantheon:chat-busy-change`) can ask for one
   // mid-drag, so the render waits for the drop.
-  if (_els.list && _els.list.querySelector('.queue-row.dragging, .queue-row.touch-dragging')) {
+  if (dragInProgress()) {
     if (!_renderAfterDrag) {
       _renderAfterDrag = setTimeout(() => { _renderAfterDrag = null; render(); }, 200);
     }
@@ -566,6 +573,10 @@ export function render() {
     : (preparing
         ? 'A message is waiting on its attachment. It queues normally once the upload lands.'
         : 'These runs keep going even if you switch chats.');
+
+  if (queued.some(row => row.memoryOnly)) {
+    _els.hint.textContent = 'Messages kept only in this tab are lost on reload.';
+  }
 
   const list = _els.list;
   // Never re-render out from under an open editor — it would eat the typing.
@@ -642,13 +653,15 @@ function enableDrag() {
   if (!_els || !_els.list) return;
   const editable = _els.list.querySelectorAll('.queue-row[data-queue-id] .queue-row-grip');
   if (!editable.length) return;
+  const home = safeSessionId();
   try {
     dragSortModule.enable('queue-panel-list', '.queue-row', {
       instanceKey: 'queue-panel-list',
       handleSelector: '.queue-row-grip',
       onReorder: (items) => {
         const ids = items.map(el => el.dataset.queueId).filter(Boolean);
-        if (_driver && _driver.reorder) _driver.reorder(ids);
+        // A drop can finish after the user has moved to a different chat.
+        if (home && home === safeSessionId() && _driver?.reorder) _driver.reorder(ids);
         render();
       },
     });
@@ -684,6 +697,16 @@ function commitRow(row) {
 function wire() {
   if (_wired) return;
   _wired = true;
+
+  // An empty destination can replace history without any queue bubbles to
+  // redraw. Read the active chat from the driver even in that case.
+  const showCurrentQueue = () => {
+    // Keep the drop target attached but out of view until render can rebuild.
+    if (dragInProgress()) _els.root.hidden = true;
+    render();
+  };
+  document.addEventListener('pantheon:session-changed', showCurrentQueue);
+  document.addEventListener('pantheon:session-cleared', showCurrentQueue);
 
   _els.fold.addEventListener('click', () => {
     _folded = !_folded;
@@ -863,6 +886,18 @@ export function noteLaunched(item, sessionId, homeSessionId) {
   return rec;
 }
 
+export function forgetLaunches(sid) {
+  if (!sid) {
+    _editingId = null;
+    _modelChoices = null;
+  }
+  for (let i = _launched.length - 1; i >= 0; i--) {
+    const rec = _launched[i];
+    if (!sid || rec.homeSessionId === sid || rec.sessionId === sid) _launched.splice(i, 1);
+  }
+  if (!_launched.length) stopLaunchPoll();
+}
+
 /** Terminal update for a launched run. `status` must be one of the six. */
 export function noteLaunchResult(rec, status, message) {
   if (!rec) return;
@@ -970,6 +1005,7 @@ const queuePanel = {
   render,
   promptRunMode,
   noteLaunched,
+  forgetLaunches,
   noteLaunchResult,
   refreshLaunched,
   launchedById,

@@ -631,3 +631,52 @@ def test_label_menu_banner_and_admin_controls_are_wired():
     # It names the safeguards it helps with and says plainly it is not compliance.
     assert "HIPAA-ready" in doc and 'not "HIPAA compliant"' in doc
     assert "164.312" in doc
+
+
+@pytest.mark.parametrize("case", [
+    "ordinary", "protected", "incognito", "sealed", "isolated", "delegated", "internal",
+    "different_account", "unbound", "unavailable", "stricter_turn",
+])
+def test_queue_recovery_is_scoped_to_a_person_and_an_open_owned_session(world, monkeypatch, case):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from core.middleware import INTERNAL_TOOL_HEADER
+    from routes import label_routes
+    from src import nobody_mode, owner_ids
+
+    me = "account-one"
+    monkeypatch.setattr(owner_ids, "account_id_of", lambda name: None if case == "unavailable" else me)
+    monkeypatch.setattr(nobody_mode, "inside_an_airgap", lambda sid, who: case == "isolated")
+    with world.db() as db:
+        row = cdb.Session(id="demo", name="Nobody" if case == "incognito" else "Sample", owner="alice",
+                          owner_id=me, endpoint_url="http://127.0.0.1:9/v1", model="mock",
+                          label_set="financial" if case == "protected" else None, sealed=case == "sealed")
+        db.add(row)
+        db.flush()
+        if case in ("different_account", "unbound"):
+            db.query(cdb.Session).filter_by(id="demo").update({
+                cdb.Session.owner_id: "earlier-account" if case == "different_account" else None})
+        db.commit()
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def identity(request, call_next):
+        request.state.current_user = "alice"
+        if case == "delegated":
+            request.state.api_token = True
+            request.state.api_token_owner = "alice"
+            request.state.api_token_scopes = ["chat"]
+        return await call_next(request)
+
+    app.include_router(label_routes.setup_label_routes())
+    headers = {INTERNAL_TOOL_HEADER: "fixture"} if case == "internal" else {}
+    scope = nobody_mode.KEPT_APART if case == "stricter_turn" else nobody_mode.OPEN
+    with TestClient(app) as client, nobody_mode.turn_scope(scope):
+        response = client.get("/api/session/demo/labels", headers=headers)
+    assert response.status_code == 200
+    assert "no-store" in response.headers["cache-control"]
+    policy = response.json()["queue_recovery"]
+    assert policy["session_id"] == "demo"
+    assert policy["allowed"] is (case == "ordinary")
+    assert policy["account_id"] == (me if case == "ordinary" else None)

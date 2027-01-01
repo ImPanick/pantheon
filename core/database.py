@@ -3010,6 +3010,12 @@ class ApolloTask(TimestampMixin, Base):
     #: `needs_info`, `destructive`, `design_shift` or `run_stopped`. NULL on a
     #: task that isn't asking, and on one the person put there themselves.
     ask_kind    = Column(String, nullable=True)
+    #: A restart the person requested after this exact aborted attempt.
+    #: Never a report or a reason to launch a run on its own.
+    restart_after_run = Column(String, nullable=True)
+    #: Stop can supersede that request before a new run exists. A second
+    #: restart of the same abort must have a distinct dispatch identity.
+    restart_id = Column(String, nullable=True)
     #: `B2567`. The member of a group space's group a goal in it is handed
     #: to (an account id), who answers, starts, stops and finishes it there
     #: (`src/apollo/group_spaces.py`). NULL: the keeper's alone, as before.
@@ -6369,10 +6375,11 @@ def _migrate_add_apollo_keep_going_columns(bind=None):
     """Why a goal asks (`apollo_tasks.ask_kind`) and how often its lead was
     sent back to its own plan (`apollo_progress.kept_going*`), the owner's
     Keystone test (2026-12-05). Same pattern as `_migrate_add_label_columns`:
-    the inspector and a plain ADD COLUMN, idempotent."""
+    the inspector and a plain ADD COLUMN, idempotent. Also keep the aborted
+    attempt a person restarted (`apollo_tasks.restart_after_run`)."""
     bind = bind or engine
     wanted = {
-        "apollo_tasks": (("ask_kind", "VARCHAR"),),
+        "apollo_tasks": (("ask_kind", "VARCHAR"), ("restart_after_run", "VARCHAR"), ("restart_id", "VARCHAR")),
         "apollo_progress": (("kept_going", "INTEGER NOT NULL DEFAULT 0"),
                             ("kept_going_idle", "INTEGER NOT NULL DEFAULT 0"),
                             ("kept_going_done", "INTEGER NOT NULL DEFAULT 0")),

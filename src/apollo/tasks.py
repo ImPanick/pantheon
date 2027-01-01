@@ -226,6 +226,8 @@ def set_state(task, state: str, *, question: Any = None, next_step: Any = ...,
     if outcome is not ...:
         task.outcome = _line(outcome, LINE_MAX, "An outcome")
     task.state = state
+    if state != "working":
+        task.restart_after_run = task.restart_id = None
     if state == "done":
         # Kept when the task is opened again: what counts as work on it then
         # is what ran since (`runs.goal_steps`).
@@ -271,6 +273,61 @@ def update(db, owner: str, task_id: Any, fields: Dict[str, Any]):
         if "outcome" in fields:
             task.outcome = _line(fields["outcome"], LINE_MAX, "An outcome")
     task.updated_at = utcnow_naive()
+    db.flush()
+    return task
+
+
+def revise(db, owner: str, task_id: str, words: Any, expected_updated_at: Optional[str]):
+    """Append the person's change to this goal's own brief, once.
+
+    Keep done_at as the evidence boundary. The previous result and plan
+    remain in their run. Starting still uses the goal's lead, space, model,
+    permissions and cumulative budget through the usual start path.
+    """
+    from core.database import AgentHire, ApolloTask
+    from src.apollo import fleet, runs
+    task = get(db, owner, task_id)
+    change = _line(words, LINE_MAX, "The revision", required=True)
+    stale = ApolloRefused("This goal changed. Review its latest result before revising it.", 409)
+    if (task.state != "done" or not task.done_at or not task.updated_at
+            or expected_updated_at != task.updated_at.isoformat() + "Z"):
+        raise stale
+    if task.parent_id or not task.lead_agent or not task.hire_id or held_back(task):
+        raise ApolloRefused("Open a completed goal with its own lead to request a revision.", 409)
+    # A changed lead would retire the old hire and its scheduler history.
+    # Only the original lead may revise this result in place.
+    hired = db.query(AgentHire.id).filter(
+        AgentHire.id == task.hire_id, AgentHire.owner == owner, AgentHire.agent_id == task.lead_agent,
+    ).first()
+    if not hired:
+        raise ApolloRefused("This goal’s lead changed. Its previous runs are still available.", 409)
+    if runs.run_now(db, task)["status"] != "ended" or not runs.team_at_rest(db, task):
+        raise ApolloRefused("Wait for the previous run to finish before requesting a revision.", 409)
+    brief = _brief(f"{task.brief or task.title}\n\nRequested revision: {change}")
+    # Competing tabs can have read the very same completed version. Only
+    # the writer still matching it may prepare work in this transaction.
+    matched = db.query(ApolloTask).filter(
+        ApolloTask.id == task.id, ApolloTask.owner == owner, ApolloTask.state == "done",
+        ApolloTask.updated_at == task.updated_at,
+    ).update({ApolloTask.updated_at: utcnow_naive()}, synchronize_session=False)
+    if not matched:
+        raise stale
+    # This includes outcomes chosen by the person, which no report can
+    # reconstruct. Use the goal's sealed log. A revision is never a report
+    # from a teammate and cannot be fed back as one.
+    version = task.updated_at.isoformat() + "Z"
+    fleet.log(db, owner, task, "revision", f"{task.outcome or 'Marked done.'}\nSaved version {version}",
+              from_agent=fleet.PERSON, to_agent=task.lead_agent)
+    task.brief = brief
+    # A previous checklist and answer belong to the old run. Keep the
+    # recorded attempts, cumulative charges and completion boundary.
+    from src.apollo import progress
+    current = progress.row(db, task.id)
+    if current is not None:
+        current.plan = current.plan_at = current.note = None
+        current.said = current.asked = None
+        current.said_read = False
+    set_state(task, "working", next_step=change, outcome=None)
     db.flush()
     return task
 

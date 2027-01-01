@@ -116,8 +116,8 @@ _IMPORT_REWRITES = {
     # `B2415`: a labeled chat's badges, banner, picker and browser title;
     # `B2419`: its route check and the cloud notice; `B2421`: taking a label
     # off (with its typed confirmation) and the model's raise undone.
-    "import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419` / `B2421`": (
-        "import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.mjs';   // `B2415` / `B2419` / `B2421`"
+    "import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, notifyChatRestriction, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419` / `B2421`": (
+        "import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, notifyChatRestriction, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.mjs';   // `B2415` / `B2419` / `B2421`"
     ),
 }
 
@@ -215,6 +215,10 @@ export default ui;
 _HARNESS = r"""
 const SESSIONS_URL = 'SESSIONS_PATH';
 const SHELL_URL = 'SHELL_PATH';
+const restrictions = [];
+globalThis.CustomEvent ??= class {
+  constructor(type, init) { this.type = type; this.detail = init?.detail; }
+};
 
 function makeStore() {
   const values = new Map();
@@ -309,6 +313,10 @@ function makeWorld() {
     document,
     innerWidth: 1024,
     innerHeight: 768,
+    dispatchEvent(event) {
+      if (event.type === 'pantheon:queue-restricted') restrictions.push(event.detail);
+      return true;
+    },
     location: { origin: 'http://pantheon.test', hash: '', pathname: '/', href: '/' },
     addEventListener() {},
     removeEventListener() {},
@@ -370,7 +378,7 @@ const responses = [
   {
     ok: true,
     status: 200,
-    json: async () => [{ id: 'existing', name: 'Existing', folder: 'Assistant', archived: false }],
+    json: async () => [{ id: 'existing', name: 'Existing', folder: 'Assistant', archived: false, labels: SEED_LABELS }],
   },
   {
     ok: false,
@@ -390,6 +398,7 @@ const sessions = await import(SESSIONS_URL + '?bootstrap');
 const shell = await import(SHELL_URL + '?bootstrap');
 
 const seeded = await sessions.loadSessions();
+const afterSeed = restrictions.slice();
 world.paint(1);
 localStorage.setItem('lastSessionId', 'existing');
 message.value = 'draft must survive';
@@ -417,6 +426,8 @@ const authResult = await sessions.loadSessions();
 
 console.log(JSON.stringify({
   seeded,
+  afterSeed,
+  restrictions,
   hydrated,
   beforePaint,
   afterPaint: row.status.textContent,
@@ -438,8 +449,8 @@ console.log(JSON.stringify({
 """
 
 
-@pytest.fixture(scope="module")
-def results(tmp_path_factory):
+@pytest.fixture(scope="module", params=[None, {"labels": [{"key": "sample"}]}], ids=["ordinary", "labeled"])
+def results(tmp_path_factory, request):
     if not _HAS_NODE:
         pytest.skip("node is not installed")
 
@@ -464,6 +475,7 @@ def results(tmp_path_factory):
     harness = _HARNESS.replace("SESSIONS_PATH", sessions_module.as_uri()).replace(
         "SHELL_PATH", _SHELL_URL
     )
+    harness = harness.replace("SEED_LABELS", json.dumps(request.param))
     proc = subprocess.run(
         ["node", "--input-type=module", "-e", harness],
         capture_output=True,
@@ -471,7 +483,15 @@ def results(tmp_path_factory):
         timeout=60,
     )
     assert proc.returncode == 0, f"node harness failed:\n{proc.stderr}"
-    return json.loads(proc.stdout.strip().splitlines()[-1])
+    outcome = json.loads(proc.stdout.strip().splitlines()[-1])
+    outcome["labeled"] = request.param is not None
+    return outcome
+
+
+def test_only_a_confirmed_restriction_signals_the_queue(results):
+    expected = [{"sessionId": "existing"}] if results["labeled"] else []
+    assert results["afterSeed"] == expected
+    assert results["restrictions"] == expected, "a failed refresh changed the queue policy"
 
 
 def test_fulfilled_503_is_not_applied_as_an_empty_session_list(results):

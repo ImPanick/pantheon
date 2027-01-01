@@ -10,7 +10,8 @@ import Storage from './storage.js';
 import uiModule from './ui.js';
 // `P23-04` (C-ERR). A refused response is read once, by the one helper.
 import { readRefusal } from './workbench/refusal.js';
-import sessionModule from './sessions.js';
+import sessionModule, { isIncognitoSession } from './sessions.js';
+import { createQueueStorage } from './queueStorage.js';
 import chatRenderer, { buildDiffHtml } from './chatRenderer.js?v=20261009census';
 import chatStream from './chatStream.js?v=20261009census';
 import { addAITTSButton } from './tts-ai.js';
@@ -1356,14 +1357,6 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   // `_pendingRegenAttachments` — one attachment path, not two.
   let _pendingSendAttachInfo = null;
 
-  // P6-02 — the queue survives a reload. Stored through the same `Storage`
-  // helper every other per-session browser preference in this app already uses
-  // (`lastSessionId` in sessions.js, the active plan in planWindow.js). No
-  // second store.
-  const QUEUE_STORAGE_KEY = 'pantheon-queued-requests';
-  const QUEUE_MAX_PERSISTED = 20;          // bound the row; a queue is not an archive
-  const QUEUE_MAX_AGE_MS = 24 * 60 * 60 * 1000;  // a day-old prompt is stale, not queued
-
   // The plan store moved into planWindow.js so that storing a plan and drawing
   // it are one call (P6-11). These four keep their names and their contracts —
   // every existing call site is unchanged — and now every write repaints the
@@ -1439,83 +1432,59 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     return sid ? _queuedAgentRequests.filter(it => it && it.sessionId === sid) : [];
   }
 
-  /** Write the queue to localStorage. `previewUrl` is a blob: URL and is dead
-   *  the moment the page reloads, so it is deliberately not stored; an item
-   *  still uploading is not stored either, because its ids do not exist yet. */
-  function _persistQueuedRequests() {
-    try {
-      const rows = _queuedAgentRequests
-        .filter(it => it && it.sessionId && !it.pendingUpload)
-        .slice(0, QUEUE_MAX_PERSISTED)
-        .map(it => ({
-          sessionId: it.sessionId,
-          message: it.message,
-          createdAt: it.createdAt,
-          ...(it.steerTicket ? { steerTicket: it.steerTicket } : {}),
-          // P6-04's per-item route. Without these a restored item sent under
-          // whatever the composer happened to be set to, which is the opposite
-          // of what choosing a per-item model means.
-          mode: it.mode || '',
-          model: it.model || '',
-          endpointUrl: it.endpointUrl || '',
-          endpointId: it.endpointId || '',
-          attachmentIds: Array.isArray(it.attachmentIds) ? it.attachmentIds.slice() : [],
-          attachments: (it.attachments || []).map(a => ({
-            name: a.name || '', size: a.size || 0, mime: a.mime || '',
-            id: a.id || '', width: a.width || 0, height: a.height || 0,
-          })),
-        }));
-      if (rows.length) Storage.setJSON(QUEUE_STORAGE_KEY, rows);
-      else Storage.remove(QUEUE_STORAGE_KEY);
-    } catch (_) { /* best-effort — the live queue still works without it */ }
-    // Every queue mutation already funnels through here, so this is the one
-    // hook both views need — no second change-notification path (Law 14).
-    try { queuePanel.refresh(); } catch (_) {}
-    try { _refreshQueueActivityView(); } catch (_) {}
+  const _queueStore = createQueueStorage({
+    items: _queuedAgentRequests,
+    restricted(sid) {
+      const chat = sessionModule.getSessions()?.find(s => s.id === sid);
+      return isIncognitoSession(sid) || !!chat?.labels?.label_set || !!chat?.labels?.labels?.length
+        || (sid === _currentSessionIdSafe() && !!document.getElementById('incognito-toggle')?.checked);
+    },
+    restoreItem(row) {
+      // A recovered draft waits for a click or this session's next ended
+      // stream. A recovered ticket asks its original run for a receipt.
+      const item = { ...row, id: `q${++_queuedRequestSeq}`, pendingUpload: false,
+        restored: true, needsReceipt: !!row.steerTicket, el: null };
+      return item;
+    },
+    refresh() {
+      queuePanel.refresh();
+      _refreshQueueActivityView();
+    },
+    forget: sid => queuePanel.forgetLaunches(sid),
+    reset() {
+      clearTimeout(_queuedDrainTimer);
+      clearTimeout(_queuedPromoteTimer);
+      _queuedDrainTimer = _queuedPromoteTimer = null;
+      _queuePaused = false;
+      _pendingSendAttachInfo = _pendingRegenAttachments = null;
+      for (const item of _queuedAgentRequests.splice(0)) item.el?.remove();
+      for (const send of _sendStates.values()) send.pendingBubble?.remove();
+      // A cancelled upload can already be back in the composer. Retire it
+      // with this account, including the quoted passages. No chat switch
+      // calls reset. Only a fresh page can bind the next account.
+      const input = uiModule.el('message');
+      if (input) {
+        input.readOnly = true;
+        input.placeholder = 'Account changed or signed out. Reload this tab to continue.';
+        _clearComposerAfterQueue(input);
+      }
+      replyQuotes.clear();
+      queuePanel.forgetLaunches();
+      fileHandlerModule.clearPending();
+    },
+  });
+
+  function _persistQueuedRequests(sid, retire) {
+    return _queueStore.save(sid, retire);
   }
 
-  /** Read the queue back after a reload. Restored items are marked `restored`
-   *  and NEVER auto-fire: the stream they were waiting behind belongs to a page
-   *  load that no longer exists, so firing them would replay a stale prompt.
-   *  They re-arm only when a stream for their own session ends in THIS load
-   *  (see `_drainQueuedAgentRequests`); otherwise they wait for a click. */
   function _restoreQueuedRequests() {
     if (_queuedRestoreDone) return;
     _queuedRestoreDone = true;
-    let rows = [];
-    try { rows = Storage.getJSON(QUEUE_STORAGE_KEY, []) || []; } catch (_) { rows = []; }
-    if (!Array.isArray(rows) || !rows.length) return;
-    const now = Date.now();
-    let dropped = false;
-    for (const row of rows.slice(0, QUEUE_MAX_PERSISTED)) {
-      const sid = row && String(row.sessionId || '');
-      const msg = row && String(row.message || '');
-      const created = Number(row && row.createdAt) || 0;
-      const atts = (row && Array.isArray(row.attachmentIds)) ? row.attachmentIds.filter(Boolean) : [];
-      if (!sid || (!msg.trim() && !atts.length) || !created || now - created > QUEUE_MAX_AGE_MS) {
-        dropped = true;
-        continue;
-      }
-      _queuedAgentRequests.push({
-        id: `q${++_queuedRequestSeq}`,
-        sessionId: sid,
-        message: msg,
-        createdAt: created,
-        // Paired with _persistQueuedRequests. Written and not read is the same
-        // defect as read and not written.
-        mode: (row.mode === 'agent' || row.mode === 'chat') ? row.mode : '',
-        model: String(row.model || ''),
-        endpointUrl: String(row.endpointUrl || ''),
-        endpointId: String(row.endpointId || ''),
-        attachmentIds: atts,
-        attachments: Array.isArray(row.attachments) ? row.attachments : [],
-        pendingUpload: false,
-        restored: true,
-        ...(row.steerTicket ? { steerTicket: row.steerTicket, needsReceipt: true } : {}),
-        el: null,
-      });
-    }
-    if (dropped) _persistQueuedRequests();
+    document.getElementById('incognito-toggle')?.addEventListener('change', event => {
+      if (event.target.checked) _queueStore.invalidate(_currentSessionIdSafe());
+    });
+    _queueStore.restore().then(_renderQueuedRequestsForCurrentSession);
   }
 
   function _ensureQueuedBubbleHost() {
@@ -1545,7 +1514,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     // asked for as a message — which is what a composer queue item is.
     const word = runStatusLabel('queued', 'message');
     let label;
-    if (item.pendingUpload) label = `<span class="queued-pill">Uploading…</span>`;
+    if (item.uploadFailed) label = '<span class="queued-pill">Upload failed · return to draft</span>';
+    else if (item.pendingUpload) label = `<span class="queued-pill">Uploading…</span>`;
     else if (item.steerTicket) label = `<span class="queued-pill">${_steerLabel(item)}</span>`;
     else if (item.restored) label = `<span class="queued-pill">${play}${word} · click to send</span>`;
     else label = `<span class="queued-pill">${play}${word}</span>`;
@@ -1560,8 +1530,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     // retyped — a pill reading "Waiting" over a tooltip reading "Queued" is the
     // two-vocabulary defect again, one hover deep.
     const word = runStatusLabel('queued', 'message');
-    if (item.steerTicket) {
-      item.el.title = _steerLabel(item);
+    if (item.steerTicket || item.uploadFailed) {
+      item.el.title = item.uploadFailed ? 'Upload failed. Return the text to this chat and reattach the files.' : _steerLabel(item);
       return;
     }
     item.el.title = item.pendingUpload
@@ -1620,9 +1590,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     }
   }
 
-  /** Nothing in this app broadcasts a session switch, and `#chat-history` is
-   *  owned by sessions.js. Watching its child list is the one hook chat.js has
-   *  that catches every wipe — switch, new chat, delete, history re-page. */
+  /** The panel follows session events. Transcript bubbles also need to
+   *  survive history replacements that leave the same chat open. */
   function _watchChatHistoryForQueue() {
     if (_queuedHistoryObserver) return true;
     const box = document.getElementById('chat-history');
@@ -1664,7 +1633,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     if (idx < 0) return null;
     const [item] = _queuedAgentRequests.splice(idx, 1);
     if (item && item.el && item.el.parentNode) item.el.remove();
-    _persistQueuedRequests();
+    _persistQueuedRequests(item.sessionId, item);
     return item;
   }
 
@@ -1680,7 +1649,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
    *  queue cannot honour the item — never drop the text on the floor. */
   function _restoreComposerFromQueueItem(item) {
     const input = uiModule.el('message');
-    if (!input || !item) return;
+    if (!input || !item || !_queueStore.active() || item.sessionId !== _currentSessionIdSafe()) return;
     const typed = input.value || '';
     // `B2261`. A queued message that quoted earlier words gives them back to
     // the tray, and only its own words to the box.
@@ -1692,7 +1661,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     try { window._updateSendBtnIcon && window._updateSendBtnIcon(); } catch (_) {}
   }
 
-  function _setComposerAndSend(message, item) {
+  function _setComposerAndSend(message, item, immediate = false) {
+    if (!_queueStore.active()) return false;
     const input = uiModule.el('message');
     if (!input) return false;
     // Every path that carries a queued item must arrive here already checked.
@@ -1715,19 +1685,28 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     input.value = message;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     if (uiModule.autoResize) uiModule.autoResize(input);
-    setTimeout(() => {
+    const submit = () => {
+      if (item && (!_queueStore.active() || item.sessionId !== _currentSessionIdSafe())) {
+        if (input.value === message) _clearComposerAfterQueue(input);
+        _pendingSendAttachInfo = _pendingRegenAttachments = null;
+        _requeueAfterSessionChange(item);
+        return;
+      }
       _composerTextIsFinal = true;   // `B2261`: its quotes, if any, are in it
       handleChatSubmit({ preventDefault() {} }).catch(err => {
         console.error('queued send failed', err);
         try { uiModule.showError && uiModule.showError('Queued send failed: ' + (err?.message || err)); } catch (_) {}
       });
-    }, 0);
+    };
+    if (immediate) submit();
+    else setTimeout(submit, 0);
     return true;
   }
 
   function _sendQueuedWhenIdle(item) {
     if (!item) return;
     const trySend = () => {
+      if (!_queueStore.active()) return;
       if (isStreaming || _sendInFlight) {
         _queuedPromoteTimer = setTimeout(trySend, 220);
         return;
@@ -1752,22 +1731,26 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
    *  it — it is still the user's message, and it is still addressed to a real
    *  conversation. It re-renders when they return to that session. */
   function _requeueAfterSessionChange(item) {
-    if (!item) return;
+    if (!item || !_queueStore.active()) return;
     item.el = null;
     if (!_queuedAgentRequests.some(q => q && q.id === item.id)) {
       _queuedAgentRequests.push(item);
-      _persistQueuedRequests();
+      _persistQueuedRequests(item.sessionId);
     }
     _renderQueuedRequestsForCurrentSession();
   }
 
   function _promoteQueuedRequest(id) {
     const peek = _queuedAgentRequests.find(it => it && it.id === id);
-    if (!peek) return;
+    if (!peek || !_queueStore.active()) return;
     if (peek.steering) return;   // `B1741`: already on its way to the run
     if (peek.steerTicket) {
       const action = isStreaming || _sendInFlight ? 'Stop the current reply and send' : 'Send';
       if (!window.confirm(`Delivery could not be confirmed. ${action} this as a new message?\n\n${peek.message}`)) return;
+    }
+    if (peek.uploadFailed && peek.sessionId === _currentSessionIdSafe()) {
+      _restoreComposerFromQueueItem(_removeQueuedRequest(id));
+      return;
     }
     if (peek.pendingUpload) {
       try { uiModule.showToast && uiModule.showToast('Still uploading the attachment…'); } catch (_) {}
@@ -1799,6 +1782,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   /** Returns the created item, or null. (It used to return a boolean; the
    *  caller now needs the item to finish an in-flight attachment upload.) */
   function _queueAgentRequest(message, opts = {}) {
+    if (!_queueStore.active()) return null;
     const msg = String(message || '').trim();
     const attachments = Array.isArray(opts.attachments) ? opts.attachments : [];
     if (!msg && !attachments.length) return null;
@@ -1821,8 +1805,8 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     };
     _createQueuedBubble(item);
     _queuedAgentRequests.push(item);
-    _persistQueuedRequests();
-    if (opts.correction) return item;
+    if (opts.correction) return item;  // steerNow installs its ticket in this same turn
+    _persistQueuedRequests(sid);
     const mine = _queuedItemsForSession(sid).length;
     try { uiModule.showToast && uiModule.showToast(mine === 1 ? 'Queued for after this response' : `${mine} requests queued`); } catch (_) {}
     return item;
@@ -1877,6 +1861,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     Promise.resolve()
       .then(() => fileHandlerModule.uploadPending({ sessionId: item.sessionId }))
       .then((ids) => {
+        if (!_queueStore.active() || !_queuedAgentRequests.includes(item)) return;
         if (!Array.isArray(ids) || !ids.length) throw new Error('attachment upload returned no ids');
         const meta = (fileHandlerModule.getLastUploadedMeta && fileHandlerModule.getLastUploadedMeta()) || [];
         for (let i = 0; i < attachInfo.length && i < ids.length; i++) {
@@ -1890,10 +1875,19 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         item.attachmentIds = ids;
         item.pendingUpload = false;
         _paintQueuedBubble(item);
-        _persistQueuedRequests();
+        _persistQueuedRequests(item.sessionId);
         _drainQueuedAgentRequests();
       })
       .catch(() => {
+        if (!_queueStore.active() || !_queuedAgentRequests.includes(item)) return;
+        if (item.sessionId !== _currentSessionIdSafe()) {
+          // Keep a failed upload out of another chat's composer. Its row
+          // stays in the original chat, unsendable until the files are back.
+          item.uploadFailed = true;
+          _paintQueuedBubble(item);
+          queuePanel.refresh();
+          return;
+        }
         // Never swallow the send. uploadPending() keeps pendingFiles on
         // failure, so the strip still holds the files; put the text back too
         // and the user can simply press Enter again.
@@ -1917,7 +1911,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         if (it && it.restored && !it.steerTicket && it.sessionId === endedSessionId) { it.restored = false; rearmed = true; }
       }
       if (rearmed) {
-        _persistQueuedRequests();
+        _persistQueuedRequests(endedSessionId);
         if (endedSessionId === _currentSessionIdSafe()) {
           _queuedItemsForSession(endedSessionId).forEach(_paintQueuedBubble);
         }
@@ -1931,7 +1925,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     if (_queuedDrainTimer) return;
     _queuedDrainTimer = setTimeout(() => {
       _queuedDrainTimer = null;
-      if (_queuePaused) return;
+      if (_queuePaused || !_queueStore.active()) return;
       if (isStreaming || _sendInFlight || !_queuedAgentRequests.length) return;
       const sid = _currentSessionIdSafe();
       if (!sid) return;
@@ -2016,6 +2010,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       }
     };
     const probe = () => {
+      if (!_queueStore.active()) return;
       tries++;
       const busy = !!(_sendInFlight || isStreaming);
       if (!started && busy) { started = true; }
@@ -2063,6 +2058,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     for (const it of _queuedAgentRequests) {
       if (!it) continue;
       if (!all && it.sessionId !== current) continue;
+      if (all && !_queueStore.shareable(it)) continue;
       const position = (seat.get(it.sessionId) || 0) + 1;
       seat.set(it.sessionId, position);
       // `gone` used to be derived from absence in /api/sessions. That payload
@@ -2087,7 +2083,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         // the Activity view instead of each hashing its own text to a different
         // colour. 45 is the amber the `queued` status dot already uses.
         hue: 45,
-        result: it.pendingUpload ? 'Uploading the attachment…' : '',
+        result: it.uploadFailed ? 'Upload failed' : (it.pendingUpload ? 'Uploading the attachment…' : ''),
+        memoryOnly: !!it.memoryOnly,
+        uploadFailed: !!it.uploadFailed,
         // ISO 8601, because that is what `tasks.js`'s activity rows carry and
         // what its source contract asks for — `_relativeTime` would survive an
         // epoch number, but a contract honoured only by accident is not one.
@@ -2107,13 +2105,13 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         researchId: '',
         output_target: 'session',
         attachmentCount: (it.attachments && it.attachments.length) || 0,
-        editable: !it.pendingUpload,
+        editable: !it.pendingUpload || !!it.uploadFailed,
         // `B1741`. Its words are on their way to the run (Steer now was
         // pressed and the server accepted); the row stays until the run
         // picks them up or ends, and offers nothing meanwhile.
         steering: !!it.steering,
-        steerLabel: it.steerTicket ? _steerLabel(it) : '',
-        held: !!it.steerTicket && !it.steering,
+        steerLabel: it.uploadFailed ? 'Upload failed' : (it.steerTicket ? _steerLabel(it) : ''),
+        held: !!it.uploadFailed || (!!it.steerTicket && !it.steering),
         // Distinct from `editable`, which is also false for a launched
         // parallel run. `sendable` means "the drain would actually take this
         // one": `_drainQueuedRequests` filters `!it.pendingUpload`, so a row
@@ -2147,7 +2145,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     const slots = [];
     const mine = [];
     _queuedAgentRequests.forEach((it, i) => {
-      if (it && rank.has(it.id)) { slots.push(i); mine.push(it); }
+      if (it && it.sessionId === _currentSessionIdSafe() && rank.has(it.id)) { slots.push(i); mine.push(it); }
     });
     mine.sort((a, b) => rank.get(a.id) - rank.get(b.id));
     slots.forEach((slot, i) => { _queuedAgentRequests[slot] = mine[i]; });
@@ -2159,7 +2157,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       if (it && it.el && it.el.parentNode) it.el.remove();
       if (it) it.el = null;
     }
-    _persistQueuedRequests();
+    _persistQueuedRequests(_currentSessionIdSafe());
     _renderQueuedRequestsForCurrentSession();
   }
 
@@ -2183,7 +2181,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       item.endpointUrl = patch.endpointUrl || '';
       item.endpointId = patch.endpointId || '';
     }
-    _persistQueuedRequests();
+    _persistQueuedRequests(item.sessionId, item);
   }
 
   /** Wait for a send to actually leave — the same signal the route restore uses. */
@@ -2191,6 +2189,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     return new Promise(resolve => {
       const started = Date.now();
       const tick = () => {
+        if (!_queueStore.active()) return resolve(false);
         if (hasActiveStream(sid)) return resolve(true);
         if (Date.now() - started > timeoutMs) return resolve(false);
         setTimeout(tick, 200);
@@ -2222,54 +2221,59 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     const mine = _queuedItemsForSession(home).filter(it => it && !it.pendingUpload && !it.steerTicket && !it.steering);
     if (!mine.length) return;
     const wasPaused = _queuePaused;
-    // Hold the sequential drain for the duration: it fires into the *current*
-    // session, and this loop is deliberately changing which session that is.
+    let selected = home;
+    // Keep every row at home until its final authorization. The user can
+    // cancel, steer, raise the label or switch accounts during any await.
+    const eligible = it => _queueStore.active() && _queuedAgentRequests.includes(it)
+      && it.sessionId === home && !it.pendingUpload && !it.steering && !it.steerTicket;
+    const ready = (it, check) => eligible(it) && check() && _currentSessionIdSafe() === selected;
     _queuePaused = true;
-    try { queuePanel.refresh(); } catch (_) {}
+    queuePanel.refresh();
     try {
       for (const item of mine) {
-        if (!_queuedAgentRequests.includes(item)) continue;  // removed mid-run
+        if (!eligible(item)) continue;
+        if (!ready(item, await _queueStore.transfer(item))) {
+          if (_queueStore.active()) uiModule.showToast?.('Keep these messages in this chat. Use sequential sending.');
+          break;
+        }
         let sid = '';
-        try { sid = await _createSessionForQueueItem(item); } catch (_) { sid = ''; }
+        try { sid = await _createSessionForQueueItem(item); } catch (_) {}
+        if (!ready(item, await _queueStore.transfer(item))) break;
         if (!sid) {
-          try {
-            queuePanel.noteLaunchResult(
-              queuePanel.noteLaunched(item, '', home), 'error', 'Could not open a new chat for this message.');
-          } catch (_) {}
+          queuePanel.noteLaunchResult(
+            queuePanel.noteLaunched(item, '', home), 'error', 'Could not open a new chat for this message.');
           continue;
         }
-        _removeQueuedRequest(item.id);
-        item.sessionId = sid;
-        item.el = null;
-        // Attachments ride along unchanged: `uploadPending` already ran at
-        // queue time and its `session_id` only steers gallery promotion, so the
-        // ids are not re-bound by moving the message to another chat (P6-03's
-        // one attachment path is untouched).
-        let rec = null;
-        try { rec = queuePanel.noteLaunched(item, sid, home); } catch (_) {}
         try {
           await sessionModule.selectSession(sid, { showLoading: false });
         } catch (_) {
-          try { queuePanel.noteLaunchResult(rec, 'error', 'Could not open the new chat.'); } catch (_) {}
-          // Re-address it to the chat it came from, not to the new session the
-          // user was never taken to — otherwise it is orphaned in a chat that
-          // is not open and nothing will ever drain it.
-          item.sessionId = home;
-          _requeueAfterSessionChange(item);
-          continue;
+          if (_queueStore.active()) uiModule.showToast?.('Could not open the new chat. Your message is still queued.');
+          break;
         }
+        selected = sid;
+        const permitted = await _queueStore.transfer(item, sid);
+        // A changed source, destination or steering ticket leaves the row
+        // at home. No timer or await between the final check and dispatch.
+        if (!ready(item, permitted)) break;
+        _removeQueuedRequest(item.id);
+        item.sessionId = sid;
+        item.el = null;
+        const rec = queuePanel.noteLaunched(item, sid, home);
         _applyQueueItemRoute(item, sid);
-        _setComposerAndSend(item.message, item);
+        _setComposerAndSend(item.message, item, true);
         const committed = await _waitForSendCommit(sid);
-        if (!committed) {
-          try { queuePanel.noteLaunchResult(rec, 'aborted', 'The send did not start in time.'); } catch (_) {}
+        if (!committed && _queueStore.active()) {
+          queuePanel.noteLaunchResult(rec, 'aborted', 'The send did not start in time.');
         }
       }
     } finally {
-      _queuePaused = wasPaused;
-      // Land the user back where they pressed the button.
-      try { await sessionModule.selectSession(home, { showLoading: false }); } catch (_) {}
-      try { queuePanel.refresh(); } catch (_) {}
+      if (_queueStore.active()) {
+        _queuePaused = wasPaused;
+        if (selected !== home && _currentSessionIdSafe() === selected) {
+          try { await sessionModule.selectSession(home, { showLoading: false }); } catch (_) {}
+        }
+        queuePanel.refresh();
+      }
     }
   }
 
@@ -2283,13 +2287,12 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       || (sessionModule.getCurrentModel ? (sessionModule.getCurrentModel() || '') : '');
     const url = (item && item.endpointUrl)
       || (sessionModule.getCurrentEndpointUrl ? (sessionModule.getCurrentEndpointUrl() || '') : '');
-    const label = String(item && item.message || '').replace(/\s+/g, ' ').trim().slice(0, 40);
     const sess = (sessionModule.getSessions && sessionModule.getSessions() || [])
       .find(s => s && s.id === _currentSessionIdSafe());
     const endpointId = (item && item.endpointId)
       || (sess && (sess.endpoint_id || sess.endpointId)) || '';
     const fd = new FormData();
-    fd.append('name', label || `Queued ${new Date().toLocaleTimeString()}`);
+    fd.append('name', `Queued ${new Date().toLocaleTimeString()}`);
     fd.append('model', model);
     // `_reject_raw_endpoint_url_for_non_admin` (routes/session_routes.py) lets a
     // request through when endpoint_id is set, or when no endpoint_url is sent —
@@ -2308,7 +2311,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     });
     if (!res.ok) return '';
     const payload = await res.json();
-    if (payload && payload.id && sessionModule.loadSessions) {
+    if (_queueStore.active() && payload && payload.id && sessionModule.loadSessions) {
       sessionModule.loadSessions().catch(() => {});
     }
     return (payload && payload.id) || '';
@@ -2356,7 +2359,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
   // no message, so neither reconnect nor a timeout can replay an action.
   async function _reconcileSteer(it, attempt = 0) {
     const ticket = it.steerTicket;
-    if (!ticket) return;
+    if (!ticket || it.preparingSteer || !_queueStore.active() || !_queuedAgentRequests.includes(it)) return;
     let state = 'unknown';
     try {
       const response = await fetch(`${API_BASE}/api/chat/steer/${encodeURIComponent(it.sessionId)}`, {
@@ -2385,7 +2388,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       _drainQueuedAgentRequests();
     }
     _paintQueuedBubble(it);
-    _persistQueuedRequests();
+    _persistQueuedRequests(it.sessionId);
     if (it.sessionId === _currentSessionIdSafe()) queuePanel.refresh();
   }
 
@@ -2481,7 +2484,22 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         it.sending = true;
       }
       it.steering = true;
-      if (it.steerTicket) { _persistQueuedRequests(); _paintQueuedBubble(it); }
+      if (it.steerTicket) {
+        it.preparingSteer = true;
+        _paintQueuedBubble(it);
+        await _persistQueuedRequests(it.sessionId, it);
+        it.preparingSteer = false;
+        if (!_queueStore.active() || !_queuedAgentRequests.includes(it) || it.steerTicket !== options.ticket) return false;
+        if (it.sessionId !== _currentSessionIdSafe() || _streamRunIds.get(it.sessionId) !== runId) {
+          // No request left the tab. Keep the draft at home for a click.
+          delete it.steerTicket;
+          it.sending = it.steering = false;
+          it.restored = true;
+          _persistQueuedRequests(it.sessionId, it);
+          _paintQueuedBubble(it);
+          return false;
+        }
+      }
       try { queuePanel.refresh(); } catch (_) {}
       let sent = false;
       try { sent = await chatStream.submitSteer(it.message, options); }
@@ -2493,8 +2511,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       }
       if (it.steerTicket) {
         it.sending = false;
-        if (!sent) delete it.steerTicket;
-        _persistQueuedRequests();
+        if (!sent) {
+          delete it.steerTicket;
+          _persistQueuedRequests(it.sessionId, it);
+        }
         _paintQueuedBubble(it);
       }
       if (sent === 'handed') {
@@ -2732,7 +2752,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       const giveBack = () => {
         window.removeEventListener('pantheon:message-sent', giveBack);
         setTimeout(() => {
-          if (input.value) return;
+          if (input.value || !_queueStore.active()) return;
           input.value = draft;
           input.dispatchEvent(new Event('input', { bubbles: true }));
           if (uiModule.autoResize) uiModule.autoResize(input);
@@ -2835,6 +2855,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
    */
   export async function handleChatSubmit(e) {
     e.preventDefault();
+    if (!_queueStore.active()) {
+      uiModule.showToast?.('Reload this tab to continue with the current account.');
+      return;
+    }
     // Cancel research clarification timeout if active
     if (window._researchTimeoutTimer) {
       clearTimeout(window._researchTimeoutTimer);
@@ -3049,6 +3073,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     }
 
 
+    if (!_queueStore.active()) { _releaseSendFlag(); return; }
     const messageInput = el('message');
     const originalBtnText = submitBtn ? submitBtn.innerHTML : '';
 
@@ -3110,10 +3135,13 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     // round's reasoning in its own <think>…</think> instead of leaking rounds 2+ as text.
     let _thinkOpen = false;
     let holder = null;
+    // A failed stream may need the current round after the try block exits.
+    let roundHolder = null;
     let finalMeta = null;
     let _canonicalTerminalSaved = false;
     let spinner = null;
     let timedOut = false;
+    let timeoutMsg;
     let processingProbeTimer = null;
     let processingProbeAbort = null;
     let _renderStream = () => {};
@@ -3183,6 +3211,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
     let streamingTTS = false;
     let streamingTTSContext = null;
     try {
+      // Model selection may have finished after sign-out. Return inside the
+      // send's finally block so its reservation is released in every case.
+      if (!_queueStore.active()) return;
       // Re-enable auto-scroll when user sends a message
       uiModule.setAutoScroll(true);
       uiModule.scrollHistoryInstant();
@@ -3269,6 +3300,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       let _userMsgEl = null;
       if (!skipBubble) {
         _userMsgEl = addMessage('user', userDisplay, null, _pendingAttachInfo ? { attachments: _pendingAttachInfo } : null);
+        _sendState.pendingBubble = _userMsgEl;
       }
       _sendPerf.mark('user_bubble_visible');
       messageInput.value = approvalForSend ? (approvalForSend.draft || '') : '';
@@ -3285,7 +3317,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         try {
           messageInput.setAttribute('readonly', 'readonly');
           messageInput.blur();
-          const _dropReadonly = () => { try { messageInput.removeAttribute('readonly'); } catch {} };
+          const _dropReadonly = () => {
+            if (_queueStore.active()) messageInput.removeAttribute('readonly');
+          };
           setTimeout(() => {
             // If the blur stuck, the input is no longer the active element —
             // safe to drop readonly now so the next message can be typed.
@@ -3316,6 +3350,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
           _sendPerf.mark('upload_failed');
         }
       }
+      if (!_queueStore.active()) return;
       if (_pendingAttachInfo && !ids.length && !(_pendingRegenAttachments && _pendingRegenAttachments.length)) {
         if (_userMsgEl && _userMsgEl.parentNode) _userMsgEl.remove();
         if (fileHandlerModule.wasLastUploadCancelled && !fileHandlerModule.wasLastUploadCancelled()) {
@@ -3529,6 +3564,9 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         }
       }
 
+      // A document save can span sign-out. Do not start another save or
+      // submit this account's draft when the original tab has retired.
+      if (!_queueStore.active()) return;
       // Inject document selection context if present
       let finalMsg = msg;
       if (docSel) {
@@ -3603,6 +3641,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
             _sendPerf.mark('doc_silent_save_failed');
           }
         }
+        if (!_queueStore.active()) return;
         fd.append('active_doc_id', activeDocIdForSend);
       }
       // Active email context — when an email reader is open, pass its
@@ -3732,7 +3771,10 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
 	      // needed to lengthen it.
 	      const _isAgent = (_tState.mode || 'chat') === 'agent' || !!_tState.plan_mode;
 
-      // Timeout: 6 min for research and agent mode, 3 min otherwise
+      // Capture this send's mode before a later change to the composer.
+      timeoutMsg = _isAgent
+        ? 'Agent response timed out. Try again, switch to a faster model, or reduce tool usage.'
+        : 'Response timed out. Try again.';
       const timeoutMs = el('research-toggle').checked || _isAgent ? RESEARCH_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
       timeoutId = setTimeout(() => {
         if (!abortCtrl.signal.aborted) {
@@ -3867,6 +3909,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
         catch { return ''; }
       })();
       _sendPerf.mark('chat_stream_post_begin');
+      _sendState.pendingBubble = null;
       const res = await fetch(`${API_BASE}/api/chat_stream`, {
         method: 'POST',
         body: fd,
@@ -3953,7 +3996,7 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
       if (streamingTTS) streamingTTSContext = window.aiTTSManager.streamingStart({ sessionId: streamSessionId });
       _announceReply('start', streamSessionId);
       // Multi-bubble agent tracking
-      let roundHolder = holder;       // Current AI text bubble (changes per round)
+      roundHolder = holder;           // Current AI text bubble (changes per round)
       let roundText = '';             // Text accumulated for current round
       let roundReplyText = null;      // Reply-only text after a thinking transition
       let currentToolBubble = null;   // Current tool execution bubble
@@ -6305,10 +6348,6 @@ import { FIRST_TOKEN_WAIT_FROM_MS, endsFirstTokenWait, firstTokenWaitText } from
           const abortReason = abortCtrl._reason || '';
           // Timeout-triggered aborts should remain visible instead of disappearing.
           if (timedOut || abortReason === 'timeout') {
-            const timeoutMsg = _isAgent
-              ? 'Agent response timed out. Try again, switch to a faster model, or reduce tool usage.'
-              : 'Response timed out. Try again.';
-
             if (holder && !accumulated) {
               holder.querySelector('.body').innerHTML =
                 `<div style="color: var(--color-error); font-style: italic; padding: 4px 0;">[${timeoutMsg}]</div>`;

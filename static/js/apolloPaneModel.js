@@ -370,6 +370,7 @@ const _SAID = { delegate: 'handed', ask: 'asked', review: 'sent for review to', 
 export function teamLine(msg, names = {}) {
   const m = msg || {};
   const who = (id) => (id === 'person' ? 'You' : (names[id] || id || 'Apollo'));
+  if (m.kind === 'revision') return 'Previous outcome before revision · ' + String(m.body || '');
   const verb = _SAID[m.kind] || m.kind || 'said';
   const first = String(m.body || '').split('\n').find((l) => l.trim()) || '';
   const short = first.length > 140 ? `${first.slice(0, 139)}…` : first;

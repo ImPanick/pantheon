@@ -25,6 +25,7 @@ The chip that shows it is the person's to take (`summon.js`): *Summon* or
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Optional
 
 INTENT = re.compile(
@@ -51,6 +52,9 @@ SECTION_WEIGHT = 1
 THRESHOLD = 2
 
 
+# Four fields per candidate, every goal. This is the fixed public vocabulary
+# only. Never retain the person's words or any part of the roster here.
+@lru_cache(maxsize=1)
 def _stop_stems() -> frozenset:
     from src.text_stemmer import stem
     # `new` stays a word: its stem is also `news`'s, which names a job.
@@ -83,7 +87,12 @@ def score(text_stems: Iterable[str], agent) -> Dict[str, Any]:
     words = set(text_stems)
     name = set(_stems(agent.name)) | set(_stems(agent.id.replace("-", " ")))
     tag = set(_stems(agent.tagline))
-    section = set(_stems(getattr(agent, "section_label", "") or agent.to_public().get("section_label", "")))
+    # Manifest exposes a method. Stringifying the bound method includes
+    # its entire runbook and gives unrelated words a vote in the match.
+    label = getattr(agent, "section_label", "")
+    if callable(label):
+        label = label()
+    section = set(_stems(label or agent.to_public().get("section_label", "")))
     hits_name = words & name
     hits_tag = (words & tag) - hits_name
     hits_section = (words & section) - hits_name - hits_tag

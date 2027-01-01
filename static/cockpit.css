@@ -3411,6 +3411,8 @@ html.cockpit .pan-mode-btn:focus-visible { outline: 2px solid var(--ck-accent); 
    the switch instead, so beside the switch it keeps to its own box. */
 html.cockpit .chat-meta-overlay:has(+ .pan-modes) .export-dropdown-wrap { margin-right: 0; }
 
+/* The chat menu is still a control when the board has used all spare room. */
+html.cockpit.apollo-view .chat-top-bar > .chat-meta-overlay { min-width: min-content; }
 html.cockpit .apo-bar {
   display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0;
   padding: 2px 4px; color: var(--ck-text, var(--fg));
@@ -3716,6 +3718,32 @@ html.cockpit .apo-step-talk { grid-column: 3; grid-row: 1 / span 3; align-self: 
 /* The board's parts (`apolloDeck.js: _boardOf`): each section keeps its node and
    redraws alone. The lead's own plan reads as ticks, the run as it goes reads
    under On it now, and a part with nothing to say is put away. */
+html.cockpit .apo-attempts [hidden] { display: none; }
+html.cockpit.apollo-view .toast { top: calc(var(--apo-bar-end, 56px) + 8px); }
+@media (max-width: 720px) {
+  html.cockpit.apollo-view .toast { top: calc(var(--apo-bar-end, 136px) + 8px); }
+}
+html.cockpit .apo-attempts li {
+  border: 1px solid var(--ck-edge); border-inline-start-width: 3px;
+  padding: 10px 12px; border-radius: 10px; gap: 6px; background: var(--ck-glass-soft);
+}
+html.cockpit .apo-attempts li[data-state="success"] { border-inline-start-color: var(--ck-ok); }
+html.cockpit .apo-attempts li:is([data-state="error"], [data-state="failed"]) { border-inline-start-color: var(--ck-warn); }
+html.cockpit .apo-attempt-head, html.cockpit .apo-attempt-meta {
+  display: flex; gap: 3px 12px; align-items: baseline; justify-content: space-between; flex-wrap: wrap;
+  overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}
+html.cockpit .apo-attempt-head strong { font-size: 13px; font-weight: 600; color: var(--ck-text); }
+html.cockpit .apo-attempt-id { font-family: var(--ck-font-mono, monospace); user-select: all; }
+html.cockpit .apo-attempts .apo-card-line { white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
+html.cockpit .apo-attempts .apo-deck-none, html.cockpit .apo-revision .apo-deck-none { padding: 0; line-height: 1.5; }
+html.cockpit .apo-deck-board :is(.apo-revise, .apo-revision .apo-btn, .apo-attempts .apo-btn) {
+  min-height: 36px; white-space: normal;
+}
+html.cockpit .apo-revision .apo-input { font: inherit; width: 100%; resize: vertical; }
+@media (pointer: coarse) {
+  html.cockpit .apo-deck-board :is(.apo-revise, .apo-revision .apo-btn, .apo-attempts .apo-btn) { min-height: 44px; }
+}
 html.cockpit .apo-deck-sec[hidden], html.cockpit .apo-board-h .apo-acts[hidden] { display: none; }
 html.cockpit .apo-board-h + .apo-deck-sec[hidden] + .apo-deck-sec { border-top: 0; }
 html.cockpit .apo-board-top { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

@@ -14,7 +14,7 @@
 // Earlier list opens in the page's flow under the bar, not over it.
 
 import uiModule from './ui.js';
-import { selectSession } from './sessions.js';
+import { getSessionNavigationToken, selectSession } from './sessions.js';
 
 const EARLIER_ID = 'apollo-earlier';
 
@@ -22,7 +22,8 @@ const NEW = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke=
 const CLOCK = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
 
 let _onFresh = null;
-let _earlierBtn = null;  // the bar's Earlier button, marked open while the list shows   // called with the new session id once Apollo has moved to it
+let _opening = false;
+let _earlierBtn = null;  // the bar's Earlier button, marked open while the list shows
 
 function _say(msg) {
   try { uiModule.showToast(msg); } catch (_) { /* no toast host */ }
@@ -73,9 +74,12 @@ function _button(id, label, svg, onClick) {
  *  response, or null when it was refused (the reason is said in a toast). */
 export async function startNewConversation() {
   closeEarlier();
+  const token = getSessionNavigationToken();
   let out;
+  const space = await _space();
   try {
-    out = await _api('/api/apollo/conversations/new', { method: 'POST', body: { space_id: await _space() } });
+    if (getSessionNavigationToken() !== token) return null;
+    out = await _api('/api/apollo/conversations/new', { method: 'POST', body: { space_id: space } });
   } catch (e) {
     _say(e.message);
     return null;
@@ -88,7 +92,8 @@ export async function startNewConversation() {
   // A space's chat is found from the spaces list, which still names the old
   // chat: read it again so the new one is recognised as that space's.
   try { await (await import('./apolloSpaces.js')).loadSpaces(); } catch (_) { /* spaces off */ }
-  await selectSession(out.session_id);
+  // The rotation committed, but a more recent navigation wins.
+  if (getSessionNavigationToken() === token) await selectSession(out.session_id, { pinnedAssistant: !space });
   return out;
 }
 
@@ -112,6 +117,14 @@ export async function toggleEarlier() {
   box.id = EARLIER_ID;
   box.className = 'apo-earlier';
   box.setAttribute('aria-label', 'Earlier chats');
+  function dismiss(e) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeEarlier();
+    _earlierBtn?.focus();
+  }
+  box.addEventListener('keydown', dismiss);
   const head = document.createElement('div');
   head.className = 'apo-earlier-t';
   head.textContent = 'Earlier chats';
@@ -119,6 +132,11 @@ export async function toggleEarlier() {
   history.parentNode.insertBefore(box, history);
   _earlierBtn?.setAttribute('aria-expanded', 'true');
 
+  const pending = document.createElement('p');
+  pending.className = 'apo-earlier-none';
+  pending.setAttribute('role', 'status');
+  pending.textContent = 'Reading earlier chats…';
+  box.appendChild(pending);
   let rows = [];
   try {
     rows = (await _api('/api/apollo/conversations/earlier')).conversations || [];
@@ -129,6 +147,8 @@ export async function toggleEarlier() {
     p.textContent = e.message;
     box.appendChild(p);
   }
+  pending.remove();
+  if (document.getElementById(EARLIER_ID) !== box) return;
   if (rows && !rows.length) {
     const p = document.createElement('p');
     p.className = 'apo-earlier-none';
@@ -159,10 +179,44 @@ export async function toggleEarlier() {
 export function barButtons({ onFresh } = {}) {
   _onFresh = onFresh || null;
   return [
-    () => _button('apollo-new-btn', 'New chat', NEW, () => { startNewConversation(); }),
+    () => {
+      const b = _button('apollo-new-btn', 'New chat', NEW, async () => {
+        if (_opening) return;
+        _opening = true;
+        const words = b.querySelector('.apo-bar-btn-words');
+        b.setAttribute('aria-busy', 'true');
+        b.setAttribute('aria-disabled', 'true');
+        b.setAttribute('aria-label', 'Starting a new chat');
+        words.textContent = 'Starting…';
+        try {
+          await startNewConversation();
+        } catch (_) {
+          _say('Could not open the new chat. Reopen Apollo to check which chat is active.');
+        } finally {
+          _opening = false;
+          words.textContent = 'New chat';
+          b.setAttribute('aria-label', 'New chat');
+          b.setAttribute('aria-disabled', 'false');
+          b.setAttribute('aria-busy', 'false');
+        }
+      });
+      return b;
+    },
     () => {
       const b = _button('apollo-earlier-btn', 'Earlier', CLOCK, () => { toggleEarlier(); });
       b.setAttribute('aria-expanded', 'false');
+      b.setAttribute('aria-controls', EARLIER_ID);
+      b.addEventListener('keydown', (e) => {
+        if (!document.getElementById(EARLIER_ID)) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          closeEarlier();
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          document.querySelector('#apollo-earlier .apo-earlier-row')?.focus();
+        }
+      });
       _earlierBtn = b;
       return b;
     },

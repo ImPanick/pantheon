@@ -24,6 +24,7 @@ from __future__ import annotations
 from src.owner_ids import owned as _owned  # `B2551`: account id first
 import logging
 import re
+import uuid
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -126,29 +127,32 @@ def _on_it(manifest) -> str:
     return f"{manifest.name} is on it."
 
 
-def say_what_unloads(scheduled_task_id: Any) -> None:
+def say_what_unloads(scheduled_task_id: Any) -> Optional[str]:
     """The goal this run leads says what its model has to unload first
     (`swap_line`), just before the run starts (`TaskScheduler.start_apollo_run`).
     Here rather than in `prepare`: the server is asked with no transaction open,
-    so no change of anyone's waits on it."""
+    so no change of anyone's waits on it. Return the restart ID read before
+    lookup so the scheduler can reject a superseded dispatch afterwards."""
     from core.database import ApolloTask, SessionLocal
     from src.agents import hires as H
     from src.agents.catalogue import get_agent
+    restart_id = None
     db = SessionLocal()
     try:
         hire = H.hire_for_task(db, scheduled_task_id)
         task = apollo_task_for_hire(db, getattr(hire, "id", None))
+        restart_id = getattr(task, "restart_id", None)
         manifest = get_agent(task.owner, task.lead_agent) if task is not None and task.lead_agent else None
         if manifest is None or task.state != "working" or task.next_step != _on_it(manifest):
-            return
+            return restart_id
         goal_id, line = task.id, _on_it(manifest)
         url, model, _picked = goal_model(db, task.owner, task)
         db.rollback()
         swap = swap_line(url, model)
         if not swap or len(line) + 1 + len(swap) > T.LINE_MAX:
-            return
+            return restart_id
         (db.query(ApolloTask).filter(ApolloTask.id == goal_id, ApolloTask.state == "working",
-                                     ApolloTask.next_step == line)
+                                     ApolloTask.next_step == line, ApolloTask.restart_id == restart_id)
          .update({ApolloTask.next_step: f"{line} {swap}"}, synchronize_session=False))
         db.commit()
     except Exception:
@@ -156,6 +160,7 @@ def say_what_unloads(scheduled_task_id: Any) -> None:
         logger.debug("Could not say what %s's model unloads", scheduled_task_id, exc_info=True)
     finally:
         db.close()
+    return restart_id
 
 
 def pick_model(db, owner: str, task, endpoint_url: Any, model: Any) -> None:
@@ -248,6 +253,10 @@ def _hand_back_after(db, task, scheduled_task_id: Optional[str]) -> None:
 OUT_OF_TIME = re.compile(r"^\s*Timed out after\b")
 
 
+def _person_stopped(task) -> bool:
+    return task.state == "needs_you" and task.question == STOPPED
+
+
 def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
                   post: Optional[Callable[[str, str, Dict[str, Any]], None]] = None,
                   starts: Optional[List[str]] = None) -> Optional[str]:
@@ -263,7 +272,7 @@ def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
     from src.agents import hires as H
     hire = H.hire_for_task(db, scheduled_task_id)
     task = apollo_task_for_hire(db, getattr(hire, "id", None))
-    if task is None or task.state == "done":
+    if task is None or task.state == "done" or _person_stopped(task):
         return None
     reason = _first_line(why, 480) or "It stopped before it said why."
     if starts is not None and OUT_OF_TIME.match(str(why or "")):
@@ -271,7 +280,7 @@ def report_failed(db, scheduled_task_id: Optional[str], why: str, *,
         open_steps, of = P.left(db, task)
         if open_steps and keep_going(db, task, open_steps, of):
             _hand_back_after(db, task, scheduled_task_id)
-            db.commit()
+            db.flush()  # prepare_all commits the continuation with its reason
             starts.extend(prepare_all(db, task.owner, [task.id]))
             return None
     T.set_state(task, "needs_you", question=f"The lead's run stopped: {reason} Run it again?",
@@ -375,13 +384,21 @@ def stop_cause(error: Any, model: Any = None) -> str:
 NOT_STARTED = "The lead's run couldn't start. Run it again?"
 
 
-def did_not_start(db, owner: str, task_id: Any):
-    """The lead's run was asked for and the scheduler didn't take it. The goal
-    waits on the person rather than reading Working with no run behind it."""
+def did_not_start(db, owner: str, task_id: Any, *, scheduled=(), restart_id=None):
+    """A refusal belongs only to the dispatch that requested the run.
+    After slow model lookup, a replacement may already be running or parked."""
+    from core.database import ApolloTask
     task = T.get(db, owner, task_id)
-    if task.state == "working":
-        T.set_state(task, "needs_you", question=NOT_STARTED, next_step=None)
-        db.commit()
+    # As in settle, claim the still-current goal and re-read under that lock.
+    current = db.query(ApolloTask).filter(
+        ApolloTask.id == task.id, ApolloTask.owner == task.owner,
+        ApolloTask.state == "working", ApolloTask.restart_id == restart_id,
+    ).update({ApolloTask.updated_at: ApolloTask.updated_at}, synchronize_session=False)
+    db.expire_all()
+    if current and (not scheduled or set(scheduled).intersection(run_task_ids(db, task))):
+        if run_now(db, task)["status"] not in ("going", "queued", "asking", "deferred"):
+            T.set_state(task, "needs_you", question=NOT_STARTED, next_step=None)
+    db.commit()
     return task
 
 
@@ -397,7 +414,7 @@ def run_did_not_start(scheduled_task_id: Any) -> bool:
         task = apollo_task_for_hire(db, getattr(hire, "id", None))
         if task is None:
             return False
-        did_not_start(db, task.owner, task.id)
+        did_not_start(db, task.owner, task.id, scheduled=[scheduled_task_id])
         return True
     except Exception:
         logger.warning("Could not say that run %s didn't start", scheduled_task_id, exc_info=True)
@@ -436,7 +453,7 @@ def _give_lead(db, task, hire, had: Optional[str]) -> None:
 
 
 def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
-            auth_manager: Any = None) -> Tuple[Optional[str], str]:
+            auth_manager: Any = None, by_person: bool = False) -> Tuple[Optional[str], str]:
     """Make (or reuse) the lead's hire for `task` and say which scheduled task
     to run. `(task_id, "")` to start, or `(None, sentence)` when it can't —
     in which case the task already says why (Needs you, with its question)."""
@@ -537,6 +554,13 @@ def prepare(db, owner: str, task, *, endpoint_url: Optional[str] = None,
     T.set_state(task, "working", next_step=task.next_step if carrying else _on_it(manifest))
     from src.apollo import progress as P
     P.note(db, task, None)        # a run is being started: nothing is stalled
+    if by_person:
+        # Commit the person's restart with Working. During model lookup the
+        # previous run is still the newest row. It never supplied a report.
+        last = run_now(db, task)
+        if last.get("ended") == "aborted" and last["run_task_id"] == ids[0]:
+            task.restart_after_run = last["run_id"]
+            task.restart_id = str(uuid.uuid4())
     db.flush()
     return ids[0], ""
 
@@ -794,7 +818,7 @@ def prepare_all(db, owner: str, task_ids: List[str], endpoint_url: Optional[str]
             t = T.get(db, owner, tid)
         except ApolloRefused:
             continue
-        if t.state == "done":
+        if t.state == "done" or _person_stopped(t):
             continue
         try:
             run, _why = prepare(db, owner, t, endpoint_url=endpoint_url)
@@ -817,8 +841,8 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
                   steps: Optional[List[Dict[str, Any]]] = None,
                   last: Optional[str] = None) -> Optional[str]:
     """A lead's run finished. Charge its tokens, move the task on, and say one
-    line in Apollo's chat. Returns that line, or `None` for a run that is not
-    an Apollo task's.
+    line in Apollo's chat. Returns that line, or `None` when the run has
+    nothing to announce.
 
     `steps`: the scheduler's record of what this run did, when the caller has
     it. With it, a lead that only talked is told from one that worked
@@ -840,8 +864,29 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
                 endpoint_url, _m, _h = resolve_task_endpoint(owner=task.owner)
             except Exception:
                 endpoint_url = None
+    from core.database import ApolloTask
     from src.apollo import fleet as F
     from src.apollo import progress as P
+    # Stop (including Take it back) can commit while the lead is finishing.
+    # As in settle, lock only this hire's goal and re-read it under the lock,
+    # including on SQLite. A cached Working row must not undo the person's choice.
+    db.flush()
+    current = db.query(ApolloTask).filter(
+        ApolloTask.id == task.id, ApolloTask.owner == task.owner, ApolloTask.hire_id == hire.id,
+    ).update({ApolloTask.updated_at: ApolloTask.updated_at}, synchronize_session=False)
+    if not current:
+        db.commit()
+        return None
+    db.refresh(task)
+    if task.state == "done" or _person_stopped(task) or (run_id and run_id == task.restart_after_run):
+        # The person's Stop, restart or Mark done already settled this attempt.
+        # Keep its accounting once. Its words cannot answer for a new attempt,
+        # replace the acknowledgement, or start work.
+        if not run_id or P.landed_run(db, task) != run_id:
+            _charge(db, task, run_tokens(db, run_id), endpoint_url)
+            P.took(db, task, run_id)
+        db.commit()
+        return None
     if task.state == "working" and P.unheard(db, task):
         # The person answered while this run was still going: it had asked and
         # was saying its last words. Those are not the goal's report, and it
@@ -858,13 +903,6 @@ def report_landed(db, scheduled_task, run_id: Optional[str], answer: str,
                 start(run)
             except Exception:
                 logger.warning("Could not run %s's lead again with the answer", task.id, exc_info=True)
-        return None
-    if task.state == "done":
-        # Closed while this run was on its last words (Mark done, or the goal
-        # above it). What it spent counts; what it says moves nothing.
-        _charge(db, task, run_tokens(db, run_id), endpoint_url)
-        P.took(db, task, run_id)
-        db.commit()
         return None
     ran_on = getattr(scheduled_task, "model", None)
     nothing = model_gave_nothing(answer, ran_on)
@@ -1141,12 +1179,33 @@ def _doubted(db, task, why: str, outcome: str, *, planned: bool, steps=None,
     return {"state": "needs_you", "start": [], "line": f"“{task.title}” needs you: {line}"}
 
 
+def _revision_at(db, task):
+    """Keep the latest revision boundary even if the person marked it
+    done without ever starting a new run."""
+    from core.database import ApolloMessage
+    if not getattr(task, "done_at", None):
+        return None
+    revision = db.query(ApolloMessage.created_at).filter(
+        ApolloMessage.owner == task.owner, ApolloMessage.goal_id == task.id,
+        ApolloMessage.task_id == task.id, ApolloMessage.kind == "revision",
+    ).order_by(ApolloMessage.created_at.desc()).first()
+    return revision[0] if revision else None
+
+
+def _evidence_since(db, task):
+    """A child can be closed after the root. Its old work cannot vouch
+    for a later revision. Keep the original completion time intact."""
+    done = getattr(task, "done_at", None)
+    revision = _revision_at(db, task)
+    return max(done, revision) if revision else done
+
+
 def goal_steps(db, task) -> List[Dict[str, Any]]:
     """The kept record of every run on `task`: its lead's, and those of anyone
     it handed work to. A goal opened again counts from when it was last done."""
     from core.database import TaskRun
     from src.apollo import fleet as F
-    since, queue, out = getattr(task, "done_at", None), [task], []
+    since, queue, out = _evidence_since(db, task), [task], []
     while queue:
         t = queue.pop(0)
         ids = run_task_ids(db, t)
@@ -1166,17 +1225,21 @@ def _vouched_for(db, task) -> bool:
     it done. A draft is words, and passed words are the work."""
     from core.database import ApolloFleetLink, ApolloMessage
     from src.apollo import fleet as F
-    since, queue = getattr(task, "done_at", None), list(F.children(db, task.owner, task))
+    since, queue = _evidence_since(db, task), list(F.children(db, task.owner, task))
     while queue:
         t = queue.pop(0)
         queue.extend(F.children(db, task.owner, t))
-        if t.state != "done" or (since is not None and t.done_at is not None and t.done_at < since):
+        if t.state != "done" or (since is not None and (t.done_at is None or t.done_at < since)):
             continue
         link = db.query(ApolloFleetLink).filter(ApolloFleetLink.task_id == t.id).first()
         if link is not None and link.review_by:
             return True
-        if db.query(ApolloMessage.id).filter(ApolloMessage.child_id == t.id, ApolloMessage.kind == "report",
-                                             ApolloMessage.body.startswith(MARKED_BY)).first():
+        marks = db.query(ApolloMessage.id).filter(
+            ApolloMessage.owner == task.owner, ApolloMessage.child_id == t.id,
+            ApolloMessage.kind == "report", ApolloMessage.body.startswith(MARKED_BY))
+        if since is not None:
+            marks = marks.filter(ApolloMessage.created_at >= since)
+        if marks.first():
             return True
     return False
 
@@ -1293,12 +1356,43 @@ def held(db, hire) -> Optional[str]:
     name = getattr(hire, "name", None) or "its lead"
     if task.state == "done":
         return DONE_NO_RUN.format(title=task.title, name=name)
-    if task.state == "needs_you" and task.question == STOPPED:
+    if _person_stopped(task):
         return STOPPED_NO_RUN.format(title=task.title, name=name)
     return None
 
 
-def run_now(db, task) -> Dict[str, Any]:
+def attempts(db, task) -> Dict[str, Any]:
+    """A bounded view of the lead's records, never a judgement of Done.
+
+    Do not return step contents, error strings, prompts, reasoning or
+    carry-forward notes. A report is the lead's own claim, not verification.
+    """
+    from core.database import ScheduledTask, TaskRun
+    ids = run_task_ids(db, task)
+    limit = 10
+    rows = (db.query(TaskRun).join(ScheduledTask, ScheduledTask.id == TaskRun.task_id)
+            .filter(ScheduledTask.owner == task.owner, ScheduledTask.id.in_(ids))
+            .order_by(TaskRun.started_at.desc(), TaskRun.id.desc()).limit(limit + 1).all()) if ids else []
+    items = []
+    for run in rows[:limit]:
+        recorded = [s for s in V.kept_steps(run.steps) if isinstance(s, dict) and s.get("kind") == "tool"]
+        report = ""
+        if run.status == "success" and not T.held_back(task):
+            section, _ = V.last_words(run.result, None)
+            if section:
+                report = _first_line(V.answer_in(section, task.title), 300)
+        items.append({
+            "run_id": run.id, "status": run.status,
+            "started_at": run.started_at.isoformat() + "Z" if run.started_at else None,
+            "finished_at": run.finished_at.isoformat() + "Z" if run.finished_at else None,
+            "calls": len(recorded), "failed": sum(1 for s in recorded if s.get("status") == "error"),
+            "blocked": sum(1 for s in recorded if s.get("status") == "blocked"),
+            "report": report,
+        })
+    return {"task_id": task.id, "attempts": items, "older_omitted": len(rows) > limit}
+
+
+def run_now(db, task, *, current_revision: bool = False) -> Dict[str, Any]:
     """Where this task's lead's run is, read from the run table:
 
       * `going` / `queued` — a run is under way, or in line;
@@ -1312,8 +1406,14 @@ def run_now(db, task) -> Dict[str, Any]:
     ids = run_task_ids(db, task)
     if not ids:
         return {"status": "none", "run_id": None, "run_task_id": None, "words": ""}
-    rows = (db.query(TaskRun).filter(TaskRun.task_id.in_(ids))
-            .order_by(TaskRun.started_at.desc()).limit(12).all())
+    query = db.query(TaskRun).filter(TaskRun.task_id.in_(ids))
+    # The scheduler still needs the last result for settlement. The board
+    # must never present it as a revision that has yet to start.
+    if current_revision:
+        since = _revision_at(db, task)
+        if since is not None:
+            query = query.filter(TaskRun.started_at >= since)
+    rows = query.order_by(TaskRun.started_at.desc()).limit(12).all()
 
     def out(status, run, words="", **more):
         return {"status": status, "run_id": getattr(run, "id", None),
@@ -1397,20 +1497,46 @@ def settle(db, scheduled_task_id: Optional[str], *,
     ran a moment later, with that run's report thrown away. It is asked again
     instead (`START_OWED_AGAIN`), while the caller is `patient`: the scheduler
     is for as long as that start can take, and is not once it knows the start
-    was refused or that the server restarted since.
+    was refused or that the server restarted since. The same wait covers a
+    person restarting a stopped goal, only while the exact aborted attempt
+    they restarted is still the latest run.
 
     Answers `{"start": [scheduled runs to start now], "again": seconds or
     None}`: `again` when it should be asked once more (a run put off for
     room, a next run on its way). Nothing for a run that is not an Apollo
     goal's."""
     from src.agents import hires as H
-    from src.apollo import progress as P
+    from core.database import ApolloTask
     hire = H.hire_for_task(db, scheduled_task_id)
     task = apollo_task_for_hire(db, getattr(hire, "id", None))
     if task is None:
         return {"start": [], "again": None}
-    again = None
     restarted: List[str] = []      # a lead sent back to its plan (`report_failed`)
+    why, again = _settlement(db, task, patient)
+    if why:
+        # Stop can disarm a deferred start between reading Working and
+        # looking up the run. Claim only this lead's still-active goal
+        # until its failure is recorded. A no-op write locks it on SQLite
+        # too. Recheck once under that lock, even on the last scheduler
+        # pass: an edit can leave a real failure to report.
+        current = db.query(ApolloTask).filter(
+            ApolloTask.id == task.id, ApolloTask.owner == task.owner, ApolloTask.hire_id == hire.id,
+            ApolloTask.state.in_(("working", "waiting")),
+        ).update({ApolloTask.updated_at: ApolloTask.updated_at}, synchronize_session=False)
+        if current:
+            db.expire_all()
+            why, again = _settlement(db, task, patient)
+            if why:
+                report_failed(db, scheduled_task_id, why, post=post, starts=restarted)
+    db.commit()
+    return {"start": restarted + [r for r in waiting_for_room(db) if r not in restarted],
+            "again": again}
+
+
+def _settlement(db, task, patient):
+    """Return a possible failure and the delay before another check."""
+    from src.apollo import progress as P
+    again = None
     if task.state == "working":
         now = run_now(db, task)
         if now["status"] in ("going", "queued"):
@@ -1422,7 +1548,8 @@ def settle(db, scheduled_task_id: Optional[str], *,
             again = SETTLE_AGAIN_SECONDS
         else:
             owed = (now["status"] == "ended" and bool(now["run_id"])
-                    and now["run_id"] == P.landed_run(db, task))
+                    and (now["run_id"] == P.landed_run(db, task)
+                         or (now.get("ended") == "aborted" and now["run_id"] == task.restart_after_run)))
             P.note(db, task, None)
             if owed and patient:
                 again = START_OWED_AGAIN
@@ -1435,8 +1562,7 @@ def settle(db, scheduled_task_id: Optional[str], *,
                     why = "It ended without a report."
                 else:
                     why = now["words"] or "It stopped before it said why."
-                db.commit()
-                report_failed(db, scheduled_task_id, why, post=post, starts=restarted)
+                return why, None
     elif task.state == "waiting":
         # A lead that handed work on and waits on its team. Its teammate's
         # report starts it again (`fleet._done`), unless its own run was still
@@ -1451,15 +1577,10 @@ def settle(db, scheduled_task_id: Optional[str], *,
             P.note(db, task, None)
             if (now["status"] == "ended" and now.get("ended") != "success"
                     and not _team_still_open(db, task)):
-                db.commit()
-                report_failed(db, scheduled_task_id,
-                              now["words"] or "It stopped before it said why.", post=post,
-                              starts=restarted)
+                return now["words"] or "It stopped before it said why.", None
     else:
         P.note(db, task, None)
-    db.commit()
-    return {"start": restarted + [r for r in waiting_for_room(db) if r not in restarted],
-            "again": again}
+    return None, again
 
 
 def _team_still_open(db, task) -> bool:
@@ -1499,7 +1620,7 @@ def live(db, task, scheduler=None, *, whole: bool = False) -> Dict[str, Any]:
     rather than draws it (`scripts/apollo_goal_suite.py`)."""
     import json as _json
     from core.database import TaskRun
-    now = run_now(db, task)
+    now = run_now(db, task, current_revision=True)
     out: Dict[str, Any] = {"status": now["status"], "run_id": now["run_id"],
                            "run_task_id": now["run_task_id"], "words": now["words"],
                            "ended": now.get("ended"), "saying": "", "thinking": False,
@@ -1542,16 +1663,33 @@ def _step_words(step: Dict[str, Any], *, whole: bool = False) -> Dict[str, Any]:
 STOPPED = "You stopped it. Run it again?"
 
 
-def open_under(db, owner: str, task) -> List[Any]:
-    """`task` and every task under it that isn't done, the goal first."""
+def _tree(db, owner: str, task):
     from src.apollo import fleet as F
-    out, queue = [], [task]
+    queue = [task]
     while queue:
         t = queue.pop(0)
-        if t.state != "done":
-            out.append(t)
+        yield t
         queue.extend(F.children(db, owner, t))
-    return out
+
+
+def open_under(db, owner: str, task) -> List[Any]:
+    """`task` and every task under it that isn't done, the goal first."""
+    return [t for t in _tree(db, owner, task) if t.state != "done"]
+
+
+def team_at_rest(db, task) -> bool:
+    """Mark done closes tasks before cancellation reaches the scheduler.
+    Even a parked approval from that team must finish before a revision."""
+    from core.database import AgentHireTask, TASK_RUN_IN_FLIGHT_STATUSES, TaskRun
+    hires = []
+    for member in _tree(db, task.owner, task):
+        if member.state != "done":
+            return False
+        if member.hire_id:
+            hires.append(member.hire_id)
+    return db.query(TaskRun.id).join(AgentHireTask, AgentHireTask.task_id == TaskRun.task_id).filter(
+        AgentHireTask.hire_id.in_(hires), TaskRun.status.in_(TASK_RUN_IN_FLIGHT_STATUSES),
+    ).first() is None
 
 
 def stopped(db, owner: str, task_id: Any) -> Dict[str, Any]:

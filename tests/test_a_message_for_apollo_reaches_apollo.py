@@ -316,4 +316,9 @@ def test_taking_it_back_stops_the_goal_apollo_started_for_it(app):
     assert out["stopped"] == ["Clear the attic"]
     [goal] = [t for t in app.http.get("/api/apollo/tasks").json()["tasks"] if t["title"] == "Clear the attic"]
     assert goal["state"] == "needs_you", "stopped, as its own Stop leaves it"
-    assert app.lines(app.apollo)[-1][1].endswith("stopped what I had started for it: “Clear the attic”.")
+    assert goal["question"] == "You stopped it. Run it again?"
+    acknowledgement = app.lines(app.apollo)[-1]
+    assert acknowledgement[1].endswith("stopped what I had started for it: “Clear the attic”.")
+    assert app.press(n["id"], "back")["state"] == "taken_back"
+    lines = app.lines(app.apollo)
+    assert lines[-1] == acknowledgement and lines.count(acknowledgement) == 1

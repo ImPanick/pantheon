@@ -6920,17 +6920,24 @@ class TaskScheduler:
             self._settle_apollo_soon(next_task_id, known=True, patient=False)
         return started
 
-    def _apollo_run_in_line(self, task_id: str) -> str | None:
-        """The newest run of this scheduled task that is in line or going, or
-        `None`. Read from the run table, which a run is in from before it is
-        spawned (`run_task_now`'s `run_id`) until its last write."""
-        from core.database import SessionLocal, TaskRun
+    def _apollo_start_status(self, task_id: str, restart_id: str | None) -> bool | None:
+        """After model lookup, True if already in line, False if superseded.
+        Only a still-working goal with the same lead needs a new run (None).
+        In particular a Stop during lookup must leave no new run receipt."""
+        from core.database import AgentHire, AgentHireTask, ApolloTask, SessionLocal, TaskRun, TASK_RUN_ACTIVE_STATUSES
         db = SessionLocal()
         try:
-            row = (db.query(TaskRun.id)
-                   .filter(TaskRun.task_id == task_id, TaskRun.status.in_(("queued", "running")))
-                   .order_by(TaskRun.started_at.desc()).first())
-            return row[0] if row else None
+            if (db.query(TaskRun.id)
+                    .filter(TaskRun.task_id == task_id, TaskRun.status.in_(TASK_RUN_ACTIVE_STATUSES))
+                    .first()):
+                return True
+            current = (db.query(ApolloTask.id)
+                       .join(AgentHire, AgentHire.id == ApolloTask.hire_id)
+                       .join(AgentHireTask, AgentHireTask.hire_id == AgentHire.id)
+                       .filter(AgentHireTask.task_id == task_id, AgentHire.owner == ApolloTask.owner,
+                               AgentHire.agent_id == ApolloTask.lead_agent, ApolloTask.state == "working",
+                               ApolloTask.restart_id == restart_id).first())
+            return None if current else False
         finally:
             db.close()
 
@@ -6959,9 +6966,12 @@ class TaskScheduler:
         scheduler's retry of it with it (`apollo.runs.disarm`)."""
         from src.apollo import runs as _apollo_runs
         from src.interactive_gate import STARTED_BY_PERSON
-        await asyncio.to_thread(_apollo_runs.say_what_unloads, task_id)
-        if task_id in self._executing or self._apollo_run_in_line(task_id) is not None:
+        restart_id = await asyncio.to_thread(_apollo_runs.say_what_unloads, task_id)
+        if task_id in self._executing:
             return True
+        status = self._apollo_start_status(task_id, restart_id)
+        if status is not None:
+            return status
         started = bool(await self.run_task_now(task_id, force=True, started_by=STARTED_BY_PERSON,
                                                run_id=str(uuid.uuid4())))
         if started:

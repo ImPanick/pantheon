@@ -124,7 +124,8 @@ def setup_label_routes(session_manager=None, memory_manager=None, memory_vector=
 
     def _own_chat(db, sid: str, user: str):
         from core.database import Session as DbSession
-        row = (db.query(DbSession.id, DbSession.owner, DbSession.label_set, DbSession.endpoint_url)
+        row = (db.query(DbSession.id, DbSession.owner, DbSession.label_set, DbSession.endpoint_url,
+                        DbSession.name, DbSession.owner_id, DbSession.sealed, DbSession.compartment)
                .filter(DbSession.id == sid).first())
         if row is None or (row.owner and row.owner != user):
             raise HTTPException(404, "No such chat.")
@@ -224,8 +225,27 @@ def setup_label_routes(session_manager=None, memory_manager=None, memory_vector=
             raise HTTPException(401, "Sign in first.")
         return who
 
+    def _recovery_account(request, user, row, labels):
+        """Only the original human owner's ordinary chats can recover queued drafts."""
+        from src import nobody_mode, owner_ids
+        from src.auth_helpers import get_current_user, request_is_a_person
+        from src.owner_identity import effective_storage_owner
+
+        if (labels or row.label_set or row.sealed or row.compartment or not row.owner_id
+                or row.owner != user or get_current_user(request) != user
+                or not request_is_a_person(request) or effective_storage_owner(user) != user):
+            return None
+        try:
+            policy = nobody_mode.policy_of().stricter(nobody_mode.session_policy(row))
+            if policy == nobody_mode.OPEN and owner_ids.account_id_of(user) == row.owner_id:
+                return row.owner_id
+        except Exception:
+            # Recovery is optional. An unavailable policy cannot grant it.
+            return None
+        return None
+
     @router.get("/session/{sid}/labels")
-    def chat_labels(sid: str, request: Request):
+    def chat_labels(sid: str, request: Request, response: Response):
         """The chat's labels, who put each on (the person or the model), the
         combined policy and how many memories its raise set aside."""
         from core.database import LabelQuarantine, SessionLabel
@@ -240,8 +260,12 @@ def setup_label_routes(session_manager=None, memory_manager=None, memory_vector=
                       .order_by(SessionLabel.label).all()]
             info = _cl.describe(db, row.label_set)
             held = (db.query(LabelQuarantine).filter(LabelQuarantine.session_id == sid).count())
+            account = _recovery_account(request, user, row, labels)
+            response.headers["Cache-Control"] = "private, no-store"
             return {"label_set": row.label_set, "labels": labels, "info": info,
-                    "quarantined": held}
+                    "quarantined": held, "queue_recovery": {
+                        "allowed": bool(account), "session_id": row.id, "account_id": account,
+                    }}
         finally:
             db.close()
 

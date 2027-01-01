@@ -808,3 +808,38 @@ def test_the_conversations_box_is_read_before_the_deck_takes_its_room(box):
         out({ at });
     """)
     assert o["at"] == 2000, "switching to Apollo left the thread above its newest line"
+
+
+def test_home_shows_the_current_readout_while_refreshing_and_never_borrows_it_from_another_space(box):
+    o = _run(box, _PREAMBLE, """
+        window.sessionModule = { getCurrentSessionId: () => 'sample-chat' };
+        server.tasks = [GOAL, ASK];
+        const deck = D.mountDeck();
+        await D.openGoal(GOAL.id);
+        await settle();
+        const fetch = globalThis.fetch;
+        let finish;
+        const home = document.getElementById('apollo-control').querySelector('.apo-home');
+        const board = deck.querySelector('.apo-deck-board');
+        globalThis.fetch = (url, opts) => url.startsWith('/api/apollo/tasks?')
+            ? new Promise(resolve => { finish = () => resolve(fetch(url, opts)); }) : fetch(url, opts);
+        home.click();
+        const instant = { strip: !!board.querySelector('.apo-strip'), goal: !!board.querySelector('.apo-board-h'),
+                          summary: board.querySelector('.apo-board-t')?.textContent,
+                          pending: deck.querySelector('.apo-deck-status').textContent };
+        server.tasks = [];
+        finish();
+        await settle();
+        const settled = board.querySelector('.apo-board-t')?.textContent;
+        space.id = 'another-space';
+        home.click();
+        const inherited = !!board.querySelector('.apo-strip');
+        finish();
+        await settle();
+        D.unmountDeck();
+        out({ instant, settled, inherited });
+    """)
+    assert o["instant"] == {"strip": True, "goal": False, "summary": "1 thing needs you",
+                            "pending": "Refreshing goals…"}
+    assert o["settled"] == "Nothing running. Give Apollo a goal."
+    assert o["inherited"] is False

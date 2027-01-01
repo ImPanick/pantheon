@@ -22,13 +22,14 @@ import { getDefaultChat } from './appConfig.js';   // `B1228`
 import { addTag, describeTagEvent, fetchTagHistory, filterByTags, groupByTag, pinTag, removeTag, renameTag, tagChips, tagFilterBar, tagVocabulary, tagsOf } from './chatTags.js';   // `B2405`, `B2407`
 import { shareChatCopy } from './chatSnapshots.js';   // `B2561`
 import { shareChat, openSharedChat } from './sharedChats.js';   // `B2562`
-import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419` / `B2421`
+import { checkRoute, confirmLowering, editChatLabels, fetchLabelPolicy, fetchLabels, labelBadges, labelInfo, labelPrefix, notifyChatRestriction, openLabelMenu, openLabelPicker, paintBrowserTitle, pendingInfo, renderCloudNotice, renderLabelBanner, sendToProvider } from './chatLabels.js';   // `B2415` / `B2419` / `B2421`
 
 const API_BASE = window.location.origin;
 
 let sessions = [];
 let currentSessionId = null;
 let _sessionNavToken = 0;
+let _initialRestore = false;
 let _skipAutoSelect = false;
 let _suppressNextSessionLoading = false;
 let _rootFreshChatApplied = false;
@@ -2402,7 +2403,11 @@ export async function loadSessions() {
     if (!Array.isArray(fetched)) {
       throw new Error('The chat list came back unreadable');
     }
+    const protectedChats = new Set(sessions.filter(labelInfo).map(s => s.id));
     sessions = _normalizeSessionsList(fetched);
+    for (const s of sessions) {
+      if (labelInfo(s) && !protectedChats.has(s.id)) notifyChatRestriction(s.id);
+    }
     renderSessionList();
 
     _chatsListKnown = true;
@@ -2496,6 +2501,7 @@ export async function loadSessions() {
       const showLoading = !suppressSessionLoading && !(_isFirstLoad && !hashId);
       // `B1240`: the list's own pick (the hash, the last chat, the newest)
       // is not the person's — it rewrites the entry, never adds one.
+      if (!_sessionNavToken && !currentSessionId) _initialRestore = true;
       await selectSession(targetId, { keepSidebar: true, showLoading, replace: true });
     } else if (targetId && targetId === currentSessionId) {
       // Same session — just refresh the header name in case it was auto-generated
@@ -2586,7 +2592,8 @@ function _writeChatUrl(id, prevSessionId, { fromHistory = false, replace = false
   backStack.chatSwitched(id, { push: chatSwitchIsAnEntry(prevSessionId, id, { fromHistory, replace }) });
 }
 
-export async function selectSession(id, { keepSidebar = false, showLoading = true, immediateLoading = false, fromHistory = false, replace = false } = {}) {
+export async function selectSession(id, { keepSidebar = false, showLoading = true, immediateLoading = false,
+  fromHistory = false, replace = false, pinnedAssistant = false } = {}) {
   // Exit compare mode cleanly if active. `P23-01`: Compare is taken down in
   // place now (no reload), and lands on the chat that was picked.
   if (window.compareModule && window.compareModule.isActive()) {
@@ -2595,6 +2602,7 @@ export async function selectSession(id, { keepSidebar = false, showLoading = tru
   }
   try {
     const navToken = ++_sessionNavToken;
+    const pickAtStart = window.__pantheonLastPickedRoute;
     const prevSessionId = currentSessionId;
     // Selecting a real persisted chat cancels any deferred "New Chat" model
     // pick. Otherwise the next send can materialize that pending chat instead
@@ -2619,7 +2627,7 @@ export async function selectSession(id, { keepSidebar = false, showLoading = tru
     // landing them on the auto-firing task-log chat instead of their last
     // real conversation.
     const _meta = sessions.find(s => s.id === id);
-    const _isTransientChat = !!_meta && (_meta.folder === 'Assistant' || _meta.folder === 'Tasks');
+    const _isTransientChat = pinnedAssistant || (!!_meta && (_meta.folder === 'Assistant' || _meta.folder === 'Tasks'));
     if (!_isTransientChat) {
       Storage.set('lastSessionId', id);
       // Update URL hash without triggering hashchange handler.
@@ -2756,9 +2764,18 @@ export async function selectSession(id, { keepSidebar = false, showLoading = tru
       // session meta and refresh the picker so the displayed model can
       // never diverge from what's actually sent (the "picker says Minimax
       // but it used the default" bug after a restart / stale cache).
-      if (modelName) {
+      const pickedHere = window.__pantheonLastPickedRoute?.session_id === id
+        && (window.__pantheonLastPickedRoute !== pickAtStart || window.__pantheonModelSwitchPromise);
+      const pinnedHistory = pinnedAssistant && res.ok && Array.isArray(data.history);
+      if ((modelName || pinnedHistory) && !(pinnedAssistant && pickedHere)) {
         const sMeta = sessions.find(s => s.id === id);
-        if (sMeta && sMeta.model !== modelName) {
+        if (!sMeta && pinnedHistory) {
+          // A just-created, empty Assistant chat can be absent from the
+          // sidebar. Even an unassigned chat needs a row for the picker
+          // to update when the person chooses its first model.
+          sessions.push({ id, folder: 'Assistant', name: data.name, model: modelName || '', endpoint_url: data.endpoint_url });
+          updateModelPicker();
+        } else if (sMeta && modelName && sMeta.model !== modelName) {
           sMeta.model = modelName;
           updateModelPicker();
         }
@@ -3176,6 +3193,12 @@ export async function materializePendingSession() {
 export function hasPendingChat() { return !!_pendingChat; }
 export function getPendingChat() { return _pendingChat; }
 // Getters for external access
+// A selection starts before its history finishes. The first automatic
+// restore belongs to boot, even if the person has already pressed Apollo.
+// Keep the history loader's own generation independent of this distinction.
+export function getSessionNavigationToken() {
+  return _initialRestore && _sessionNavToken === 1 ? 0 : _sessionNavToken;
+}
 export function getCurrentSessionId() {
   return currentSessionId;
 }

@@ -194,6 +194,7 @@ globalThis.fetch = async (url) => {
 };
 export function railButton() { return nodes['rail-assistant']; }
 export function fire(sessionId) {
+  globalThis.__current = sessionId;
   document.dispatchEvent(new CustomEvent('pantheon:session-changed', { detail: { sessionId } }));
 }
 export function tick(n = 6) {
@@ -205,7 +206,12 @@ export function tick(n = 6) {
 
 _STUBS = {
     "ui.js": "export default { showToast: () => {}, showError: () => {}, el: (id) => document.getElementById(id) };\n",
-    "sessions.js": "export const selectSession = async (id) => { globalThis.__selected = id; };\n",
+    "sessions.js": (
+        "let generation = 0;\n"
+        "export const getCurrentSessionId = () => globalThis.__current || '';\n"
+        "export const getSessionNavigationToken = () => generation;\n"
+        "export const selectSession = async (id) => { generation++; globalThis.__current = globalThis.__selected = id; };\n"
+    ),
     "modelSort.js": "export const sortModelIds = (x) => x;\n",
 }
 

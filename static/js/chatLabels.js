@@ -261,11 +261,15 @@ function _button(text, cls = '') {
 }
 
 /** `B2421`. A chat's labels as the server keeps them: who put each on. */
-export async function fetchChatLabels(sessionId) {
+export async function fetchChatLabels(sessionId, signal) {
   const res = await fetch(`${API_BASE}/api/session/${encodeURIComponent(sessionId)}/labels`,
-    { credentials: 'same-origin' });
+    { credentials: 'same-origin', cache: 'no-store', signal });
   if (!res.ok) throw new Error(`chat labels ${res.status}`);
   return res.json();
+}
+
+export function notifyChatRestriction(sessionId) {
+  window.dispatchEvent(new CustomEvent('pantheon:queue-restricted', { detail: { sessionId } }));
 }
 
 /**
@@ -280,6 +284,7 @@ export async function editChatLabels(sessionId, { add = [], remove = [], confirm
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ add, remove, confirm }),
   });
+  if (res.ok && add.length) notifyChatRestriction(sessionId);
   let data = null;
   try { data = await res.json(); } catch (_) { data = null; }
   if (!res.ok) {

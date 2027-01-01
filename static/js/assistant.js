@@ -7,7 +7,7 @@
 // reuse the full existing chat render path.
 
 import uiModule from './ui.js';
-import { selectSession } from './sessions.js';
+import { getCurrentSessionId, getSessionNavigationToken, selectSession } from './sessions.js';
 import { sortModelIds } from './modelSort.js';
 import { toolPollMayAsk } from './ui_visibility.js';   // `B1542`
 
@@ -23,19 +23,73 @@ async function _fetchJSON(url, opts = {}) {
   return res.json();
 }
 
+// A late session or settings reply must never navigate away from a newer
+// selection. The existing session events are the authority for navigation.
+let _sessionChange = 0;
+
+let _opening = null;
+let _modeSwitch = null;  // the control returned by mountModeSwitch, when enabled
+// Share only module promises, never a session, permission or response.
+// Re-importing already loaded modules can wait behind the entire startup queue.
+let _viewModules;
+function _apolloModules() {
+  if (!_viewModules) {
+    _viewModules = Promise.all([
+      import('./apolloView.js'), import('./apolloConversations.js'), import('./apolloSpaces.js'),
+    ]).catch((err) => { _viewModules = null; throw err; });
+  }
+  return _viewModules;
+}
+
+function _prepareApollo() {
+  _apolloModules().then(([view]) => view.prepareDeck?.())
+    .catch((e) => console.warn('Could not prepare Apollo’s view', e));
+}
+
 export async function openAssistantChat() {
+  const opening = getSessionNavigationToken();
+  // sessions.js changes the current id before it loads history. The
+  // session-changed event can still be pending when /session returns.
+  const from = getCurrentSessionId();
+  if (_opening?.token === opening && !_opening.cleared) return;
+  const door = _opening = { token: opening };
+  const button = Array.from(_modeSwitch?.querySelectorAll('.pan-mode-btn') || [])
+    .find((el) => el.dataset.mode === 'apollo');
+  if (button) {
+    button.setAttribute('aria-busy', 'true');
+    button.setAttribute('aria-label', 'Opening Apollo');
+    button.textContent = 'Opening…';
+  }
+  _prepareApollo();
+  const superseded = () => _opening !== door || door.cleared || getSessionNavigationToken() !== opening
+    || (from && getCurrentSessionId() !== from);
   try {
     const info = await _fetchJSON(`${API}/session`);
+    if (superseded()) return;
     if (!info?.session_id) {
       uiModule.showToast('The Apollo chat is not available');
       return;
     }
-    await selectSession(info.session_id);
-    // Refresh settings cache so the header buttons / gear act on fresh data.
+    // /session has just resolved the person's pinned session. Its own
+    // selection event can use that answer without a second settings call.
+    door.id = info.session_id;
     _cachedSettings = null;
+    const selection = selectSession(info.session_id, { pinnedAssistant: true });
+    door.token = getSessionNavigationToken();
+    await selection;
   } catch (e) {
+    if (_opening !== door || door.cleared || getSessionNavigationToken() !== door.token) return;
     console.error('openAssistantChat failed:', e);
     uiModule.showToast('Could not open assistant');
+  } finally {
+    if (_opening === door) {
+      _opening = null;
+      if (button) {
+        button.setAttribute('aria-busy', 'false');
+        button.setAttribute('aria-label', 'Apollo');
+        button.textContent = 'Apollo';
+      }
+    }
   }
 }
 
@@ -435,15 +489,18 @@ export async function openAssistantSettings() {
 // ── Chat-header affordances when the assistant session is active ───────────
 
 async function _ensureHeaderAffordances(sessionId) {
+  const door = _opening;
+  const token = getSessionNavigationToken();
+  const change = ++_sessionChange;
   // `B1542`. Asked at load and on every chat switch, and with the Assistant
   // switched off for this person or everyone each ask was a 403 (and, failing,
   // was never cached, so the next switch asked again).
   if (!(await toolPollMayAsk('assistant'))) return;
+  const resolved = door?.token === token && !door.cleared && door.id === sessionId;
   let isApollo = false;
   let space;            // a space's id when this is that space's Apollo chat
   try {
-    const settings = await _getSettings();
-    isApollo = settings?.crew?.session_id === sessionId;
+    isApollo = resolved || (await _getSettings())?.crew?.session_id === sessionId;
     if (!isApollo) {
       // Each of the person's spaces has its own Apollo chat (Spaces, phase 3).
       const Sp = await import('./apolloSpaces.js');
@@ -453,21 +510,24 @@ async function _ensureHeaderAffordances(sessionId) {
   } catch {
     return;
   }
+  if (change !== _sessionChange || getSessionNavigationToken() !== token || getCurrentSessionId() !== sessionId) return;
   _markApolloChat(isApollo);
   // A chat that isn't Apollo's is where the Chat side of the switch goes back to.
   if (!isApollo) _noteChat(sessionId);
   if (!isApollo) return;
-  import('./apolloSpaces.js').then((Sp) => Sp.noteSpace(space || null)).catch(() => {});
   // Apollo's own page (`apolloView.js`): its bar, pane, controls and empty
   // state. The bar holds the Space switcher, the pane button and the gear that
   // used to be mounted into a chat header this page does not have.
   // Its bar also holds New conversation and Earlier (`apolloConversations.js`).
-  Promise.all([import('./apolloView.js'), import('./apolloConversations.js')]).then(([V, Cv]) => V.enterApolloView({
-    openSettings: openAssistantSettings,
-    // Apollo moves to the new chat: drop the cached settings, which name the
-    // old one, so the check above recognises the new chat as Apollo's.
-    extraButtons: Cv.barButtons({ onFresh: () => { _cachedSettings = null; } }),
-  })).catch((e) => console.error('Apollo view failed:', e));
+  _apolloModules().then(([V, Cv, Sp]) => {
+    if (change !== _sessionChange || getSessionNavigationToken() !== token || getCurrentSessionId() !== sessionId) return;
+    Sp.noteSpace(space || null);
+    V.enterApolloView({
+      openSettings: openAssistantSettings,
+      // Drop settings naming the previous chat before opening the new one.
+      extraButtons: Cv.barButtons({ onFresh: () => { _cachedSettings = null; } }),
+    });
+  }).catch((e) => console.error('Apollo view failed:', e));
 }
 
 // Apollo's pane (`apolloPane.js`) shows only from the Apollo chat (the
@@ -480,7 +540,12 @@ function _markApolloChat(isApollo) {
   root.classList.toggle('apollo-chat', isApollo);
   // Apollo's orb floats over the page while its chat is open (phase 6).
   if (isApollo || was) import('./apolloOrb.js').then((o) => o.setApolloChat(isApollo)).catch(() => {});
-  if (!isApollo && was) import('./apolloView.js').then((V) => V.leaveApolloView()).catch(() => {});
+  if (!isApollo && was) _apolloModules().then(([V, Cv]) => {
+    if (!root.classList.contains('apollo-chat')) {
+      Cv.closeEarlier?.();
+      V.leaveApolloView();
+    }
+  }).catch(() => {});
 }
 
 // `H02`. The gear appears when the assistant session becomes the open one,
@@ -511,7 +576,11 @@ function _watchForAssistantActivation() {
   // New chat, delete and archive clear the open chat without changing to
   // another one, so `session-changed` never fired and Apollo's page stayed up
   // over the chat (owner's test, 2026-11-24: "no way to leave apollo mode").
-  document.addEventListener('pantheon:session-cleared', () => _markApolloChat(false));
+  document.addEventListener('pantheon:session-cleared', () => {
+    _sessionChange++;
+    if (_opening) _opening.cleared = true;
+    _markApolloChat(false);
+  });
   // And once at boot, for a reload that lands directly on the assistant
   // session — the event fires on a CHANGE and there is none on first paint.
   const current = window.sessionModule?.getCurrentSessionId?.();
@@ -550,7 +619,10 @@ async function _mountModeSwitch() {
   if (!(await toolPollMayAsk('assistant'))) return;   // Apollo off for this person: no switch
   try {
     const M = await import('./modeSwitch.js');
-    M.mountModeSwitch({ toChat: _backToChat, toApollo: () => openAssistantChat() });
+    _modeSwitch = M.mountModeSwitch({ toChat: _backToChat, toApollo: () => openAssistantChat() });
+    if (_modeSwitch && !globalThis.navigator?.connection?.saveData) {
+      globalThis.requestIdleCallback?.(_prepareApollo);
+    }
   } catch (e) {
     console.error('Mode switch failed:', e);
   }
