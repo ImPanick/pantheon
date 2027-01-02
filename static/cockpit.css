@@ -4424,7 +4424,7 @@ html.cockpit .bd-btn.page-close .page-close-x { color: var(--ck-text); }
     display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px;
     background: var(--ck-glass-solid) !important; overflow-wrap: anywhere;
     &::before { top: 22px; }
-    & > span:has([data-tour-edge]) { grid-row: 2; margin-left: 0 !important; justify-self: start; }
+    & > .toast-action-stack { grid-row: 2; margin-left: 0 !important; justify-self: start; }
     & .toast-close-btn { grid-area: 1 / 2; width: 28px; height: 28px; }
   }
   html.cockpit #toast:has([data-tour-edge="left"]) { left: calc(var(--ck-rail-w) + 8px); right: auto; }
@@ -5326,6 +5326,6 @@ html.cockpit:not(.apollo-view) .chat-input-actions :is(#overflow-plus-btn, .comp
     }
     & .ck-surf:not([data-surf="apollo"]) .tx { display: block; white-space: normal; overflow-wrap: anywhere; font-size: clamp(11px, 2.5cqi, 12px); line-height: 1.3; }
     & .ck-surf[data-surf="phone"] .tx { max-width: 7em; }
-    & .ck-surf > svg:first-child { color: var(--ck-text-2); width: 18px; height: 18px; }
+    & .ck-surf > .ck-surf-icon { color: var(--ck-text-2); width: 18px; height: 18px; }
   }
 }

@@ -338,6 +338,7 @@ export function showToast(msg, durationOrOpts) {
     // Wrap the action in a small column so we can stack a Ctrl-Z-style hint
     // directly under the button.
     const stack = document.createElement('span');
+    stack.className = 'toast-action-stack';
     stack.style.cssText = 'display:inline-flex;flex-direction:column;align-items:center;gap:1px;margin-left:10px;line-height:1;';
 
     const btn = document.createElement('button');

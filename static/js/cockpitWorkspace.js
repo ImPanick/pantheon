@@ -698,6 +698,9 @@ function build() {
     + LAYOUTS.map(([v, ic, t]) => `<button type="button" class="ctl-tip" data-layout="${v}" aria-pressed="false" data-tip="${t}" aria-label="${t}">${icon(ic)}</button>`).join('')
     + `</div></div><span class="grow"></span><button type="button" class="ck-ibtn ctl-tip" id="ck-ws-tuck" data-tip="Tuck workspace" aria-label="Tuck workspace">${icon('chev')}</button></div>`
     + '<div id="ck-ws-grid"></div>';
+  // A nested :has() rule ending on svg or .ck-i would restyle unrelated
+  // icons on every editor change. Name only the fixed surface icons.
+  $$('.ck-surf > .ck-i:first-child', ws).forEach((glyph) => glyph.classList.add('ck-surf-icon'));
   grid = $('#ck-ws-grid', ws);
   ORDER.forEach((k) => { panes[k] = buildPane(k); grid.appendChild(panes[k]); });
   // The shared empty shape (`ui.renderEmptyState`), built without a host so
