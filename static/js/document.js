@@ -402,9 +402,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (!tabBar) return;
 
     // Build tab HTML with scroll arrows
-    // When doc panel is on right (default), + goes on far left; on left, + goes inside scroll area
-    const paneEl = document.querySelector('.doc-editor-pane');
-    const isDocLeft = paneEl && paneEl.classList.contains('doc-left');
+    // Only the tabs scroll. New document stays beside Library and Close.
     let html = '';
     html += '<button class="doc-tab-arrow doc-tab-arrow-left" id="doc-tab-left" title="Scroll left">&#x2039;</button>';
     html += '<div class="doc-tab-scroll" id="doc-tab-scroll">';
@@ -437,9 +435,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if ((!_anyTab || _blankDoc) && isOpen && !activeDocId) {
       html += `<div class="doc-tab active doc-tab-ghost" title="New document — start typing"><span class="doc-tab-title">Untitled</span></div>`;
     }
-    html += `<button class="doc-tab-new" id="doc-tab-new-btn" aria-label="New document" title="New document"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>`;
     html += '</div>';
     html += '<button class="doc-tab-arrow doc-tab-arrow-right" id="doc-tab-right" title="Scroll right">&#x203A;</button>';
+    html += `<button class="doc-tab-new" id="doc-tab-new-btn" aria-label="New document" title="New document"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>`;
     // Every other document is one press away: the Library, on its Documents
     // tab. The tabs only ever hold this chat's documents, so without this an
     // open editor had no road to the rest (the owner, 2026-10-31). Outside the
@@ -5317,6 +5315,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     {
       let _kbBtn = null;
       let forwarded = false;
+      const finishTouch = e => {
+        if (forwarded && e.cancelable) e.preventDefault();
+        forwarded = false;
+      };
       pane.addEventListener('pointerdown', (e) => {
         _kbBtn = null;
         forwarded = false;
@@ -5327,6 +5329,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         if (!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'))) return;
         e.preventDefault();   // retain the caret through pointerup
         _kbBtn = btn;
+        // A forwarded action can rebuild its own tab or menu. Its original
+        // touchend then travels through a detached target, missing the pane.
+        e.target.addEventListener('touchend', finishTouch, { capture: true, once: true, passive: false });
       }, true);
       pane.addEventListener('pointerup', (e) => {
         const btn = _kbBtn; _kbBtn = null;
@@ -5338,10 +5343,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       }, true);
       // Cancel only the gesture we already delivered. A native click after
       // pointerup can hit the newly opened menu or confirmation backdrop.
-      pane.addEventListener('touchend', e => {
-        if (forwarded && e.cancelable) e.preventDefault();
-        forwarded = false;
-      }, { capture: true, passive: false });
+      pane.addEventListener('touchend', finishTouch, { capture: true, passive: false });
       pane.addEventListener('pointercancel', () => { _kbBtn = null; forwarded = false; }, true);
     }
     pane.innerHTML = `

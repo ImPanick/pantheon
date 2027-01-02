@@ -16935,7 +16935,13 @@ textarea.memory-add-input {
 #doc-save-state { flex: 1; }
 @media (max-width: 768px), (pointer: coarse) {
   #doc-tab-bar { height: 48px; }
-  #doc-panel-exit, #doc-save-retry, #doc-tab-library-btn { min-height: 44px; min-width: 44px; }
+  #doc-panel-exit, #doc-save-retry, #doc-tab-library-btn, #doc-tab-new-btn { min-height: 44px; min-width: 44px; }
+  #doc-tab-bar .doc-tab-new { justify-content: center; }
+  #doc-tab-bar .doc-tab-arrow { min-width: 24px; justify-content: center; top: 0; }
+  #doc-tab-scroll { position: relative; }
+  #doc-tab-bar .doc-tab { max-width: 100%; gap: 2px; padding-inline: 2px; }
+  #doc-tab-bar .doc-tab-version { margin-right: 0; }
+  #doc-tab-bar .doc-tab-close { margin-left: 0; padding-inline: 5px; }
 }
 .doc-tab-scroll {
   display: flex;

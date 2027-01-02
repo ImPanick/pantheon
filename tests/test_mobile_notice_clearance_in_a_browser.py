@@ -138,6 +138,27 @@ const base = process.argv[2];
     await p.locator('#doc-save-row').waitFor({state:'hidden'});
     assert.equal(await p.locator('#doc-editor-textarea').inputValue(), 'Fern inventory');
     await checkEditor(exit);
+    // With the keyboard in the editor, one tap must reach New document
+    // once, even if the forwarded click rebuilt the strip under the finger.
+    const editor = p.locator('#doc-editor-textarea');
+    await editor.focus();
+    const add = p.locator('#doc-tab-new-btn');
+    const area = await p.evaluate(()=>{
+      const button=document.getElementById('doc-tab-new-btn');
+      const r=button.getBoundingClientRect();
+      return {width:r.width,height:r.height,hit:button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
+    });
+    assert.ok(area.width>=44 && area.height>=44 && area.hit, JSON.stringify(area));
+    await p.evaluate(()=>{
+      window.newDocumentClicks=0;
+      document.addEventListener('click', e=>{
+        if (e.target.closest('#doc-tab-new-btn')) window.newDocumentClicks++;
+      }, true);
+    });
+    await add.tap();
+    await p.locator('.doc-tab-ghost').waitFor();
+    assert.equal(await editor.inputValue(),'');
+    assert.equal(await p.evaluate(()=>window.newDocumentClicks),1);
     await exit.tap({timeout:2000});
     await exit.waitFor({state:'hidden'});
     assert.deepEqual(errors,[]);
