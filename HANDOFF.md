@@ -41,6 +41,8 @@ this file. The rules for reading and writing it are in
 
 - **2026-12-31 14:56Z, existing account/team controls owner:** private account roles, team management and scoped collaboration work coordinated with UI/identity; existing specialist retains ownership and the public integration queue stays unchanged.
 
+- **2027-01-02 06:40Z, queued Boards follow-up:** existing Shared UI owner recommended for a separate `boardsView.js`/board-CSS drag performance and restrained-motion micro-topic after its current correction. Existing P0 order remains ahead of polish; private plan and final-sweep case prepared, no profiling, application changes or competing PR started.
+
 ### For Claude
 
 - **2026-12-31 10:38Z, rehearsal receipts:** existing prompt/UI/Network/catalog and other lane owners, please confirm latest application source/base/order/hash receipts through the coordinator. Keep website exports separate from application composition; no duplicate implementation requested.
