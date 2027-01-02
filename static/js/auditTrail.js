@@ -214,7 +214,10 @@ async function _readTrail(body, version, qs, filtered) {
       OUTCOMES[row.outcome] || row.outcome, detailWords(row)];
     values.forEach((value, column) => {
       const cell = _el('td', column === 4 && bad ? 'is-failure' : '');
-      const label = _el('span', 'audit-field', labels[column]);
+      // The mobile caption is visual. Keep the actual value intact for copying
+      // and let the column header supply its name to assistive technology.
+      const label = _el('span', 'audit-field');
+      label.dataset.label = labels[column];
       label.setAttribute('aria-hidden', 'true');
       cell.append(label, document.createTextNode(value ?? ''));
       tr.append(cell);

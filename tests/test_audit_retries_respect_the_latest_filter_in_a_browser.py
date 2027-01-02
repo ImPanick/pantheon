@@ -83,6 +83,22 @@ const base = process.argv[2];
     await at('#audit-body tbody tr').first().waitFor();
     assert.equal(await field.inputValue(),'');
     assert.ok(await at('#audit-refresh:focus').count());
+
+    const first=at('#audit-body tbody tr').first();
+    const raw=await first.locator('td').allTextContents();
+    const headers=await at('#audit-body th[scope=col]').allTextContents();
+    assert.equal(raw.length,6);
+    assert.equal(headers.length,raw.length);
+    await p.setViewportSize({width:320,height:660});
+    await first.scrollIntoViewIfNeeded();
+    const captions=first.locator('.audit-field[aria-hidden="true"]');
+    await captions.first().waitFor({state:'visible'});
+    assert.equal(await at('#audit-body').getByRole('columnheader').count(),headers.length);
+    assert.equal(await first.getByRole('cell').count(),raw.length);
+    assert.deepEqual(await captions.evaluateAll(nodes=>nodes.map(n=>
+      JSON.parse(getComputedStyle(n,'::before').content))),headers);
+    assert.deepEqual(await first.locator('td').allTextContents(),raw);
+    assert.ok(await at('#audit-body').evaluate(b=>b.scrollWidth<=b.clientWidth+1));
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

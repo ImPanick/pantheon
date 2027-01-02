@@ -104,6 +104,8 @@ async function showModelSelector() {
 
     const headerCloseBtn = document.createElement('button');
     headerCloseBtn.className = 'close-btn';
+    headerCloseBtn.type = 'button';
+    headerCloseBtn.setAttribute('aria-label', 'Close Compare');
     headerCloseBtn.innerHTML = '&#x2716;';
     headerCloseBtn.style.cssText = 'flex-shrink:0;margin:0;';
     headerCloseBtn.addEventListener('click', () => cleanup(false));

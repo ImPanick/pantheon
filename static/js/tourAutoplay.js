@@ -126,6 +126,10 @@ function _offerTour(input, title, start) {
   if (!_isVisible(modal)) return true;
   const toast = document.getElementById('toast');
   if (toast?.classList.contains('show')) return true;
+  // Put the invitation on the side away from the window's controls.
+  // The action leaves with this toast, so the next notice gets its normal position.
+  const controls = modal.querySelector('.modal-header .close-btn, .modal-close, .notes-pane-header, .research-pane-header');
+  const bounds = (controls || modal).getBoundingClientRect();
   uiModule.showToast(title.split(':')[0], {
     action: 'Start tour', duration: 9000,
     onAction() {
@@ -136,6 +140,8 @@ function _offerTour(input, title, start) {
       start();
     },
   });
+  const action = toast?.querySelector('button:not(.toast-close-btn)');
+  if (action) action.dataset.tourEdge = bounds.left + bounds.right >= window.innerWidth ? 'left' : 'right';
   _offered = { modal, close: toast?.querySelector('.toast-close-btn') };
   return true;
 }

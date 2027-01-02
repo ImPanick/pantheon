@@ -1183,6 +1183,9 @@ html.cockpit .approval-mode-menu-title { color: var(--ck-text-2) !important; fon
    to the darkened ink the loadout's chips already use (cute's own `--fg` is
    4.38:1 on its canvas). */
 html.cockpit .approval-mode-chip:hover { background: var(--ck-tint) !important; color: var(--ck-text) !important; }
+/* The same foreground keeps the menu legible on a light raised surface,
+   including the selected row. Leave the Auto warning on the chip alone. */
+html.cockpit[data-ck-tone="light"] .approval-mode-menu :is(.mp-section-label, .approval-mode-item-name, .approval-mode-item-desc),
 html.cockpit[data-ck-tone="light"] .approval-mode-chip:hover { color: color-mix(in oklab, var(--ck-text) 80%, #000) !important; }
 html.cockpit body.ck-auto-approve .approval-mode-chip { color: var(--ck-warn-text) !important; background: color-mix(in oklab, var(--ck-warn) 14%, transparent) !important; }
 /* reasoning effort: a quiet instrument until a level is set, then the accent */
@@ -1678,6 +1681,7 @@ html.cockpit #audit-body td { padding-block: 8px; }
     padding: 4px 0; border: none; white-space: normal; overflow-wrap: anywhere;
   }
   html.cockpit #audit-body .audit-field { display: block; color: var(--ck-text-2); }
+  html.cockpit #audit-body .audit-field::before { content: attr(data-label); }
 }
 
 /* settings: a quiet nav on the left, the page on the right */
@@ -4410,6 +4414,22 @@ html.cockpit .bd-btn.page-close .page-close-x { color: var(--ck-text); }
   html.cockpit .ck-pane-h .act-close { width: 44px; height: 44px; }
 }
 .page-close-x { font-size: 13px; line-height: 1; }
+/* Keep the optional invitation out of a tool's header and off the rail.
+   Use the drawer's width and leave the account controls below it. The
+   action goes away with this toast, restoring normal notice placement. */
+@media (min-width: 769px) {
+  html.cockpit #toast:has([data-tour-edge]) {
+    top: auto; bottom: min(84px, 18%); min-width: 0;
+    width: calc(var(--ck-drawer-w) - 16px);
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px;
+    background: var(--ck-glass-solid) !important; overflow-wrap: anywhere;
+    &::before { top: 22px; }
+    & > span:has([data-tour-edge]) { grid-row: 2; margin-left: 0 !important; justify-self: start; }
+    & .toast-close-btn { grid-area: 1 / 2; width: 28px; height: 28px; }
+  }
+  html.cockpit #toast:has([data-tour-edge="left"]) { left: calc(var(--ck-rail-w) + 8px); right: auto; }
+  html.cockpit #toast:has([data-tour-edge="right"]) { right: 16px; left: auto; }
+}
 /* What is said on a page is said under its bar, not over Close. */
 html.cockpit:is(.network-paged, .boards-paged, .code-paged) .toast { top: 64px; }
 @media (max-width: 768px) {
