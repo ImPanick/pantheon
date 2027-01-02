@@ -46,6 +46,15 @@ agent agents optimise optimize optimisation optimization automate automation str
 new way ways better best lot lots really very also get getting stuff one two all any much many good great
 quick fast easy needs wants which cheapest""".split())
 
+# Intent and timing tell us when to offer help, but rarely identify the job.
+# Leave qualified nouns ("test plan", "account plan") and names intact.
+# This is only for the composer. Apollo also uses _stems and score for staffing.
+_OFFER_CONTEXT = re.compile(
+    r"\b(?:planning|(?:to|a|the|our|my) plans?|today|tomorrow|yesterday|"
+    r"(?:next|last|this|coming|following|previous|each|every)\s+"
+    r"(?:day|week|weekend|month|quarter|year|spring|summer|fall|autumn|winter|"
+    r"monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b", re.I)
+
 NAME_WEIGHT = 3
 TAGLINE_WEIGHT = 2
 SECTION_WEIGHT = 1
@@ -106,8 +115,8 @@ def suggest(text: str, agents: Iterable[Any], *, skip: Iterable[str] = ()) -> Op
     text = str(text or "")[:4000]
     if not wants_a_job(text):
         return None
-    stems = _stems(text)
-    if not stems:
+    stems = _stems(_OFFER_CONTEXT.sub(" ", text))
+    if not any(word != "plan" for word in stems):
         return None
     skipped = set(skip)
     ranked = []

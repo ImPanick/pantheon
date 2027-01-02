@@ -258,6 +258,16 @@ def test_the_interview_and_a_named_save_over_http(client, monkeypatch):
     ("I keep forgetting birthdays", "gift-date-keeper"),
     ("help me keep track of my bills", "bill-renewal-tracker"),
     ("I'm planning a trip to Rome", "trip-planner"),
+    ("I'm planning a trip to Rome next spring", "trip-planner"),
+    ("I'm planning capacity for next year", "capacity-planner"),
+    ("I need a sales account plan with a stakeholder map and pipeline", "account-planner"),
+    ("I need a test plan from the spec", "test-planner"),
+    ("I'm planning meals for next week", "meal-planner"),
+    ("I need help next week", None),
+    ("We need a plan for next quarter", None),
+    ("I'm planning for next month", None),
+    ("I need help tomorrow", None),
+    ("I need plans", None),
     ("I need to clean up my inbox", "inbox-triage"),
     ("Every morning I want a summary of my calendar and mail", "morning-brief"),
     ("what is the capital of France", None),
@@ -297,3 +307,23 @@ def test_goal_matching_reads_the_section_label_and_never_the_runbook():
     for candidate in (Candidate(), fields):
         assert score(_stems("coral emerald indigo"), candidate) == {"score": 0, "words": []}
         assert score(_stems("Libraries"), candidate)["score"] == SECTION_WEIGHT
+
+
+def test_declining_a_trip_never_offers_a_sales_account_based_on_the_date():
+    from src.agents.suggest import suggest
+
+    agents = catalogue(None)[0]
+    assert suggest("I'm planning a trip to Rome next spring", agents, skip=["trip-planner"]) is None
+
+
+def test_a_specific_plan_can_still_distinguish_two_custom_jobs():
+    from types import SimpleNamespace
+
+    from src.agents.suggest import suggest
+
+    jobs = [SimpleNamespace(name=name, id=name.lower().replace(" ", "-"),
+                            tagline="Organises work", section_label="Planning")
+            for name in ("Recovery Checklist", "Recovery Plan")]
+    result = suggest("I need a recovery plan for next Friday", jobs)
+    assert result["agent"]["id"] == "recovery-plan"
+    assert "plan" in result["words"]
