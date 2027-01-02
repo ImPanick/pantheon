@@ -334,11 +334,12 @@ def test_a_resolved_warm_route_keeps_its_card_and_never_follows_a_failed_or_old_
 
 @needs_node
 @pytest.mark.parametrize("follow,status,switched", [(False,200,False),(False,200,True),(True,200,True),(False,500,False),(False,404,False)])
-def test_the_real_view_load_reports_success_and_defers_routes_to_its_page(follow, status, switched):
+@pytest.mark.parametrize("seat", ["page", "apollo"])
+def test_the_real_view_load_reports_success_and_defers_routes_to_its_page(follow, status, switched, seat):
     source = (JS / "boardsView.js").read_text()
     load = source[source.index("  async function load("):source.index("  async function reload(")]
     script = r"""
-    const follow=FOLLOW, responseStatus=STATUS, switched=SWITCHED;
+    const seat=SEAT, follow=FOLLOW, responseStatus=STATUS, switched=SWITCHED;
     const status={textContent:''}, boards=[{id:'first',key:'SHOP'}], viewBefore={id:switched?'old':'first'};
     let view=viewBefore, lastSig='old', dead=false, openCardId='old-card', routes=0, watches=0, opened=0, attempts=0;
     const toast=()=>{}, drawNone=()=>{}, drawHead=()=>{}, drawLanes=()=>{}, _route=()=>routes++, watch=()=>watches++;
@@ -347,7 +348,7 @@ def test_the_real_view_load_reports_success_and_defers_routes_to_its_page(follow
     LOAD
     const got=await load(responseStatus===404?'missing':'SHOP',{follow});
     console.log(JSON.stringify({success:!!got,routes,watches,opened,attempts,status:status.textContent,id:view?.id}));
-    """.replace("FOLLOW", json.dumps(follow)).replace("STATUS", str(status)).replace("SWITCHED", json.dumps(switched)).replace("LOAD", load)
+    """.replace("SEAT", json.dumps(seat)).replace("FOLLOW", json.dumps(follow)).replace("STATUS", str(status)).replace("SWITCHED", json.dumps(switched)).replace("LOAD", load)
     got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
                          capture_output=True, text=True, timeout=60)
     assert got.returncode == 0, got.stderr
@@ -489,7 +490,8 @@ def test_a_destroyed_drawers_delayed_close_never_follows_over_its_replacement():
 
 
 @needs_node
-def test_a_cross_board_card_read_uses_the_real_loader_without_superseding_itself():
+@pytest.mark.parametrize("seat", ["page", "apollo"])
+def test_a_cross_board_card_read_uses_the_real_loader_without_superseding_itself(seat):
     source = (JS / "boardsView.js").read_text()
     start = source.index("  async function load(")
     load = source[start:source.index("  async function reload(", start)]
@@ -498,7 +500,7 @@ def test_a_cross_board_card_read_uses_the_real_loader_without_superseding_itself
     script = r"""
       let dead=false, openCardId='', card=null, view={id:'old'}, cardRequest=0, cardRead=null;
       let lastSig='', paints=0, cardReads=0, routes=0, text='previous card';
-      const status={textContent:''}, boards=[{id:'old',key:'OLD'},{id:'new',key:'NEW'}];
+      const seat=SEAT, status={textContent:''}, boards=[{id:'old',key:'OLD'},{id:'new',key:'NEW'}];
       const toast=()=>{}, drawNone=()=>{}, drawHead=()=>{}, drawLanes=()=>{}, watch=()=>{}, readBoards=async()=>boards;
       const _fail=()=>{}, _route=()=>routes++, drawCard=()=>{paints++;text=card.title;};
       const root={querySelectorAll:()=>[],querySelector:()=>null}, CSS={escape:s=>s};
@@ -514,7 +516,7 @@ def test_a_cross_board_card_read_uses_the_real_loader_without_superseding_itself
       CARDS
       const got=await openCard('c1');
       console.log(JSON.stringify({success:got?.id,paints,cardReads,routes,text,board:view.id}));
-    """.replace("LOAD", load).replace("CARDS", cards)
+    """.replace("SEAT", json.dumps(seat)).replace("LOAD", load).replace("CARDS", cards)
     got = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
                          capture_output=True, text=True, timeout=60)
     assert got.returncode == 0, got.stderr
