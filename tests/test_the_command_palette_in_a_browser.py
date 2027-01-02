@@ -62,6 +62,9 @@ def _browser():
 
 
 NODE, _SKIP = _browser()
+if NODE is None and os.environ.get("PANTHEON_REQUIRE_BROWSER") == "1":
+    raise RuntimeError(f"PANTHEON_REQUIRE_BROWSER is set but {_SKIP}")
+
 pytestmark = pytest.mark.skipif(NODE is None, reason=_SKIP or "")
 
 
