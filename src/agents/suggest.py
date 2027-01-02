@@ -118,6 +118,11 @@ def suggest(text: str, agents: Iterable[Any], *, skip: Iterable[str] = ()) -> Op
     stems = _stems(_OFFER_CONTEXT.sub(" ", text))
     if not any(word != "plan" for word in stems):
         return None
+    # In "recovery planning", plan can distinguish two recovery jobs.
+    # It must never qualify an unrelated job or turn "planning a trip"
+    # into a match for an agent whose only overlap is "plan".
+    subjects = re.findall(r"\b([a-z][a-z'-]*)\s+planning\b", text, re.I)
+    planning_subjects = set(_stems(" ".join(subjects)))
     skipped = set(skip)
     ranked = []
     for a in agents:
@@ -125,6 +130,8 @@ def suggest(text: str, agents: Iterable[Any], *, skip: Iterable[str] = ()) -> Op
             continue
         s = score(stems, a)
         if s["score"] >= THRESHOLD:
+            if planning_subjects.intersection(s["words"]):
+                s = score([*stems, "plan"], a)
             ranked.append((s["score"], bool(getattr(a, "starred", False)), -len(a.tagline), a, s))
     if not ranked:
         return None

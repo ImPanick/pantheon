@@ -316,14 +316,32 @@ def test_declining_a_trip_never_offers_a_sales_account_based_on_the_date():
     assert suggest("I'm planning a trip to Rome next spring", agents, skip=["trip-planner"]) is None
 
 
-def test_a_specific_plan_can_still_distinguish_two_custom_jobs():
+def _recovery_jobs():
     from types import SimpleNamespace
 
-    from src.agents.suggest import suggest
-
-    jobs = [SimpleNamespace(name=name, id=name.lower().replace(" ", "-"),
+    return [SimpleNamespace(name=name, id=name.lower().replace(" ", "-"),
                             tagline="Organises work", section_label="Planning")
             for name in ("Recovery Checklist", "Recovery Plan")]
-    result = suggest("I need a recovery plan for next Friday", jobs)
+
+
+@pytest.mark.parametrize("request_text", [
+    "I need a recovery plan for next Friday",
+    "I need recovery planning",
+    "I need recovery planning for next Friday",
+])
+def test_a_specific_plan_can_still_distinguish_two_custom_jobs(request_text):
+    from src.agents.suggest import suggest
+
+    jobs = _recovery_jobs()
+    result = suggest(request_text, jobs)
     assert result["agent"]["id"] == "recovery-plan"
     assert "plan" in result["words"]
+
+
+def test_planning_alone_cannot_tip_a_tie_or_offer_an_unrelated_job():
+    from src.agents.suggest import suggest
+
+    jobs = _recovery_jobs()
+    assert suggest("I need recovery", jobs) is None
+    assert suggest("I need help planning recovery", jobs) is None
+    assert suggest("I need holiday planning", jobs) is None
