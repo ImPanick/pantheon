@@ -325,6 +325,12 @@ export function createBoardView(host, opts = {}) {
   const empty = _el('div', 'bd-empty');
   const status = _el('p', 'bd-status');
   status.setAttribute('role', 'status');
+  if (seat === 'page') {
+    // The list has not answered yet. Keep the page exits and New board,
+    // but neither advertise an empty board nor offer actions without a role.
+    name.textContent = 'Boards';
+    for (const el of [empty, lanesEl, bar, pilot, find, pick, newCard, issuesBtn, settings]) el.hidden = true;
+  }
   root.appendChild(head);
   root.appendChild(bar);
   root.appendChild(nowEl);
@@ -399,7 +405,7 @@ export function createBoardView(host, opts = {}) {
 
   /** Open a board (id or key); none opens the first. */
   async function load(which, { follow = true, reopenCard = true } = {}) {
-    status.textContent = '';
+    status.textContent = seat === 'page' && !view ? 'Loading boards…' : '';
     try {
       if (!boards.length) await readBoards();
     } catch (err) {
@@ -427,6 +433,7 @@ export function createBoardView(host, opts = {}) {
       return;
     }
     if (dead) return;
+    if (seat === 'page') status.textContent = '';
     const switched = !view || view.id !== got.id;
     view = got;
     lastSig = '';
@@ -502,6 +509,7 @@ export function createBoardView(host, opts = {}) {
   // ── drawing the board ────────────────────────────────────────────────────
 
   function drawNone() {
+    if (seat === 'page') status.textContent = '';
     view = null;
     lanesEl.replaceChildren();
     lanesEl.hidden = true;
@@ -1502,7 +1510,8 @@ export function createBoardView(host, opts = {}) {
       f.appendChild(feedback);
     }
     const acts = _el('div', 'bd-acts bd-dlg-acts');
-    const save = _btn('is-primary', saveWords, null, { type: 'submit' });
+    const submitText = busy => typeof saveWords === 'function' ? saveWords(busy) : busy ? 'Saving…' : saveWords;
+    const save = _btn('is-primary', submitText(false), null, { type: 'submit' });
     acts.appendChild(_btn('is-ghost', 'Cancel', () => dialog.close()));
     acts.appendChild(save);
     f.appendChild(acts);
@@ -1513,7 +1522,7 @@ export function createBoardView(host, opts = {}) {
       if (feedback) {
         feedback.textContent = '';
         f.setAttribute('aria-busy', 'true');
-        save.querySelector('.bd-btn-t').textContent = 'Saving…';
+        save.querySelector('.bd-btn-t').textContent = submitText(true);
       }
       try {
         const saved = await onSave();
@@ -1529,7 +1538,7 @@ export function createBoardView(host, opts = {}) {
       } finally {
         if (feedback) {
           f.removeAttribute('aria-busy');
-          save.querySelector('.bd-btn-t').textContent = saveWords;
+          save.querySelector('.bd-btn-t').textContent = submitText(false);
         }
         save.disabled = false;
       }
@@ -1544,8 +1553,14 @@ export function createBoardView(host, opts = {}) {
   }
 
   function openNewBoard() {
-    let nm; let k; let proj; let ap; let way;
+    let nm; let k; let proj; let ap; let way; let fields;
+    let created = null;
+    const action = busy => {
+      if (created) return busy ? 'Opening…' : 'Open board';
+      return busy ? 'Saving…' : 'Create board';
+    };
     _dialog('New board', (b) => {
+      fields = b;
       nm = _input('text', '', { maxlength: 80, placeholder: 'Pantheon', required: 'required' });
       k = _input('text', '', { maxlength: 6, placeholder: 'PAN', 'aria-describedby': 'bd-key-hint' });
       proj = _input('text', '', { maxlength: 400, placeholder: '/workspace/pantheon (optional)' });
@@ -1575,17 +1590,30 @@ export function createBoardView(host, opts = {}) {
       b.appendChild(start);
       setTimeout(() => nm.focus(), 0);
     }, async () => {
-      const got = await api('/api/boards', { method: 'POST', body: {
+      const got = created || await api('/api/boards', { method: 'POST', body: {
         name: nm.value.trim(), key: k.value.trim() || null, project_path: proj.value.trim() || null, autopilot: ap.value,
         method: way.method(), sprint_days: way.method() === 'agile' ? way.days() : null,
       } });
       boards = [];
-      await readBoards();
-      view = null;
-      await load(got.id);
+      if (seat === 'page') {
+        // A successful POST already created the board. A failed list or
+        // detail read can only retry opening that same board.
+        created = got;
+        if (dead) return false;
+        const shown = await load(got.id);
+        if (dead) return false;
+        if (shown?.id !== got.id) {
+          fields.replaceChildren(_el('p', 'bd-hint', got.name + ' was created.'));
+          throw new Error('Could not open the board. Try opening it again.');
+        }
+      } else {
+        await readBoards();
+        view = null;
+        await load(got.id);
+      }
       toast(`${got.name} is ready. New work lands in its Inbox.`);
       return true;
-    }, seat === 'page' ? 'Create board' : 'Make it');
+    }, seat === 'page' ? action : 'Make it');
   }
 
   async function openSettings() {

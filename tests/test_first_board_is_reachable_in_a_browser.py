@@ -46,10 +46,31 @@ const base = process.argv[2];
 
     await load();
     await at('#hamburger-btn').tap();
+    // A delayed list is neither a board nor a confirmed empty state.
+    let release, arrived;
+    const held=new Promise(resolve=>{ release=resolve; });
+    const firstRead=new Promise(resolve=>{ arrived=resolve; });
+    const holdList=async route=>{ arrived(route.request().method()); await held; await route.continue(); };
+    await p.route('**/api/boards',holdList);
     await at('#tool-boards-btn').tap();
     const board=at('#boards-page');
     const newBoard=board.getByRole('button',{name:'New board',exact:true});
+    await board.locator('.bd-name').waitFor({state:'attached'});
+    assert.equal(await firstRead,'GET');
+    const beforeList = {
+      loading: await board.locator('.bd-status[role=status]').isVisible(),
+      create: await newBoard.isVisible(),
+      close: await board.getByRole('button',{name:'Close Boards'}).isVisible(),
+      empty: await board.locator('.bd-empty').isVisible(),
+      actions: await board.getByRole('button',{name:/^(Repository issues|Board settings|New card)$/}).count(),
+      status: await board.locator('.bd-status[role=status]').textContent(),
+    };
+    release();
     await board.locator('.bd-empty').waitFor();
+    await p.unroute('**/api/boards',holdList);
+    assert.deepEqual(beforeList,{
+      loading:true,create:true,close:true,empty:false,actions:0,status:'Loading boards…',
+    });
     assert.equal(await newBoard.count(),1);
     assert.equal(await board.getByRole('button',{name:'Repository issues'}).count(),0);
     await newBoard.tap();
@@ -64,13 +85,41 @@ const base = process.argv[2];
     await dlg.locator('select').last().selectOption('off');
     assert.match(await dlg.locator('#bd-start-hint').innerText(),/People start/);
     let count=0;
-    await p.route('**/api/boards',r=>r.request().method()==='POST'&&++count===1
-      ? r.fulfill({status:503,json:{detail:'Offline for this test.'}}) : r.continue());
+    const reads=['list','detail'];
+    await p.route('**/api/boards',route=>{
+      const method=route.request().method();
+      if (method==='POST' && ++count===1) {
+        return route.fulfill({status:503,json:{detail:'Offline for this test.'}});
+      }
+      if (method==='GET' && count===2 && reads[0]==='list') {
+        reads.shift();
+        return route.fulfill({status:503,json:{detail:'List unavailable.'}});
+      }
+      return route.continue();
+    });
+    await p.route('**/api/boards/*',route=>{
+      if (route.request().method()==='GET' && count===2 && reads[0]==='detail') {
+        reads.shift();
+        return route.fulfill({status:503,json:{detail:'Details unavailable.'}});
+      }
+      return route.continue();
+    });
     const submit=dlg.getByRole('button',{name:'Create board'});
     await submit.tap();
     await dlg.getByRole('alert').waitFor();
     assert.equal(await dlg.getByPlaceholder('PAN',{exact:true}).inputValue(),'MOVE');
     await submit.tap();
+    // Two failed reads follow one committed create. Retrying either read
+    // must never post another board or claim the board is already open.
+    const again=dlg.getByRole('button',{name:'Open board',exact:true});
+    for (const remaining of [1,0]) {
+      await again.waitFor();
+      assert.equal(reads.length,remaining);
+      assert.equal(count,2);
+      assert.match(await dlg.innerText(),/Studio move was created/);
+      assert.match(await dlg.getByRole('alert').innerText(),/Could not open/);
+      await again.tap();
+    }
     await dlg.waitFor({state:'hidden'});
     await board.getByRole('heading',{name:'Studio move'}).waitFor();
     assert.equal(count,2);
