@@ -67,6 +67,7 @@ let _chat = { query: '', state: 'idle', results: [], chats: [], error: '' };
 let _options = [];      // [{ el, entry }] in listbox order
 let _active = -1;       // index into _options, mirrored by aria-activedescendant
 let _returnFocus = null; // what had focus before the overlay opened
+let _choiceNote = '';    // a reason to stay here survives the chat reply until the next edit
 let _catalog = null;    // the slash catalogue, read once; filtered per query (`P23-03`)
 let _seq = 0;           // ids for options and group headings
 
@@ -103,13 +104,14 @@ function hideMobileSidebarForSearch() {
 }
 
 export function openSearch() {
+  // Hiding the drawer can move focus to body before we remember its button.
+  const was = document.activeElement;
   hideMobileSidebarForSearch();
   const overlay = el('search-overlay');
   if (!overlay) return;
   // Remember where the person was, so Escape can take them back there. Measured
   // before `P9-01`: Escape left focus on <body> — the composer the person had
   // been typing in lost its caret every time they looked something up.
-  const was = document.activeElement;
   if (was && !_inside(was, overlay)) _returnFocus = was;
   // `P9-01`, measured: the stylesheet pins this overlay at z-index 300, and
   // both counters that raise tool windows start above that — `ui.js` promotes
@@ -159,6 +161,7 @@ export function isOpen() {
 }
 
 function _reset() {
+  _choiceNote = '';
   if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
   _chatSeq += 1;
   _chat = { query: '', state: 'idle', results: [], chats: [], error: '' };
@@ -181,8 +184,14 @@ function _hide() {
 }
 
 function _returnFocusHome() {
-  const target = _returnFocus;
+  let target = _returnFocus;
   _returnFocus = null;
+  // A drawer closed by openSearch has only one visible way back in.
+  // Never summon the phone keyboard just to dismiss a search.
+  if (target && _SEARCH_DOORS.includes(target.id) && target.getClientRects?.().length === 0) {
+    const menu = el('hamburger-btn');
+    if (menu && menu.getClientRects().length) target = menu;
+  }
   if (!target || target === document.body || typeof target.focus !== 'function') return;
   if (target.isConnected === false) return;
   try { target.focus(); } catch (_) { /* gone, or not focusable any more */ }
@@ -498,6 +507,11 @@ function _searchChats(query) {
   const seq = _chatSeq;
   debounceTimer = setTimeout(async () => {
     debounceTimer = null;
+    if (seq !== _chatSeq || !isOpen()) return;
+    // Wait for the existing debounce. Keep local options interactive and
+    // their active descendant stable while the chat lane is outstanding.
+    _chat.state = 'searching';
+    _report(query);
     let next;
     try {
       const res = await fetch(`${API_BASE}/api/search?q=${encodeURIComponent(query)}&limit=20&chats=1`);
@@ -682,9 +696,11 @@ function _draw() {
   container.replaceChildren(frag);
   // The highlighted row survives a redraw — the chats arriving must not move it.
   const kept = keep ? _options.findIndex((o) => o.entry.key === keep) : -1;
+  // A longer status (for instance an error) can take a second line. Fit
+  // the selected row into the space left after that change.
+  _report(query);
   _setActive(kept >= 0 ? kept : (_options.length ? 0 : -1));
   _syncInput();
-  _say(_statusText(query));
 }
 
 function _setActive(i) {
@@ -709,9 +725,21 @@ function _syncInput() {
 }
 
 /** The status line under the list: seen, and read out (`role="status"`). */
-function _say(text) {
+function _say(text, state = '') {
   const status = el('search-status');
-  if (status) status.textContent = text;
+  if (!status) return;
+  status.dataset.state = state;
+  if (status.textContent !== text) status.textContent = text;
+}
+
+function _report(query) {
+  if (_choiceNote) _say(_choiceNote);
+  else _say(_statusText(query), _chat.state);
+}
+
+function _explain(text) {
+  _choiceNote = text;
+  _say(text);
 }
 
 function _statusText(query) {
@@ -721,6 +749,10 @@ function _statusText(query) {
   // announces arrow keys); the sentence describing them was read out on
   // every keystroke.
   const found = n ? `${n} ${n === 1 ? 'result' : 'results'}` : '';
+  if (_chat.query === query && _chat.state === 'searching') {
+    // The list already announces its count. Fill only a silent lookup.
+    return found || 'Searching chats…';
+  }
   if (_chat.query === query && _chat.state === 'error') {
     return `Couldn't search your chats (${_chat.error}).${found ? ' ' + found : ''}`;
   }
@@ -742,7 +774,7 @@ function _activate(entry, how) {
   // `B947` (c). A choice that would undo what the person asked for stays in
   // the palette and says why — the shape the draft guard has below.
   const why = typeof entry.blocked === 'function' ? entry.blocked() : '';
-  if (why) { _say(why); return; }
+  if (why) { _explain(why); return; }
   // `B947` (f). A tool window chosen from the keyboard takes the focus, the
   // way one opened with Enter on its rail button does (`P10-06`, `a11y.js`):
   // the palette tells `a11y.js` the press was a launch from where the focus
@@ -802,10 +834,10 @@ function _focusAfterChoice(entry) {
  */
 function _fillComposer(entry) {
   const box = el('message');
-  if (!box) { _say('There is no message box to put the command in.'); return; }
+  if (!box) { _explain('There is no message box to put the command in.'); return; }
   const draft = String(box.value || '').trim();
   if (draft && !/^[/!]/.test(draft)) {
-    _say(`Your message box has a draft. Send or clear it, then choose ${entry.token} again.`);
+    _explain(`Your message box has a draft. Send or clear it, then choose ${entry.token} again.`);
     return;
   }
   _hide();
@@ -844,6 +876,7 @@ function handleKeydown(e) {
 }
 
 function handleInput(e) {
+  _choiceNote = '';
   const query = String((e && e.target ? e.target.value : '') || '').trim();
   if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
   _chatSeq += 1;

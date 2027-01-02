@@ -234,6 +234,12 @@
         var win = fresh[fresh.length - 1];
         // Only if the person has not moved on since pressing the launcher —
         // and a window that focused something of its own keeps it.
+        // A window may have focused its own search box first. It still
+        // needs the same way back when that search box disappears.
+        if (up(document.activeElement, WINDOW_SEL) === win) {
+          win._a11yOpener = from;
+          return;
+        }
         if (document.activeElement !== from) return;
         var target = firstFocusable(win);
         if (!target) return;
@@ -258,6 +264,33 @@
     if (from && typeof from.focus === 'function') noteLaunch(from);
   });
 
+  // A tap need not move focus into a window. Remember the opener when
+  // focus first arrives (even on Close itself), without a polling timer.
+  var pointerDoor;
+  document.addEventListener('pointerdown', function (e) {
+    var button = e.target.closest && e.target.closest(
+      '#icon-rail button, #sidebar [id^="tool-"][id$="-btn"], #user-bar-settings, #email-section-title');
+    if (button) pointerDoor = { from: button, before: shownWindows(), at: Date.now() };
+    else if (!up(e.target, WINDOW_SEL)) pointerDoor = null;
+  }, true);
+
+  // A phone hides the opening button with the drawer. Give the new
+  // window a starting point for Back and Escape even if nothing inside
+  // takes focus. Never focus a text field or raise the software keyboard.
+  function focusFromDrawer(modal) {
+    var door = pointerDoor;
+    if (!modal || !door || Date.now() - door.at > LAUNCH_WAIT_MS || !up(door.from, '#sidebar')) return;
+    var win = modal.matches(WINDOW_SEL) ? modal : modal.querySelector(WINDOW_SEL);
+    if (!win || door.before.indexOf(win) >= 0) return;
+    requestAnimationFrame(function () {
+      if (pointerDoor !== door || !shown(win)) return;
+      var active = document.activeElement;
+      if (active !== document.body && active !== door.from) return;
+      if (!win.hasAttribute('tabindex')) win.setAttribute('tabindex', '-1');
+      win.focus({ preventScroll: true });
+    });
+  }
+
   /** The window the focus just left has gone: hand the focus back. */
   function giveFocusBack(win) {
     var opener = win._a11yOpener;
@@ -266,8 +299,31 @@
     win._a11yOpener = null;
     var a = document.activeElement;
     if (a && a !== document.body && a !== document.documentElement) return;
-    if (opener.isConnected === false || !shown(opener)) return;
-    try { opener.focus(); } catch (_) {}
+    if (opener.isConnected === false) return;
+    var drawer = up(opener, '#sidebar');
+    if (drawer && opener.getBoundingClientRect && document.elementFromPoint) {
+      var r = opener.getBoundingClientRect();
+      if (!r.width || !opener.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) {
+        var close = document.getElementById('sidebar-drawer-close');
+        opener = !drawer.classList.contains('hidden') && shown(close) && close.offsetWidth
+          ? close : document.getElementById('hamburger-btn');
+      }
+    }
+    // A departing phone sheet can keep the menu out of layout for the
+    // last part of its exit. Restore only while focus still has no owner.
+    if (opener && opener.id === 'hamburger-btn' && !shown(opener) && typeof ResizeObserver !== 'undefined') {
+      var wait = new ResizeObserver(function () {
+        if (!shown(opener)) return;
+        wait.disconnect();
+        clearTimeout(stop);
+        if (document.activeElement === document.body && !shown(win)) opener.focus({ preventScroll: true });
+      });
+      var stop = setTimeout(function () { wait.disconnect(); }, LAUNCH_WAIT_MS);
+      wait.observe(opener);
+      return;
+    }
+    if (!shown(opener)) return;
+    try { opener.focus({ preventScroll: true }); } catch (_) {}
   }
 
   // ---- Modal dialogs -----------------------------------------------------
@@ -406,6 +462,11 @@
   document.addEventListener('focusin', function (e) {
     var el = e.target;
     if (!el) return;
+    if (pointerDoor && el !== pointerDoor.from) {
+      var win = up(el, WINDOW_SEL);
+      if (win && pointerDoor.before.indexOf(win) === -1) win._a11yOpener = pointerDoor.from;
+      pointerDoor = null;
+    }
     var btn = up(el, RAIL_ITEM);
     if (!btn) return;
     var rail = up(btn, '#' + RAIL_ID);
@@ -442,6 +503,9 @@
         modalityFrame = raf(function () { modalityFrame = 0; syncAllModality(); });
       });
       window.addEventListener('load', syncAllModality);
+      window.addEventListener('pantheon:modal-opened', function (e) {
+        focusFromDrawer(e.detail && e.detail.modal);
+      });
     }
 
     // Sidebar content is re-rendered as the user navigates (session lists,
@@ -474,6 +538,18 @@
       }).observe(_rail, { attributes: true, subtree: true, attributeFilter: ['style'] });
     }
 
+    // Back can restore the drawer after a tool has already returned focus
+    // to its toggle. Keep the keyboard on the visible side of the drawer.
+    var sidebar = document.getElementById('sidebar');
+    if (sidebar && 'MutationObserver' in window) {
+      new MutationObserver(function () {
+        var toggle = document.getElementById('hamburger-btn');
+        if (!toggle || document.activeElement !== toggle || !shown(sidebar)) return;
+        var close = document.getElementById('sidebar-drawer-close');
+        if (shown(close) && close.offsetWidth) close.focus({ preventScroll: true });
+      }).observe(sidebar, { attributes: true, attributeFilter: ['class'] });
+    }
+
     // Some modals (Notes, Tasks, …) are injected at runtime, usually as
     // direct children of <body>. Catch those without paying for a deep
     // subtree observer over the whole document.
@@ -484,6 +560,8 @@
           for (var j = 0; j < added.length; j++) {
             var n = added[j];
             if (n.nodeType !== 1) continue;
+            // Tasks arrives already visible, before modal-opened is wired.
+            if (pointerDoor && n.matches && n.matches('.modal')) focusFromDrawer(n);
             if (n.matches && n.matches(MODAL_SEL)) enhanceModal(n, headingSelFor(n));
             if (n.querySelector && n.querySelector(MODAL_SEL)) enhanceModals(n);
           }

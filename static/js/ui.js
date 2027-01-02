@@ -338,6 +338,7 @@ export function showToast(msg, durationOrOpts) {
     // Wrap the action in a small column so we can stack a Ctrl-Z-style hint
     // directly under the button.
     const stack = document.createElement('span');
+    stack.className = 'toast-action-stack';
     stack.style.cssText = 'display:inline-flex;flex-direction:column;align-items:center;gap:1px;margin-left:10px;line-height:1;';
 
     const btn = document.createElement('button');
@@ -561,7 +562,10 @@ function _smoothScrollStep() {
 
   // Lerp: gentle catch-up
   const factor = window.innerWidth <= 768 ? 0.4 : 0.2;
-  box.scrollTop = current + diff * factor;
+  // A 2 px gap on a desktop used to ask Chromium to move 0.4 CSS px.
+  // That rounds to zero at 1x, leaving the callback running indefinitely.
+  // Advance a whole pixel near the end, even at fractional zoom.
+  box.scrollTop = current + Math.max(1, diff * factor);
   _scrollRafId = requestAnimationFrame(_smoothScrollStep);
 }
 
@@ -633,6 +637,9 @@ export function autoResize(textarea) {
     clone.tabIndex = -1;
     clone.style.cssText = '';
     clone.style.position = 'absolute';
+    // Its text may wrap every keystroke, but its zero-height measuring box
+    // never determines the size or paint of the surrounding composer.
+    clone.style.contain = 'strict';
     clone.style.visibility = 'hidden';
     clone.style.height = '0';
     clone.style.transition = 'none';
@@ -644,7 +651,10 @@ export function autoResize(textarea) {
   }
   // Re-read every time: a theme or the cockpit can change the font after the
   // copy was made.
-  for (const prop of _MEASURED_PROPS) clone.style.setProperty(prop, cs.getPropertyValue(prop));
+  for (const prop of _MEASURED_PROPS) {
+    const value = cs.getPropertyValue(prop);
+    if (value !== clone.style.getPropertyValue(prop)) clone.style.setProperty(prop, value);
+  }
   clone.style.minHeight = '0';
   clone.style.maxHeight = 'none';
   clone.style.width = textarea.offsetWidth + 'px';
@@ -652,8 +662,10 @@ export function autoResize(textarea) {
   // one when the box narrows, after the copy was made: the copy's stale long
   // one wrapped to three lines and held an empty 136px box at 72px.
   const placeholder = textarea.getAttribute('placeholder');
-  if (placeholder === null) clone.removeAttribute('placeholder');
-  else clone.setAttribute('placeholder', placeholder);
+  if (clone.getAttribute('placeholder') !== placeholder) {
+    if (placeholder === null) clone.removeAttribute('placeholder');
+    else clone.setAttribute('placeholder', placeholder);
+  }
   clone.value = textarea.value;
   clone.style.height = '0';
   const minHeight = Math.max(lineHeight, parseFloat(cs.minHeight) || 0);
@@ -771,7 +783,7 @@ function _renderConfirmDetails(overlay, msgEl, details) {
  * name, which is the shape `Law 10` is about — so the list is what a person
  * reads, and the answer is still yes or no.
  */
-export function styledConfirm(message, { confirmText = 'Confirm', cancelText = 'Cancel', alternateText = '', alternateDanger = false, title = 'Confirm', danger = false, details = null, focusCancel = false } = {}) {
+export function styledConfirm(message, { confirmText = 'Confirm', cancelText = 'Cancel', alternateText = '', alternateDanger = false, title = 'Confirm', danger = false, details = null, focusCancel = false, prepare = null, returnFocus = null } = {}) {
   return new Promise(resolve => {
     // Reuse or create the modal
     let overlay = document.getElementById('styled-confirm-overlay');
@@ -822,7 +834,10 @@ export function styledConfirm(message, { confirmText = 'Confirm', cancelText = '
     const _answers = () => [cancelBtn, altBtn, okBtn].filter((b) => b.style.display !== 'none');
 
     // Remember what had focus so we can restore it when the dialog closes.
+    // Apply the caller's description and background state before focusing.
+    // Release both in the same layout pass that restores the trigger.
     const _prevFocus = document.activeElement;
+    const release = prepare?.(overlay, cancelBtn);
     overlay.classList.remove('hidden');
     overlay.style.display = '';
 
@@ -834,7 +849,14 @@ export function styledConfirm(message, { confirmText = 'Confirm', cancelText = '
       altBtn.removeEventListener('click', onAlt);
       overlay.removeEventListener('click', onBackdrop);
       document.removeEventListener('keydown', onKey);
-      try { _prevFocus && _prevFocus.focus && _prevFocus.focus(); } catch {}
+      release?.();
+      try {
+        if (returnFocus) {
+          if (returnFocus.isConnected && (document.activeElement === document.body || overlay.contains(document.activeElement))) {
+            returnFocus.focus({ preventScroll: true });
+          }
+        } else { _prevFocus && _prevFocus.focus && _prevFocus.focus(); }
+      } catch {}
       resolve(result);
     }
     function onOk() { cleanup(true); }
@@ -1233,6 +1255,53 @@ export function renderEmptyState(host, spec = {}) {
   return box;
 }
 
+// A temporary, body-mounted dialog has one way out, even when an editor
+// must first ask permission to discard a draft. Escape and browser Back
+// use the existing menu stack. A backdrop press must not also arm the
+// generic modal animation, which can hide the draft after a cancellation.
+function bindTransientDialog(overlay, mayClose) {
+  const opener = document.activeElement;
+  let asking = false;
+  let release = registerMenuDismiss(fromStack);
+  function fromStack() {
+    if (!overlay.isConnected) return;
+    // The arbiter just popped this entry. Keep the dialog registered while
+    // its own question is up and if the person elects to stay.
+    release = registerMenuDismiss(fromStack);
+    close();
+  }
+  async function close() {
+    if (asking || !overlay.isConnected) return;
+    if (mayClose) {
+      asking = true;
+      try { if (!await mayClose()) return; }
+      finally { asking = false; }
+    }
+    release();
+    overlay.remove();
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+  }
+  overlay.addEventListener('mousedown', e => {
+    if (e.target === overlay) { e.preventDefault(); e.stopPropagation(); }
+  });
+  overlay.addEventListener('click', e => {
+    if (e.target !== overlay) return;
+    e.stopPropagation();  // app.js also dismisses modal backdrops on click.
+    if (!isTouchInsideModal()) close();
+  });
+  overlay.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || e.defaultPrevented) return;
+    const controls = Array.from(overlay.querySelectorAll('button, input, textarea, select, a[href], [tabindex]'))
+      .filter(x => x.tabIndex >= 0 && !x.disabled && x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
+    if (!controls.length) return;
+    const first = controls[0], last = controls[controls.length - 1];
+    if (document.activeElement !== (e.shiftKey ? first : last)) return;
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  });
+  return close;
+}
+
 const uiModule = {
   copyToClipboard,
   copyText,
@@ -1252,6 +1321,7 @@ const uiModule = {
   emptyStateIcon,
   renderEmptyState,
   registerMenuDismiss,
+  bindTransientDialog,
   askBeforeLeaving,   // `P23-01`
 };
 

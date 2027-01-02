@@ -180,11 +180,11 @@ export function initSidebarLayout(Storage, opts) {
   // its two buttons fold sections, and Back left the app. It closes the way
   // the hamburger closes it — from its own × (below), from Escape and from
   // Back (`backStack.js` holds it as a layer, `modalManager.closeWindow`).
-  window._odyCloseSidebar = function() {
+  window._odyCloseSidebar = function({ remember = true } = {}) {
     const sidebar = document.getElementById('sidebar');
     if (!sidebar || sidebar.classList.contains('hidden')) return;
     sidebar.classList.add('hidden');
-    if (window.innerWidth < 768) _saveSidebarMode('off');
+    if (remember && window.innerWidth < 768) _saveSidebarMode('off');
     const backdrop = document.getElementById('sidebar-backdrop');
     if (backdrop) backdrop.classList.remove('visible');
     syncRailSide();

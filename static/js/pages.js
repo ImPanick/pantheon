@@ -42,6 +42,9 @@ const _has = new Map();     // key → { peel, half, settle }
 const _typed = new Set();   // the fields typed in on a page
 let _hand = { at: 0, inside: false };
 let _asking = false;
+let _current;
+let _entering;
+const _doors = new Map();
 
 /** What a page does itself. `peel()`: put its innermost open part away, true
  *  when there was one. `half()`: is something half done, which `settle()` keeps;
@@ -127,7 +130,52 @@ export function madeWay(what) {
   if (p && p.key !== what && byHand()) backStack.leavePage();
 }
 
-/** A page's own Close, the same on each: `✕ Close`, the glyph alone on a phone. */
+// The address changes before a lazy page has mounted. Let its first Close
+// announce the destination, once, unless a field or a dialog already took focus.
+function _enter(p) {
+  if (!p || p !== _entering) return;
+  requestAnimationFrame(() => {
+    if (_entering !== p || _named() !== p) return;
+    const button = _host(p)?.querySelector('.page-close');
+    if (!button?.getClientRects().length) return;
+    _entering = null;
+    const active = document.activeElement;
+    if (active === document.body || active === _doors.get(p) || p.tiles.includes(active?.id)
+        || active?.id === 'hamburger-btn') button.focus({ preventScroll: true });
+  });
+}
+
+// The original tile can now be in a closed phone drawer. A press on
+// another tool, its dialog or a text field always wins over this fallback.
+function _returnToDoor(p) {
+  const root = document.documentElement;
+  // Leaving a lazy page can take more than one paint. Wait for the page
+  // owner to remove its marker, rather than guessing a transition time.
+  if (root.classList.contains(p.cls)) {
+    const watch = new MutationObserver(() => {
+      if (root.classList.contains(p.cls)) return;
+      watch.disconnect();
+      clearTimeout(stop);
+      _returnToDoor(p);
+    });
+    const stop = setTimeout(() => watch.disconnect(), 2000);
+    watch.observe(root, { attributes: true, attributeFilter: ['class'] });
+    return;
+  }
+  requestAnimationFrame(() => {
+    if (shownPage() || backStack.top() || document.activeElement !== document.body
+        || document.querySelector('dialog[open]')) return;
+    for (const el of [_doors.get(p), ...p.tiles.map(id => document.getElementById(id)), document.getElementById('hamburger-btn')]) {
+      if (!el?.isConnected || el.disabled) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) continue;
+      el.focus({ preventScroll: true });
+      return;
+    }
+  });
+}
+
+/** A page's own Close, the same on each. */
 export function closeButton(name) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -142,6 +190,7 @@ export function closeButton(name) {
   word.className = 'page-close-t';
   word.textContent = 'Close';
   b.append(x, word);
+  _enter(PAGES.find(p => p.name === name));
   b.addEventListener('click', () => { closePage(); });
   return b;
 }
@@ -152,9 +201,11 @@ function _shutDrawer() {
 
 function _pressed(e) {
   const p = shownPage();
-  if (!p) return;
   const t = e.target && e.target.closest ? e.target : null;
   const tile = t && t.closest(TILE);
+  const opening = tile && PAGES.find(o => o.tiles.includes(tile.id));
+  if (opening && opening !== p) _doors.set(opening, tile);
+  if (!p) return;
   const row = !tile && t && t.closest('#sidebar .list-item[data-session-id]');
   if (!(tile || row) || (tile && STAYS.has(tile.id))) return;
   if (tile && tile.id.endsWith('-chev')) return;
@@ -174,7 +225,7 @@ function _pressed(e) {
     return;
   }
   // A chat, and another page, write the address themselves.
-  if (row || PAGES.some((o) => o.tiles.includes(tile.id))) return;
+  if (row || opening) return;
   // Open behind the page already: it shows, and is not pressed shut.
   if (tile.id === 'rail-documents' && window.documentModule?.isPanelOpen?.()) stop();
   backStack.leavePage();
@@ -183,6 +234,13 @@ function _pressed(e) {
 /** The rail says where you are, as it does for a tool's window (`cockpit.js`). */
 function _mark() {
   const p = _named();       // the one being left is still up when this hears of it
+  if (p !== _current) {
+    const old = _current;
+    _current = p;
+    _entering = p;
+    if (p) _enter(p);
+    else if (old) _returnToDoor(old);
+  }
   for (const o of PAGES) document.getElementById(o.tiles[0])?.classList.toggle('active-section', o === p);
 }
 

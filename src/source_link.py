@@ -40,12 +40,11 @@ from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
-# The decision's words, verbatim (`D-2026-09-08-06`). The visible label says
-# what the control offers; this says where the program came from. Both are the
-# point: §13 is about the source, and the fork owes Odysseus the provenance.
-SOURCE_LINK_TITLE = "Built on Odysseus — click to see where Pantheon originated from!"
+# B1207 · D-2026-10-26-01 §17. The tooltip and accessible name describe
+# the source of the fork and acknowledge the original project together.
+SOURCE_LINK_TITLE = "Source code for this Pantheon (AGPL-3.0-or-later). Built on Odysseus."
 SOURCE_LINK_LABEL = "Source"
-SOURCE_LINK_ARIA = "Source code for this instance (AGPL-3.0-or-later)"
+SOURCE_LINK_ARIA = SOURCE_LINK_TITLE
 
 # `D-2026-10-02-04` §2. The public repository this program is published from —
 # what an unmodified install offers. `.pantheon/check-destinations.py` names this

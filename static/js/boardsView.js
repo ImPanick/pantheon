@@ -235,6 +235,7 @@ export function createBoardView(host, opts = {}) {
   pick.classList.add('bd-pick');
   pick.setAttribute('aria-label', 'Board');
   const name = _el('h2', 'bd-name');
+  if (seat === 'page') name.tabIndex = -1;
   const key = _el('span', 'bd-key');
   ident.appendChild(_icon('board'));
   ident.appendChild(name);
@@ -247,6 +248,7 @@ export function createBoardView(host, opts = {}) {
   // without asking, and one word for both was two things a person could switch
   // on thinking it was the other. The field keeps its name on the wire.
   pilot.setAttribute('aria-label', 'Auto-start');
+  if (seat === 'page') pilot.appendChild(_el('span', 'bd-start-label', 'Auto-start'));
   const pilotBtns = BM.AUTOPILOT.map(([v, words, why]) => {
     const b = _btn('bd-seg-b', words, () => setPilot(v), { label: `Auto-start: ${words}. ${why}` });
     b.setAttribute('role', 'radio');
@@ -323,6 +325,12 @@ export function createBoardView(host, opts = {}) {
   const empty = _el('div', 'bd-empty');
   const status = _el('p', 'bd-status');
   status.setAttribute('role', 'status');
+  if (seat === 'page') {
+    // The list has not answered yet. Keep the page exits and New board,
+    // but neither advertise an empty board nor offer actions without a role.
+    name.textContent = 'Boards';
+    for (const el of [empty, lanesEl, bar, pilot, find, pick, newCard, issuesBtn, settings]) el.hidden = true;
+  }
   root.appendChild(head);
   root.appendChild(bar);
   root.appendChild(nowEl);
@@ -336,6 +344,7 @@ export function createBoardView(host, opts = {}) {
   const drawer = _el('dialog', 'bd-drawer');
   drawer.setAttribute('aria-label', 'Card');
   const dialog = _el('dialog', 'bd-dialog');
+  if (seat === 'page') dialog.classList.add('bd-page-dialog');
   document.body.appendChild(drawer);
   document.body.appendChild(dialog);
   drawer.addEventListener('close', () => {
@@ -396,7 +405,7 @@ export function createBoardView(host, opts = {}) {
 
   /** Open a board (id or key); none opens the first. */
   async function load(which, { follow = true, reopenCard = true } = {}) {
-    status.textContent = '';
+    status.textContent = seat === 'page' && !view ? 'Loading boards…' : '';
     try {
       if (!boards.length) await readBoards();
     } catch (err) {
@@ -424,6 +433,7 @@ export function createBoardView(host, opts = {}) {
       return;
     }
     if (dead) return;
+    if (seat === 'page') status.textContent = '';
     const switched = !view || view.id !== got.id;
     view = got;
     lastSig = '';
@@ -499,6 +509,7 @@ export function createBoardView(host, opts = {}) {
   // ── drawing the board ────────────────────────────────────────────────────
 
   function drawNone() {
+    if (seat === 'page') status.textContent = '';
     view = null;
     lanesEl.replaceChildren();
     lanesEl.hidden = true;
@@ -509,6 +520,11 @@ export function createBoardView(host, opts = {}) {
     pilot.hidden = true;
     find.hidden = true;
     newCard.hidden = true;
+    if (seat === 'page') {
+      // No board to configure or sync. The empty state has the create action.
+      newBoard.hidden = true;
+      issuesBtn.hidden = true;
+    }
     settings.hidden = true;
     pick.hidden = true;
     name.textContent = 'Boards';
@@ -534,6 +550,7 @@ export function createBoardView(host, opts = {}) {
     name.textContent = view.name;
     key.textContent = view.key;
     newCard.hidden = !editor();
+    if (seat === 'page') newBoard.hidden = false;
     settings.hidden = !BM.may(role(), 'admin');
     issuesBtn.hidden = !editor();
     const adm = BM.may(role(), 'admin');
@@ -1477,6 +1494,7 @@ export function createBoardView(host, opts = {}) {
 
   function _dialog(titleText, build, onSave, saveWords = 'Save') {
     dialog.replaceChildren();
+    if (seat === 'page') dialog.setAttribute('aria-label', titleText);
     const f = _el('form', 'bd-dlg');
     f.method = 'dialog';
     const h = _el('header', 'bd-dlg-h');
@@ -1486,17 +1504,44 @@ export function createBoardView(host, opts = {}) {
     const body = _el('div', 'bd-dlg-b');
     build(body);
     f.appendChild(body);
+    const feedback = seat === 'page' ? _el('p', 'bd-form-error') : null;
+    if (feedback) {
+      feedback.setAttribute('role', 'alert');
+      f.appendChild(feedback);
+    }
     const acts = _el('div', 'bd-acts bd-dlg-acts');
-    const save = _btn('is-primary', saveWords, null, { type: 'submit' });
+    const submitText = busy => typeof saveWords === 'function' ? saveWords(busy) : busy ? 'Saving…' : saveWords;
+    const save = _btn('is-primary', submitText(false), null, { type: 'submit' });
     acts.appendChild(_btn('is-ghost', 'Cancel', () => dialog.close()));
     acts.appendChild(save);
     f.appendChild(acts);
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (save.disabled) return;
       save.disabled = true;
+      if (feedback) {
+        feedback.textContent = '';
+        f.setAttribute('aria-busy', 'true');
+        save.querySelector('.bd-btn-t').textContent = submitText(true);
+      }
       try {
-        if (await onSave()) dialog.close();
-      } catch (err) { _fail(err); } finally { save.disabled = false; }
+        const saved = await onSave();
+        if (saved && (!feedback || dialog.contains(f))) {
+          dialog.close();
+          // The empty-state opener disappears when the first board is created.
+          if (feedback && document.activeElement === document.body) name.focus({ preventScroll: true });
+        }
+      } catch (err) {
+        if (feedback && dialog.open && dialog.contains(f) && !dead && !err?.aborted) {
+          feedback.textContent = err?.message || 'Boards could not do that.';
+        } else _fail(err);
+      } finally {
+        if (feedback) {
+          f.removeAttribute('aria-busy');
+          save.querySelector('.bd-btn-t').textContent = submitText(false);
+        }
+        save.disabled = false;
+      }
     });
     dialog.appendChild(f);
     try { dialog.showModal(); } catch (_) { dialog.setAttribute('open', ''); }
@@ -1508,33 +1553,67 @@ export function createBoardView(host, opts = {}) {
   }
 
   function openNewBoard() {
-    let nm; let k; let proj; let ap; let way;
+    let nm; let k; let proj; let ap; let way; let fields;
+    let created = null;
+    const action = busy => {
+      if (created) return busy ? 'Opening…' : 'Open board';
+      return busy ? 'Saving…' : 'Create board';
+    };
     _dialog('New board', (b) => {
+      fields = b;
       nm = _input('text', '', { maxlength: 80, placeholder: 'Pantheon', required: 'required' });
       k = _input('text', '', { maxlength: 6, placeholder: 'PAN', 'aria-describedby': 'bd-key-hint' });
       proj = _input('text', '', { maxlength: 400, placeholder: '/workspace/pantheon (optional)' });
-      ap = _pilotPicker('suggest');
+      ap = seat === 'page' ? _select(BM.AUTOPILOT, 'suggest') : _pilotPicker('suggest');
       b.appendChild(_field('Name', nm));
       const kf = _field('Key', k);
-      kf.appendChild(_el('span', 'bd-hint', 'Cards are numbered with it: PAN-12.'));
+      const hint = _el('span', 'bd-hint', 'Cards are numbered with it: PAN-12.');
+      if (seat === 'page') hint.id = 'bd-key-hint';
+      kf.appendChild(hint);
       b.appendChild(kf);
       way = plan.wayPicker('flow', 14);   // `B2712`
       b.appendChild(way.node);
       b.appendChild(_field('Project folder', proj));
-      b.appendChild(_field('Auto-start', ap));
+      const start = _field('Auto-start', ap);
+      if (seat === 'page') {
+        // The native select truncates the consequence on a narrow screen.
+        // Keep the choice short and show its full explanation beneath.
+        const why = _el('span', 'bd-hint');
+        why.id = 'bd-start-hint';
+        why.setAttribute('role', 'status');
+        ap.setAttribute('aria-describedby', why.id);
+        const explain = () => { why.textContent = BM.AUTOPILOT.find(([v]) => v === ap.value)?.[2] || ''; };
+        ap.addEventListener('change', explain);
+        explain();
+        start.appendChild(why);
+      }
+      b.appendChild(start);
       setTimeout(() => nm.focus(), 0);
     }, async () => {
-      const got = await api('/api/boards', { method: 'POST', body: {
+      const got = created || await api('/api/boards', { method: 'POST', body: {
         name: nm.value.trim(), key: k.value.trim() || null, project_path: proj.value.trim() || null, autopilot: ap.value,
         method: way.method(), sprint_days: way.method() === 'agile' ? way.days() : null,
       } });
       boards = [];
-      await readBoards();
-      view = null;
-      await load(got.id);
+      if (seat === 'page') {
+        // A successful POST already created the board. A failed list or
+        // detail read can only retry opening that same board.
+        created = got;
+        if (dead) return false;
+        const shown = await load(got.id);
+        if (dead) return false;
+        if (shown?.id !== got.id) {
+          fields.replaceChildren(_el('p', 'bd-hint', got.name + ' was created.'));
+          throw new Error('Could not open the board. Try opening it again.');
+        }
+      } else {
+        await readBoards();
+        view = null;
+        await load(got.id);
+      }
       toast(`${got.name} is ready. New work lands in its Inbox.`);
       return true;
-    }, 'Make it');
+    }, seat === 'page' ? action : 'Make it');
   }
 
   async function openSettings() {

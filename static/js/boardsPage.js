@@ -56,6 +56,7 @@ export function createBoardsPage({ doc = document, win = window, loadView, toast
     host.hidden = false;
     if (!isShown()) doc.documentElement.classList.add('boards-paged');   // the literal, for the root-class census (= HTML_CLASS)
     if (!_view) {
+      const entryFocus = doc.activeElement;
       const { createBoardView } = await loadView();
       if (!still()) return false;            // left before it was there
       _view = createBoardView(host, {
@@ -64,6 +65,9 @@ export function createBoardsPage({ doc = document, win = window, loadView, toast
         onSeat: () => leave(),
         onGoal: openGoal ? (id) => { leave(); openGoal(id); } : null,
       });
+      if (!card && (doc.activeElement === entryFocus || doc.activeElement === doc.body)) {
+        host.querySelector?.('.bd-name')?.focus({ preventScroll: true });
+      }
       return true;
     }
     const view = _view;
@@ -89,6 +93,12 @@ export function createBoardsPage({ doc = document, win = window, loadView, toast
     const host = doc.getElementById(HOST_ID);
     if (host) host.hidden = true;
     doc.documentElement.classList.remove(HTML_CLASS);
+    // The drawer is closed on return to chat, so its trigger is the
+    // reachable equivalent of Track. A different destination owns its focus.
+    if (win.location.hash || doc.activeElement !== doc.body) return;
+    const rail = doc.getElementById('rail-boards');
+    const opener = rail?.offsetWidth ? rail : doc.getElementById('hamburger-btn');
+    opener?.focus?.({ preventScroll: true });
   }
 
   /** Off the page to Apollo, on the same board. */

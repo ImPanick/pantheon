@@ -35,16 +35,18 @@ const LS = 'pantheon-cockpit-workspace';
 const reduced = prefersReducedMotion;
 const EASE = 'cubic-bezier(.22,.9,.24,1)';
 
+// Look up the same IDs the window manager raises. An unopened window
+// should be a cheap miss, even beside a long conversation.
 const SURFACES = {
   doc: { label: 'Documents', icon: 'doc', node: () => byId('doc-editor-pane') },
-  vm: { label: 'Workstation', icon: 'monitor', node: () => document.querySelector('.modal.wsv-modal') },
-  browser: { label: 'Browser', icon: 'browser', node: () => document.querySelector('.modal.abw-modal') },
-  phone: { label: 'Mobile Emulator', icon: 'phone', node: () => document.querySelector('.modal.phw-modal') },
+  vm: { label: 'Workstation', icon: 'monitor', node: () => byId(MODAL_IDS.vm) },
+  browser: { label: 'Browser', icon: 'browser', node: () => byId(MODAL_IDS.browser) },
+  phone: { label: 'Mobile Emulator', icon: 'phone', node: () => byId(MODAL_IDS.phone) },
   // Apollo's pane. Its tab shows only while the Apollo chat is open
   // (`html.apollo-chat`, set by `assistant.js`); agent chats keep the rest.
-  apollo: { label: 'Apollo', icon: 'spark', node: () => document.querySelector('.modal.apo-modal') },
+  apollo: { label: 'Apollo', icon: 'spark', node: () => byId(MODAL_IDS.apollo) },
   // The Code window (`codeWindow.js`, `code-ide` P2): a project's files in the workstation.
-  code: { label: 'Code', icon: 'code', node: () => document.querySelector('.modal.cde-modal') },
+  code: { label: 'Code', icon: 'code', node: () => byId(MODAL_IDS.code) },
 };
 const ORDER = ['apollo', 'doc', 'code', 'vm', 'browser', 'phone'];
 const LAYOUTS = [['one', 'l1', 'One at a time'], ['cols', 'lcols', 'Side by side'], ['rows', 'lrows', 'Stacked'], ['main', 'lmain', 'One large, the rest below']];
@@ -78,6 +80,7 @@ function save() {
 
 let ws, grid, empty, tab, ghost, resizer;
 let wasOpen = [];
+const closing = new Set();
 let pendingFocus = '';   // a surface asked for from its tab, until its window lands
 let stationTarget = '';  // a temporary single pane requested from Code
 const stationTabs = ['code', 'vm', 'browser', 'phone'];
@@ -135,16 +138,21 @@ if (!window.pantheonCode) {
 }
 
 function closeSurface(key) {
+  closing.add(key);
   if (key === 'doc') {
-    if (window.documentModule?.closePanel) window.documentModule.closePanel();
+    if (window.documentModule?.closePanel) {
+      Promise.resolve(window.documentModule.closePanel()).then(ok => {
+        if (ok === false) closing.delete(key);
+      });
+    }
     else byId('overflow-doc-btn')?.click();
   } else {
     const n = SURFACES[key].node();
     const close = n && $('.modal-header .close-btn', n);
     if (close) close.click();
   }
-  W.floating.delete(key);
-  if (W.max === key) W.max = null;
+  // A pane may ask a question or wait for a save. Leave it exactly
+  // where it was until the owning surface has actually gone away.
 }
 
 /* ───────────── panes ───────────── */
@@ -158,7 +166,7 @@ function buildPane(key) {
   pane.innerHTML = `<header class="ck-pane-h">${icon(s.icon)}<span class="ttl">${s.label}</span><span class="ck-holder"></span><span class="grow"></span>`
     + `<button type="button" class="ck-ibtn act-pop" title="Float" aria-label="Float">${icon('popout')}</button>`
     + `<button type="button" class="ck-ibtn act-max" title="Fill workspace" aria-label="Fill workspace">${icon('max')}</button>`
-    + `<button type="button" class="ck-ibtn act-close" title="Close" aria-label="Close">${icon('x')}</button></header>`
+    + `<button type="button" class="ck-ibtn act-close" title="Close ${s.label}" aria-label="Close ${s.label}">${icon('x')}</button></header>`
     + '<div class="ck-pane-b"></div>';
   $('.act-close', pane).addEventListener('click', () => { closeSurface(key); render(); });
   $('.act-max', pane).addEventListener('click', () => { W.max = W.max === key ? null : key; render(); });
@@ -185,18 +193,28 @@ function syncHeader(key) {
     if (t) title = t;
     const streaming = byId('doc-stream-indicator');
     if (streaming && streaming.style.display !== 'none') { hold = 'Agent editing'; cls = 'agent'; }
-    else { const v = byId('doc-version-badge')?.textContent?.trim(); hold = v ? `Saved · ${v}` : ''; }
+    else { const v = byId('doc-version-badge')?.textContent?.trim(); hold = v || ''; }
   } else if (key === 'vm') {
     const give = $('.wsv-give', node);
     const statusText = $('.ws-status-text', node)?.textContent?.trim() || '';
-    if (give && !give.hidden) { hold = 'You have control'; cls = 'you'; }
+    const state = $('.wsv-status', node)?.dataset.state;
+    if (state !== 'up') {
+      hold = { off: 'Off', powered_off: 'Off', down: 'Unavailable', not_permitted: 'No access' }[state] || 'Checking';
+    } else if (give && !give.hidden) { hold = 'You have control'; cls = 'you'; }
     else if (/agent/i.test(statusText) && /driv|work|using/i.test(statusText)) { hold = 'Agent driving'; cls = 'agent'; }
     else hold = 'Watching';
     title = 'Workstation';
   } else if (key === 'browser') {
     const t = $('.modal-header h4, .modal-header .abw-title, .modal-header [class*="title"]', node)?.textContent?.trim();
     if (t) title = t;
-    if (node.classList.contains('abw-agent-busy')) { hold = 'Agent browsing'; cls = 'agent'; }
+    // An individual action can fail while the browser is still connected.
+    // The address field is enabled precisely when the window is up.
+    const state = $('.abw-status', node)?.dataset.state;
+    const address = $('.abw-address', node);
+    const give = $('.abw-give', node);
+    if (!address || address.disabled) hold = state === 'down' ? 'Unavailable' : 'Checking';
+    else if (give && !give.hidden) { hold = 'You have control'; cls = 'you'; }
+    else if (node.classList.contains('abw-agent-busy')) { hold = 'Agent browsing'; cls = 'agent'; }
     else hold = 'Watching';
   } else if (key === 'phone') {
     title = $('.phw-title', node)?.textContent?.trim() || title;
@@ -219,9 +237,10 @@ function syncHeader(key) {
     if (st?.classList.contains('apo-tone-needs')) cls = 'you';
     else if (st?.classList.contains('apo-tone-working')) cls = 'agent';
   }
-  ttl.textContent = title;
-  holder.textContent = hold;
-  holder.className = 'ck-holder' + (cls ? ' ' + cls : '');
+  if (ttl.textContent !== title) ttl.textContent = title;
+  if (holder.textContent !== hold) holder.textContent = hold;
+  const style = 'ck-holder' + (cls ? ' ' + cls : '');
+  if (holder.className !== style) holder.className = style;
 }
 
 /** Put a surface's node in its pane (docked) or back on the body (floating). */
@@ -231,10 +250,15 @@ function seat(key) {
   const pane = panes[key];
   const body = $('.ck-pane-b', pane);
   if (key === 'doc') {
-    if (!W.floating.has(key)) {
-      if (node.parentElement !== body) body.appendChild(node);
-      pane.classList.remove('ck-floating');
+    // A restored editor belongs inside its pane even when that pane
+    // floats. Otherwise its header and Close float over an empty frame.
+    if (node.parentElement !== body) {
+      const focused = node.contains(document.activeElement) ? document.activeElement : null;
+      if (body.moveBefore && body.isConnected && node.isConnected) body.moveBefore(node, null);
+      else body.appendChild(node);
+      if (focused && document.activeElement === document.body) focused.focus({ preventScroll: true });
     }
+    if (!W.floating.has(key)) pane.classList.remove('ck-floating');
     return;
   }
   if (W.floating.has(key)) {
@@ -243,10 +267,20 @@ function seat(key) {
       document.body.appendChild(node);
     }
   } else if (node.parentElement !== pane) {
+    const focused = node.contains(document.activeElement) ? document.activeElement : null;
     node.classList.add('ck-docked');
     // A docked window has no snap state of its own.
     $('.modal-content', node)?.classList.remove('modal-left-docked', 'modal-right-docked', 'tile-snapped');
     pane.appendChild(node);
+    // A keyboard launch can focus the move handle just before docking
+    // hides the old title bar. Keep the same window and its return path.
+    if (focused) requestAnimationFrame(() => {
+      if (pane.hidden || !pane.contains(focused) || document.activeElement !== document.body) return;
+      const target = focused.getClientRects().length ? focused : focused.closest('[data-window-keys]');
+      if (!target) return;
+      if (target !== focused && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    });
   }
 }
 
@@ -277,6 +311,19 @@ function render() {
   const docked = ORDER.filter((k) => isOpen(k) && !W.floating.has(k));
   // `B3000`: opened under a full page, which hides this column.
   docked.filter((k) => !wasOpen.includes(k)).forEach(madeWay);
+  for (const k of closing) {
+    if (isOpen(k)) continue;
+    closing.delete(k);
+    W.floating.delete(k);
+    const door = ws.querySelector(`[data-surf="${k}"]`);
+    if (document.activeElement === document.body || panes[k].contains(document.activeElement)) {
+      requestAnimationFrame(() => {
+        if (!isOpen(k) && document.activeElement === document.body && !document.querySelector('dialog[open]')) {
+          door?.focus({ preventScroll: true });
+        }
+      });
+    }
+  }
   wasOpen = ORDER.filter((k) => isOpen(k) || SURFACES[k].node()?.dataset.paged);
   ORDER.forEach((k) => { if (isOpen(k)) seat(k); });
   if (W.max && !docked.includes(W.max)) W.max = null;
@@ -651,13 +698,16 @@ function build() {
     + LAYOUTS.map(([v, ic, t]) => `<button type="button" class="ctl-tip" data-layout="${v}" aria-pressed="false" data-tip="${t}" aria-label="${t}">${icon(ic)}</button>`).join('')
     + `</div></div><span class="grow"></span><button type="button" class="ck-ibtn ctl-tip" id="ck-ws-tuck" data-tip="Tuck workspace" aria-label="Tuck workspace">${icon('chev')}</button></div>`
     + '<div id="ck-ws-grid"></div>';
+  // A nested :has() rule ending on svg or .ck-i would restyle unrelated
+  // icons on every editor change. Name only the fixed surface icons.
+  $$('.ck-surf > .ck-i:first-child', ws).forEach((glyph) => glyph.classList.add('ck-surf-icon'));
   grid = $('#ck-ws-grid', ws);
   ORDER.forEach((k) => { panes[k] = buildPane(k); grid.appendChild(panes[k]); });
   // The shared empty shape (`ui.renderEmptyState`), built without a host so
   // the panes beside it stay where they are.
   empty = renderEmptyState(null, {
-    kind: 'empty', className: 'ck-ws-empty', title: 'Nothing open',
-    message: 'Open Documents, Workstation, Browser or Mobile Emulator above.',
+    kind: 'empty', className: 'ck-ws-empty', title: 'Work beside your chat',
+    message: 'Choose a tool above. Use the layout controls to arrange open panes.',
   });
   grid.appendChild(empty);
   cc.insertAdjacentElement('afterend', resizer);
@@ -742,7 +792,24 @@ function build() {
   if (cc2) mo.observe(cc2, { childList: true });
   ORDER.forEach((k) => {
     // Watch the windows' own state (hidden, minimized, holder) once they exist.
-    const watch = () => { const n = SURFACES[k].node(); if (n && !n.dataset.ckWatched) { n.dataset.ckWatched = '1'; mo.observe(n, { attributes: true, subtree: true, attributeFilter: ['class', 'hidden', 'style'] }); } };
+    const watch = () => {
+      const n = SURFACES[k].node();
+      if (!n || n.dataset.ckWatched) return;
+      n.dataset.ckWatched = '1';
+      mo.observe(n, { attributes: true, subtree: true, attributeFilter: ['class', 'hidden', 'style'] });
+      // Connection changes need only a header refresh. Observe the status
+      // itself, never attribute churn throughout the editor or display.
+      if (['vm', 'browser', 'phone'].includes(k)) {
+        const status = $('.wsv-status, .abw-status, .phw-bezel', n);
+        if (status) {
+          const header = new MutationObserver((changes) => {
+            if (changes.some((c) => c.oldValue !== status.dataset.state)) syncHeader(k);
+          });
+          header.observe(status, { attributes: true, attributeFilter: ['data-state'], attributeOldValue: true });
+          syncHeader(k);
+        }
+      }
+    };
     setInterval(watch, 1500);
   });
   render();

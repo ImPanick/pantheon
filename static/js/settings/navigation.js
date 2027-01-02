@@ -25,7 +25,20 @@ export function activateSettingsPanel(modalEl, tab) {
   if (!modalEl || !tab) return null;
 
   modalEl.querySelectorAll('[data-settings-tab]').forEach(button => {
-    button.classList.toggle('active', button.dataset.settingsTab === tab);
+    const active = button.dataset.settingsTab === tab;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-current', active ? 'page' : 'false');
+    // A restored deep link can be many screens down the list, or across the
+    // phone rail. Reveal it after the panel and its lazy controls have laid out.
+    if (active && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
+      if (!button.classList.contains('active') || !button.getClientRects?.().length) return;
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      // A route opened on load has no launcher. Do not leave its keystrokes
+      // in the composer behind the sheet, or steal focus from another control.
+      if (document.activeElement?.id === 'message' && location.pathname.startsWith('/settings/')) {
+        button.focus({ preventScroll: true });
+      }
+    });
   });
   modalEl.querySelectorAll('[data-settings-panel]').forEach(panel => {
     panel.classList.toggle('hidden', panel.dataset.settingsPanel !== tab);
@@ -178,6 +191,7 @@ export function renderSettingsNav(modalEl, options = {}) {
       // selectors — and the DOM shim the tests drive keeps the two apart.
       button.dataset.settingsTab = panel.id;
       button.setAttribute('data-settings-tab', panel.id);
+      button.setAttribute('aria-current', panel.id === active ? 'page' : 'false');
       if (panel.icon) {
         const icon = make('span', 'settings-nav-item-icon');
         icon.innerHTML = panel.icon;

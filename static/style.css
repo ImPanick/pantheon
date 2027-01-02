@@ -9042,6 +9042,106 @@ li.task-item.task-done .task-check {
       overflow: visible !important;
     }
 
+/* The product tour shares the tool tours' step runner. A native modal keeps
+   keyboard navigation in the guide without changing the page underneath. */
+html.cockpit #ck-ready .ck-ready-head { flex-wrap: wrap; }
+/* On touch screens the empty composer can receive focus at startup. The
+   cockpit welcome area scrolls above it. Keep the invitation reachable
+   until the person starts a draft. */
+@media (max-width: 768px) and (min-height: 480px) {
+  html.cockpit .chat-container.welcome-active:has(#message:focus:placeholder-shown) #welcome-screen:has(#welcome-tour) {
+    opacity: 1; pointer-events: auto;
+  }
+  html.cockpit #ck-ready .ck-ready-head { gap: 6px 10px; }
+  html.cockpit #ck-ready .ck-ready-head .ck-ready-word { font-size: clamp(30px, 8vw, 44px); }
+}
+html.cockpit #welcome-tour {
+  margin-inline-start: auto;
+  min-height: 44px;
+  padding: 0 14px;
+  font: inherit; font-size: 13px; font-weight: 550;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 8px);
+  color: var(--fg);
+  background: transparent;
+  cursor: pointer;
+}
+html.cockpit #set-start-tour { min-height: 44px; }
+html.cockpit #tour-tooltip.tour-guide {
+  font-size: 14px !important; padding: clamp(16px, 2vw, 22px) !important;
+}
+html.cockpit #welcome-tour:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.tour-anchor { outline: 3px solid var(--accent, var(--fg)) !important; outline-offset: 2px; }
+#tour-tooltip.tour-guide {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  margin: 0;
+  width: min(392px, 100vw - 20px);
+  max-width: none;
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 16px 48px color-mix(in srgb, var(--ck-shade, #000) 35%, transparent);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+  transition: opacity 140ms ease-out, transform 140ms ease-out;
+}
+#tour-tooltip.tour-guide::backdrop { background: rgb(12 15 22 / 29%); }
+#tour-tooltip.tour-guide .tour-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-weight: 600; font-size: 13px;
+}
+#tour-tooltip.tour-guide .tour-count { font-variant-numeric: tabular-nums; }
+#tour-tooltip.tour-guide progress {
+  display: block; width: 100%; height: 4px; border: none; border-radius: 4px;
+  margin: 10px 0 22px; overflow: hidden; accent-color: var(--accent, var(--fg));
+}
+#tour-tooltip.tour-guide progress::-webkit-progress-bar { background: var(--border); }
+#tour-tooltip.tour-guide progress::-webkit-progress-value { background: var(--accent, var(--fg)); }
+#tour-tooltip.tour-guide h2 {
+  color: inherit; margin: 0 0 8px; font: inherit; font-size: 21px; font-weight: 620;
+  letter-spacing: -.02em; line-height: 1.23; text-transform: none;
+}
+#tour-tooltip.tour-guide .tour-text { margin: 0; opacity: 1; }
+#tour-tooltip.tour-guide .tour-path {
+  padding-inline-start: 10px; border-inline-start: 3px solid var(--accent, var(--fg));
+  margin: 16px 0 20px; font-size: 13px; font-weight: 550;
+}
+#tour-tooltip.tour-guide .tour-jump {
+  display: flex; align-items: center; gap: 12px; font-size: 13px; white-space: nowrap;
+}
+#tour-tooltip.tour-guide :is(select,button) {
+  box-sizing: border-box;
+  min-height: 44px; min-width: 0; border: 1px solid var(--border);
+  border-radius: 8px; color: var(--fg); background-color: var(--bg);
+  font: inherit; cursor: pointer; padding: 0 12px; transition: none;
+}
+#tour-tooltip.tour-guide select { flex: 1; font-size: 14px; text-overflow: ellipsis; }
+#tour-tooltip.tour-guide .tour-nav { margin-top: 16px; gap: 8px; font-weight: 550; }
+#tour-tooltip.tour-guide button[data-act="skip"] {
+  margin-inline-end: auto; border-color: transparent; padding: 0 5px; font-weight: 450;
+}
+#tour-tooltip.tour-guide button[data-act="next"] {
+  min-width: 76px; background: var(--fg); color: var(--bg); border-color: var(--fg);
+}
+#tour-tooltip.tour-guide button:disabled { color: var(--ck-text-2, var(--fg)); border-style: dashed; cursor: default; }
+#tour-tooltip.tour-guide button:enabled:hover { text-decoration: underline; text-underline-offset: 3px; }
+#tour-tooltip.tour-guide :is(select,button):focus-visible,
+html.cockpit #welcome-tour:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  #tour-tooltip.tour-guide, body.tour-active #tour-tooltip,
+  body.tour-active :is(.tour-halo, .tour-btn-arrow-pulse, .pantheon-highlight, .pantheon-highlight-click) {
+    animation: none !important; transition: none !important; transform: none;
+  }
+}
+
     /* ── Secret tour hint (drag-to-snap on first modal open) ── */
     .tour-hint {
       position: fixed;
@@ -14550,6 +14650,38 @@ code.language-diff .hljs-deletion {
     padding: 0 0 6px;
   }
 }
+/* The Skills tabs carry words even in dense themes. Keep the full labels
+   inside their own buttons instead of sizing them as icon-only tabs. */
+@media (max-width: 768px) {
+  #skills-modal .skills-view-tabs {
+    width: 100% !important;
+    margin: 0;
+    gap: 4px;
+  }
+  #skills-modal .skills-view-tabs > .memory-tab {
+    flex: 1 0 auto;
+    width: auto;
+    min-width: max-content;
+    min-height: 44px;
+    font-size: inherit;
+  }
+  #skills-modal .skills-view-tabs > .memory-tab > svg { display: none; }
+
+  /* Wrapped controls and the query each need a row of their own. Keep
+     the search field in normal flow above the scrollable results. */
+  #skills-modal .skills-view .memory-toolbar { display: contents; }
+  #skills-modal .skills-view .memory-toolbar-row { flex: none; }
+  #skills-modal #skills-search {
+    flex: none;
+    min-height: 44px;
+    margin-block: 8px;
+  }
+  #skills-modal .skills-side { max-height: min(32dvh, max(8rem, 100dvh - 32rem)); }
+  #skills-modal .skills-view[data-skills-view-panel="browse"] > .admin-card:not(.skills-has-expanded) {
+    overflow-y: auto !important;
+  }
+  #skills-modal #skills-list:not(:has(.doclib-card-expanded)) { min-height: min(7rem, 30dvh); }
+}
 /* Browse: bounded flex column so #memory-list gets remaining height (not 0px).
    height:min(78vh,max-content) gives a definite cap when long, natural height
    when short. flex-basis:auto (not 0) on the list avoids collapse in auto-sized
@@ -16785,6 +16917,32 @@ textarea.memory-add-input {
   flex-shrink: 0;
   height: 36px;
 }
+/* A sheet has no workspace header. Its exit always stays beside Library. */
+#doc-panel-exit, #doc-save-retry {
+  flex: none; align-self: center; min-height: 32px; padding: 0 12px;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 9px; cursor: pointer;
+}
+#doc-panel-exit { margin-inline-end: 6px; }
+.ck-pane #doc-panel-exit { display: none; }
+#doc-panel-exit:focus-visible, #doc-save-retry:focus-visible,
+#doc-tab-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#doc-save-row:not([hidden]) {
+  display: flex; align-items: center; gap: 12px; padding: 6px 12px;
+  font-size: 13px; line-height: 1.4; color: var(--fg); background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+#doc-save-state { flex: 1; }
+@media (max-width: 768px), (pointer: coarse) {
+  #doc-tab-bar { height: 48px; }
+  #doc-panel-exit, #doc-save-retry, #doc-tab-library-btn, #doc-tab-new-btn { min-height: 44px; min-width: 44px; }
+  #doc-tab-bar .doc-tab-new { justify-content: center; }
+  #doc-tab-bar .doc-tab-arrow { min-width: 24px; justify-content: center; top: 0; }
+  #doc-tab-scroll { position: relative; }
+  #doc-tab-bar .doc-tab { max-width: 100%; gap: 2px; padding-inline: 2px; }
+  #doc-tab-bar .doc-tab-version { margin-right: 0; }
+  #doc-tab-bar .doc-tab-close { margin-left: 0; padding-inline: 5px; }
+}
 .doc-tab-scroll {
   display: flex;
   align-items: stretch;
@@ -16908,6 +17066,14 @@ textarea.memory-add-input {
   height: 2px;
   background: var(--red);
 }
+button.doc-tab-title {
+  padding: 0; background: transparent; border: 0; border-radius: 4px;
+  color: inherit; font: inherit; cursor: pointer; min-height: 24px; text-align: start;
+}
+#doc-tab-bar .doc-tab-close { min-width: 24px; }
+@media (pointer: coarse) {
+  #doc-tab-bar .doc-tab-title, #doc-tab-bar .doc-tab-close { min-height: 44px; }
+}
 .doc-tab-title {
   max-width: 140px;
   overflow: hidden;
@@ -17027,7 +17193,9 @@ textarea.memory-add-input {
 .doc-tab-lang svg { display: block; }
 
 .doc-tab-version {
-  font-size: 9px;
+  min-width: 24px;
+  min-height: 24px;
+  font-size: 11px;
   font-weight: 600;
   padding: 1px 6px;
   cursor: pointer;
@@ -19123,7 +19291,22 @@ textarea.brand-kit-input { resize: vertical; font: inherit; }
   margin-bottom: 4px;
 }
 
+#doc-version-close { opacity: 1; }
+#doc-version-close, .doc-version-num, .doc-version-restore {
+  min-width: 24px;
+  min-height: 24px;
+}
+@media (pointer: coarse) {
+  #doc-tab-bar .doc-tab-version, #doc-version-close, .doc-version-num, .doc-version-restore {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 .doc-version-num {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
   font-weight: 600;
   font-size: 12px;
   color: var(--fg);
@@ -19171,7 +19354,7 @@ textarea.brand-kit-input { resize: vertical; font: inherit; }
 }
 /* Diff preview lines — small and muted so they don't dominate the item. */
 .doc-version-diff {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.5;
   color: color-mix(in oklab, var(--fg) 80%, var(--fg-muted));
   margin-top: 2px;
@@ -19179,13 +19362,13 @@ textarea.brand-kit-input { resize: vertical; font: inherit; }
   word-break: break-word;
 }
 .doc-version-diff .diff-del {
-  color: #f2cc60;
-  background: color-mix(in srgb, #f2cc60 16%, transparent);
+  color: var(--fg);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
   opacity: 1;
 }
 .doc-version-diff .diff-add {
-  color: #58a6ff;
-  background: color-mix(in srgb, #58a6ff 16%, transparent);
+  color: var(--fg);
+  background: color-mix(in srgb, var(--green) 14%, transparent);
 }
 
 /* Mobile: doc editor takes over full screen as toggle */
@@ -19623,6 +19806,30 @@ body.has-doc-versions .hamburger-btn {
   -webkit-appearance: none;
   margin: 0;
 }
+/* Use the existing native switch and its keyboard ring. The entire
+   label is a touch target. Status can wrap without moving the switch. */
+#set-notify-push-row { min-height: 44px; cursor: pointer; gap: 12px; }
+#set-notify-push-label { color: var(--ctl-text); font-weight: 600; }
+#set-notify-push-hint { display: block; }
+#settings-modal #set-notify-msg:empty { display: none; }
+#settings-modal #set-notify-push-status,
+#settings-modal #set-notify-msg {
+  min-height: 1.4em;
+  font-size: 13px;
+  color: var(--ctl-text-2);
+  overflow-wrap: anywhere;
+}
+#settings-modal #set-notify-push-status.error,
+#settings-modal #set-notify-msg.error {
+  color: var(--ctl-text);
+  border-inline-start: 3px solid var(--color-error);
+  padding-inline-start: 8px;
+}
+@media (forced-colors: active) {
+  #set-notify-push-row .admin-slider { border: 1px solid ButtonText; }
+  #set-notify-push-row .admin-slider::before { background: ButtonText; }
+}
+
 .admin-switch {
   position: relative;
   width: 30px;
@@ -20075,6 +20282,36 @@ span[id$="-logo"] svg:not([width]) {
   font-size: 12px; cursor: pointer;
 }
 .adm-provider-item:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+#settings-modal .adm-provider-menu[role="listbox"] {
+  max-height: min(320px, 42dvh);
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  color: var(--ctl-text);
+}
+#settings-modal .adm-provider-item[role="option"] {
+  min-height: 36px;
+  box-sizing: border-box;
+  font-size: 13px;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+#settings-modal .adm-provider-item[aria-selected="true"] {
+  font-weight: 600;
+  background: var(--ctl-tint-2);
+}
+#settings-modal .adm-provider-item[aria-selected="true"]::after {
+  content: '';
+  width: 6px;
+  height: 10px;
+  margin-inline: auto 6px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  flex: none;
+}
+@media (pointer: coarse), (max-width: 768px) {
+  #settings-modal .adm-provider-btn, #settings-modal .adm-provider-item[role="option"] { min-height: 44px; }
+}
 .adm-provider-item.active { background: color-mix(in srgb, var(--accent, var(--red)) 14%, transparent); }
 
 /* When the Appearance tab is open, the #settings-modal-opacity slider (in
@@ -21096,6 +21333,36 @@ span.doclib-folder-crumb { cursor: default; }
   border-radius: 0 !important;
   transform: none !important;
 }
+/* The compact generic tab rule assumes icon-only buttons. Cockpit
+   keeps the Library text visible, so size these buttons to the words.
+   Keep the existing horizontal scroll for longer labels and zoom. */
+@container (max-width: 480px) {
+  #doclib-lib-tabs {
+    box-sizing: border-box;
+    width: 100% !important;
+    gap: 2px;
+    padding: 4px !important;
+  }
+  #doclib-modal #doclib-lib-tabs .lib-tab {
+    flex: 1 0 auto;
+    width: auto;
+    min-width: max-content;
+    height: 44px !important;
+    padding: 0 6px !important;
+    font: 500 13px/1.2 var(--ctl-font) !important;
+    color: var(--ctl-text-2) !important;
+    --focus-ring-offset: -3px;
+  }
+  #doclib-modal #doclib-lib-tabs .lib-tab.active {
+    color: var(--ctl-text) !important;
+    font-weight: 600 !important;
+  }
+  #doclib-lib-tabs .lib-tab svg { display: none; }
+}
+@media (pointer: coarse) {
+  #doclib-lib-tabs .lib-tab { min-height: 44px; }
+}
+
 #doclib-modal.doclib-fullscreen .modal-header,
 #doclib-modal.doclib-fullscreen .lib-tabs,
 #doclib-modal.modal-right-docked .modal-header,
@@ -22012,6 +22279,113 @@ body:not(.email-doc-split-active) #email-lib-modal.email-lib-fullscreen:not(.mod
 }
 @media (max-width: 768px) {
   .doclib-btn-hint { display: none !important; }
+}
+
+/* Archive / Documents. The shared menu and confirmation keep their usual
+   finish everywhere else. Keep Actions visible even when the pointer leaves. */
+#doclib-arc-grid [data-arckey^="documents:"] .memory-item-actions { opacity: 1 !important; }
+#doclib-arc-grid ._arc-doc-menu {
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  transform: none;
+}
+#doclib-arc-grid ._arc-doc-menu[aria-expanded="true"] {
+  background: var(--ck-tint-2, var(--border)) !important;
+  border-color: var(--focus-ring) !important;
+}
+#doclib-arc-grid [data-arckey^="documents:"] .memory-item-meta {
+  opacity: 1 !important;
+  color: var(--ck-text-2, var(--fg));
+  font-size: 12px !important;
+}
+#doclib-arc-grid [data-arckey^="documents:"] .doclib-chat-preview-actions {
+  flex-wrap: wrap;
+  top: 0;
+  padding-top: 8px;
+}
+#doclib-arc-grid [data-arckey^="documents:"] .doclib-chat-preview-actions button {
+  min-height: 32px;
+  font-size: 12px;
+}
+#doclib-arc-grid [data-arckey^="documents:"] .doclib-chat-delete-btn { color: var(--red); }
+._lib-dd.doclib-archive-menu {
+  min-width: min(184px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  padding: 6px;
+}
+._lib-dd.doclib-archive-menu .dropdown-item-compact {
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+._lib-dd.doclib-archive-menu .dropdown-icon { opacity: 1; }
+#doclib-arc-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--fg);
+}
+#doclib-arc-feedback [role="status"]:not(:empty) {
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: 8px;
+  margin-block: 6px;
+  overflow-wrap: anywhere;
+  max-height: 20dvh;
+  overflow-y: auto;
+}
+#doclib-arc-feedback button { flex: none; }
+#doclib-arc-feedback button[hidden] { display: none !important; }
+/* This specific dialog can float above a Glass or Frosted Library.
+   When transparency is reduced, the title and decision sit on the
+   theme's solid panel. The backdrop still separates the inert page. */
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html #styled-confirm-overlay.doclib-archive-confirm,
+  html #styled-confirm-overlay.doclib-archive-confirm .styled-confirm-box {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  html #styled-confirm-overlay.doclib-archive-confirm .styled-confirm-box {
+    --ck-glass-solid: var(--panel);
+    background: var(--panel) !important;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html #styled-confirm-overlay.doclib-archive-confirm .styled-confirm-box {
+    --ck-glass-solid: var(--panel);
+    background: var(--panel) !important;
+  }
+}
+#styled-confirm-overlay.doclib-archive-confirm .styled-confirm-box {
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+}
+#styled-confirm-overlay.doclib-archive-confirm .modal-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+#styled-confirm-overlay.doclib-archive-confirm #styled-confirm-msg {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+#styled-confirm-overlay.doclib-archive-confirm .confirm-btn { min-height: 36px; }
+#styled-confirm-overlay.doclib-archive-confirm .confirm-btn-danger {
+  background: var(--color-danger-surface) !important;
+  color: white !important;
+}
+#styled-confirm-overlay.doclib-archive-confirm .confirm-btn-danger:hover {
+  background: var(--color-error-surface) !important;
+}
+@media (pointer: coarse), (max-width: 768px) {
+  #doclib-arc-grid ._arc-doc-menu { min-width: 44px; }
+  #doclib-arc-grid ._arc-doc-menu,
+  #doclib-arc-grid [data-arckey^="documents:"] .doclib-chat-preview-actions button,
+  #doclib-arc-feedback button,
+  ._lib-dd.doclib-archive-menu .dropdown-item-compact,
+  #styled-confirm-overlay.doclib-archive-confirm .confirm-btn { min-height: 44px; }
 }
 
 /* Chat row expand preview — matches the documents-tab expand style. */
@@ -47824,7 +48198,36 @@ body.theme-frosted .modal {
   overflow-x: hidden;
 }
 
+#settings-find-toggle { display: none; }
+/* A raised control sits on tint, not on the panel against which the base
+   border was measured. Derive its edge from the same palette. */
+#settings-find-toggle, #settings-modal .settings-nav-search:not(:focus) {
+  border-color: color-mix(in oklab, var(--ctl-text) 32%, var(--border-control, var(--border))) !important;
+}
+@media (prefers-reduced-transparency: reduce) {
+  #settings-find-toggle, #settings-modal .settings-nav-search,
+  #settings-modal .settings-nav-search-results {
+    background: var(--panel) !important;
+    backdrop-filter: none !important;
+  }
+}
+#settings-modal .settings-sidebar-content { min-height: 0; overflow: visible; }
+#settings-modal .settings-nav-list {
+  overflow: auto;
+  scroll-padding: calc(var(--focus-ring-width) + var(--focus-ring-offset));
+  overscroll-behavior: contain;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+#settings-modal .settings-nav-item { flex: none; }
+/* Cockpit sets the active item's weight and shadow with !important.
+   Keep the selection marker distinct from the global keyboard ring. */
+#settings-modal .settings-nav-item[aria-current="page"] {
+  box-shadow: inset 3px 0 var(--ctl-accent) !important;
+  font-weight: 600 !important;
+}
 .settings-nav-search-wrap {
+  flex: none;
   position: relative;
   margin: 0 0 8px;
 }
@@ -47833,14 +48236,14 @@ body.theme-frosted .modal {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  height: 32px;
-  padding: 5px 9px 5px 29px;
+  height: 36px;
+  padding: 5px 9px 5px 32px;
   border: 1px solid var(--border-control, var(--border));
   border-radius: 6px;
   background: var(--bg);
   color: var(--fg);
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .settings-nav-search:focus {
@@ -47855,10 +48258,11 @@ body.theme-frosted .modal {
 .settings-nav-search-icon {
   position: absolute;
   z-index: 2;
-  top: 9px;
-  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  left: 10px;
   pointer-events: none;
-  opacity: 0.5;
+  opacity: 0.8;
 }
 
 .settings-nav-search-results {
@@ -47868,7 +48272,8 @@ body.theme-frosted .modal {
   left: 0;
   right: 0;
   min-width: 100%;
-  max-height: 300px;
+  max-height: min(320px, 42dvh);
+  overscroll-behavior: contain;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 4px;
@@ -47878,51 +48283,32 @@ body.theme-frosted .modal {
   box-shadow: 0 8px 24px var(--shadow-ink-3);
 }
 
-.settings-search-result {
+#settings-modal .settings-search-result {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  justify-items: start;
+  align-content: center;
   width: 100%;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 9px;
+  min-height: 38px;
+  padding: 7px 10px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--ck-r-s, 5px);
   background: transparent;
   color: var(--fg);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-
-.settings-search-result:hover,
-.settings-search-result.active {
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
+#settings-modal .settings-search-result:is(:hover, .active) {
+  background: var(--ctl-tint-2);
 }
-
-.settings-search-result-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
+#settings-modal .settings-search-result.active {
+  box-shadow: inset 3px 0 var(--focus-ring);
+  font-weight: 600;
 }
-
-.settings-search-result-group {
-  flex: 0 0 auto;
-  max-width: 92px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 9px;
-  color: color-mix(in oklab, var(--fg) 50%, var(--fg-muted));
-}
-
-.settings-search-empty {
-  padding: 8px;
-  color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted));
-  font-size: 10px;
-  text-align: center;
-}
+.settings-search-result-label { font-size: 13px; overflow-wrap: anywhere; }
+.settings-search-result-group { font-size: 12px; color: var(--ctl-text-2); }
+.settings-search-result-group:empty { display: none; }
+.settings-search-empty { padding: 12px; font-size: 13px; color: var(--fg); }
 
 .settings-sidebar-resize-handle {
   position: absolute;
@@ -48045,6 +48431,30 @@ body.settings-sidebar-resize-active {
   .settings-sidebar-toggle {
     display: none;
   }
+
+  #settings-modal .settings-sidebar { overflow: visible; }
+  #settings-modal .settings-sidebar-content { align-items: stretch; gap: 6px; }
+  #settings-modal .settings-nav-list { flex-direction: row; overflow-y: hidden; }
+  #settings-modal .settings-nav-item { min-height: 44px; }
+  #settings-modal .settings-nav-item[aria-current="page"] {
+    box-shadow: inset 0 -3px var(--ctl-accent) !important;
+  }
+  #settings-find-toggle {
+    display: inline-flex;
+    min-width: 56px;
+    min-height: 44px;
+    flex: none;
+    padding: 0 10px;
+  }
+  #settings-find-toggle[aria-expanded="true"] + .settings-nav-search-wrap {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+  }
+  #settings-find-toggle[aria-expanded="true"] ~ .settings-nav-list { display: none; }
+  #settings-modal .settings-nav-search { height: 44px; font-size: 16px; }
+  #settings-modal .settings-search-result { min-height: 44px; }
 
   .settings-sidebar.settings-sidebar-collapsed {
     width: auto;

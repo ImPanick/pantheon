@@ -859,7 +859,9 @@ function _syncCardToggle(card) {
   const open = card.classList.contains('doclib-card-expanded');
   toggle.setAttribute('aria-expanded', String(open));
   const body = card.querySelector('.doclib-card-preview');
-  if (!open && body && body.contains(document.activeElement)) {
+  // The header's Back button disappears on collapse too.
+  const active = document.activeElement;
+  if (!open && active && (body?.contains(active) || active === card.querySelector('.skill-back-to-list'))) {
     try { toggle.focus(); } catch (_) {}
   }
 }
@@ -4376,6 +4378,8 @@ function _drawGrowth(m) {
   });
 }
 
+let _skillsReturnFocus = null;
+
 function _wireSkillsWindow() {
   if (_windowWired) return;
   const modal = document.getElementById('skills-modal');
@@ -4414,6 +4418,23 @@ export async function openSkillsWindow(view, { from = null, tab = null } = {}) {
     if (from) nav.from = from;
     if (from && tab != null) nav.tab = tab;
     Modals.showWindow('skills-modal', nav);
+    // A direct visit can open before the composer receives autofocus.
+    // Remember the chat return target even when the window already has
+    // focus. A field the user picked elsewhere always wins.
+    if (!from) {
+      const focusRestored = () => {
+        if (location.pathname !== '/skills' || modal.inert ||
+            !modal.getClientRects().length || modal.querySelector('.modal-closing')) return;
+        const active = document.activeElement;
+        const inside = modal.contains(active);
+        if (!inside && active !== document.body && active?.id !== 'message') return;
+        _skillsReturnFocus = document.getElementById('message');
+        if (!inside) Modals.focusWindowHandle('skills-modal');
+      };
+      focusRestored();
+      // The route and move handle can settle just after showWindow.
+      if (!modal.contains(document.activeElement)) requestAnimationFrame(focusRestored);
+    }
   } catch (_) {
     modal.classList.remove('hidden');
     modal.style.display = '';
@@ -4426,11 +4447,24 @@ export function closeSkillsWindow() {
   const modal = document.getElementById('skills-modal');
   if (!modal || modal.classList.contains('hidden')) return;
   const m = _windowMount();
+  const opener = _skillsReturnFocus;
+  _skillsReturnFocus = null;
   if (m.selectMode) _exitSelectMode(m);
   const content = modal.querySelector('.modal-content');
   const done = () => {
     modal.classList.add('hidden');
     if (content) content.classList.remove('modal-closing');
+    if (opener) requestAnimationFrame(() => {
+      // Escape can hide the window one frame before history lands on
+      // chat. Never reclaim focus from another page, field or dialog.
+      const returning = location.pathname === '/' || location.pathname === '/skills';
+      if (returning && !location.hash.startsWith('#/') && opener.isConnected &&
+          (document.activeElement === document.body || modal.contains(document.activeElement)) &&
+          modal.classList.contains('hidden') &&
+          !document.querySelector('dialog[open], .modal:not(.hidden):not(.modal-minimized)')) {
+        opener.focus({ preventScroll: true });
+      }
+    });
   };
   if (!content) { done(); return; }
   content.classList.add('modal-closing');

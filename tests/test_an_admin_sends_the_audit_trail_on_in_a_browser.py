@@ -65,6 +65,9 @@ const [BASE, HOOK, SHOTS] = process.argv.slice(2);
   out.empty = await page.textContent('#audit-destinations');
   await shot('trail');
   await page.selectOption('#audit-outcome', 'failures');
+  // An empty table between reads also satisfies every(). Wait for the
+  // failed entry the fixture wrote before checking the entire result.
+  await page.waitForSelector('#audit-body[aria-busy="false"] tbody tr.is-failure');
   await page.waitForFunction(() => [...document.querySelectorAll('#audit-body tbody tr')].every((tr) => tr.classList.contains('is-failure')));
   out.failures = await table();
   await page.selectOption('#audit-outcome', 'all');

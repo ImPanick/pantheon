@@ -73,13 +73,38 @@ def _tag(compound: str) -> str:
     return m.group(0) if m else ""
 
 
+def _has_selectors(css: str, parent: str = ""):
+    # The shared walker follows at-rules. Native nesting stays in the body:
+    # declarations can precede the first child, and even a child without
+    # :has() inherits the ancestor's invalidation scope.
+    for selector, body in css_rules(css):
+        relative = selector.rsplit("{ ", 1)[-1]
+        if parent:
+            relative = relative.rsplit(";", 1)[-1].strip()
+        for one in _split(relative, ","):
+            if parent:
+                one = one.replace("&", parent) if "&" in one else f"{parent} {one}"
+            if ":has(" in one:
+                yield one
+            if "{" in body:
+                yield from _has_selectors(body, one)
+
+
 def _selectors():
     for sheet in SHEETS:
-        for selector, _ in css_rules(blank(sheet)):
-            prelude, _, sel = selector.rpartition("{ ")
-            for one in _split(sel if prelude else selector, ","):
-                if ":has(" in one:
-                    yield sheet.name, one
+        for one in _has_selectors(blank(sheet)):
+            yield sheet.name, one
+
+
+def test_a_nested_rule_keeps_its_ancestors_has():
+    css = """@container work (min-width: 385px) {
+        #work:has(.empty) { display: grid; & > span:has(.action), & .tab > svg:first-child { color: inherit; } }
+    }"""
+    assert list(_has_selectors(css)) == [
+        "#work:has(.empty)",
+        "#work:has(.empty) > span:has(.action)",
+        "#work:has(.empty) .tab > svg:first-child",
+    ]
 
 
 def test_the_scan_sees_the_sheets_has_rules():

@@ -169,7 +169,13 @@ const rect = (page, sel) => page.$eval(sel, (n) => { const r = n.getBoundingClie
       o.escBack = { sub: (await page.$$(SUB)).length,
                     focus: await page.evaluate(() => document.activeElement && document.activeElement.id),
                     menuOpen: await page.$eval('#overflow-menu', (n) => !n.classList.contains('hidden')) };
-      for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');   // Skills, Git, Design (`P26-04`), Browser, Modes
+      // B1751 added the phone between Browser and Modes. Check each
+      // keyboard destination independently of the visible row census.
+      o.walk = [];
+      for (let i = 0; i < 6; i++) {
+        await page.keyboard.press('ArrowDown');
+        o.walk.push(await page.evaluate(() => document.activeElement.querySelector('span')?.textContent.trim()));
+      }
       o.down = await page.evaluate(() => document.activeElement && document.activeElement.id);
       await page.keyboard.press('ArrowRight');
       await page.waitForSelector(`${SUB}[data-submenu="modes"] .composer-submenu-row`, { timeout: 5000 });
@@ -237,9 +243,11 @@ def test_nothing_threw(driven):
 def test_the_top_level_is_short_and_says_what_each_row_does(driven, width):
     o = driven[width]
     assert o["top"] == ["Add files", "Documents", "Workspace", "Agents", "Skills", "Git", "Design", "Browser",
-                        "Modes", "Prompt"], "RAG lives under Modes; every other row kept (`P26-04`: + Design)"
+                        "Mobile Emulator", "Modes", "Prompt"], "RAG lives under Modes; every other row kept (`P26-04`: + Design)"
     assert o["hints"] == ["From this device", "Write beside the chat", "A folder the agent works in",
-                          "Watch the agent browse, or browse with it", "Persona and system prompt"]
+                          "Watch the agent browse, or browse with it",
+                          "Power on a generic Android phone or tablet; browser previews are labelled separately",
+                          "Persona and system prompt"]
     assert o["seps"] == 2
 
 
@@ -278,6 +286,7 @@ def test_the_keyboard_walks_in_and_out(driven):
     o = driven["1440"]
     assert o["escBack"] == {"sub": 0, "focus": "overflow-agents-btn", "menuOpen": True}, \
         "Escape in a submenu goes back to its row, not out of the menu"
+    assert o["walk"] == ["Skills", "Git", "Design", "Browser", "Mobile Emulator", "Modes"]
     assert o["down"] == "overflow-modes-btn"
     assert o["modes"][:3] == ["Plan mode", "Web search", "Shell"], "RAG joins them where it is switched on"
     assert "Plan mode" in o["modeFocus"], "→ opens it with its first row focused"

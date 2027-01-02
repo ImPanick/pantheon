@@ -789,6 +789,7 @@ jobs:
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npx --no-install playwright install --with-deps chromium
+        id: chromium
       # `B2723`. The infrastructure map, drawn on in the real app. It leaves a
       # picture of each view, kept with the run for whoever reviews the change.
       - run: python -m pytest -q -rs tests/test_the_infrastructure_map_is_drawn_from_the_list.py
@@ -895,6 +896,49 @@ jobs:
           path: ${{ runner.temp }}/vm-watch
           if-no-files-found: ignore
           retention-days: 7
+      # The general Python job has no Chromium. Exercise the shared shell
+      # even if an earlier browser check failed, once the install succeeded.
+      - name: Shared controls, documents and onboarding in Chromium
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: >-
+          python -m pytest -v -rs --tb=short
+          tests/test_archived_document_actions_in_a_browser.py
+          tests/test_audit_retries_respect_the_latest_filter_in_a_browser.py
+          tests/test_chat_setup_stays_with_the_composer_in_a_browser.py
+          tests/test_display_and_motion_in_a_browser.py
+          tests/test_document_tab_ownership_in_a_browser.py
+          tests/test_first_board_is_reachable_in_a_browser.py
+          tests/test_library_section_return_in_a_browser.py
+          tests/test_mobile_notice_clearance_in_a_browser.py
+          tests/test_model_favorite_keeps_its_place_in_a_browser.py
+          tests/test_model_setup_follows_settings_in_a_browser.py
+          tests/test_onboarding_respects_role_and_setup.py
+          tests/test_palette_feedback_and_return_in_a_browser.py
+          tests/test_personal_push_preference_in_a_browser.py
+          tests/test_settings_finder_in_a_browser.py
+          tests/test_settings_has_room_on_a_phone.py
+          tests/test_settings_provider_in_a_browser.py
+          tests/test_shell_respects_transparency_in_a_browser.py
+          tests/test_skills_route_owns_typing_in_a_browser.py
+          tests/test_source_offer_on_a_phone.py
+          tests/test_stream_paint_ownership_in_a_browser.py
+          tests/test_the_command_palette_in_a_browser.py
+          tests/test_the_email_library_is_reached_from_a_keyboard.py
+          tests/test_the_picker_stays_inside_what_shows_it_in_a_browser.py
+          tests/test_the_plus_menu_nests.py
+          tests/test_theme_controls_fit_in_a_browser.py
+          tests/test_transient_dialog_keys_in_a_browser.py
+          tests/test_workspace_headers_follow_availability_in_a_browser.py
+        env:
+          PANTHEON_REQUIRE_BROWSER: "1"
+          PANTHEON_SHOTS: ${{ runner.temp }}/shared-ui
+      - name: XAML control selection during a canvas redraw
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: >-
+          python -m pytest -q -rs
+          tests/test_the_design_tab_draws_the_page_it_holds.py::test_a_pick_survives_only_an_unchanged_xaml_control_under_the_pointer
+        env:
+          PANTHEON_REQUIRE_BROWSER: "1"
 
   # `B2458`. More than one copy of the app shares one database, and that is
   # Postgres. `DATABASE_URL` always took one and no job ran it: this starts a

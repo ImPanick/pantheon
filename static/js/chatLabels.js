@@ -241,14 +241,8 @@ function _sheet(titleText) {
   sheet.setAttribute('aria-labelledby', h.id);
   sheet.appendChild(h);
   back.appendChild(sheet);
-  const close = () => {
-    back.remove();
-    document.removeEventListener('keydown', onKey, true);
-  };
-  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-  back.addEventListener('click', (e) => { if (e.target === back) close(); });
-  document.addEventListener('keydown', onKey, true);
   document.body.appendChild(back);
+  const close = window.uiModule.bindTransientDialog(back);
   return { sheet, close };
 }
 
@@ -614,6 +608,9 @@ export function openLabelPicker({ fetchList = fetchLabels, fetchPolicy = fetchLa
     start.disabled = true;
     row.append(cancel, start);
     sheet.appendChild(row);
+    // This is the only available action until the list arrives, and on
+    // an empty or failed response. Tab belongs to the sheet from the start.
+    cancel.focus();
     cancel.addEventListener('click', () => finish(null));
     // A closed sheet (Escape, the backdrop) is a "no".
     const watch = new MutationObserver(() => {
@@ -637,6 +634,7 @@ export function openLabelPicker({ fetchList = fetchLabels, fetchPolicy = fetchLa
     start.addEventListener('click', () => { if (picked.size) finish([...picked]); });
 
     Promise.resolve().then(fetchList).then((labels) => {
+      if (settled || !sheet.isConnected) return;
       list.textContent = '';
       if (!labels.length) {
         list.textContent = 'No labels are switched on. An admin can switch them on in Settings.';
@@ -665,7 +663,7 @@ export function openLabelPicker({ fetchList = fetchLabels, fetchPolicy = fetchLa
       }
       refresh();
       const first = list.querySelector('input');
-      if (first) first.focus();
+      if (first && document.activeElement === cancel) first.focus();
     }).catch(() => {
       list.textContent = 'Could not load the labels. Try again.';
     });

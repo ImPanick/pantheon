@@ -76,9 +76,9 @@
         if (c.red) s.setProperty('--red', c.red);
         // P1-01, mirrored from applyColors() in static/js/theme.js. The 555
         // `var(--accent, var(--red))` sites in style.css ride the `--red` set
-        // on the line above, but the 200 bare `var(--accent)` ones stay voided
+        // on the line above, but the 201 bare `var(--accent)` ones stay voided
         // until the module boots — a visible flash on every cold load without
-        // this. Counts re-derived 2026-10-27; they move as style.css grows.
+        // this. Counts re-derived 2027-01-01; they move as style.css grows.
         var _ac = c.accent || c.red;
         if (_ac) s.setProperty('--accent', _ac);
         // `P1-08`, mirrored from `applyColors()` in static/js/theme.js. The
@@ -1201,7 +1201,7 @@
         </div>
         <div class="theme-fd-row">
           <div class="theme-fd-group" style="flex:1 1 0;">
-            <label class="theme-fd-label">Background / Effect</label>
+            <label class="theme-fd-label" for="theme-bg-pattern-select">Background / Effect</label>
             <select id="theme-bg-pattern-select" class="theme-fd-select">
               <option value="none">Solid</option>
               <option value="dots">Dots</option>
@@ -1225,11 +1225,11 @@
         </div>
         <div class="theme-fd-row">
           <div class="theme-fd-group" id="theme-bg-intensity-group" style="flex:1 1 0;">
-            <label class="theme-fd-label">Intensity</label>
+            <label class="theme-fd-label" for="theme-bg-intensity">Intensity</label>
             <input type="range" id="theme-bg-intensity" class="theme-fd-range" min="0" max="100" step="5" value="100">
           </div>
           <div class="theme-fd-group" id="theme-bg-size-group" style="flex:1 1 0;">
-            <label class="theme-fd-label">Size</label>
+            <label class="theme-fd-label" for="theme-bg-size">Size</label>
             <input type="range" id="theme-bg-size" class="theme-fd-range" min="30" max="250" step="10" value="100">
           </div>
         </div>
@@ -2615,6 +2615,8 @@
           ></div>
 
           <div class="settings-sidebar-content">
+          <button type="button" id="settings-find-toggle" class="ctl-pill" aria-label="Find settings"
+            aria-expanded="false" aria-controls="settings-nav-search">Find</button>
           <div class="settings-nav-search-wrap">
             <svg class="settings-nav-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <circle cx="11" cy="11" r="7"></circle>
@@ -2627,6 +2629,7 @@
               placeholder="Find settings…"
               autocomplete="off"
               aria-label="Find settings"
+              role="combobox" aria-autocomplete="list" aria-expanded="false"
               aria-controls="settings-nav-search-results"
             />
             <div
@@ -2635,6 +2638,7 @@
               role="listbox"
               aria-label="Settings search results"
             ></div>
+            <span class="a11y-visually-hidden" id="settings-find-status" role="status"></span>
           </div>
           <!-- P9-02. The Settings navigation is drawn from
                `static/js/settings/registry.js` by `renderSettingsNav()` in
@@ -3286,12 +3290,16 @@
               </label>
               <label class="vis-row">
                 <span class="vis-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
-                <span class="vis-label">First-run tours</span>
+                <span class="vis-label">First-run tours <span class="vis-hint">Offer help when you open a tool</span></span>
                 <input type="checkbox" checked data-ui-key="first-run-tours"><span class="vis-switch"></span>
               </label>
               <div class="vis-row vis-row-action">
                 <span class="vis-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></span>
-                <span class="vis-label">Tours you have seen</span>
+                <span class="vis-label">Pantheon tour</span>
+                <button type="button" id="set-start-tour" class="vis-action-btn">Start tour</button>
+              </div>
+              <div class="vis-row vis-row-action">
+                <span class="vis-label">Tours you have seen <span class="vis-hint">Replay turns first-run tours on</span></span>
                 <button type="button" id="set-replay-tours" class="vis-action-btn">Replay</button>
               </div>
               <label class="vis-row">
@@ -3749,10 +3757,20 @@
         <!-- ═══ NOTIFICATIONS TAB (`B2555`) ═══ -->
         <div data-settings-panel="notifications" class="hidden">
           <div class="admin-card">
-            <h2 style="display:flex;align-items:center;gap:8px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>How you hear from your inbox<span style="flex:1"></span><span id="set-notify-msg" class="push-msg" role="status" aria-live="polite"></span></h2>
+            <h2 style="display:flex;align-items:center;gap:8px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>How you hear from your inbox</h2>
             <div class="admin-toggle-sub" style="margin-bottom:8px">The bell beside Settings keeps everything: when someone names you with @ in a card comment or a design note, and when something is shared with you or your group. These say what else reaches you.</div>
             <div class="settings-col">
-              <label class="settings-row" style="gap:6px;"><input type="checkbox" id="set-notify-push"> Push to my devices (turn a device on in the card below)</label>
+              <label class="settings-row" id="set-notify-push-row">
+                <span class="admin-switch">
+                  <input type="checkbox" id="set-notify-push" role="switch" aria-labelledby="set-notify-push-label" aria-describedby="set-notify-push-hint" disabled>
+                  <span class="admin-slider" aria-hidden="true"></span>
+                </span>
+                <span><span id="set-notify-push-label">Push to my devices</span>
+                  <span class="admin-toggle-sub" id="set-notify-push-hint">Choose which devices receive notifications below.</span>
+                </span>
+              </label>
+              <span id="set-notify-push-status" class="push-msg" role="status" aria-live="polite" aria-atomic="true"></span>
+              <span id="set-notify-msg" class="push-msg" role="status" aria-live="polite" aria-atomic="true"></span>
               <label class="settings-row" style="gap:6px;"><input type="checkbox" id="set-notify-mail"> Mail me, from my own mail account in Email, to my profile's work email</label>
               <div class="settings-row" style="gap:8px;align-items:center;">
                 <span class="settings-label">Quiet hours</span>
@@ -5401,7 +5419,8 @@
               <button type="button" id="audit-refresh" class="memory-toolbar-btn">Refresh</button>
               <a id="audit-csv" class="memory-toolbar-btn" href="/api/admin/audit/trail.csv" download>Download CSV</a>
             </div>
-            <div id="audit-body" class="usage-body" role="status" aria-live="polite"></div>
+            <div id="audit-summary" role="status" aria-live="polite"></div>
+            <div id="audit-body" class="usage-body" role="region" aria-label="Audit entries"></div>
           </div>
           <div class="admin-card" style="margin-top:12px;">
             <h2>Kept somewhere else too</h2>

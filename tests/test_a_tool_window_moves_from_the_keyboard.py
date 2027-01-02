@@ -555,3 +555,23 @@ def test_a_launcher_that_left_the_page_is_not_given_the_focus(a11y_sandbox):
         a11y_sandbox,
     )
     assert out["focused"] == "BODY"
+
+
+def test_window_that_focused_its_own_control_remembers_the_keyboard_launcher(a11y_sandbox):
+    out = _focus(
+        """
+        const w = makeWindow('gallery-modal');
+        launcher.focus();
+        press(launcher);
+        show(w);
+        w.body.focus();
+        await tick(120);
+        const inside = who();
+        hide(w);
+        focusFallsToBody(w.body);
+        await tick(20);
+        console.log(JSON.stringify({ inside, after: who() }));
+        """,
+        a11y_sandbox,
+    )
+    assert out == {"inside": "first-in-body", "after": "tool-tasks-btn"}, out

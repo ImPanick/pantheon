@@ -6,6 +6,7 @@
 // events so existing listeners keep working.
 
 import { topPortalZ } from './toolWindowZOrder.js';
+import { registerMenuDismiss } from './escMenuStack.js';
 
 const LS_RECENT = 'pantheon-recent-colors';
 const MAX_RECENT = 12;
@@ -112,7 +113,7 @@ function buildPopover() {
     </div>
     <div class="cp-row">
       <div class="cp-preview"></div>
-      <input type="text" class="cp-hex" maxlength="7" spellcheck="false" autocomplete="off">
+      <input type="text" class="cp-hex" aria-label="Hex color" maxlength="7" spellcheck="false" autocomplete="off">
       <button class="cp-eyedropper" title="Eyedropper" type="button">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M2 22l4-4m0 0l3-3 5 5-3 3a2 2 0 01-2.8 0l-2.2-2.2a2 2 0 010-2.8z"/>
@@ -307,6 +308,7 @@ function position(p, anchor) {
 }
 
 let _onEsc = null;
+let _releaseMenu = null;
 
 function _detachOutsideHandlers() {
   if (_onOutside) {
@@ -322,6 +324,9 @@ function _detachOutsideHandlers() {
 }
 
 function _destroyPopover() {
+  const opener = _popover?.contains(document.activeElement) ? _input : null;
+  _releaseMenu?.();
+  _releaseMenu = null;
   _detachOutsideHandlers();
   if (_popover && _popover.parentNode) {
     _popover.parentNode.removeChild(_popover);
@@ -329,6 +334,7 @@ function _destroyPopover() {
   _popover = null;
   _input = null;
   _drag = null;
+  if (opener?.isConnected) opener.focus({ preventScroll: true });
 }
 
 function open(inputEl) {
@@ -336,7 +342,12 @@ function open(inputEl) {
   // (orphaned listeners, hidden-but-mispositioned div, etc.).
   _destroyPopover();
   _popover = buildPopover();
+  const opened = _popover;
   _input = inputEl;
+  // The hex field lives on body, outside its window. Let the shared
+  // Escape and Back arbiter close this layer first, even before the next
+  // frame installs the outside-click listeners.
+  _releaseMenu = registerMenuDismiss(close);
   setFromHex(inputEl.value || '#000000');
   _popover.style.display = 'block';
   _popover.style.visibility = 'visible';
@@ -359,7 +370,7 @@ function open(inputEl) {
   _popover.style.zIndex = String(topPortalZ());
   // Let it render with its natural size, then position
   requestAnimationFrame(() => {
-    if (_popover && _input) position(_popover, _input);
+    if (_popover === opened) position(opened, inputEl);
   });
   syncUI();
 
@@ -393,6 +404,7 @@ function open(inputEl) {
   // Use requestAnimationFrame instead of setTimeout(0) to be sure the current
   // click event has fully bubbled before we register the listener.
   requestAnimationFrame(() => {
+    if (_popover !== opened) return;
     document.addEventListener('click', _onOutside, true);
     // pointerdown fires before click on touch devices, and reliably even
     // when the tap target swallows the click. Catching it ensures
@@ -454,8 +466,23 @@ export function attachColorPicker(inputEl) {
       open(inputEl);
     }
   });
+  // The replacement input is read-only. Open the same picker from the
+  // keyboard and put its editable value within reach without dragging.
+  const edit = () => {
+    if (_input !== inputEl || !_popover) open(inputEl);
+    const field = _popover.querySelector('.cp-hex');
+    field.focus({ preventScroll: true });
+    field.select();
+  };
+  inputEl.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) edit();
+  });
   // Suppress the trailing click so it can't bubble to overlays/listeners.
   inputEl.addEventListener('click', (e) => {
+    if (e.detail === 0) edit(); // Assistive activation has no mousedown.
     e.preventDefault();
     e.stopPropagation();
   });

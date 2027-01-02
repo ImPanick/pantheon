@@ -146,22 +146,43 @@ function _filters() {
   return qs;
 }
 
-async function _loadTrail() {
+// An edit supersedes a read immediately, including the time before its
+// debounced request starts. Refresh and a select change absorb that timer.
+let trailVersion = 0;
+let trailTimer;
+function _loadTrail({ debounce = false } = {}) {
   const body = $('audit-body');
   if (!body) return;
+  const version = ++trailVersion;
+  clearTimeout(trailTimer);
+  if (body.contains(document.activeElement)) $('audit-refresh')?.focus({ preventScroll: true });
+  body.setAttribute('aria-busy', 'true');
+  body.replaceChildren();
+  $('audit-summary').textContent = 'Loading audit entries…';
   const qs = _filters();
   const csv = $('audit-csv');
   if (csv) csv.href = `/api/admin/audit/trail.csv?${qs}`;
   const filtered = [...qs.keys()].length > 0;
   qs.set('limit', $('audit-limit')?.value || '100');
-  const r = await _call('GET', `/api/admin/audit/trail?${qs}`);
-  body.replaceChildren();
-  if (!r.ok) {
-    uiModule.renderEmptyState(body, { kind: 'error', className: 'usage-empty', title: 'Could not load the audit trail',
-      reason: r.sentence, onRetry: _loadTrail });
+  if (debounce) {
+    trailTimer = setTimeout(() => _readTrail(body, version, qs, filtered), 300);
     return;
   }
-  const rows = r.data.rows || [];
+  return _readTrail(body, version, qs, filtered);
+}
+
+async function _readTrail(body, version, qs, filtered) {
+  const r = await _call('GET', `/api/admin/audit/trail?${qs}`);
+  if (version !== trailVersion) return;
+  const summary = $('audit-summary');
+  summary.textContent = '';
+  body.setAttribute('aria-busy', 'false');
+  if (!r.ok || !Array.isArray(r.data?.rows)) {
+    uiModule.renderEmptyState(body, { kind: 'error', className: 'usage-empty', title: 'Could not load the audit trail',
+      reason: r.ok ? 'The server returned an unreadable response.' : r.sentence, onRetry: _loadTrail });
+    return;
+  }
+  const rows = r.data.rows;
   if (!rows.length) {
     uiModule.renderEmptyState(body, filtered
       ? { kind: 'filtered', className: 'usage-empty', title: 'Nothing recorded with this filter',
@@ -176,7 +197,9 @@ async function _loadTrail() {
   }
   const table = _el('table', 'usage-table auth-audit-table');
   const head = _el('tr');
-  ['When (UTC)', 'What', 'By', 'To', 'Outcome', 'Detail'].forEach((h) => {
+  summary.textContent = `Showing ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}${filtered ? ' matching these filters' : ''}`;
+  const labels = ['When (UTC)', 'What', 'By', 'To', 'Outcome', 'Detail'];
+  labels.forEach((h) => {
     const th = _el('th', '', h);
     th.scope = 'col';
     head.append(th);
@@ -187,9 +210,18 @@ async function _loadTrail() {
   rows.forEach((row) => {
     const bad = row.outcome !== 'ok';
     const tr = _el('tr', bad ? 'is-failure' : '');
-    tr.append(_el('td', '', _when(row.ts)), _el('td', '', row.action), _el('td', '', row.actor || ''),
-      _el('td', '', row.subject || ''), _el('td', bad ? 'is-failure' : '', OUTCOMES[row.outcome] || row.outcome),
-      _el('td', '', detailWords(row)));
+    const values = [_when(row.ts), row.action, row.actor || '', row.subject || '',
+      OUTCOMES[row.outcome] || row.outcome, detailWords(row)];
+    values.forEach((value, column) => {
+      const cell = _el('td', column === 4 && bad ? 'is-failure' : '');
+      // The mobile caption is visual. Keep the actual value intact for copying
+      // and let the column header supply its name to assistive technology.
+      const label = _el('span', 'audit-field');
+      label.dataset.label = labels[column];
+      label.setAttribute('aria-hidden', 'true');
+      cell.append(label, document.createTextNode(value ?? ''));
+      tr.append(cell);
+    });
     tbody.append(tr);
   });
   table.append(thead, tbody);
@@ -404,8 +436,7 @@ function _wire() {
   if (_wired) return;
   _wired = true;
   ['audit-kind', 'audit-outcome', 'audit-limit'].forEach((id) => $(id)?.addEventListener('change', _loadTrail));
-  let t = null;
-  $('audit-party')?.addEventListener('input', () => { clearTimeout(t); t = setTimeout(_loadTrail, 300); });
+  $('audit-party')?.addEventListener('input', () => _loadTrail({ debounce: true }));
   $('audit-refresh')?.addEventListener('click', () => { _loadHealth(); _loadTrail(); _loadDestinations(); });
   ['audit-dest-kind', 'audit-dest-transport', 'audit-dest-auth'].forEach((id) => $(id)?.addEventListener('change', _showFields));
   $('audit-dest-address')?.addEventListener('input', _showFields);

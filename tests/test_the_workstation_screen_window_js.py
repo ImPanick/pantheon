@@ -786,23 +786,33 @@ def test_any_door_opens_it_without_folding_the_card_it_sits_on(sandbox):
     assert out["other"]["open"] is False and out["otherStopped"] is False
 
 
-def test_the_palette_offers_it_and_opens_it_through_its_own_door(box):
+@pytest.mark.parametrize("loaded", [True, False], ids=["app-startup", "first-import"])
+def test_the_palette_offers_it_and_opens_it_through_its_own_door(box, loaded):
     """Found under *Tools* by its name, from `_AUTO_WIRE`/`_LABELS` (the dock's
     own table, `P9-01`), and opened through `openWorkstationScreen` — the
     palette's real sandbox, with the window module standing in as a recorder."""
     sandbox = box
     (sandbox / "workstationScreen.js").write_text(
         "export function openWorkstationScreen() {\n"
-        "  globalThis.__wsOpened = (globalThis.__wsOpened || 0) + 1; return true;\n}\n")
-    out = _palette(sandbox, """
+        "  globalThis.__wsOpened = (globalThis.__wsOpened || 0) + 1;\n"
+        "  globalThis.__onScreen?.(); return true;\n}\n")
+    # app.js imports the window at startup. Also test a fresh Node process
+    # where the first Enter must import it, observing the actual callback.
+    setup = ("await import('./workstationScreen.js'); const ready = null;" if loaded else
+             "const ready = new Promise(resolve => { globalThis.__onScreen = resolve; });")
+    out = _palette(sandbox, setup + """
         open(); type('workstation screen');
         const before = read();
+        const initial = globalThis.__wsOpened || 0;
         keydown($('search-input'), 'Enter');
+        const closed = !read().open;
+        if (ready) await ready;
         await settle(20);
-        console.log(JSON.stringify({ before, opened: globalThis.__wsOpened || 0, after: read() }));
+        console.log(JSON.stringify({ before, initial, closed, opened: globalThis.__wsOpened || 0, after: read() }));
     """)
     tools = [g for g in out["before"]["groups"] if g["label"] == "Tools"]
     assert tools and tools[0]["options"][0]["label"] == "Workstation screen"
+    assert out["initial"] == 0 and out["closed"]
     assert out["opened"] == 1 and out["after"]["open"] is False
 
 

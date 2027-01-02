@@ -197,6 +197,54 @@ document.addEventListener('DOMContentLoaded', markComposerUserEdited, { once: tr
   window.addEventListener('resize', _syncComposerClearance);
 }
 
+/* Keep the single live notice in its top-level stacking context. On a phone
+   the header can wrap while the notice is up, including on a mode change.
+   Reserve the notice's own height below it so the first action stays clear. */
+{
+  const bar = document.querySelector('#chat-container > .chat-top-bar');
+  const toast = document.getElementById('toast');
+  if (bar && toast && typeof MutationObserver !== 'undefined') {
+    let watchedSave;
+    const place = () => {
+      if (window.innerWidth > 768 || !toast.classList.contains('show')) {
+        bar.style.removeProperty('--notice-room');
+        return;
+      }
+      const gap = 6;
+      // On a phone Documents takes over the screen and the chat bar
+      // measures zero. Keep both Close and a pending Retry above the notice.
+      const pane = document.body.classList.contains('doc-view') && document.getElementById('doc-editor-pane');
+      const save = pane && document.getElementById('doc-save-row');
+      if (watchedSave !== save) {
+        if (watchedSave) sizes?.unobserve(watchedSave);
+        if (save) sizes?.observe(save, { box: 'border-box' });
+        watchedSave = save;
+      }
+      const editorBar = pane && (save && !save.hidden ? save : document.getElementById('doc-tab-bar'));
+      // The sheet translates on entry. Its final top is the viewport edge.
+      const bottom = Math.ceil(editorBar
+        ? editorBar.getBoundingClientRect().bottom - pane.getBoundingClientRect().top
+        : bar.getBoundingClientRect().bottom);
+      const height = Math.ceil(toast.getBoundingClientRect().height);
+      toast.style.setProperty('--notice-top', (bottom + gap) + 'px');
+      bar.style.setProperty('--notice-room', (height + 2 * gap) + 'px');
+    };
+    const sizes = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
+    const sync = () => {
+      sizes?.disconnect();
+      watchedSave = null;
+      if (toast.classList.contains('show')) {
+        sizes?.observe(bar, { box: 'border-box' });
+        sizes?.observe(toast, { box: 'border-box' });
+      }
+      place();
+    };
+    new MutationObserver(sync).observe(toast, { attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('resize', place);
+    if (toast.classList.contains('show')) sync();
+  }
+}
+
 /* ---- Resizable sidebar — drag edge to resize, collapse if small, drag rail edge to expand ---- */
 {
   const sidebar = document.getElementById('sidebar');

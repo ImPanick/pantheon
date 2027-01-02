@@ -188,6 +188,7 @@ def test_with_every_endpoint_down_the_menu_says_so_and_offers_no_door_to_add(san
 
 def test_a_member_with_no_models_is_told_who_adds_them(sandbox):
     out = _run(sandbox, _PRE, """
+        const viewerRunsInstance = () => false;
         globalThis.window._isAdmin = false;
         let _localProbe = {};
         const _unansweredBases = new Set();

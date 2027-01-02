@@ -152,13 +152,41 @@ BRIDGE = """<script data-pantheon-design>(function () {
     place(hover, el ? el.getBoundingClientRect() : null);
   }, true);
   addEventListener('mouseleave', function () { place(hover, null); });
-  addEventListener('click', function (e) {
-    if (!picking) return;
-    e.preventDefault(); e.stopPropagation();
-    var el = owner(e.target);
+  function pick(el) {
     if (!el) return;
     chosen = el.getAttribute('data-pd'); redraw();
     post({ type: 'pick', at: +chosen, tag: el.tagName.toLowerCase() });
+  }
+  // Replacing the body between down and up can cost a XAML control its
+  // click. Only bridge that gap for the same leaf at the same source offset.
+  var press = null, replaced = false;
+  function cancelPress() { press = null; }
+  addEventListener('pointerdown', function (e) {
+    if (!e.isTrusted) return;
+    cancelPress(); replaced = false;
+    if (!picking || !e.isPrimary || e.button !== 0) return;
+    var el = owner(e.target);
+    if (el && el.hasAttribute('data-pd-leaf') && el.closest('.xw-window')) {
+      press = { id: e.pointerId, el: el };
+    }
+  }, true);
+  addEventListener('pointercancel', cancelPress, true);
+  addEventListener('dragstart', cancelPress, true);
+  addEventListener('contextmenu', cancelPress, true);
+  addEventListener('blur', cancelPress);
+  addEventListener('pointerup', function (e) {
+    if (!press || !e.isTrusted || press.id !== e.pointerId) return;
+    var el = press.el;
+    cancelPress();
+    if (replaced && picking && e.button === 0 && owner(e.target) === el &&
+        owner(document.elementFromPoint(e.clientX, e.clientY)) === el) pick(el);
+  }, true);
+  addEventListener('click', function (e) {
+    if (!picking) return;
+    e.preventDefault(); e.stopPropagation();
+    // A browser may still deliver a click after the replacement. Keyboard
+    // clicks have no press and always follow the ordinary path.
+    if (!replaced || !e.detail || !e.isTrusted) pick(owner(e.target));
   }, true);
   addEventListener('submit', function (e) { e.preventDefault(); }, true);
   addEventListener('scroll', function () { redraw(); place(hover, null); }, true);
@@ -172,12 +200,19 @@ BRIDGE = """<script data-pantheon-design>(function () {
       if (el && d.scroll) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     } else if (d.type === 'pick-mode') {
       picking = !!d.on; place(hover, null);
+      if (!picking) cancelPress();
     } else if (d.type === 'draw' && typeof d.html === 'string') {
       var doc = new DOMParser().parseFromString(d.html, 'text/html');
       var x = scrollX, y = scrollY;
       document.head.innerHTML = doc.head.innerHTML;
       var keep = Array.prototype.slice.call(document.documentElement.querySelectorAll('[data-pd-ui]'));
       document.body.replaceWith(document.adoptNode(doc.body));
+      if (press) {
+        replaced = true;
+        var next = byAt(press.el.getAttribute('data-pd'));
+        if (next && next.closest('.xw-window') && next.isEqualNode(press.el)) press.el = next;
+        else cancelPress();
+      }
       keep.forEach(function (k) { document.documentElement.appendChild(k); });
       scrollTo(x, y); redraw();
       post({ type: 'drawn' });

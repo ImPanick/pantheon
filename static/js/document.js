@@ -42,6 +42,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   let _autoDetectDebounce = null;
   let _autoTitleDebounce = null;
   let _autoSaveDebounce = null;
+  let _creatingFromInput = null;
+  let _createFailed = false;
+  let _leavingEditor = false;
+  let _viewTurn = 0;
   let _lastAutoSaveErrorAt = 0;
   let _animationInProgress = false;
   let _animationCancel = null;      // function to cancel current animation
@@ -398,9 +402,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (!tabBar) return;
 
     // Build tab HTML with scroll arrows
-    // When doc panel is on right (default), + goes on far left; on left, + goes inside scroll area
-    const paneEl = document.querySelector('.doc-editor-pane');
-    const isDocLeft = paneEl && paneEl.classList.contains('doc-left');
+    // Only the tabs scroll. New document stays beside Library and Close.
     let html = '';
     html += '<button class="doc-tab-arrow doc-tab-arrow-left" id="doc-tab-left" title="Scroll left">&#x2039;</button>';
     html += '<div class="doc-tab-scroll" id="doc-tab-scroll">';
@@ -415,7 +417,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       const shortTitle = title.length > 24 ? title.slice(0, 22) + '...' : title;
       const menuBtn = `<button class="doc-tab-menu-btn" data-doc-id="${id}" title="Document actions"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2.5"/><circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="19" r="2.5"/></svg></button>`;
       const ver = doc.version || doc.version_count || 1;
-      const verChip = `<span class="doc-tab-version" data-doc-id="${id}" title="Version history">v${ver}</span>`;
+      const verChip = `<button type="button" class="doc-tab-version" data-doc-id="${id}" title="Version history" aria-label="Version history for ${_esc(title)}, v${ver}" aria-expanded="${_versionView?.id === id}">v${ver}</button>`;
       // Language icon before the title — same family as the meta-line / picker
       // icons. Hidden via :empty CSS when the doc has no useful language.
       const lic = (doc.language && doc.language !== 'text')
@@ -423,8 +425,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         : '';
       const langChip = `<span class="doc-tab-lang">${lic}</span>`;
       html += `<div class="doc-tab${isActive ? ' active' : ''}" draggable="true" data-doc-id="${id}" title="${_esc(title)}">
-        ${verChip}${langChip}<span class="doc-tab-title">${_esc(shortTitle)}</span>
-        <button class="doc-tab-close" data-doc-id="${id}" title="Unlink from chat (kept in the Library)">&times;</button>
+        ${verChip}${langChip}<button type="button" class="doc-tab-title" aria-label="${_esc(title)}" aria-pressed="${isActive}">${_esc(shortTitle)}</button>
+        <button type="button" class="doc-tab-close" data-doc-id="${id}" aria-label="Close tab ${_esc(title)}" title="Close tab">&times;</button>
       </div>`;
     }
     // Empty state (panel open, no doc yet): show a ghost "Untitled" tab so it's
@@ -433,15 +435,30 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if ((!_anyTab || _blankDoc) && isOpen && !activeDocId) {
       html += `<div class="doc-tab active doc-tab-ghost" title="New document — start typing"><span class="doc-tab-title">Untitled</span></div>`;
     }
-    html += `<button class="doc-tab-new" id="doc-tab-new-btn" title="New document"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>`;
     html += '</div>';
     html += '<button class="doc-tab-arrow doc-tab-arrow-right" id="doc-tab-right" title="Scroll right">&#x203A;</button>';
+    html += `<button class="doc-tab-new" id="doc-tab-new-btn" aria-label="New document" title="New document"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>`;
     // Every other document is one press away: the Library, on its Documents
     // tab. The tabs only ever hold this chat's documents, so without this an
     // open editor had no road to the rest (the owner, 2026-10-31). Outside the
     // scrolling strip, so a row of tabs never pushes it out of sight.
     html += `<button class="doc-tab-new doc-tab-library" id="doc-tab-library-btn" title="All documents (Library)" aria-label="All documents"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></button>`;
+    // Outside the scrolling strip. A tab's × and minimizing the sheet are
+    // different actions. Docked and floating panes already have a named Close.
+    html += '<button id="doc-panel-exit" type="button" aria-label="Close Documents" title="Close Documents">Close</button>';
+    // A delayed title update can rebuild the strip after someone has
+    // already switched to another tab. Keep their focus on that button.
+    const before = document.activeElement;
+    const restore = before?.closest?.('#doc-tab-bar') === tabBar && before.tagName === 'BUTTON';
+    const focusedId = restore && before.closest('.doc-tab')?.dataset.docId;
     tabBar.innerHTML = html;
+    if (restore && document.activeElement === document.body) {
+      const target = before.id ? document.getElementById(before.id)
+        : Array.from(tabBar.querySelectorAll('.doc-tab button')).find(b =>
+          b.className === before.className && b.closest('.doc-tab').dataset.docId === focusedId);
+      target?.focus({ preventScroll: true });
+    }
+    document.getElementById('doc-panel-exit')?.addEventListener('click', () => closePanel());
 
     // Wire scroll arrows
     const scrollArea = document.getElementById('doc-tab-scroll');
@@ -482,7 +499,17 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         // Check if click was on or inside the close/play button
         if (e.target.closest('.doc-tab-close') || e.target.closest('.doc-tab-play') || e.target.closest('.doc-tab-menu-btn') || e.target.closest('.doc-tab-version')) return;
         if (_isEditingTabTitle) return;
-        // If clicking the title span, delay to allow dblclick
+        if (!e.detail && e.target.classList.contains('doc-tab-title')) {
+          const id = tab.dataset.docId;
+          Promise.resolve(switchToDoc(id)).then(() => {
+            if (id !== activeDocId) return;
+            const current = tabBar.querySelector('.doc-tab.active .doc-tab-title');
+            current?.focus({ preventScroll: true });
+            _scrollTabIntoView(current?.parentElement, scrollBehavior());
+          });
+          return;
+        }
+        // Allow a double-click to rename the document.
         if (e.target.classList.contains('doc-tab-title')) {
           clearTimeout(_tabClickTimer);
           _tabClickTimer = setTimeout(() => { switchToDoc(tab.dataset.docId); _scrollTabIntoView(tab); }, 250);
@@ -491,7 +518,15 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
           _scrollTabIntoView(tab);
         }
       });
+      tab.querySelector('button.doc-tab-title')?.addEventListener('keydown', e => {
+        if (e.key !== 'F2') return;
+        const id = tab.dataset.docId;
+        if (!docs.has(id) || docs.get(id).shared) return;
+        e.preventDefault();
+        startTitleEdit(e.currentTarget, id, docs.get(id));
+      });
       tab.addEventListener('dblclick', (e) => {
+        if (e.target.closest('.doc-tab-version, .doc-tab-close')) return;
         clearTimeout(_tabClickTimer);
         const titleSpan = tab.querySelector('.doc-tab-title');
         if (!titleSpan) return;
@@ -506,12 +541,20 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // Wire close buttons — use delegation from tab bar for reliability
     // Remove previous handler to prevent accumulation across renderTabs calls
     if (tabBar._closeHandler) tabBar.removeEventListener('click', tabBar._closeHandler);
-    tabBar._closeHandler = (e) => {
+    tabBar._closeHandler = async (e) => {
       const verBtn = e.target.closest('.doc-tab-version');
       if (verBtn) {
         e.stopPropagation();
         const docId = verBtn.dataset.docId;
-        if (docId) { if (docId !== activeDocId) switchToDoc(docId); toggleVersionHistory(); }
+        if (docId && docId !== activeDocId) await switchToDoc(docId);
+        if (docId && isOpen && activeDocId === docId) toggleVersionHistory();
+        else if (isOpen && document.activeElement === verBtn) {
+          const retry = document.getElementById('doc-save-retry');
+          if (retry && !retry.hidden) {
+            retry.focus();
+            _scrollTabIntoView(tabBar.querySelector('.doc-tab.active'), scrollBehavior());
+          }
+        }
         return;
       }
       const playBtn = e.target.closest('.doc-tab-play');
@@ -519,8 +562,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         e.stopPropagation();
         const docId = playBtn.dataset.docId;
         if (docId) {
-          if (docId !== activeDocId) switchToDoc(docId);
-          toggleHtmlPreview();
+          if (docId !== activeDocId) await switchToDoc(docId);
+          if (isOpen && docId === activeDocId) toggleHtmlPreview();
         }
         return;
       }
@@ -577,6 +620,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     function commitEdit() {
       if (!_isEditingTabTitle) return;
       const newTitle = input.value.trim();
+      if (!newTitle) { cancelEdit(); return; }
       _isEditingTabTitle = false;
       doc.title = newTitle;
       if (docId === activeDocId) {
@@ -661,6 +705,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   /** Show empty state when no documents exist yet */
   function showEmptyState() {
     activeDocId = null;
+    const title = document.getElementById('doc-title-input');
+    if (title) title.value = '';
+    _applySharedMode(null);
     const textarea = document.getElementById('doc-editor-textarea');
     const langSelect = document.getElementById('doc-language-select');
     const badge = document.getElementById('doc-version-badge');
@@ -2137,7 +2184,11 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   // Flush any pending debounced save before navigating away
-  window.addEventListener('beforeunload', () => {
+  window.addEventListener('beforeunload', (event) => {
+    if (_pendingEdits()) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
     if (_pdfPaneSaveTimer) {
       clearTimeout(_pdfPaneSaveTimer);
       _savePdfPaneToMarkdown({ keepalive: true });
@@ -3751,8 +3802,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     _hlDebounce = setTimeout(syncHighlighting, 80);
     clearTimeout(_autoTitleDebounce);
     _autoTitleDebounce = setTimeout(() => autoTitleFromContent(ta.value), 600);
-    clearTimeout(_autoSaveDebounce);
-    _autoSaveDebounce = setTimeout(() => { saveDocument({ silent: true }); }, 800);
+    _queueTextSave(800);
   }
 
   function _insertMarkdownImages(uploadedFiles) {
@@ -4791,6 +4841,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
   function switchToDoc(docId) {
     if (!docs.has(docId)) return;
+    if (docId !== activeDocId && _pendingEdits()) {
+      return _settleEdits().then(ok => { if (ok) return switchToDoc(docId); });
+    }
+    _leaveDocumentOverlays();
+    _viewTurn += 1;
+    clearTimeout(_autoTitleDebounce);
+    clearTimeout(_autoDetectDebounce);
     _hideLoadingOverlay();
     if (_diffModeActive) exitDiffMode(true);
 
@@ -4912,10 +4969,6 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       _setMarkdownPreviewActive(wantsMarkdownPreview, { remember: false });
     }
 
-    // Hide version panel on switch
-    const vp = document.getElementById('doc-version-panel');
-    if (vp) vp.classList.add('hidden');
-
     renderTabs();
     _syncHeaderActions();
     _applySharedMode(doc);   // `B2557`
@@ -4931,7 +4984,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   // made: leaving it deletes it (switchToDoc's rule, shared with the blank editor).
   function _dropUntouchedEmptyDoc(docId) {
     const prev = docId && docs.get(docId);
-    if (!prev) return;
+    if (!prev || prev.shared || prev.shareCount || prev._dirty) return;
     if (prev.language !== 'email' && !(prev.content || '').trim() && !(prev.title || '').trim()) {
       fetch(`${API_BASE}/api/document/${docId}`, { method: 'DELETE' }).catch(() => {});
       docs.delete(docId);
@@ -4947,6 +5000,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   // empty editor already took), in the chat that was open — or, from the
   // welcome screen, a chat made then and let go of with the document.
   async function _openBlankDocument() {
+    if (_pendingEdits() && !await _settleEdits()) return;
+    _leaveDocumentOverlays();
+    _viewTurn += 1;
     _closeNotesForDocumentOpen();
     if (activeDocId && docs.has(activeDocId)) {
       saveCurrentToMap();
@@ -4973,11 +5029,19 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (csvPreview) csvPreview.style.display = 'none';
     exitHtmlPreview();
     document.querySelectorAll('.md-toolbar-pdf-only').forEach(el => { el.style.display = 'none'; });
-    document.getElementById('doc-version-panel')?.classList.add('hidden');
     showEmptyState();
     _syncHeaderActions();
     const textarea = document.getElementById('doc-editor-textarea');
-    if (textarea) textarea.focus();
+    if (textarea) {
+      textarea.focus();
+      // The workspace moves a freshly created pane into its seat.
+      // Restore the caret only if the move left focus on the body.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (isOpen && _blankDoc && textarea.isConnected && document.activeElement === document.body) {
+          textarea.focus({ preventScroll: true });
+        }
+      }));
+    }
   }
 
   // Close a doc tab without breaking its chat association. The chat transcript
@@ -4986,11 +5050,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   function _detachDocFromSession(docId, { toast = false } = {}) {
     const doc = docs.get(docId);
     const hasContent = doc && doc.content && doc.content.trim().length > 0;
-    if (hasContent) {
-      saveDocument({ silent: true }).catch(() => {});
+    if (hasContent || doc?.title || doc?.shared || doc?.shareCount) {
+      // Mail drafts also have an envelope and rich body. Keep their save
+      // path, but never issue a write for an unrelated active tab.
+      if (docId === activeDocId && doc.language === 'email') saveDocument({ silent: true }).catch(() => {});
       if (toast && uiModule) uiModule.showToast('Document closed');
-    } else {
-      fetch(`${API_BASE}/api/document/${docId}`, { method: 'DELETE' }).catch(() => {});
+    } else if (doc) {
+      _dropUntouchedEmptyDoc(docId);
     }
     docs.delete(docId);
     _syncDocIndicator();
@@ -4998,6 +5064,24 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   async function closeTab(docId) {
+    const doc = docs.get(docId);
+    if (!doc) return;
+    if (docId === activeDocId) {
+      if (_versionView) _closeVersionPanel();
+      // A tab explicitly saves its current text even when restored from
+      // a chip. Plain panel dismissal only flushes actual local edits.
+      if (!_pendingEdits() && !doc.shared && !doc.shareCount && doc.language !== 'email' && doc.content?.trim()) {
+        if (!await saveDocument({ silent: true })) {
+          if (doc === docs.get(activeDocId)) {
+            doc._dirty = 1;
+            _saveNotice('Could not save. Your changes are still here.', true);
+          }
+          return;
+        }
+      }
+      if (docId !== activeDocId || (_pendingEdits() && !await _settleEdits())) return;
+    }
+    if (docs.get(docId) !== doc) return;
     // Save current editor content to map so the check below uses fresh data
     saveCurrentToMap();
     _detachDocFromSession(docId, { toast: true });
@@ -5023,15 +5107,20 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   /** Auto-create a document when user types/pastes into empty editor */
-  let _autoCreating = false;
   // True while createDocument's POST is in flight — suppresses the type-to-
   // auto-create path so clicking "New document" and immediately typing can't
   // spawn a SECOND untitled doc (the create round-trip hadn't set activeDocId
   // yet, so the input handler thought the editor was empty).
   let _creatingDoc = false;
-  async function _autoCreateFromInput(content) {
-    if (_autoCreating) return;
-    _autoCreating = true;
+  function _autoCreateFromInput(content) {
+    if (_creatingFromInput) return _creatingFromInput;
+    _createFailed = false;
+    _creatingFromInput = _storeFirstEdit(content).finally(() => { _creatingFromInput = null; });
+    return _creatingFromInput;
+  }
+
+  async function _storeFirstEdit(content) {
+    const editor = document.getElementById('doc-editor-textarea');
     try {
       // `P23-08`: Create's blank editor names the chat it was opened in ('' =
       // none: make one now, the first content).
@@ -5041,7 +5130,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (!sessionId) {
         sessionId = await _autoCreateSession();
       }
-      _blankDoc = null;
+      if (_blankDoc) _blankDoc.sessionId = sessionId;
       const res = await fetch(`${API_BASE}/api/document`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -5052,11 +5141,14 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (!res.ok) throw new Error(`Document create failed: HTTP ${res.status}`);
       const doc = await res.json();
       if (!doc || !doc.id) throw new Error('Document create failed: missing id');
+      if (editor !== document.getElementById('doc-editor-textarea') || activeDocId) return false;
+      _blankDoc = null;
       addDocToTabs(doc, sessionId);
       // Set the content into the map so switchToDoc preserves it
       const d = docs.get(doc.id);
       if (d) d.content = content;
       activeDocId = doc.id;
+      _applySharedMode(d);
       // Update textarea (keep existing content the user typed)
       const textarea = document.getElementById('doc-editor-textarea');
       if (textarea) {
@@ -5068,15 +5160,23 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       // holds by then — Create now stores on the first keystroke, and the
       // keys typed while that POST was out never reach the input listener's
       // own title timer (measured: a typed burst left the title empty).
-      setTimeout(attemptAutoDetect, 100);
-      setTimeout(() => autoTitleFromContent(document.getElementById('doc-editor-textarea')?.value || content), 300);
-      // Auto-save
-      clearTimeout(_autoSaveDebounce);
-      _autoSaveDebounce = setTimeout(() => { saveDocument({ silent: true }); }, 2000);
+      setTimeout(() => { if (doc.id === activeDocId && editor === document.getElementById('doc-editor-textarea')) attemptAutoDetect(); }, 100);
+      setTimeout(() => {
+        // The textarea is shared by every tab. A switch snapshots this
+        // document in the map before populating the next one.
+        const current = doc.id === activeDocId && editor === document.getElementById('doc-editor-textarea');
+        autoTitleFromContent(current ? editor.value : docs.get(doc.id)?.content, doc.id);
+      }, 300);
+      // Only keys after the snapshot need a second write.
+      if (editor.value !== content) _queueTextSave(2000);
+      return true;
     } catch (e) {
+      if (editor?.isConnected && !activeDocId) {
+        _createFailed = true;
+        _saveNotice('Could not create the document. Your text is still here.', true);
+      }
       console.error('Failed to auto-create document from input:', e);
-    } finally {
-      _autoCreating = false;
+      return false;
     }
   }
 
@@ -5214,24 +5314,37 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // untouched.
     {
       let _kbBtn = null;
+      let forwarded = false;
+      const finishTouch = e => {
+        if (forwarded && e.cancelable) e.preventDefault();
+        forwarded = false;
+      };
       pane.addEventListener('pointerdown', (e) => {
         _kbBtn = null;
+        forwarded = false;
         if (e.pointerType !== 'touch') return;
         const btn = e.target.closest && e.target.closest('button');
         if (!btn) return;
         const ae = document.activeElement;
         if (!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'))) return;
-        e.preventDefault();   // keep focus; this cancels the native touch click
+        e.preventDefault();   // retain the caret through pointerup
         _kbBtn = btn;
+        // A forwarded action can rebuild its own tab or menu. Its original
+        // touchend then travels through a detached target, missing the pane.
+        e.target.addEventListener('touchend', finishTouch, { capture: true, once: true, passive: false });
       }, true);
       pane.addEventListener('pointerup', (e) => {
         const btn = _kbBtn; _kbBtn = null;
         if (!btn) return;
-        if (e.target.closest && e.target.closest('button') === btn) {
+        if (!btn.disabled && e.target.closest && e.target.closest('button') === btn) {
+          forwarded = true;
           btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         }
       }, true);
-      pane.addEventListener('pointercancel', () => { _kbBtn = null; }, true);
+      // Cancel only the gesture we already delivered. A native click after
+      // pointerup can hit the newly opened menu or confirmation backdrop.
+      pane.addEventListener('touchend', finishTouch, { capture: true, passive: false });
+      pane.addEventListener('pointercancel', () => { _kbBtn = null; forwarded = false; }, true);
     }
     pane.innerHTML = `
       <input type="hidden" id="doc-title-input" value="" />
@@ -5286,6 +5399,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
              so regular docs match the email footer layout. -->
       </div>
       <div class="doc-tab-bar" id="doc-tab-bar"></div>
+      <div id="doc-save-row" hidden>
+        <span id="doc-save-state" role="status" aria-live="polite" aria-atomic="true"></span>
+        <button id="doc-save-retry" type="button" hidden>Retry save</button>
+      </div>
       <div id="doc-email-header" class="doc-email-header" style="display:none">
         <button type="button" id="doc-email-collapse-btn" class="doc-email-collapse-btn" title="Hide email fields" aria-expanded="true">
           ${chevronIcon({ direction: 'up', size: 13 })}
@@ -5421,10 +5538,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
           <button type="button" id="doc-footer-export-btn" class="email-send-btn email-send-caret" title="More…" aria-label="More">${chevronIcon({ direction: 'up', size: 12, ariaHidden: true })}</button>
         </span>
       </div>
-      <div id="doc-version-panel" class="doc-version-panel hidden">
+      <div id="doc-version-panel" class="doc-version-panel hidden" role="region" aria-label="Version history">
         <div class="doc-version-header">
           <span>Version History</span>
-          <button id="doc-version-close" class="doc-action-icon-btn" title="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          <button id="doc-version-close" class="doc-action-icon-btn" aria-label="Close version history" title="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div id="doc-version-list" class="doc-version-list"></div>
       </div>
@@ -5609,6 +5726,17 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     // Mobile grab handle — swipe down to dismiss (like the other sheet windows).
     _wireSwipeDismiss(document.getElementById('doc-mobile-grabber'));
     document.getElementById('doc-mobile-grabber')?.addEventListener('click', () => closePanel('down'));
+
+    document.getElementById('doc-save-retry')?.addEventListener('click', async () => {
+      if (_leavingEditor) return;
+      const editor = document.getElementById('doc-editor-textarea');
+      _saveNotice('Saving changes…');
+      const ok = _createFailed ? await _autoCreateFromInput(editor.value) : await saveDocument({ silent: true });
+      if (ok && editor === document.getElementById('doc-editor-textarea') && !_pendingEdits()) {
+        _saveNotice('');
+        if (document.activeElement === document.body) editor.focus({ preventScroll: true });
+      }
+    });
 
     // Wire up events
     // The header X (#doc-close-btn), the footer X (#doc-footer-close-btn) and
@@ -6287,7 +6415,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         // Skip while a createDocument POST is in flight — otherwise typing
         // during the round-trip spawns a duplicate untitled doc.
         if (!activeDocId && !_creatingDoc && ta.value.trim()) {
-          _autoCreateFromInput(ta.value);
+          if (!_createFailed) _autoCreateFromInput(ta.value);
           return;
         }
         // Sync text content immediately (prevents visual duplication from scroll desync)
@@ -6308,8 +6436,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         _autoDetectDebounce = setTimeout(attemptAutoDetect, AUTO_DETECT_DELAY);
         clearTimeout(_autoTitleDebounce);
         _autoTitleDebounce = setTimeout(() => autoTitleFromContent(ta.value), 600);
-        clearTimeout(_autoSaveDebounce);
-        _autoSaveDebounce = setTimeout(() => { saveDocument({ silent: true }); }, 2000);
+        _queueTextSave(2000);
         const doc = activeDocId && docs.get(activeDocId);
         if (doc && doc.language === 'email') _persistEmailLocalDraftSoon();
       });
@@ -8211,6 +8338,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   export function closePanel(direction) {
+    if (isOpen && _pendingEdits()) {
+      return _settleEdits().then(ok => ok && closePanel(direction));
+    }
+    _leaveDocumentOverlays();
+    _viewTurn += 1;
+    clearTimeout(_autoTitleDebounce);
+    clearTimeout(_autoDetectDebounce);
     if (!isOpen) {
       if (direction !== 'down' && Modals.isRegistered('doc-panel')) {
         _minimizedDocId = null;
@@ -8257,7 +8391,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const pane = document.getElementById('doc-editor-pane');
     const divider = document.getElementById('doc-divider');
 
+    let finished = false;
     const _finishClose = () => {
+      if (finished) return;
+      finished = true;
       // If the panel was reopened during the slide-out animation (close →
       // reopen fast, e.g. close a draft then immediately compose a new one),
       // bail — otherwise this stale close strips doc-view after the new open
@@ -8274,9 +8411,24 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (btn) btn.classList.remove('active');
       const docInd = document.getElementById('doc-indicator-btn');
       if (docInd) docInd.classList.remove('active');
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (isOpen || (active !== document.body && !active?.closest('.ck-pane[data-pane="doc"]'))
+            || document.querySelector('dialog[open]')) return;
+        const doors = ['.minimized-dock-chip[data-modal-id="doc-panel"] .minimized-dock-restore',
+          '.minimized-dock-chip[data-modal-id="doclib-modal"] .minimized-dock-restore',
+          '.ck-surf[data-surf="doc"]', '#rail-documents', '#tool-library-btn', '#hamburger-btn'];
+        for (const selector of doors) {
+          const door = document.querySelector(selector);
+          const r = door?.getBoundingClientRect();
+          if (!r?.width || !door.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) continue;
+          door.focus({ preventScroll: true });
+          break;
+        }
+      });
     };
 
-    if (pane) {
+    if (pane && scrollBehavior() !== 'auto') {
       // Determine slide direction
       let transform;
       if (direction === 'down') {
@@ -8553,6 +8705,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   export async function loadDocument(docId) {
+    if (_pendingEdits() && !await _settleEdits()) return;
+    const turn = ++_viewTurn;
     _closeNotesForDocumentOpen();
     // If already in tabs, just switch
     if (docs.has(docId)) {
@@ -8564,6 +8718,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       const res = await fetch(`${API_BASE}/api/document/${docId}`);
       if (!res.ok) throw new Error(res.status === 404 ? 'Not found' : `HTTP ${res.status}`);
       const doc = await res.json();
+      if (turn !== _viewTurn || (_pendingEdits() && !await _settleEdits())) return;
       addDocToTabs(doc, doc.session_id);
       _ensureDocPaneMounted();
       switchToDoc(doc.id);
@@ -8641,6 +8796,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
   /** Load all documents for a session into tabs */
   export async function loadSessionDocs(sessionId, opts = {}) {
+    if (_pendingEdits() && !await _settleEdits()) return;
+    _leaveDocumentOverlays();
+    const turn = ++_viewTurn;
     _lastSessionId = sessionId;
     _blankDoc = null;
     const restoreMode = !!opts.restoreMode;
@@ -8659,6 +8817,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     try {
       const res = await fetch(`${API_BASE}/api/documents/${sessionId}`);
       const allDocs = await res.json();
+      if (turn !== _viewTurn || _pendingEdits()) return;
       _hideLoadingOverlay();
       // Only load active docs
       const activeDocs = allDocs.filter(d => d.is_active);
@@ -8703,6 +8862,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (!isOpen) openPanel();
       switchToDoc(target.id);
     } catch (e) {
+      if (turn !== _viewTurn) return;
       _hideLoadingOverlay();
       console.error('Failed to load session documents:', e);
       // Open empty panel on error too
@@ -8823,6 +8983,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       // Theirs: your text goes to the clipboard first, so nothing typed is lost.
       try { await uiModule?.copyText?.(localDoc.content || ''); } catch (_) { /* the dialog said what happens */ }
       localDoc.content = localDoc.base;
+      localDoc._dirty = 0;
       if (activeDocId === docId) {
         const ta = document.getElementById('doc-editor-textarea');
         if (ta) { ta.value = localDoc.base; syncHighlighting(); }
@@ -9671,13 +9832,13 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   let _activeSuggestions = []; // [{ id, find, replace, reason, highlightEl, bubbleEl }]
 
   /** Persist suggestions to localStorage for the active doc */
-  function _saveSuggestionsToStorage() {
-    if (!activeDocId) return;
-    const data = _activeSuggestions.map(s => ({ id: s.id, find: s.find, replace: s.replace, reason: s.reason }));
+  function _saveSuggestionsToStorage(docId = activeDocId, suggestions = _activeSuggestions) {
+    if (!docId) return;
+    const data = suggestions.map(s => ({ id: s.id, find: s.find, replace: s.replace, reason: s.reason }));
     if (data.length) {
-      localStorage.setItem('pantheon-suggestions-' + activeDocId, JSON.stringify(data));
+      localStorage.setItem('pantheon-suggestions-' + docId, JSON.stringify(data));
     } else {
-      localStorage.removeItem('pantheon-suggestions-' + activeDocId);
+      localStorage.removeItem('pantheon-suggestions-' + docId);
     }
   }
 
@@ -9706,7 +9867,20 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (!data.suggestions || !data.suggestions.length) return;
 
     if (!isOpen) openPanel();
-    if (data.doc_id && data.doc_id !== activeDocId) switchToDoc(data.doc_id);
+    if (data.doc_id && data.doc_id !== activeDocId) {
+      // A delayed or refused save can keep the current document open.
+      // Stage the batch with its own document, using the same queue that
+      // switchToDoc restores. Never paint it over the current draft.
+      if (!docs.has(data.doc_id)) return;
+      let pending = [];
+      try {
+        const stored = JSON.parse(localStorage.getItem('pantheon-suggestions-' + data.doc_id));
+        if (Array.isArray(stored)) pending = stored;
+      } catch {}
+      const ids = new Set(pending.map(s => s.id));
+      _saveSuggestionsToStorage(data.doc_id, pending.concat(data.suggestions.filter(s => !ids.has(s.id))));
+      return switchToDoc(data.doc_id);
+    }
 
     const hadPending = _activeSuggestions.length > 0;
     const existingIds = new Set(_activeSuggestions.map(s => s.id));
@@ -9842,7 +10016,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     `;
 
     // Wire buttons
-    card.querySelector('.doc-suggestion-close').addEventListener('click', clearAllSuggestions);
+    card.querySelector('.doc-suggestion-close').addEventListener('click', () => clearAllSuggestions());
     card.querySelector('.doc-suggestion-prev').addEventListener('click', () => {
       const current = _activeSuggestions.shift();
       _activeSuggestions.push(current);
@@ -10250,7 +10424,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
     // Persist partial progress so refresh doesn't lose individually-resolved chunks
     _applyResolvedChunksToTextarea();
-    saveDocument({ silent: true });
+    _queueTextSave(0);
 
     if (_diffUnresolvedCount === 0) {
       setTimeout(() => exitDiffMode(false), 300);
@@ -10371,7 +10545,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
     syncHighlighting();
     updateLineNumbers(textarea ? textarea.value : '');
-    saveDocument({ silent: true });
+    if (discard) saveDocument({ silent: true });
+    else _queueTextSave(0);
     if (acceptedAnyDiffChunk) {
       const lang = ((docs.get(activeDocId)?.language) || document.getElementById('doc-language-select')?.value || '').toLowerCase();
       if (lang === 'markdown') {
@@ -10393,7 +10568,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (textarea && sugg.find && textarea.value.includes(sugg.find)) {
       textarea.value = textarea.value.replace(sugg.find, sugg.replace);
       syncHighlighting();
-      saveDocument({ silent: true });
+      // Programmatic replacements do not fire input. Accept All changes
+      // the same textarea several times in a single event.
+      _queueTextSave(0);
     }
   }
 
@@ -10426,12 +10603,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const sugg = _activeSuggestions.find(s => s.id === id);
     if (!sugg) return;
 
-    const textarea = document.getElementById('doc-editor-textarea');
-    if (textarea && sugg.find && textarea.value.includes(sugg.find)) {
-      textarea.value = textarea.value.replace(sugg.find, sugg.replace);
-      syncHighlighting();
-      saveDocument({ silent: true });
-    }
+    _applySuggestion(sugg);
 
     // Animate card out
     sugg.cardEl.style.transition = 'opacity 0.2s, transform 0.2s';
@@ -10462,10 +10634,10 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   // multi-card #doc-suggestions-container it replaced is gone — nothing
   // creates it, nothing appends into it and it has no CSS — so removing the
   // active card is the whole teardown.
-  function clearAllSuggestions() {
+  function clearAllSuggestions(keepStored = false) {
     _activeSuggestions = [];
     _suggestionTotal = 0;
-    _saveSuggestionsToStorage();
+    if (!keepStored) _saveSuggestionsToStorage();
     _clearSuggestionHighlight();
     _clearInlineDiff();
     const old = document.getElementById('doc-suggestion-active');
@@ -10604,7 +10776,7 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (_docTabMenu) { _docTabMenu.style.display = 'none'; }
   }
 
-  function showDocTabMenu(btnEl, docId) {
+  async function showDocTabMenu(btnEl, docId) {
     // Toggle off if already open for this doc
     if (_docTabMenu && _docTabMenu.style.display === 'block' && _docTabMenu._docId === docId) {
       _closeDocTabMenu();
@@ -10615,7 +10787,8 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     const _menuAnchorRect = btnEl.getBoundingClientRect();
 
     // Switch to this doc if not already active
-    if (docId !== activeDocId) switchToDoc(docId);
+    if (docId !== activeDocId) await switchToDoc(docId);
+    if (!isOpen || docId !== activeDocId) return;
 
     const doc = docs.get(docId);
     if (!doc) return;
@@ -10849,8 +11022,109 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     if (uiModule) uiModule.showToast(`Reply draft ready — "${att.filename}" attached`);
   }
 
-  /** Save manual edits */
+  // Preserve the existing backend, permissions and conflict decision. Only
+  // locally edited text may hold the pane open; a preview or a streamed
+  // update must never become a write just because someone pressed Close.
+  function _queueTextSave(ms) {
+    const id = activeDocId;
+    const doc = docs.get(id);
+    if (doc && doc.language !== 'email' && (!doc.shared || doc.shared.role === 'editor')) {
+      doc._dirty = (doc._dirty || 0) + 1;
+    }
+    clearTimeout(_autoSaveDebounce);
+    _autoSaveDebounce = setTimeout(() => {
+      _autoSaveDebounce = null;
+      if (id && activeDocId === id) saveDocument({ silent: true });
+    }, ms);
+  }
+
+  function _pendingEdits() {
+    const doc = docs.get(activeDocId);
+    return !!(_creatingFromInput || _createFailed || doc?._dirty || doc?._writing);
+  }
+
+  function _saveNotice(message, failed = false) {
+    const row = document.getElementById('doc-save-row');
+    if (!row) return;
+    row.hidden = !message;
+    document.getElementById('doc-save-state').textContent = message;
+    document.getElementById('doc-save-retry').hidden = !failed;
+  }
+
+  async function _settleEdits() {
+    if (_leavingEditor) return false;
+    const editor = document.getElementById('doc-editor-textarea');
+    if (!editor) return false;
+    _leavingEditor = true;
+    try {
+      const failed = document.getElementById('doc-save-retry')?.hidden === false;
+      if (failed && uiModule?.askBeforeLeaving) {
+        const choice = await uiModule.askBeforeLeaving('Document');
+        if (choice === 'keep' || editor !== document.getElementById('doc-editor-textarea')) return false;
+        if (choice === 'discard') {
+          const doc = docs.get(activeDocId);
+          if (doc) {
+            editor.value = doc.content = doc.base ?? '';
+            doc._dirty = 0;
+            syncHighlighting();
+          } else editor.value = '';
+          _createFailed = false;
+          clearTimeout(_autoSaveDebounce);
+          _autoSaveDebounce = null;
+          _saveNotice('');
+          return true;
+        }
+      }
+      _saveNotice('Saving changes…');
+      if (_creatingFromInput || _createFailed) {
+        if (!await (_creatingFromInput || _autoCreateFromInput(editor.value))) return false;
+      }
+      if (editor !== document.getElementById('doc-editor-textarea')) return false;
+      const id = activeDocId;
+      const doc = docs.get(id);
+      // A second edit during a slow save gets its own snapshot. A failed
+      // write never closes the pane or retries itself indefinitely.
+      while (doc && (doc._writing || doc._dirty)) {
+        clearTimeout(_autoSaveDebounce);
+        _autoSaveDebounce = null;
+        const ok = await (doc._writing || saveDocument({ silent: true }));
+        if (!ok || editor !== document.getElementById('doc-editor-textarea') || id !== activeDocId || docs.get(id) !== doc) return false;
+      }
+      _saveNotice('');
+      return true;
+    } finally {
+      _leavingEditor = false;
+    }
+  }
+
+  /** Serialize saves of the same text document, including explicit versions. */
   export async function saveDocument({ silent = false, forceVersion = false } = {}) {
+    const id = activeDocId;
+    const doc = docs.get(id);
+    if (!doc || doc.language === 'email') return _writeDocument({ silent, forceVersion });
+    if (doc._writing) {
+      const ok = await doc._writing;
+      if (!ok || activeDocId !== id || docs.get(id) !== doc) return false;
+      if (!forceVersion && !doc._dirty) return true;
+      return saveDocument({ silent, forceVersion });
+    }
+    const edit = doc._dirty;
+    const write = _writeDocument({ silent, forceVersion });
+    doc._writing = write;
+    try {
+      const ok = await write;
+      if (ok && doc._dirty === edit) doc._dirty = 0;
+      if (id === activeDocId && docs.get(id) === doc) {
+        if (!ok && doc._dirty) _saveNotice('Could not save. Your changes are still here.', true);
+        else if (!doc._dirty) _saveNotice('');
+      }
+      return ok;
+    } finally {
+      if (doc._writing === write) doc._writing = null;
+    }
+  }
+
+  async function _writeDocument({ silent, forceVersion }) {
     if (!activeDocId) return false;
     const textarea = document.getElementById('doc-editor-textarea');
     if (!textarea) return false;
@@ -10879,10 +11153,12 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       if (res.status === 409) {
         const detail = (await res.json().catch(() => ({})))?.detail || {};
         if (await _resolveDocConflict(savingDocId, localDoc, detail.document)) {
-          return saveDocument({ silent, forceVersion });
+          if (activeDocId !== savingDocId || docs.get(savingDocId) !== localDoc) return false;
+          return _writeDocument({ silent, forceVersion });
         }
         return false;
       }
+      if (res.status === 404 && localDoc?._dirty) return false;
       if (res.status === 404) {
         if (silent && localDoc?.language === 'email') {
           return false;
@@ -10901,13 +11177,15 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       }
       if (!res.ok) throw new Error(`Document save failed: HTTP ${res.status}`);
       const doc = await res.json();
-      const badge = document.getElementById('doc-version-badge');
+      const badge = activeDocId === savingDocId && document.getElementById('doc-version-badge');
       if (badge) { const _v = doc.version_count || 1; badge.textContent = `v${_v}`; badge.style.display = _v > 1 ? '' : 'none'; }
       // Update map
-      if (docs.has(savingDocId)) {
-        docs.get(savingDocId).version = doc.version_count || 1;
-        docs.get(savingDocId).content = contentToSave;
-        docs.get(savingDocId).base = doc.current_content ?? contentToSave;   // `B2557`
+      if (localDoc && docs.get(savingDocId) === localDoc) {
+        const next = doc.version_count || 1;
+        const changed = localDoc.version !== next;
+        localDoc.version = next;
+        if (changed) renderTabs();
+        localDoc.base = doc.current_content ?? contentToSave;   // `B2557`
       }
       _syncDocIndicator();
       if (!silent && uiModule) uiModule.showToast(forceVersion ? 'New version saved' : 'Document saved');
@@ -10915,7 +11193,9 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
     } catch (e) {
       console.error('Failed to save document:', e);
       const now = Date.now();
-      if (uiModule && (!silent || now - _lastAutoSaveErrorAt > 10000)) {
+      // The persistent inline recovery already says this. A second toast
+      // would cover Close on a phone.
+      if (uiModule && (!silent || (!localDoc?._dirty && now - _lastAutoSaveErrorAt > 10000))) {
         uiModule.showError(silent ? 'Autosave failed' : 'Failed to save document');
         _lastAutoSaveErrorAt = now;
       }
@@ -13517,15 +13797,32 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   /** Toggle version history panel */
   let _versionClickOutside = null;
   let _versionEscRelease = null;    // `P23-01`: the drawer's place on the Escape stack
-  let _versionSavedContent = null;  // stash current content for preview/revert
+  let _versionView = null;
+
+  function _leaveDocumentOverlays() {
+    if (_versionView) _closeVersionPanel();
+    if (_activeSuggestions.length) clearAllSuggestions(true);
+  }
+
+  function _ownsHistory(view) {
+    return view && view === _versionView && view.id === activeDocId
+      && view.editor === document.getElementById('doc-editor-textarea');
+  }
+
   async function toggleVersionHistory() {
     const panel = document.getElementById('doc-version-panel');
     if (!panel || !activeDocId) return;
 
     if (panel.classList.contains('hidden')) {
-      // Stash current content so we can restore on close
-      const ta = document.getElementById('doc-editor-textarea');
-      _versionSavedContent = ta ? ta.value : null;
+      const id = activeDocId;
+      if (_pendingEdits() && !await _settleEdits()) return;
+      const editor = document.getElementById('doc-editor-textarea');
+      if (!editor || !isOpen || id !== activeDocId || _versionView) return;
+      const view = _versionView = {
+        id, editor, parent: panel.parentElement, original: editor.value, request: 0,
+      };
+      document.querySelector('.doc-tab.active .doc-tab-version')?.setAttribute('aria-expanded', 'true');
+      panel.style.zIndex = String(topPortalZ());
 
       // Position next to sidebar on desktop
       const sidebar = document.getElementById('sidebar');
@@ -13569,16 +13866,16 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       // nothing. It is a layer now — Escape and Back close it first.
       if (_versionEscRelease) _versionEscRelease();
       _versionEscRelease = registerMenuDismiss(() => { _versionEscRelease = null; _closeVersionPanel(); });
-      await loadVersionHistory();
-      // Close on click outside
-      setTimeout(() => {
-        _versionClickOutside = (e) => {
-          if (!panel.contains(e.target) && e.target.id !== 'doc-version-badge') {
-            _closeVersionPanel();
-          }
-        };
-        document.addEventListener('click', _versionClickOutside, true);
-      }, 0);
+      // Install during the opening event's bubble phase. A late load
+      // must not reinstall this listener once the drawer has closed.
+      _versionClickOutside = e => {
+        if (!panel.contains(e.target) && !e.target.closest('#doc-version-badge, .doc-tab.active .doc-tab-version')) {
+          _closeVersionPanel();
+        }
+      };
+      document.addEventListener('click', _versionClickOutside, true);
+      document.getElementById('doc-version-close')?.focus({ preventScroll: true });
+      await loadVersionHistory(view);
     } else {
       _closeVersionPanel();
     }
@@ -13587,14 +13884,20 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   function _closeVersionPanel() {
     if (_versionEscRelease) { _versionEscRelease(); _versionEscRelease = null; }
     const panel = document.getElementById('doc-version-panel');
-    if (panel) panel.classList.add('hidden');
-    // Restore to latest (stashed) content
-    if (_versionSavedContent !== null) {
-      const ta = document.getElementById('doc-editor-textarea');
-      if (ta) ta.value = _versionSavedContent;
+    const view = _versionView;
+    const returnFocus = panel?.contains(document.activeElement);
+    panel?.classList.add('hidden');
+    // Restore only a preview actually displayed by this drawer. A late
+    // response cannot put another tab's content into the shared editor.
+    if (_ownsHistory(view) && view.editor.value === view.preview) {
+      view.editor.value = view.original;
       syncHighlighting();
-      _versionSavedContent = null;
     }
+    _versionView = null;
+    if (panel && view?.parent?.isConnected) view.parent.appendChild(panel);
+    const button = document.querySelector('.doc-tab.active .doc-tab-version');
+    button?.setAttribute('aria-expanded', 'false');
+    if (returnFocus) button?.focus({ preventScroll: true });
     if (_versionClickOutside) {
       document.removeEventListener('click', _versionClickOutside, true);
       _versionClickOutside = null;
@@ -13634,14 +13937,23 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
   }
 
   /** Load version history list */
-  async function loadVersionHistory() {
-    if (!activeDocId) return;
+  async function loadVersionHistory(view) {
+    if (!_ownsHistory(view)) return;
     const list = document.getElementById('doc-version-list');
     if (!list) return;
 
+    // Retire the old buttons before the request. Otherwise Tab can land
+    // on one during a slow refresh, then lose focus when it disappears.
+    if (list.contains(document.activeElement)) {
+      document.getElementById('doc-version-close')?.focus({ preventScroll: true });
+    }
+    list.textContent = 'Loading versions…';
+
     try {
-      const res = await fetch(`${API_BASE}/api/document/${activeDocId}/versions`);
+      const res = await fetch(`${API_BASE}/api/document/${view.id}/versions`);
+      if (!res.ok) throw new Error('Version history unavailable');
       const versions = await res.json();
+      if (!_ownsHistory(view)) return;
 
       // Build diff summaries between consecutive versions
       const diffs = [];
@@ -13656,12 +13968,12 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
       list.innerHTML = versions.map((v, i) => `
         <div class="doc-version-item" data-version="${v.version_number}">
           <div class="doc-version-info">
-            <span class="doc-version-num">v${v.version_number}</span>
+            <button type="button" class="doc-version-num" aria-label="Preview version ${v.version_number}">v${v.version_number}</button>
             ${i === 0 ? '<span class="doc-version-latest">latest</span>' : `<span class="doc-version-source">${_escHtml(v.source)}</span><span class="doc-version-time">${v.created_at ? new Date(v.created_at).toLocaleString() : ''}</span>`}
           </div>
           ${v.summary ? `<div class="doc-version-summary">${_escHtml(v.summary)}</div>` : ''}
           ${diffs[i] ? `<div class="doc-version-diff">${diffs[i]}</div>` : ''}
-          ${i > 0 ? `<button class="doc-version-restore" data-version="${v.version_number}">Restore</button>` : ''}
+          ${i > 0 ? `<button type="button" class="doc-version-restore" data-version="${v.version_number}" aria-label="Restore version ${v.version_number}">Restore</button>` : ''}
         </div>
       `).join('');
 
@@ -13684,18 +13996,22 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
         });
       });
     } catch (e) {
-      list.innerHTML = '<div style="padding:8px;opacity:0.5;">Failed to load versions</div>';
+      if (_ownsHistory(view)) list.textContent = 'Failed to load versions';
     }
   }
 
   /** Preview a specific version in the editor (without saving) */
   async function previewVersion(num) {
-    if (!activeDocId) return;
+    const view = _versionView;
+    if (!_ownsHistory(view)) return;
+    const request = ++view.request;
     try {
-      const res = await fetch(`${API_BASE}/api/document/${activeDocId}/version/${num}`);
+      const res = await fetch(`${API_BASE}/api/document/${view.id}/version/${num}`);
+      if (!res.ok) throw new Error('Version unavailable');
       const ver = await res.json();
-      const textarea = document.getElementById('doc-editor-textarea');
-      if (textarea) textarea.value = ver.content || '';
+      if (!_ownsHistory(view) || view.request !== request || _pendingEdits()) return;
+      view.preview = ver.content || '';
+      view.editor.value = view.preview;
       syncHighlighting();
     } catch (e) {
       console.error('Failed to preview version:', e);
@@ -13704,26 +14020,52 @@ import { PDF_FONT_COVERAGE } from './pdfFontCoverage.js';   // `B1687`
 
   /** Restore an old version (creates new version) */
   async function restoreVersion(num) {
-    if (!activeDocId) return;
+    const view = _versionView;
+    if (!_ownsHistory(view) || _pendingEdits()) return;
+    const target = docs.get(view.id);
+    if (!target) return;
+    ++view.request;
+    // A restore is a write. Closing the drawer cancels its previews,
+    // not the write. Settle it before allowing the editor to leave.
+    const write = _restoreVersionContent(view, target, num);
+    target._writing = write;
+    let restored;
     try {
-      const res = await fetch(`${API_BASE}/api/document/${activeDocId}/restore/${num}`, {
+      restored = await write;
+    } finally {
+      if (target._writing === write) target._writing = null;
+    }
+    if (restored && _ownsHistory(view)) await loadVersionHistory(view);
+  }
+
+  async function _restoreVersionContent(view, target, num) {
+    try {
+      const res = await fetch(`${API_BASE}/api/document/${view.id}/restore/${num}`, {
         method: 'POST',
       });
+      if (!res.ok) throw new Error('Restore failed');
       const doc = await res.json();
-      populateEditor(doc);
-      // Clear stash — restored content IS the new latest
-      _versionSavedContent = null;
-      // Update map
-      if (docs.has(activeDocId)) {
-        const d = docs.get(activeDocId);
-        d.content = doc.current_content || '';
-        d.version = doc.version_count || 1;
+      if (docs.get(view.id) !== target) return false;
+      target.base = doc.current_content || '';
+      target.version = doc.version_count || 1;
+      if (!target._dirty) {
+        target.content = target.base;
+        if (view.id === activeDocId && view.editor === document.getElementById('doc-editor-textarea')) {
+          populateEditor(doc);
+          view.original = target.content;
+          delete view.preview;
+          if (uiModule) uiModule.showToast(`Restored to v${num}`);
+        }
       }
-      await loadVersionHistory();
-      if (uiModule) uiModule.showToast(`Restored to v${num}`);
+      renderTabs();
+      return true;
     } catch (e) {
       console.error('Failed to restore version:', e);
-      if (uiModule) uiModule.showError('Failed to restore version');
+      if (activeDocId === view.id) {
+        if (!target._dirty) _saveNotice('');
+        if (uiModule) uiModule.showError('Failed to restore version');
+      }
+      return false;
     }
   }
 

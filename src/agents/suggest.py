@@ -46,6 +46,15 @@ agent agents optimise optimize optimisation optimization automate automation str
 new way ways better best lot lots really very also get getting stuff one two all any much many good great
 quick fast easy needs wants which cheapest""".split())
 
+# Intent and timing tell us when to offer help, but rarely identify the job.
+# Leave qualified nouns ("test plan", "account plan") and names intact.
+# This is only for the composer. Apollo also uses _stems and score for staffing.
+_OFFER_CONTEXT = re.compile(
+    r"\b(?:planning|(?:to|a|the|our|my) plans?|today|tomorrow|yesterday|"
+    r"(?:next|last|this|coming|following|previous|each|every)\s+"
+    r"(?:day|week|weekend|month|quarter|year|spring|summer|fall|autumn|winter|"
+    r"monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b", re.I)
+
 NAME_WEIGHT = 3
 TAGLINE_WEIGHT = 2
 SECTION_WEIGHT = 1
@@ -106,9 +115,14 @@ def suggest(text: str, agents: Iterable[Any], *, skip: Iterable[str] = ()) -> Op
     text = str(text or "")[:4000]
     if not wants_a_job(text):
         return None
-    stems = _stems(text)
-    if not stems:
+    stems = _stems(_OFFER_CONTEXT.sub(" ", text))
+    if not any(word != "plan" for word in stems):
         return None
+    # In "recovery planning", plan can distinguish two recovery jobs.
+    # It must never qualify an unrelated job or turn "planning a trip"
+    # into a match for an agent whose only overlap is "plan".
+    subjects = re.findall(r"\b([a-z][a-z'-]*)\s+planning\b", text, re.I)
+    planning_subjects = set(_stems(" ".join(subjects)))
     skipped = set(skip)
     ranked = []
     for a in agents:
@@ -116,6 +130,8 @@ def suggest(text: str, agents: Iterable[Any], *, skip: Iterable[str] = ()) -> Op
             continue
         s = score(stems, a)
         if s["score"] >= THRESHOLD:
+            if planning_subjects.intersection(s["words"]):
+                s = score([*stems, "plan"], a)
             ranked.append((s["score"], bool(getattr(a, "starred", False)), -len(a.tagline), a, s))
     if not ranked:
         return None

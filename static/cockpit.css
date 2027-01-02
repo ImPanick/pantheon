@@ -1052,13 +1052,18 @@ html.cockpit .overflow-wrapper { position: static !important; flex: none; }
 html.cockpit .overflow-plus-btn {
   width: 32px !important; height: 32px !important; min-width: 32px; border-radius: 50% !important; display: grid !important; place-items: center; padding: 0 !important;
   color: var(--ck-text-2) !important; background: var(--ck-tint) !important; border: 0 !important; box-shadow: none !important;
-  transition: transform var(--ck-t-slow) var(--ck-spring), background var(--ck-t) var(--ck-ease);
+  transition: background var(--ck-t-fast) var(--ck-ease);
 }
-html.cockpit .overflow-plus-btn svg { width: 16px; height: 16px; stroke-width: 1.6; }
+/* style.css turns the plus into a cross. Rotate only that glyph so the
+   measured anchor, focus ring and touch target stay where they were. */
+html.cockpit .overflow-plus-btn svg {
+  width: 16px; height: 16px; stroke-width: 1.6;
+  transition: transform var(--ck-t-fast) var(--ck-ease);
+}
 html.cockpit .overflow-plus-btn:hover { background: var(--ck-tint-2) !important; color: var(--ck-text) !important; }
 html.cockpit .overflow-plus-btn[aria-expanded="true"],
 html.cockpit .overflow-plus-btn.active,
-html.cockpit .overflow-plus-btn.open { transform: rotate(135deg); background: var(--ck-accent-wash) !important; color: var(--ck-accent) !important; }
+html.cockpit .overflow-plus-btn.open { transform: none; background: var(--ck-accent-wash) !important; color: var(--ck-accent) !important; }
 html.cockpit .overflow-plus-btn .plus-active-dot { display: none !important; }
 /* `B1730`. A switch that is on but folded into the + menu for room
    (Conversation folds first, `app.js`) lights a lamp on the + itself, the
@@ -1178,6 +1183,9 @@ html.cockpit .approval-mode-menu-title { color: var(--ck-text-2) !important; fon
    to the darkened ink the loadout's chips already use (cute's own `--fg` is
    4.38:1 on its canvas). */
 html.cockpit .approval-mode-chip:hover { background: var(--ck-tint) !important; color: var(--ck-text) !important; }
+/* The same foreground keeps the menu legible on a light raised surface,
+   including the selected row. Leave the Auto warning on the chip alone. */
+html.cockpit[data-ck-tone="light"] .approval-mode-menu :is(.mp-section-label, .approval-mode-item-name, .approval-mode-item-desc),
 html.cockpit[data-ck-tone="light"] .approval-mode-chip:hover { color: color-mix(in oklab, var(--ck-text) 80%, #000) !important; }
 html.cockpit body.ck-auto-approve .approval-mode-chip { color: var(--ck-warn-text) !important; background: color-mix(in oklab, var(--ck-warn) 14%, transparent) !important; }
 /* reasoning effort: a quiet instrument until a level is set, then the accent */
@@ -1259,8 +1267,33 @@ html.cockpit .overflow-menu::before {
   content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: -1; pointer-events: none;
   -webkit-backdrop-filter: blur(34px) saturate(1.6); backdrop-filter: blur(34px) saturate(1.6);
 }
-html.cockpit .overflow-menu:not(.hidden) { animation: ck-pop-in var(--ck-t-slow) var(--ck-spring) backwards; transform-origin: bottom left; }
-html.cockpit .model-picker-menu:not(.hidden) { animation: ck-pop-in var(--ck-t-slow) var(--ck-spring) backwards; transform-origin: bottom right; }
+/* An anchored surface must be usable on the first frame. A moving or
+   filtered menu also changes the containing block of its fixed submenu. */
+@media (prefers-reduced-motion: no-preference) {
+  html.cockpit :is(.overflow-menu, .model-picker-menu):not(.hidden, .closing),
+  html.cockpit .search-popup {
+    animation: ck-reveal var(--ck-t-fast) var(--ck-ease);
+  }
+  html.cockpit :is(.overflow-menu, .model-picker-menu).closing {
+    animation: ck-dismiss var(--ck-t-fast) var(--ck-ease) forwards;
+  }
+}
+/* The base sheet still scales the first frame of a reduced entry.
+   Keep the close event for callers that wait for it. */
+@media (prefers-reduced-motion: reduce) {
+  html.cockpit :is(.overflow-menu, .model-picker-menu):not(.closing) { animation-name: none; }
+  html.cockpit .model-picker-menu.closing { animation-name: ck-dismiss; }
+  html.cockpit .overflow-plus-btn svg { transition: none; }
+}
+@keyframes ck-reveal { from { opacity: .8; } }
+@keyframes ck-dismiss { to { opacity: 0; } }
+/* A single reveal keeps all rows readable and reachable together. */
+html.cockpit .overflow-menu .overflow-menu-item { animation-name: none; }
+html.cockpit :is(.overflow-menu-item, .composer-submenu button) { --focus-ring-offset: -3px; }
+@media (pointer: coarse) {
+  html.cockpit .overflow-menu .overflow-menu-item,
+  html.cockpit .overflow-menu .composer-submenu button { min-height: 44px; }
+}
 @keyframes ck-pop-in { from { opacity: 0; transform: translateY(10px) scale(.96); filter: blur(6px); } }
 html.cockpit .overflow-menu { width: 272px !important; min-width: 0 !important; }
 html.cockpit .overflow-menu-item,
@@ -1273,6 +1306,14 @@ html.cockpit .composer-submenu button {
   font: 400 13px/1.4 var(--ck-font-ui) !important; text-align: left; color: var(--ck-text) !important; background: transparent !important; border: 0 !important;
   box-shadow: none !important; transition: background var(--ck-t-fast) var(--ck-ease);
 }
+/* The two long device descriptions need the width under their labels.
+   Keep both the explanation and the action inside the existing popover. */
+html.cockpit .overflow-menu-item:where([data-open-agent-browser], [data-open-phone]) {
+  display: grid !important; grid-template-columns: 16px minmax(0, 1fr); row-gap: 2px;
+}
+html.cockpit .overflow-menu-item:where([data-open-agent-browser], [data-open-phone]) .overflow-hint {
+  grid-column: 2; margin-left: 0; white-space: normal; overflow-wrap: anywhere;
+}
 /* A row the page has put away stays away: the flex above is `!important`,
    and would otherwise draw folded rows (RAG lives under Modes) and rows a
    switch or `ui_visibility.js` hid inline. */
@@ -1283,7 +1324,7 @@ html.cockpit .model-switch-item:hover, html.cockpit .model-switch-item.active, h
 html.cockpit .composer-submenu button:hover { background: var(--ck-tint) !important; }
 html.cockpit .overflow-menu-item > svg:first-child, html.cockpit .export-dropdown-item svg { color: var(--ck-text-2); width: 16px; height: 16px; stroke-width: 1.6; flex: none; }
 html.cockpit .overflow-menu-item > span:not([class]), html.cockpit .overflow-menu-item > span.overflow-label { flex: 1; }
-html.cockpit .overflow-hint { margin-left: auto; font-size: 11.5px !important; color: var(--ck-text-3) !important; opacity: 1 !important; }
+html.cockpit .overflow-hint { margin-left: auto; font-size: 11.5px !important; color: var(--ck-text-2) !important; opacity: 1 !important; }
 html.cockpit .overflow-active-dot { width: 6px !important; height: 6px !important; border-radius: 50%; background: var(--ck-accent) !important; box-shadow: none !important; margin-left: auto; }
 html.cockpit .overflow-chevron { margin-left: auto; color: var(--ck-text-3); }
 html.cockpit .overflow-menu-sep, html.cockpit .sort-dropdown-sep { height: 1px !important; background: var(--ck-edge-lo) !important; margin: 5px 8px !important; border: 0 !important; }
@@ -1390,6 +1431,11 @@ html.cockpit .ck-pane-h .ttl { font-size: 12.5px; font-weight: 500; white-space:
 html.cockpit .ck-pane-h .grow { flex: 1; }
 html.cockpit .ck-pane-h .ck-ibtn { width: 26px; height: 26px; opacity: .7; }
 html.cockpit .ck-pane:hover .ck-pane-h .ck-ibtn { opacity: 1; }
+html.cockpit .ck-pane-h .act-close {
+  width: 32px; height: 32px; opacity: 1; color: var(--ck-text);
+  border: 1px solid var(--ck-edge); background: var(--ck-glass-strong);
+}
+html.cockpit .ck-pane-h .act-close:focus-visible { outline: 2px solid var(--ck-accent); outline-offset: 1px; }
 html.cockpit .ck-pane-h .ck-ibtn svg.ck-i { width: 14px; height: 14px; }
 html.cockpit .ck-holder { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; color: var(--ck-text-3); background: var(--ck-tint); }
 html.cockpit .ck-holder:empty { display: none; }
@@ -1528,18 +1574,20 @@ html.cockpit :is(.admin-tab, .memory-tab, .gallery-tab, .lib-tab, .cookbook-tab,
 html.cockpit :is(.admin-tab, .memory-tab, .gallery-tab, .lib-tab, .cookbook-tab, .compare-mode-tab)::after { display: none !important; }
 html.cockpit :is(.admin-tab, .memory-tab, .gallery-tab, .lib-tab, .cookbook-tab, .compare-mode-tab) svg { width: 14px; height: 14px; }
 
+/* The picker converts its colour inputs to read-only text boxes. Their
+   background remains the selected colour, including on hover and focus. */
 /* fields: a tinted well with a hairline; focus lights the hairline */
 html.cockpit :is(.modal-content, .notes-pane, .research-pane, .doc-pane-floating, .email-reader, .cp-popover, .gallery-detail-menu)
-  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), textarea, select) {
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not(:where(.cp-swatch-input)), textarea, select) {
   background-color: var(--ck-tint) !important; border: 1px solid var(--ck-edge-lo) !important; border-radius: 10px !important;
   color: var(--ck-text) !important; font-family: var(--ck-font-ui) !important; box-shadow: none !important;
   transition: border-color var(--ck-t-fast) var(--ck-ease), background-color var(--ck-t-fast) var(--ck-ease), box-shadow var(--ck-t-fast) var(--ck-ease);
 }
 html.cockpit :is(.modal-content, .notes-pane, .research-pane, .doc-pane-floating, .email-reader) :is(input, textarea, select)::placeholder { color: var(--ck-text-3) !important; opacity: 1; }
 html.cockpit :is(.modal-content, .notes-pane, .research-pane, .doc-pane-floating, .email-reader, .cp-popover, .gallery-detail-menu)
-  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), textarea, select):is(:hover) { background-color: var(--ck-tint-2) !important; }
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not(:where(.cp-swatch-input)), textarea, select):is(:hover) { background-color: var(--ck-tint-2) !important; }
 html.cockpit :is(.modal-content, .notes-pane, .research-pane, .doc-pane-floating, .email-reader, .cp-popover, .gallery-detail-menu)
-  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), textarea, select):focus {
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not(:where(.cp-swatch-input)), textarea, select):focus {
   border-color: var(--ck-accent-line) !important; background-color: var(--ck-tint-2) !important; box-shadow: 0 0 0 3px var(--ck-accent-wash) !important; outline: none;
 }
 /* The Code window sets its own field height (`code-ide` P18), one 28px row with its buttons. */
@@ -1599,6 +1647,43 @@ html.cockpit .modal-content table { border-color: var(--ck-edge-lo) !important; 
 html.cockpit .modal-content :is(th, td) { border-color: var(--ck-edge-lo) !important; }
 html.cockpit .modal-content th { color: var(--ck-text-3) !important; font-weight: 500 !important; }
 
+/* Keep each Audit filter next to its label. The panel can be narrow in a
+   floating Settings window even when the screen is wide. */
+html.cockpit [data-settings-panel="audit"] {
+  container: audit-panel / inline-size;
+}
+html.cockpit [data-settings-panel="audit"] .usage-controls {
+  display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.7fr) minmax(64px, .55fr);
+  margin-inline: 0; gap: 6px 10px; padding-block: 12px; border-block: 1px solid var(--ck-edge-lo);
+}
+html.cockpit [data-settings-panel="audit"] .usage-controls label { grid-row: 1; color: var(--ck-text-2); }
+html.cockpit [data-settings-panel="audit"] .usage-controls :is(select, input) {
+  grid-row: 2; width: 100%; min-width: 0; min-height: 34px;
+}
+html.cockpit [data-settings-panel="audit"] .usage-controls :is(button, a) {
+  display: inline-flex; justify-content: center; align-items: center; min-height: 34px; margin-top: 4px;
+}
+html.cockpit #audit-summary { color: var(--ck-text-2); font-size: 13px; }
+html.cockpit #audit-body { margin: 8px 0 12px; }
+html.cockpit #audit-body .audit-field { display: none; }
+html.cockpit #audit-body td { padding-block: 8px; }
+@container audit-panel (max-width: 640px) {
+  html.cockpit [data-settings-panel="audit"] .usage-controls { grid-template-columns: auto minmax(0, 1fr); }
+  html.cockpit [data-settings-panel="audit"] .usage-controls :is(label, select, input) { grid-row: auto; }
+  html.cockpit [data-settings-panel="audit"] .usage-controls :is(button, a, select, input) { min-height: 44px; }
+  html.cockpit #audit-body thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  html.cockpit #audit-body :is(table, tbody) { display: block; }
+  html.cockpit #audit-body tbody tr {
+    display: block; padding-block: 10px; border-top: 1px solid var(--ck-edge);
+  }
+  html.cockpit #audit-body tbody td {
+    display: grid; grid-template-columns: 7em minmax(0, 1fr); min-width: 0;
+    padding: 4px 0; border: none; white-space: normal; overflow-wrap: anywhere;
+  }
+  html.cockpit #audit-body .audit-field { display: block; color: var(--ck-text-2); }
+  html.cockpit #audit-body .audit-field::before { content: attr(data-label); }
+}
+
 /* settings: a quiet nav on the left, the page on the right */
 html.cockpit .settings-nav-item {
   border-radius: 10px !important; border: 0 !important; background: transparent !important; color: var(--ck-text-2) !important;
@@ -1625,19 +1710,90 @@ html.cockpit #settings-modal :is(.admin-btn-sm, .admin-btn):disabled:hover { bac
 
 /* the palette */
 html.cockpit .search-overlay { background: color-mix(in srgb, #000 28%, transparent) !important; -webkit-backdrop-filter: blur(6px) saturate(1.1); backdrop-filter: blur(6px) saturate(1.1); }
-html.cockpit .search-popup { width: 600px !important; border-radius: var(--ck-r-l) !important; padding: 6px !important; animation: ck-pop-in var(--ck-t-slow) var(--ck-spring) backwards; }
+html.cockpit .search-popup { width: 600px !important; border-radius: var(--ck-r-l) !important; padding: 6px !important; }
 html.cockpit .search-popup input#search-input {
-  font: 400 16px/1.4 var(--ck-font-ui) !important; color: var(--ck-text) !important; padding: 12px 14px !important; background: transparent !important;
+  --ck-text-3: var(--ck-text-2);
+  --ck-accent-line: color-mix(in oklab, var(--ck-accent) 65%, var(--ck-text));
+  font: 400 16px/1.4 var(--ck-font-ui) !important; color: var(--ck-text) !important; padding: 10px 14px !important; background: transparent !important;
+  min-height: 44px; flex-shrink: 0; text-overflow: ellipsis;
   border: 0 !important; border-bottom: 1px solid var(--ck-edge-lo) !important; border-radius: 0 !important; box-shadow: none !important;
 }
 html.cockpit .search-popup input#search-input::placeholder { color: var(--ck-text-3) !important; }
+/* The finish is a saved preference. A temporary system preference for
+   less transparency takes precedence without replacing that choice. */
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html.cockpit:not(:is(.apollo-view, .code-paged)) #ck-field { display: none; }
+  html.cockpit:not(:is(.apollo-view, .code-paged)) :is(
+    #sidebar, #icon-rail, #chat-container, #ck-workspace,
+    #chat-container .chat-input-box, #model-picker-menu, #overflow-menu, #search-overlay .search-popup[role="dialog"]
+  ) {
+    background: var(--panel) !important;
+    -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  }
+  html.cockpit:not(:is(.apollo-view, .code-paged)) #overflow-menu::before,
+  html.cockpit:not(:is(.apollo-view, .code-paged)) #search-overlay {
+    -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  /* The frosted sidebar can otherwise override the glass token fallback. */
+  html.cockpit:not(:is(.apollo-view, .code-paged)) :is(
+    #sidebar, #icon-rail, #chat-container, #ck-workspace,
+    #chat-container .chat-input-box, #model-picker-menu, #overflow-menu, #search-overlay .search-popup[role="dialog"]
+  ) { background: var(--panel) !important; }
+}
+
 html.cockpit .search-results { padding: 4px 0 !important; }
-html.cockpit .search-group-header { font: 500 11.5px/1 var(--ck-font-ui) !important; color: var(--ck-text-3) !important; text-transform: none !important; letter-spacing: 0 !important; padding: 10px 12px 4px !important; }
-html.cockpit .search-result-item { border-radius: 12px !important; margin: 0 2px; padding: 8px 12px !important; border: 0 !important; font-family: var(--ck-font-ui) !important; }
+html.cockpit .search-group-header {
+  font: 600 12px/1.3 var(--ck-font-ui) !important; color: var(--ck-text-2) !important;
+  text-transform: none !important; letter-spacing: 0 !important; padding: 10px 12px 4px !important;
+  overflow-wrap: anywhere;
+}
+html.cockpit .search-result-item {
+  border-radius: 12px !important; margin: 0 2px; padding: 8px 12px !important;
+  border: 0 !important; font-family: var(--ck-font-ui) !important; transition: none;
+}
 html.cockpit .search-result-item:hover, html.cockpit .search-result-item.selected { background: var(--ck-tint) !important; }
-html.cockpit .search-result-item.selected { box-shadow: inset 2px 0 0 var(--ck-accent) !important; }
-html.cockpit .search-result-role { color: var(--ck-text-3) !important; }
-html.cockpit .search-palette-status { color: var(--ck-text-3); font-size: 11.5px; padding: 4px 12px; }
+html.cockpit .search-result-item.selected { box-shadow: inset 3px 0 0 var(--ck-accent) !important; }
+html.cockpit .search-palette-label { font-size: 13px; font-weight: 500; min-width: 0; }
+html.cockpit :is(.search-palette-detail, .search-result-role, .search-result-time, .search-result-match) {
+  color: var(--ck-text-2) !important; font-size: 12px;
+}
+html.cockpit .search-palette-row:not([data-palette-kind="command"]) .search-palette-detail {
+  text-align: end; font-variant-numeric: tabular-nums;
+}
+html.cockpit .search-palette-status {
+  position: relative; flex: none; overflow-wrap: anywhere; overflow: auto; max-height: 24vh;
+  color: var(--ck-text-2); font: 400 12px/1.4 var(--ck-font-ui); padding: 8px 12px;
+}
+html.cockpit .search-palette-status[data-state="error"] { color: var(--ck-text); }
+@media (pointer: coarse) {
+  html.cockpit .search-result-item { min-height: 44px; align-items: center; }
+}
+@media (max-width: 600px) {
+  html.cockpit .search-palette-row[data-palette-kind="command"] {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px;
+  }
+  html.cockpit .search-palette-row[data-palette-kind="command"] .search-palette-label { max-width: none; }
+}
+@media (forced-colors: active) {
+  html.cockpit .search-result-item.selected { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+/* The existing live region carries the words. A single light crosses its
+   divider on a slower lookup. Never animate the text, options or scroll. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  html.cockpit .search-palette-status[data-state="searching"]::before {
+    content: ""; position: absolute; top: 0; left: 0; width: 33%; height: 2px;
+    pointer-events: none; opacity: 0;
+    background: linear-gradient(90deg, transparent, var(--ck-accent), transparent);
+    animation: ck-lookup var(--ck-t-slow) ease-in-out var(--ck-t-fast);
+  }
+  @keyframes ck-lookup {
+    from { transform: translateX(0); }
+    25%, 75% { opacity: 1; }
+    to { transform: translateX(200%); }
+  }
+}
 
 /* toasts, confirm sheets, menus */
 html.cockpit .toast {
@@ -1709,7 +1865,13 @@ html.cockpit .pan-source-offer a:hover { color: var(--ck-text) !important; opaci
   /* A phone's window is a sheet edge to edge: no hairline round it, so its
      panel meets the bottom of the screen (the lit inset edge still reads). */
   html.cockpit .modal .modal-content:not(#ck-workspace *):not(.ck-docked *) { border-width: 0 !important; }
-  html.cockpit .pan-source-offer { left: 50% !important; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 2px) !important; }
+  html.cockpit .pan-source-offer { left: 50% !important; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 4px) !important; }
+  /* The inline link used to overhang its 10px line box by 5px, past
+     the safe area. Reserve the hit box on the link alone. */
+  html.cockpit .pan-source-offer a {
+    display: inline-flex; align-items: center; min-height: 24px;
+    font-size: 11px; opacity: 1 !important; color: var(--ck-text-2) !important;
+  }
 }
 
 /* ───────────────────────── a phone: the same cockpit, folded ───────────────────────── */
@@ -2671,6 +2833,26 @@ html.cockpit #session-sort-dropdown :is(.sort-check, .rearrange-check) {
 }
 /* The Theme window's tab pill lines up with the panel under it, not the window's border. */
 html.cockpit #theme-popup .admin-tabs { margin: 0 0 8px; }
+/* Theme has two named tabs. Keep their labels at widths where larger
+   tool windows collapse their strips to icon-only buttons. */
+html.cockpit #theme-tabs > .admin-tab { width: auto; min-width: max-content; }
+/* Seven choices shared a single unwrappable row. Reflow the existing
+   groups inside the window, including when the window itself is narrow. */
+html.cockpit #theme-popup .theme-fd-row[hidden] { display: none; }
+html.cockpit #theme-popup .theme-fd-row:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+html.cockpit #theme-popup .theme-fd-group { min-width: 0; }
+html.cockpit #theme-popup .theme-fd-select { min-width: 0; width: 100%; }
+@media (pointer: coarse), (max-width: 768px) {
+  html.cockpit #theme-popup .theme-fd-row input.cp-swatch-input,
+  html.cockpit #theme-popup .theme-fd-row .color-reset-btn { width: 44px; height: 44px; }
+  html.cockpit #theme-tabs > .admin-tab,
+  html.cockpit #theme-popup .theme-fd-select { min-height: 44px; }
+}
 /* The search palette's field draws no square ring inside the rounded palette; its hairline lights instead. */
 html.cockpit #search-input { --focus-ring-width: 0px; }
 html.cockpit .search-popup input#search-input:focus-visible { border-bottom-color: var(--ck-accent-line) !important; }
@@ -3351,6 +3533,34 @@ html.cockpit .ck-pane.is-focus > .ck-pane-h > svg:first-child { color: var(--ck-
 @container ckworkspace (max-width: 700px) {
   html.cockpit .ck-switch .ck-surf:not(.is-focus) .tx { display: none; }
 }
+/* The same Add Models door as Settings. No vacant slot or invisible Tab
+   stop when it is unavailable, or while search owns the full width. */
+html.cockpit #model-picker-menu .model-picker-search-row:has(#model-picker-add-models-btn[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+html.cockpit #model-picker-add-models-btn[hidden],
+html.cockpit #model-picker-menu .searching #model-picker-add-models-btn { display: none !important; }
+html.cockpit #model-picker-menu .model-switch-empty {
+  text-align: start; padding: 12px 8px; font-size: 13px; line-height: 1.45; color: var(--ck-text-2);
+}
+html.cockpit #model-picker-menu .model-picker-empty-add { min-height: 36px; width: 100%; }
+/* The favorite was still fading after its model row had settled. */
+html.cockpit #model-picker-menu .mp-fav-dot {
+  transition: none; color: var(--ck-text-2);
+}
+html.cockpit #model-picker-menu .mp-fav-dot:is(:hover, :focus-visible) { color: var(--ck-text); }
+html.cockpit #model-picker-menu .mp-fav-dot.active { color: var(--ck-hue, var(--ck-accent)); opacity: 1; }
+@media (pointer: coarse) {
+  html.cockpit #model-picker-menu :is(.model-picker-empty-add, #model-picker-search) { min-height: 44px; }
+  html.cockpit #model-picker-menu .model-picker-search-row:not(.searching):has(#model-picker-add-models-btn:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  html.cockpit #model-picker-menu :is(#model-picker-refresh-btn, #model-picker-add-models-btn) {
+    min-width: 44px; min-height: 44px;
+  }
+  html.cockpit #model-picker-menu #model-picker-search { padding-inline-end: 48px; }
+}
+
 /* the same, whenever the names don't fit beside the layouts (`fitTabs` in cockpitWorkspace.js) */
 html.cockpit .ck-switch.is-tight .ck-surf:not(.is-focus) .tx { display: none; }
 @container ckworkspace (max-width: 740px) {
@@ -4194,11 +4404,51 @@ html.cockpit .bd-tools { display: flex; align-items: center; gap: 6px; margin-le
   html.network-paged #doc-editor-pane, html.boards-paged #doc-editor-pane, html.code-paged #doc-editor-pane { display: none !important; }
 }
 /* `B3000`: a page's own Close, the same place and look on each. */
-html.cockpit .page-close { flex: 0 0 auto; gap: 8px; }
+html.cockpit .bd-btn.page-close {
+  flex: 0 0 auto; gap: 8px; border-color: var(--ck-accent-line);
+  color: var(--ck-text); background: var(--ck-glass-strong);
+}
+html.cockpit .bd-btn.page-close .page-close-x { color: var(--ck-text); }
+@media (pointer: coarse) {
+  html.cockpit .bd-btn.page-close { min-height: 44px; }
+  html.cockpit .ck-pane-h .act-close { width: 44px; height: 44px; }
+}
 .page-close-x { font-size: 13px; line-height: 1; }
+/* Keep the optional invitation out of a tool's header and off the rail.
+   Use the drawer's width and leave the account controls below it. The
+   action goes away with this toast, restoring normal notice placement. */
+@media (min-width: 769px) {
+  html.cockpit #toast:has([data-tour-edge]) {
+    top: auto; bottom: min(84px, 18%); min-width: 0;
+    width: calc(var(--ck-drawer-w) - 16px);
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px;
+    background: var(--ck-glass-solid) !important; overflow-wrap: anywhere;
+    &::before { top: 22px; }
+    & > .toast-action-stack { grid-row: 2; margin-left: 0 !important; justify-self: start; }
+    & .toast-close-btn { grid-area: 1 / 2; width: 28px; height: 28px; }
+  }
+  html.cockpit #toast:has([data-tour-edge="left"]) { left: calc(var(--ck-rail-w) + 8px); right: auto; }
+  html.cockpit #toast:has([data-tour-edge="right"]) { right: 16px; left: auto; }
+}
 /* What is said on a page is said under its bar, not over Close. */
 html.cockpit:is(.network-paged, .boards-paged, .code-paged) .toast { top: 64px; }
 @media (max-width: 768px) {
+  /* Mobile chat and Apollo share a wrapping header. init.js measures the
+     real header and the current notice, including a second line or action. */
+  html.cockpit:not(.network-paged, .boards-paged, .code-paged) .chat-top-bar {
+    margin-bottom: var(--notice-room, 0px) !important;
+  }
+  html.cockpit:not(.network-paged, .boards-paged, .code-paged) .toast {
+    top: max(12px, var(--notice-top, 0px));
+    padding: 0 0 0 30px !important;
+    min-height: 44px;
+    overflow-wrap: anywhere;
+  }
+  html.cockpit:not(.network-paged, .boards-paged, .code-paged) .toast > span { padding-block: 6px; }
+  html.cockpit:not(.network-paged, .boards-paged, .code-paged) .toast button {
+    min-width: 44px;
+    min-height: 44px;
+  }
   html.cockpit:is(.network-paged, .boards-paged, .code-paged) .toast { top: 118px; }
   html.cockpit .toast:not(.show) { pointer-events: none; }   /* on its way out, it takes no press */
 }
@@ -4444,6 +4694,49 @@ html.cockpit .bd-select { appearance: none; padding-right: 28px; cursor: pointer
 html.cockpit .bd-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 html.cockpit .bd-field-l { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ck-text-2); }
 html.cockpit .bd-hint { font-size: 11.5px; color: var(--ck-text-3); }
+
+/* Standalone Boards only. The Apollo deck keeps its own density. */
+html.cockpit #boards-page .bd-start-label {
+  padding-inline: 8px; align-self: center; color: var(--ck-text-2); font-size: 12px;
+}
+html.cockpit #boards-page .bd-key:empty { display: none; }
+html.cockpit #boards-page .bd-empty { max-width: 34rem; padding: 24px; gap: 16px; }
+html.cockpit #boards-page .bd-empty-p { font-size: 14px; max-width: 56ch; }
+html.cockpit #boards-page .bd-head { padding-block-end: 12px; border-bottom: 1px solid var(--ck-edge-lo); }
+html.cockpit #boards-page .bd-bar { margin-top: 0; }
+html.cockpit .bd-page-dialog .bd-form-error {
+  color: var(--ck-danger-text); font-size: 13px; margin: 0; padding: 8px 20px;
+  max-height: 18dvh; overflow-y: auto; overflow-wrap: anywhere;
+}
+html.cockpit .bd-page-dialog .bd-form-error:empty { display: none; }
+@media (max-width: 768px) {
+  html.cockpit #boards-page .bd-in-page { gap: 10px; overflow-y: auto; }
+  html.cockpit #boards-page .bd-head { gap: 8px; }
+  html.cockpit #boards-page .bd-ident { padding-inline-end: 48px; min-height: 36px; }
+  html.cockpit #boards-page .bd-tools {
+    justify-content: flex-start; gap: 6px; width: 100%;
+  }
+  html.cockpit #boards-page .bd-tools:has(.is-primary:not([hidden])) .is-primary {
+    flex: 1 1 calc(100% - 160px);
+  }
+  html.cockpit #boards-page .bd-tools .is-ghost { margin-inline-start: auto; }
+  html.cockpit #boards-page .bd-head .bd-seg { flex-wrap: wrap; border-radius: var(--ck-r-s); }
+  html.cockpit #boards-page .bd-start-label { padding-inline: 5px; }
+  html.cockpit #boards-page .bd-empty { padding: 18px; gap: 12px; }
+  html.cockpit #boards-page .bd-empty-t { font-size: 26px; }
+  html.cockpit #boards-page :is(.bd-head, .bd-bar, .bd-empty) :is(button, input, select),
+  html.cockpit .bd-page-dialog .bd-dlg :is(.bd-btn, .bd-input) { min-height: 44px; }
+  html.cockpit #boards-page :is(.bd-head, .bd-bar) .bd-btn.is-icon,
+  html.cockpit .bd-page-dialog .bd-btn.is-icon { min-width: 44px; }
+  html.cockpit #boards-page .bd-lanes { min-height: 140px; }
+  html.cockpit .bd-page-dialog .bd-dlg-h { padding: 12px 14px 4px; }
+  html.cockpit .bd-page-dialog .bd-dlg-b { padding: 10px 14px; }
+  html.cockpit .bd-page-dialog .bd-dlg-acts { padding: 10px 14px 14px; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html.cockpit .bd-page-dialog { background: var(--panel); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  html.cockpit .bd-page-dialog::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
 
 /* the empty board */
 html.cockpit .bd-empty {
@@ -4864,3 +5157,177 @@ html.cockpit :is(.overflow-menu-item, .export-dropdown-item, .dropdown-item, .mo
   .composer-submenu [role="menuitem"], .composer-submenu button, .context-menu-item, .dropdown-menu-item,
   .settings-nav-item, .wb-menu-item, .ck-stab, .sidebar .session-item):is(:hover, :focus-visible) { transition-duration: 0s !important; }
 html.cockpit .icon-rail-btn:hover { transition: background 0s, color 0s, transform var(--ck-t) var(--ck-spring) !important; }
+
+/* Chat setup shares the composer's column. Only the old floating welcome
+   needed to fade on focus. These six buttons stay in the scroll flow. */
+html.cockpit:not(.apollo-view) body.welcome-ready .chat-container.welcome-active #welcome-screen {
+  opacity: 1 !important; pointer-events: auto !important;
+  padding-block: clamp(24px, 7vh, 80px) 24px !important;
+  scroll-padding-block: 24px; mask-image: none; -webkit-mask-image: none;
+}
+html.cockpit .ck-ready-in { display: flex; flex-direction: column; gap: 20px; }
+html.cockpit #ck-ready .ck-ready-word { font-size: clamp(36px, 5vh, 48px); }
+html.cockpit #ck-ready .ck-ready-head .ck-wave i { background: var(--ck-hue, var(--ck-accent)); }
+html.cockpit #ck-ready .ck-pf { align-items: stretch; gap: 5px; padding: 14px; }
+html.cockpit #ck-ready .ck-pf .k { gap: 6px; color: var(--ck-text-2); }
+html.cockpit #ck-ready .ck-pf .k svg { width: 15px; height: 15px; flex: none; }
+html.cockpit #ck-ready .ck-pf .k svg:last-child { margin-inline-start: auto; color: var(--ck-text-3); }
+html.cockpit #ck-ready .ck-pf .k .ck-led:not(.warn) { display: none; }
+html.cockpit #ck-ready .ck-pf .v { margin-block-start: 4px; font-size: 16px; }
+html.cockpit #ck-ready .ck-pf .s { display: block; overflow-wrap: anywhere; color: var(--ck-text-2); }
+html.cockpit #ck-ready .ck-pf[data-cell="model"]:has(.warn) {
+  background: color-mix(in oklab, var(--ck-hue, var(--ck-accent)) 9%, var(--ck-glass));
+  border-color: color-mix(in oklab, var(--ck-hue, var(--ck-accent)) 46%, var(--ck-edge));
+}
+html.cockpit #ck-ready .ck-pf:is(:hover, :focus-within) {
+  border-color: var(--ck-accent); background: var(--ck-tint-2);
+}
+html.cockpit #ck-ready .ck-left-open { padding-block-start: 16px; border-top: 1px solid var(--ck-edge-lo); }
+html.cockpit #ck-ready .ck-left-open .h { color: var(--ck-text-2); font-weight: 500; }
+html.cockpit #ck-ready .ck-lo .go { padding: 6px 12px; }
+
+/* Preserve the original rail and menu order. Align all three entry points
+   and give the adjacent fold its own target. */
+html.cockpit #sidebar :is(#sidebar-new-chat-btn, #sidebar-new-labeled-chat-btn, #sidebar-search-btn) .grow { font-size: 13px !important; }
+html.cockpit #sidebar :is(#sidebar-new-chat-btn, #sidebar-new-labeled-chat-btn, #sidebar-search-btn) {
+  margin-inline: 8px; padding-inline: 10px !important; gap: 10px; min-height: 38px;
+  font-size: 13px !important; justify-content: flex-start;
+}
+html.cockpit #sidebar #sidebar-new-labeled-chat-btn { width: auto; }
+html.cockpit #sidebar #sidebar-new-labeled-chat-btn svg { width: 16px; }
+html.cockpit #sidebar #sidebar-new-labeled-chat-btn .grow { text-align: start; }
+html.cockpit #sidebar #sidebar-new-chat-btn {
+  background: var(--ck-accent-wash) !important; outline-color: var(--ck-accent-line);
+}
+html.cockpit #sidebar #sidebar-new-chat-btn:hover { background: var(--ck-tint-2) !important; }
+html.cockpit #sidebar :is(.section-collapse-btn, .section-header-btn) { min-height: 28px; min-width: 28px; }
+html.cockpit #sidebar .section-header-flex { padding-inline-end: 0 !important; }
+html.cockpit #sidebar #tool-boards-btn { flex: 1; min-width: 0; justify-content: flex-start; min-height: 32px; }
+html.cockpit #sidebar #boards-side-list { padding-inline-start: 10px; }
+html.cockpit #sidebar .door-page { color: var(--ck-text-2); opacity: 1; font-size: 12px; }
+html.cockpit #sidebar .door-name { color: var(--ck-text); font-size: 13px; font-weight: 500; }
+
+/* Keep the control attached to the message, including for a long model id. */
+html.cockpit:not(.apollo-view) .chat-input-top { align-items: center; padding: 10px 10px 6px 16px; }
+html.cockpit:not(.apollo-view) .chat-input-top #message { min-width: 0; }
+html.cockpit:not(.apollo-view) .chat-input-top .model-picker-wrap { min-width: 0; max-width: 48%; }
+html.cockpit:not(.apollo-view) #model-picker-btn {
+  max-width: 100%; color: var(--ck-text) !important;
+  box-shadow: inset 0 0 0 1px var(--ck-edge-lo) !important;
+}
+/* Preserve the measured 21px desktop pill and extend its hit target. */
+@media (min-width: 769px) and (pointer: fine) {
+  html.cockpit:not(.apollo-view) #model-picker-btn { position: relative; }
+  /* Code selection repeatedly restyles the button. Its static label can
+     own the extension while the button remains its positioning box. */
+  html.cockpit:not(.apollo-view) #model-picker-label::after { content: ""; position: absolute; inset: -4px -2px; }
+}
+html.cockpit:not(.apollo-view) #model-picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.cockpit:not(.apollo-view) .chat-input-actions { padding: 6px 10px 10px; }
+html.cockpit:not(.apollo-view) .chat-input-actions :is(#overflow-plus-btn, .composer-voice-btn) {
+  min-width: 36px; min-height: 36px;
+}
+
+@media (max-width: 768px) {
+  html.cockpit #sidebar .doors-list { border-top: 1px solid var(--ck-edge-lo); padding-block-start: 8px; }
+  html.cockpit #sidebar :is(#tool-assistant-btn, #tool-tasks-btn) { padding-inline: 18px !important; gap: 10px; }
+  html.cockpit #sidebar #boards-section { margin-top: 0; }
+  html.cockpit #sidebar #tool-boards-btn { padding: 0; gap: 10px; }
+  html.cockpit #sidebar #tool-boards-btn svg.section-icon { margin: 0 !important; }
+  html.cockpit #sidebar :is(#tool-assistant-btn, #tool-tasks-btn, #tool-boards-btn) svg {
+    display: block; width: 16px; height: 16px; color: var(--ck-text-2); opacity: 1 !important;
+  }
+  html.cockpit #sidebar .door-name { font-size: 14px; }
+  html.cockpit #sidebar #boards-side-list { padding-inline-start: 36px; }
+  html.cockpit #sidebar :is(.section-collapse-btn, .section-header-btn, #tool-boards-btn) {
+    min-height: 44px; min-width: 44px;
+  }
+  html.cockpit #sidebar :is(#sidebar-new-chat-btn, #sidebar-new-labeled-chat-btn, #sidebar-search-btn) {
+    min-height: 46px; font-size: 14px !important;
+  }
+  html.cockpit:not(.apollo-view) body.welcome-ready .chat-container.welcome-active #welcome-screen {
+    padding: 20px 14px !important;
+  }
+  html.cockpit #ck-ready .ck-ready-in { gap: 16px; }
+  html.cockpit #ck-ready .ck-ready-head { gap: 10px; }
+  html.cockpit #ck-ready .ck-ready-head .ck-wave { height: 20px; }
+  html.cockpit #ck-ready .ck-ready-state { font-size: 14px; }
+  html.cockpit #ck-ready .ck-preflight { gap: 8px; }
+  html.cockpit #ck-ready .ck-pf { padding: 12px; }
+  html.cockpit:not(.apollo-view) .chat-input-bar { width: calc(100% - 28px) !important; }
+  html.cockpit:not(.apollo-view) .chat-input-top { padding: 6px 6px 0 12px; }
+  html.cockpit:not(.apollo-view) .chat-input-actions { padding: 4px 6px 6px; }
+  html.cockpit:not(.apollo-view) .chat-input-bar :is(#model-picker-btn, #overflow-plus-btn, .composer-voice-btn, .send-btn) {
+    min-height: 44px; min-width: 44px;
+  }
+  html.cockpit:not(.apollo-view) .chat-input-bar :is(#model-picker-btn, #overflow-plus-btn)::after { inset: 0; }
+}
+@media (max-width: 520px) {
+  html.cockpit #ck-ready .ck-preflight { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html.cockpit:not(.apollo-view) .chat-top-bar {
+    flex-wrap: wrap; height: auto; gap: 0 6px; padding: 12px 54px 4px 14px !important;
+  }
+  html.cockpit:not(.apollo-view) .chat-top-bar .chat-meta-overlay { display: contents !important; }
+  html.cockpit:not(.apollo-view) .chat-top-bar #current-meta { flex: 1; line-height: 24px; }
+  html.cockpit:not(.apollo-view) .chat-top-bar .ck-grow { flex: 0 0 100%; height: 0; }
+  html.cockpit:not(.apollo-view) .chat-top-bar .pan-modes { order: 11; margin-inline-start: auto; }
+  html.cockpit:not(.apollo-view) .chat-top-bar .export-dropdown-wrap { margin-left: 0; }
+  html.cockpit:not(.apollo-view) .chat-top-bar #incognito-btn { min-height: 44px; }
+}
+@media (max-width: 360px) {
+  html.cockpit #ck-ready .ck-pf { padding: 10px; }
+  html.cockpit #ck-ready .ck-pf .k { gap: 4px; letter-spacing: normal; }
+  html.cockpit #ck-ready .ck-pf .k svg:last-child { display: none; }
+  html.cockpit:not(.apollo-view) .chat-top-bar #incognito-btn { padding-inline: 4px !important; }
+}
+@media (pointer: coarse) {
+  html.cockpit #sidebar .ck-kbd { display: none; }
+}
+
+@media (min-width: 769px) and (max-width: 1100px) {
+  html.cockpit.ck-ws-off:not(.apollo-view) body.welcome-ready #chat-container.welcome-active #welcome-screen {
+    padding-inline-end: 44px !important;
+  }
+  html.cockpit #ck-ready .ck-pf { padding: 10px; }
+  html.cockpit #ck-ready .ck-pf .k { gap: 4px; }
+}
+
+/* Width follows the actual column, including when the drawer opens. */
+@media (min-width: 769px) {
+  html.cockpit:not(:is(.apollo-view, .code-paged)) #chat-container { container: chat-column / inline-size; }
+}
+@container chat-column (max-width: 448px) {
+  html.cockpit .chat-top-bar { height: auto; flex-wrap: wrap; gap: 0 6px; padding-block: 6px !important; }
+  html.cockpit .chat-top-bar .chat-meta-overlay { display: contents !important; }
+  html.cockpit .chat-top-bar #current-meta { flex: 1; line-height: 24px; }
+  html.cockpit .chat-top-bar .ck-grow { flex: 0 0 100%; height: 0; }
+  html.cockpit .chat-top-bar .pan-modes { order: 11; margin-inline-start: auto; }
+  html.cockpit .chat-top-bar .export-dropdown-wrap { margin-left: 0; }
+  html.cockpit #ck-ready .ck-preflight { grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr)); }
+  html.cockpit #ck-ready .ck-pf .k svg:last-child { display: none; }
+  html.cockpit:not(.apollo-view) body.welcome-ready .chat-container.welcome-active #welcome-screen {
+    padding-block-start: 22px !important;
+  }
+}
+
+/* The same workspace buttons, with their names visible before a pane
+   occupies the space. Once a pane opens, fitTabs takes over as usual. */
+@container ckworkspace (min-width: 385px) {
+  html.cockpit:not(.apollo-chat) #ck-workspace:has(.ck-ws-empty:not([hidden])) .ck-ws-head {
+    display: grid; grid-template-columns: 1fr auto auto; align-items: center;
+    padding: 10px 16px 16px; height: auto; gap: 12px; border-bottom: 1px solid var(--ck-edge-lo);
+    & .lbl { display: block; font: 500 14px/1.4 var(--ck-font-ui); }
+    & .grow, & .ck-switch-rule { display: none; }
+    & .ck-switch { display: contents; }
+    & .ck-layouts { grid-area: 1 / 2; background: var(--ck-tint); padding: 3px; }
+    & #ck-ws-tuck { grid-area: 1 / 3; }
+    & .ck-surf-list { grid-row: 2; grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+    & .ck-surf:not([data-surf="apollo"]) {
+      height: auto; flex-direction: column; gap: 8px; justify-content: start; padding: 10px 2px;
+      border-radius: var(--ck-r-s); border: 1px solid var(--ck-edge-lo); color: var(--ck-text);
+    }
+    & .ck-surf:not([data-surf="apollo"]) .tx { display: block; white-space: normal; overflow-wrap: anywhere; font-size: clamp(11px, 2.5cqi, 12px); line-height: 1.3; }
+    & .ck-surf[data-surf="phone"] .tx { max-width: 7em; }
+    & .ck-surf > .ck-surf-icon { color: var(--ck-text-2); width: 18px; height: 18px; }
+  }
+}

@@ -299,13 +299,14 @@ export function closeSubmenu({ focusRow = false } = {}) {
   const { node, row } = _panel;
   _panel = null;
   if (node.parentNode) node.parentNode.removeChild(node);
+  const menu = _menu();
+  if (menu) menu.classList.remove('composer-menu-under');
   if (row) {
     row.setAttribute('aria-expanded', 'false');
     row.classList.remove('submenu-open');
+    // In the phone's stacked menu the parent was hidden until the line above.
     if (focusRow) try { row.focus(); } catch (_) {}
   }
-  const menu = _menu();
-  if (menu) menu.classList.remove('composer-menu-under');
 }
 
 function _closeAll() {
@@ -395,12 +396,15 @@ async function _refresh(key) {
   _drawList();
 }
 
-/** The menu's own spring-in moves it with a transform, and a transformed
- *  parent would place a fixed child against itself, not the screen — so a
- *  submenu waits for that to end. */
+/** A transformed parent places a fixed child against itself, so wait
+ *  for any motion that could move the anchor. The shell's opacity-only
+ *  reveal leaves the coordinates intact, even on the first frame. */
 async function _settled(menu) {
   if (!menu || typeof menu.getAnimations !== 'function') return;
-  try { await Promise.all(menu.getAnimations().map((a) => a.finished)); } catch (_) {}
+  try {
+    const moving = menu.getAnimations().filter((a) => a.animationName !== 'ck-reveal');
+    if (moving.length) await Promise.all(moving.map((a) => a.finished));
+  } catch (_) {}
 }
 
 /** Open the submenu `key` beside `row` (on a phone: over the menu). */
@@ -524,6 +528,15 @@ export function initComposerMenu() {
   const menu = _menu();
   if (!menu || menu.dataset.nested) return;
   menu.dataset.nested = '1';
+  // The launcher's click handler has already positioned the menu. Keep a
+  // pointer user's caret in the composer and let a keyboard user walk in.
+  const trigger = document.getElementById('overflow-plus-btn');
+  if (trigger) trigger.addEventListener('click', (e) => {
+    if (e.detail !== 0 || document.activeElement !== trigger
+        || menu.classList.contains('hidden') || menu.classList.contains('closing')) return;
+    const first = _visibleItems(menu).find((n) => !n.disabled);
+    if (first) first.focus();
+  });
   menu.querySelectorAll('[data-submenu]').forEach((row) => {
     const key = row.dataset.submenu;
     row.addEventListener('click', (e) => {
