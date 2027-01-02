@@ -932,6 +932,13 @@ jobs:
         env:
           PANTHEON_REQUIRE_BROWSER: "1"
           PANTHEON_SHOTS: ${{ runner.temp }}/shared-ui
+      - name: XAML control selection during a canvas redraw
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: >-
+          python -m pytest -q -rs
+          tests/test_the_design_tab_draws_the_page_it_holds.py::test_a_pick_survives_only_an_unchanged_xaml_control_under_the_pointer
+        env:
+          PANTHEON_REQUIRE_BROWSER: "1"
 
   # `B2458`. More than one copy of the app shares one database, and that is
   # Postgres. `DATABASE_URL` always took one and no job ran it: this starts a

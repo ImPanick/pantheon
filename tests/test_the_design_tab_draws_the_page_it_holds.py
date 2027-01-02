@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import os
+import subprocess
 
 import pytest
 from fastapi.testclient import TestClient
@@ -61,6 +63,111 @@ def test_a_drawing_is_its_owners_alone_and_carries_the_bridge():
     assert served.index("data-pantheon-design") < served.index("</body>")
     assert CD.kept("cal", got["token"]) is None, "another person's token draws nothing"
     assert CD.kept("ann", "not-a-token") is None
+
+
+def test_a_pick_survives_only_an_unchanged_xaml_control_under_the_pointer():
+    """The palette can finish drawing a dropped button between press and release."""
+    from test_the_command_palette_in_a_browser import NODE, ROOT, _SKIP
+
+    if NODE is None:
+        pytest.skip(_SKIP)
+    canvas = ('<body><div class="xw-window" data-pd="1">'
+              '<span data-pd="261" data-pd-leaf>Hello from XAML</span>'
+              '<button data-pd="402" data-pd-leaf>Button</button></div></body>')
+    script = r"""
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ hasTouch: true });
+    await page.setContent('<iframe sandbox="allow-scripts"></iframe>');
+    await page.evaluate(html => {
+      const frame = document.querySelector('iframe');
+      window.events = [];
+      window.send = data => frame.contentWindow.postMessage(data, '*');
+      window.addEventListener('message', e => {
+        if (e.source === frame.contentWindow && e.data?.pantheonDesign) events.push(e.data);
+      });
+      frame.srcdoc = html;
+    }, process.env.BRIDGED);
+    await page.waitForFunction(() => events.some(e => e.type === 'ready'));
+    const frame = page.frameLocator('iframe');
+    const text = frame.locator('span'), button = frame.locator('button');
+    // A reply on the same message channel fences preceding draws and picks.
+    let seq = 0;
+    async function flush(...messages) {
+      await page.evaluate(({ messages, id }) => {
+        messages.forEach(send);
+        send({ type: 'where', id, x: -1, y: -1 });
+      }, { messages, id: ++seq });
+      await page.waitForFunction(id => events.some(e => e.type === 'where' && e.id === id), seq);
+    }
+    async function picks(expected) {
+      await flush();
+      const result = await page.evaluate(() => events.splice(0).filter(e => e.type === 'pick').map(e => e.at));
+      assert.deepEqual(result, expected);
+    }
+    const draw = { type: 'draw', html: process.env.CANVAS };
+    async function hold() {
+      await text.hover();
+      await page.mouse.down();
+    }
+    await hold();
+    await flush(draw, draw);
+    await picks([]); // pressing alone does not select
+    await page.mouse.up();
+    await picks([261]);
+    await hold();
+    await flush(draw);
+    await button.hover();
+    await page.mouse.up();
+    await picks([]);
+    await hold();
+    await flush({ ...draw, html: draw.html.replace('Hello', 'Other') });
+    await page.mouse.up();
+    await picks([]);
+    await flush(draw);
+    await hold();
+    await flush({ ...draw, html: draw.html.replace('261', '260') });
+    await page.mouse.up();
+    await picks([]);
+    await flush(draw);
+    await hold();
+    await flush({ type: 'pick-mode', on: false }, draw, { type: 'pick-mode', on: true });
+    await page.mouse.up();
+    await picks([]);
+    // Use the browser's input router so implicit touch capture and
+    // pointer cancellation go through the actual frame.
+    const session = await page.context().newCDPSession(page);
+    const touch = (type, touchPoints = []) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const box = await text.boundingBox();
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await text.evaluate(() => {
+      window.cancels = 0;
+      window.addEventListener('pointercancel', () => window.cancels++);
+    });
+    await touch('touchStart', [point]);
+    await flush(draw);
+    await touch('touchCancel');
+    await picks([]);
+    assert.equal(await text.evaluate(() => window.cancels), 1);
+    await touch('touchStart', [point]);
+    await flush(draw);
+    await touch('touchEnd');
+    await picks([261]);
+    await button.press('Enter');
+    await picks([402]);
+    await text.click();
+    await picks([261]);
+  } finally {
+    await browser.close();
+  }
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"""
+    done = subprocess.run([NODE, "-"], input=script, cwd=ROOT, text=True, capture_output=True,
+                          env=dict(os.environ, BRIDGED=CD.with_bridge(canvas), CANVAS=canvas), timeout=90)
+    assert done.returncode == 0, done.stderr[-3000:]
 
 
 def test_the_routes_draw_from_the_workstation_and_serve_it_sandboxed(station):  # noqa: F811

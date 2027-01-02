@@ -240,6 +240,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ## Progress
 
+### Selecting a XAML control during a redraw — in progress (2027-01-02)
+
+**2712 tracked, 2433 done.** Follow-up to `B2646`. Dropping a button can redraw the canvas just as the person selects a text block. Keep the selection only when the same control remains under the pointer on release. Check the dropped button, text edit and source together, plus cancellation and a changed target. In the composer, let “recovery planning” distinguish matching jobs without offering an unrelated one. Full CI remains open.
+
 ### Composer recommendations and model picker — in progress (2027-01-02)
 
 **2712 tracked, 2433 done.** A season in a trip request led to a sales account suggestion. Match the job independently of timing and keep the same dismissal and permission checks. Give the desktop model picker the same clickable area without asking Code to restyle the extra target on every selection. Check both edges and Escape from the real menu. Editor and streaming limits remain unchanged. Full CI remains open.
