@@ -68,6 +68,16 @@ const base = process.argv[2];
       await menu.waitFor({state:'hidden'});
       assert.ok(await picker.evaluate(b=>b===document.activeElement));
       assert.equal(await picker.getAttribute('aria-expanded'),'false');
+      // The desktop pill also opens from the extra space above and below
+      // its label. Escape should return to the button from either edge.
+      const box = await picker.boundingBox();
+      const y = canAdd ? box.y - 3 : box.y + box.height + 3;
+      await p.mouse.click(box.x + box.width / 2, y);
+      await menu.waitFor();
+      assert.equal(await add.isVisible(),canAdd);
+      await p.keyboard.press('Escape');
+      await menu.waitFor({state:'hidden'});
+      assert.ok(await picker.evaluate(b=>b===document.activeElement));
       await at('.ck-pf[data-cell=model]').click();
       if (canAdd) {
         await p.waitForURL('**/settings/services');

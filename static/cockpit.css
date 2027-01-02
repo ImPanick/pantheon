@@ -5218,7 +5218,9 @@ html.cockpit:not(.apollo-view) #model-picker-btn {
 /* Preserve the measured 21px desktop pill and extend its hit target. */
 @media (min-width: 769px) and (pointer: fine) {
   html.cockpit:not(.apollo-view) #model-picker-btn { position: relative; }
-  html.cockpit:not(.apollo-view) #model-picker-btn::after { content: ""; position: absolute; inset: -4px -2px; }
+  /* Code selection repeatedly restyles the button. Its static label can
+     own the extension while the button remains its positioning box. */
+  html.cockpit:not(.apollo-view) #model-picker-label::after { content: ""; position: absolute; inset: -4px -2px; }
 }
 html.cockpit:not(.apollo-view) #model-picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.cockpit:not(.apollo-view) .chat-input-actions { padding: 6px 10px 10px; }

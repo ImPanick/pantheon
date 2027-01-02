@@ -240,6 +240,10 @@ location was wrong until it was corrected on the row itself; the row is right no
 
 ## Progress
 
+### Composer recommendations and model picker — in progress (2027-01-02)
+
+**2712 tracked, 2433 done.** A season in a trip request led to a sales account suggestion. Match the job independently of timing and keep the same dismissal and permission checks. Give the desktop model picker the same clickable area without asking Code to restyle the extra target on every selection. Check both edges and Escape from the real menu. Editor and streaming limits remain unchanged. Full CI remains open.
+
 ### Shared controls and editor responsiveness — in progress (2027-01-02)
 
 **2712 tracked, 2433 done.** Follow-up to `B2611` and `B2612`. Editing text made the browser reconsider syntax spans and unrelated icons for a tour invitation and the empty workspace. Name the two controls directly and check nested rules along with their parents. Run the affected shared interface and guide cases in the existing Chromium job. A missing browser must fail that job. Keep the editor and idle budgets unchanged. Full CI remains open.
